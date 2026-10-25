@@ -39,7 +39,8 @@ pub struct Acceptor {
     pub(crate) id: u64,
     pub(crate) socket: OwnedFd,
     display: String,
-    _lock_fd: OwnedFd,
+    path: Option<String>,
+    _lock_fd: Option<OwnedFd>,
 }
 
 /// An error emitted by an acceptor.
@@ -55,6 +56,8 @@ enum AcceptorErrorType {
     CreateSocket(#[source] io::Error),
     #[error("{} ({:?}) is too long to form a unix socket address", XDG_RUNTIME_DIR, .0)]
     XrdTooLong(String),
+    #[error("{0:?} is not a valid wayland socket name")]
+    InvalidName(String),
     #[error("could not open the lock file")]
     OpenLockFile(#[source] io::Error),
     #[error("could not lock the lock file")]
@@ -101,6 +104,66 @@ impl Acceptor {
         Self::create(0, max_tries, non_blocking)
     }
 
+    /// Creates a new acceptor with an explicit socket name.
+    ///
+    /// The socket is created at `$XDG_RUNTIME_DIR/<name>`. Unlike
+    /// [`Acceptor::new`], the name is fixed rather than the first free
+    /// `wayland-N`. This is useful for a session router whose socket must be
+    /// stable across restarts.
+    ///
+    /// The name must be a single path component and must not be empty. A stale
+    /// socket left behind by a dead process is reclaimed; a socket whose lock
+    /// is held by a live process is refused with an error.
+    pub fn new_named(name: &str, non_blocking: bool) -> Result<Rc<Self>, AcceptorError> {
+        if name.is_empty()
+            || name == "."
+            || name == ".."
+            || name.contains('/')
+            || name.as_bytes().contains(&0)
+        {
+            return Err(AcceptorErrorType::InvalidName(name.to_string()).into());
+        }
+        let xrd = match var(XDG_RUNTIME_DIR) {
+            Ok(d) => d,
+            _ => return Err(AcceptorErrorType::XrdNotSet.into()),
+        };
+        let mut ty = c::SOCK_STREAM | c::SOCK_CLOEXEC;
+        if non_blocking {
+            ty |= c::SOCK_NONBLOCK;
+        }
+        let socket: OwnedFd = uapi::socket(c::AF_UNIX, ty, 0)
+            .map_err(|e| AcceptorErrorType::CreateSocket(e.into()))?
+            .into();
+        let lock_fd = bind_socket(&socket, &xrd, name)?;
+        if let Err(e) = uapi::listen(socket.as_raw_fd(), 1024) {
+            return Err(AcceptorErrorType::ListenFailed(e.into()).into());
+        }
+        Ok(Rc::new(Acceptor {
+            id: 0,
+            socket,
+            display: name.to_string(),
+            path: Some(format!("{xrd}/{name}")),
+            _lock_fd: Some(lock_fd),
+        }))
+    }
+
+    /// Wraps a listening socket inherited from a supervisor.
+    ///
+    /// This is used for systemd socket activation. The caller owns the socket
+    /// path and its lifetime; the acceptor does not unlink it.
+    pub fn from_fd(socket: OwnedFd, display: &str) -> Result<Rc<Self>, AcceptorError> {
+        if display.is_empty() {
+            return Err(AcceptorErrorType::InvalidName(display.to_string()).into());
+        }
+        Ok(Rc::new(Acceptor {
+            id: 0,
+            socket,
+            display: display.to_string(),
+            path: None,
+            _lock_fd: None,
+        }))
+    }
+
     pub(crate) fn create(
         id: u64,
         max_tries: u32,
@@ -118,10 +181,11 @@ impl Acceptor {
             .map_err(|e| AcceptorErrorType::CreateSocket(e.into()))?;
         let socket = socket.into();
         for i in 1..max_tries {
-            let lock_fd = match bind_socket(&socket, &xrd, i) {
+            let name = format!("wayland-{i}");
+            let lock_fd = match bind_socket(&socket, &xrd, &name) {
                 Ok(f) => f,
                 Err(e) => {
-                    log::debug!("Cannot use the wayland-{} socket: {}", i, Report::new(e));
+                    log::debug!("Cannot use the {} socket: {}", name, Report::new(e));
                     continue;
                 }
             };
@@ -131,8 +195,9 @@ impl Acceptor {
             return Ok(Rc::new(Acceptor {
                 id,
                 socket,
-                display: format!("wayland-{i}"),
-                _lock_fd: lock_fd,
+                display: name.clone(),
+                path: Some(format!("{xrd}/{name}")),
+                _lock_fd: Some(lock_fd),
             }));
         }
         Err(AcceptorErrorType::AddressesInUse.into())
@@ -246,10 +311,19 @@ impl AsFd for Acceptor {
     }
 }
 
-fn bind_socket(socket: &OwnedFd, xrd: &str, id: u32) -> Result<OwnedFd, AcceptorErrorType> {
+impl Drop for Acceptor {
+    fn drop(&mut self) {
+        if let Some(path) = &self.path {
+            // The lock file is still held here, so no other acceptor can have
+            // replaced this socket in the meantime.
+            let _ = uapi::unlink(path.as_str());
+        }
+    }
+}
+
+fn bind_socket(socket: &OwnedFd, xrd: &str, name: &str) -> Result<OwnedFd, AcceptorErrorType> {
     let mut addr: c::sockaddr_un = uapi::pod_zeroed();
     addr.sun_family = c::AF_UNIX as _;
-    let name = format!("wayland-{}", id);
     let path = format!("{}/{}", xrd, name);
     let lock_path = format!("{}.lock", path);
     if path.len() + 1 > addr.sun_path.len() {
@@ -264,7 +338,7 @@ fn bind_socket(socket: &OwnedFd, xrd: &str, id: u32) -> Result<OwnedFd, Acceptor
     }
     match uapi::lstat(&*path) {
         Ok(_) => {
-            let _ = uapi::unlink(&*path);
+            let _ = uapi::unlink(path.as_str());
         }
         Err(Errno(c::ENOENT)) => {}
         Err(e) => return Err(AcceptorErrorType::SocketStat(e.into())),

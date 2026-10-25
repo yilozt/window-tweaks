@@ -32,6 +32,7 @@ use {
 pub struct SimpleProxy {
     baseline: Baseline,
     acceptor: Rc<Acceptor>,
+    server_display: Option<String>,
 }
 
 /// An error returned by a [`SimpleProxy`].
@@ -55,7 +56,45 @@ impl SimpleProxy {
         Ok(Self {
             baseline,
             acceptor: Acceptor::new(1000, false).map_err(SimpleProxyErrorKind::CreateAcceptor)?,
+            server_display: None,
         })
+    }
+
+    /// Creates a new [`SimpleProxy`] on a fixed socket name.
+    ///
+    /// The socket is created at `$XDG_RUNTIME_DIR/<name>`. This is useful for
+    /// a long-running session proxy whose clients cannot know a random
+    /// `wayland-N` name in advance. The same name cannot be used by two live
+    /// proxies; a stale socket left behind by a dead proxy is reclaimed.
+    pub fn new_named(baseline: Baseline, name: &str) -> Result<SimpleProxy, SimpleProxyError> {
+        Ok(Self {
+            baseline,
+            acceptor: Acceptor::new_named(name, false)
+                .map_err(SimpleProxyErrorKind::CreateAcceptor)?,
+            server_display: None,
+        })
+    }
+
+    /// Creates a proxy on an already-listening acceptor.
+    ///
+    /// This is used with supervisor-provided sockets such as systemd socket
+    /// activation.
+    pub fn from_acceptor(baseline: Baseline, acceptor: Rc<Acceptor>) -> SimpleProxy {
+        Self {
+            baseline,
+            acceptor,
+            server_display: None,
+        }
+    }
+
+    /// Connects to this display instead of the one in `WAYLAND_DISPLAY`.
+    ///
+    /// Without this, the proxy connects to the display named by the
+    /// environment, which is wrong for a session proxy that also sets that
+    /// variable for its clients.
+    pub fn with_server_display(mut self, display: &str) -> Self {
+        self.server_display = Some(display.to_owned());
+        self
     }
 
     /// Returns the name of the display used by this proxy.
@@ -87,11 +126,16 @@ impl SimpleProxy {
                 };
                 let id = ID.fetch_add(1, Relaxed);
                 let name = format!("socket-{id}");
+                let server_display = self.server_display.clone();
                 log::debug!("Client {id} connected");
                 let res = thread::Builder::new()
                     .name(name.clone())
                     .spawn_scoped(s, move || {
-                        let state = State::builder(self.baseline).with_log_prefix(&name).build();
+                        let mut builder = State::builder(self.baseline).with_log_prefix(&name);
+                        if let Some(display) = &server_display {
+                            builder = builder.with_server_display_name(display);
+                        }
+                        let state = builder.build();
                         let state = match state {
                             Ok(s) => s,
                             Err(e) => {

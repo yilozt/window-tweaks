@@ -418,6 +418,36 @@ check 'switching back from the capsule reserves the titlebar strip' \
 check 'the always chrome is back' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* always' && echo 1 || echo 0)"
 
+echo "== colour sampling =="
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors true
+for _ in $(seq 1 40); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && break
+    sleep 0.1
+done
+SAMPLE=$(tail -n +$((MARK + 1)) "$LOG" |
+    sed -n 's/.*colours [0-9]* .* rgb=\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3/p' |
+    tail -n 1)
+read -r CR CG CB <<<"$SAMPLE"
+check 'the window content is sampled' \
+    "$([ -n "$SAMPLE" ] && echo 1 || echo 0)" "rgb=${SAMPLE:-none}"
+check 'the sample is the client dark blue' \
+    "$([ -n "$SAMPLE" ] && [ "$CB" -gt "$CG" ] && [ "$CG" -gt "$CR" ] && \
+        [ "$CB" -lt 128 ] && echo 1 || echo 0)" "rgb=${SAMPLE:-none}"
+check 'dark content picks the dark chrome' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'colours .* dark rgb=' && echo 1 || echo 0)"
+check 'the sampled titlebar and border are logged' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE 'colours [0-9]+ #[0-9a-f]{6} dark rgb=[0-9]+,[0-9]+,[0-9]+ border=#[0-9a-f]{6} fg=#[0-9a-f]{6}' &&
+        echo 1 || echo 0)"
+
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors false
+sleep 0.5
+check 'turning sampling off restores the theme colours' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* off' && echo 1 || echo 0)"
+
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 W=$(field 'd["windows"][0]["frame_rect"]["width"]')
@@ -847,6 +877,22 @@ PROBE5_PID=
 sleep 0.3
 "$RUN_SHELL" --name "$LATE_NAME" --stop >/dev/null 2>&1
 STARTED_LATE=0
+
+echo "== colour derivation =="
+COLORS_LOG=$STATE/colors.log
+gjs -m "$HERE/check-colors.gjs" >"$COLORS_LOG" 2>&1
+COLORS_STATUS=$?
+check 'the colour derivation checks exit cleanly' \
+    "$([ "$COLORS_STATUS" = 0 ] && echo 1 || echo 0)"
+while IFS= read -r line; do
+    case "$line" in
+        "ok "*) check "${line#ok }" 1 ;;
+        "fail "*) check "${line#fail }" 0 ;;
+    esac
+done <"$COLORS_LOG"
+if [ "$COLORS_STATUS" != 0 ]; then
+    sed 's/^/     /' "$COLORS_LOG" | tail -n 20 >&2
+fi
 
 echo "== preferences window =="
 # shellcheck disable=SC1090

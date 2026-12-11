@@ -219,6 +219,17 @@ export function buildPreferencesWindow(window, settings) {
         Gio.SettingsBindFlags.DEFAULT);
     chromeGroup.add(panelRow);
 
+    const colorsRow = new Adw.SwitchRow({
+        title: 'Sample the window colours',
+        subtitle: 'Tint the titlebar and the compact border with a colour ' +
+            'taken from the window content; light or dark text follows the ' +
+            'sampled brightness.',
+    });
+    colorsRow.set_name('ssd-prefs-auto-colors');
+    settings.bind('auto-colors', colorsRow, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    chromeGroup.add(colorsRow);
+
     appearancePage.add(chromeGroup);
 
     const rulesPage = new Adw.PreferencesPage({

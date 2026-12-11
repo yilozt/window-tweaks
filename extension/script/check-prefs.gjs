@@ -37,7 +37,7 @@ function find(widget, name) {
 
 const settings = new Gio.Settings({schema_id: SCHEMA_ID});
 for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',
-    'show-title', 'panel-merge'])
+    'show-title', 'panel-merge', 'auto-colors'])
     settings.reset(key);
 settings.set_string('app-rules', '[{"glob":"*Foo*","chrome":"none"}]');
 
@@ -91,6 +91,15 @@ panelMerge.active = false;
 check('turning the panel merge off writes the setting',
     settings.get_boolean('panel-merge') === false);
 
+const autoColors = find(window, 'ssd-prefs-auto-colors');
+check('the window has a colour sampling switch', autoColors !== null);
+check('the colour sampling switch mirrors the setting',
+    autoColors?.active === false);
+autoColors.active = true;
+check('turning colour sampling on writes the setting',
+    settings.get_boolean('auto-colors') === true);
+autoColors.active = false;
+
 let rows = findAll(window, 'ssd-prefs-rule');
 check('a saved rule appears in the editor', rows.length === 1);
 let chrome = findAll(window, 'ssd-prefs-rule-chrome');
@@ -118,7 +127,7 @@ check('removing a rule stores one fewer rule', readRules().length === 1);
 
 settings.set_string('app-rules', '[]');
 for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',
-    'show-title', 'panel-merge'])
+    'show-title', 'panel-merge', 'auto-colors'])
     settings.reset(key);
 
 if (failures > 0) {

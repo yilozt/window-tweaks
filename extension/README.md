@@ -1,7 +1,7 @@
 # SSD Frame — Shell extension
 
-**Status: P1-P3 implemented; P4 switchover, real-session scanout and window
-colour sampling are open.** It draws a real titlebar for windows
+**Status: P1-P3 and P6 implemented; P4 switchover and real-session scanout
+are open.** It draws a real titlebar for windows
 tagged
 `ssd-frame:ssd` by [`apps/ssd-decoration-proxy`](../apps/ssd-decoration-proxy)
 and leaves every other window a normal Mutter window. The client is not
@@ -22,6 +22,11 @@ Current behaviour:
 - `chrome-mode=capsule`: the same compact outline, with the titlebar drawn as a
   centred pill floating over the top of the content; it fades in when the
   pointer reaches the top edge or the pill and fades out when it leaves both;
+- `auto-colors`: the titlebar and the compact border take a tint from the
+  window content, sampled once when the frame appears (the window actor is
+  painted to a small pixbuf and averaged); the sampled brightness picks the
+  dark or light chrome with matching text. It overrides a gtk.css headerbar
+  colour and follows only the frame shadow with the Shell theme;
 - windows with no room above them (tiled, or moved to the work-area top): the
   frame switches to an overlay strip above the content instead of pushing it
   under the panel;
@@ -49,7 +54,8 @@ Current behaviour:
   outline and a shadow from the frame actor (removed in fullscreen and when
   maximized, where a window is square);
 - settings: chrome mode, titlebar height, corner radius, panel merge, show
-  title and a JSON per-app rule list (`{"glob": "*app*", "chrome": "none"}`)
+  title, content colour sampling and a JSON per-app rule list
+  (`{"glob": "*app*", "chrome": "none"}`)
   update the live chrome; the extension's preferences window (`prefs.js`,
   built by `lib/prefsWindow.js`) edits all of them, keeps the per-app rules as
   an add/remove list, and can drop the corner-radius override to follow
@@ -70,8 +76,6 @@ Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 - real-session packaging and the one-way session switchover (the proxy has a
   listening mode and a unit, but the shipped session still starts the
   router/nested backend);
-- window-colour sampling (P6; the always, compact-border, sliding and
-  capsule modes are in);
 - fullscreen scanout is only checked as "effect off, frame hidden" in the
   headless shell, not on real hardware.
 
@@ -92,7 +96,7 @@ gnome-extensions prefs ssd-frame@local
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 111 checks
+extension/script/smoke-test.sh       # 142 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
@@ -110,6 +114,10 @@ decoration proxy around the bundled GTK client and checks:
   switching to sliding keeps the strip free and slides the titlebar out on a
   top-edge hover; switching to capsule keeps it free and fades the pill in on
   a top-edge hover; switching back reserves it again;
+- turning on `auto-colors` samples the client's dark blue content, picks the
+  dark chrome and restores the theme colours when turned off;
+- the colour derivation tests pin the palette, the light/dark boundary and
+  the colour arithmetic;
 - dragging moves the window by the same delta as the pointer;
 - double-click maximizes, the panel title takes over and restore returns the
   frame;

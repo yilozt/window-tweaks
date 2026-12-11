@@ -1,8 +1,7 @@
 # Shell frame
 
-Status: **P0-P3 implemented; P4 switchover, the real-session P5 checks and
-P6 chrome modes are open (the compact border, sliding and capsule modes
-are in).** The nested Adw
+Status: **P0-P3 and P6 implemented; P4 switchover and the real-session P5
+checks are open.** The nested Adw
 frame described in
 [`nested-frame.md`](nested-frame.md)
 is the current interim backend and is removed when this path passes
@@ -132,6 +131,8 @@ lib/frame.js                 titlebar, buttons, reserved/overlay strip, drag,
                              snapping, resize strips, panel eligibility
 lib/panelTitle.js            maximized title and controls in the top panel
 lib/decorationEffect.js      rounded-bottom-corner shader on the client actor
+lib/contentColors.js         chrome palette from the sampled content colour
+lib/windowColors.js          average window colour through a pixbuf sample
 lib/userStyle.js             window colours/radius subset of gtk.css
 stylesheet.css               theme classes, shadow, backdrop, snap preview
 schemas/                     extension GSettings schema
@@ -243,6 +244,19 @@ border and the content keeps the exact rect Mutter gave it. A maximized window
 still merges its title into the panel when it is focused on the primary
 monitor; otherwise the capsule keeps its outline and hover pill.
 
+`auto-colors` samples the client content once when the frame appears (and when
+the option is turned on) and tints the titlebar and the compact border with
+that colour. The sample is the average of the opaque pixels of the window
+actor painted to an offscreen pixbuf (the same call the Shell's screenshot UI
+uses), scaled down to 8x8, so no other window can leak into it. Its sRGB
+luminance picks the chrome variant: dark content gets a darker titlebar with
+white text and a lighter border, light content a lighter titlebar with dark
+text and a darker border. An explicit gtk.css headerbar colour is overridden;
+the Shell theme still owns the shadow and the high-contrast variant. The
+averaged sample is stable to a few RGB steps on a label-heavy window;
+re-sampling on every damage would force a client repaint and is deliberately
+not done.
+
 ## 7. Stacking
 
 The frame is an St actor, not a window:
@@ -315,6 +329,13 @@ Implemented for the SSD frame:
   message-dialog shadow, converted from GTK's `RGB(r g b / a%)` to `rgba()`.
   An explicit user gtk.css value wins, then an explicitly set
   `corner-radius`, then libadwaita, then the schema default;
+- `auto-colors`: `lib/windowColors.js` paints the client actor to an
+  offscreen content, composites it to a pixbuf (the Shell's own window
+  screenshot path), scales it to 8x8 and averages the opaque pixels;
+  `lib/contentColors.js` turns that colour into the titlebar background,
+  foreground and border, and picks the dark or light chrome by sRGB
+  luminance. The sample runs once when the frame appears and when the option
+  is enabled, never on damage;
 - the content effect is disabled in fullscreen and for maximized windows
   (square corners, no effect), so fullscreen keeps the scanout path.
 
@@ -400,13 +421,14 @@ Acceptance:
 - Settings: the Shell extension has its own schema
   (`org.gnome.shell.extensions.ssd-frame`): `chrome-mode`
   (`always`|`border`|`sliding`|`capsule`), `titlebar-height`,
-  `corner-radius`, `panel-merge`, `show-title` and a JSON `app-rules` list
+  `corner-radius`, `panel-merge`, `show-title`, `auto-colors` and a JSON
+  `app-rules` list
   matched against wm_class/instance/application ids. The schema keys are
   edited in the extension's preferences window (`prefs.js` → `lib/prefsWindow.js`):
-  a mode row, spin rows for the height and radius, switches for the title and
-  panel merge, a reset that drops the radius override so libadwaita applies,
-  and an add/remove rule editor that writes the JSON list. The nested
-  backend's chrome keys do not apply to this path.
+  a mode row, spin rows for the height and radius, switches for the title,
+  panel merge and colour sampling, a reset that drops the radius override so
+  libadwaita applies, and an add/remove rule editor that writes the JSON list.
+  The nested backend's chrome keys do not apply to this path.
 
 ## 12. Milestones
 
@@ -448,14 +470,15 @@ Acceptance:
   (`ssd-decoration-session --setup/--run`) and a per-user installer
   (`install-session.sh`, verified in a temporary home). The one-way session
   default switch and the nested deletion are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (111 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (142 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, the session helper,
-  and the preferences window driven row by row), Qt client, two-monitor test,
+  colour sampling of a live window, the colour derivation checks, and the
+  preferences window driven row by row), Qt client, two-monitor test,
   fractional-scale test, fullscreen/overview state checks, latency check,
   plus separate fractional-scale and RTL scripts.
   Open: real-session scanout and hardware fractional-scale/RTL checks.
-- **P6 — chrome modes and window colours. In progress.** `chrome-mode`
+- **P6 — chrome modes and window colours. Done.** `chrome-mode`
   selects `always` (the reserved titlebar), `border` (a 1 px frame around the
   content with no reserved strip, all four content corners rounded and no
   shadow), `sliding` (the same compact outline, with a titlebar that slides
@@ -464,23 +487,29 @@ Acceptance:
   pill that floats over the content and fades in on hover). The preferences
   window has the mode row, and the smoke test
   switches all four ways, checks the strip, the re-reservation, the
-  sliding open/close and the capsule open/close. Open: automatic chrome
-  colours sampled from the window content (border and titlebar colour, and
-  the light/dark choice). Each mode becomes a state behind the one
-  `chrome-mode` setting; the preferences window gains their controls.
+  sliding open/close and the capsule open/close. `auto-colors` samples the
+  window content once and tints the titlebar and compact border from it,
+  picking the dark or light chrome by luminance; the preferences window has
+  the switch and the smoke test checks the sampled RGB, the dark choice and
+  the restore. Open: a re-sample trigger (for example a manual refresh in the
+  settings) and a per-app opt-out for sampling.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 111 checks across
-  the tag, reserved strip, compact border, sliding and capsule switches, drag,
-  maximize/panel/restore, fullscreen,
+- `extension/script/smoke-test.sh`: private headless Shell; 142 checks across
+  the tag, reserved strip, compact border, sliding and capsule switches, colour
+  sampling of a live window, drag, maximize/panel/restore, fullscreen,
   edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,
   dialog decoration, the no-extension readiness run and the preferences
   window.
+- `extension/script/check-colors.gjs`: the pure content-colour palette —
+  dark/light choice, titlebar background and foreground, border, luminance
+  order, mix and hex clamping; the smoke test runs it and counts its checks.
 - `extension/script/check-prefs.gjs`: builds the preferences window under
   the private shell's Wayland display, drives each row and compares the
-  GSettings values, including the per-app rule editor; the smoke test runs it
-  and then opens the installed window through `gnome-extensions prefs`.
+  GSettings values, including the colour sampling switch and the per-app rule
+  editor; the smoke test runs it and then opens the installed window through
+  `gnome-extensions prefs`.
 - `extension/script/smoke-monitors.sh`: two virtual monitors; the frame
   follows to the second monitor, maximizes as an overlay strip and does not
   use the primary panel title (9 checks).

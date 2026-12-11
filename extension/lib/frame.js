@@ -15,10 +15,14 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {RoundedContentEffect} from './decorationEffect.js';
+import {deriveChromeColors} from './contentColors.js';
+import {sampleWindowColor} from './windowColors.js';
 
 export const TAG_SSD = 'ssd-frame:ssd';
 export const TITLEBAR_HEIGHT = 37;
 
+const SAMPLE_DELAY_MS = 300;
+const SAMPLE_RETRY_MS = 600;
 const ICON_SIZE = 16;
 const CORNER_RADIUS = 12;
 const CLICK_DISTANCE = 12;
@@ -80,6 +84,10 @@ export class Frame {
         this._titlebarStyle = null;
         this._buttonStyle = null;
         this._accent = options.accent ?? '#3584e4';
+        this._autoColors = options.autoColors ?? false;
+        this._contentColors = null;
+        this._sampleId = 0;
+        this._sampling = false;
         this._isDialog = win.get_window_type() !== Meta.WindowType.NORMAL ||
             Boolean(win.get_transient_for?.());
 
@@ -171,6 +179,8 @@ export class Frame {
         this._syncFocus();
         this.sync();
         this._startHoverTimer();
+        if (this._autoColors)
+            this._scheduleSample();
 
         console.log(`[ssd-frame-shell] decorate ${win.get_id()} ` +
             `"${this._title()}" tag=${TAG_SSD} dialog=${this._isDialog} ` +
@@ -217,8 +227,6 @@ export class Frame {
         this._contrastShadow = this._systemStyle?.contrastShadow ?? null;
         this._contrastBackdropShadow =
             this._systemStyle?.contrastBackdropShadow ?? null;
-        const bg = style?.headerbarBg;
-        const fg = style?.headerbarFg;
         this._applyTitlebarStyle();
         this._applyFrameStyle();
         this._layout();
@@ -233,8 +241,11 @@ export class Frame {
         if (this._destroyed || !this.titlebar)
             return;
         const style = this._userStyle;
-        const bg = style?.headerbarBg;
-        const fg = style?.headerbarFg;
+        // Sampled content colours are an explicit choice, so they win over
+        // the gtk.css headerbar colours. High contrast keeps its own palette.
+        const sampled = this._themeMode === 'hc' ? null : this._contentColors;
+        const bg = sampled?.titlebarBg ?? style?.headerbarBg;
+        const fg = sampled?.titlebarFg ?? style?.headerbarFg;
         const radius = this._capsuleMode()
             ? `border-radius: ${Math.round(this.height / 2)}px;`
             : `border-radius: ${this._radii[0]}px ${this._radii[1]}px 0 0;`;
@@ -337,11 +348,14 @@ export class Frame {
             `${this._chromeMode} reserved=${this.reserved}`);
     }
 
-    setSettings({height, radius, showTitle, panelMerge, chromeMode}) {
+    setSettings({height, radius, showTitle, panelMerge, chromeMode,
+        autoColors}) {
         if (this._destroyed)
             return;
         if (chromeMode !== undefined && chromeMode !== this._chromeMode)
             this._setChromeMode(chromeMode);
+        if (autoColors !== undefined && autoColors !== this._autoColors)
+            this._setAutoColors(autoColors);
         if (panelMerge !== undefined && panelMerge !== this._panelMerge) {
             this._panelMerge = panelMerge;
             this.sync();
@@ -371,7 +385,79 @@ export class Frame {
         }
     }
 
-    /** Follow the Shell's colour scheme and high-contrast setting. */
+    _setAutoColors(enabled) {
+        if (this._destroyed || enabled === this._autoColors)
+            return;
+        this._autoColors = enabled;
+        if (enabled) {
+            if (this._contentColors) {
+                this._applyTitlebarStyle();
+                this._applyFrameStyle();
+            } else {
+                this._scheduleSample(0);
+            }
+            return;
+        }
+        this._cancelSample();
+        this._contentColors = null;
+        console.log(`[ssd-frame-shell] colours ${this.win.get_id()} off`);
+        this._applyTitlebarStyle();
+        this._applyFrameStyle();
+    }
+
+    _cancelSample() {
+        if (!this._sampleId)
+            return;
+        GLib.source_remove(this._sampleId);
+        this._sampleId = 0;
+    }
+
+    _scheduleSample(delay = SAMPLE_DELAY_MS, retried = false) {
+        if (this._destroyed || !this._autoColors)
+            return;
+        this._cancelSample();
+        this._sampleId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
+            this._sampleId = 0;
+            this._sampleContent(retried);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    /**
+     * Sample the client content once and derive the chrome palette from it.
+     * The first attempt can run before the client committed a texture; a
+     * single retry covers that without polling the content.
+     */
+    async _sampleContent(retried = false) {
+        if (this._destroyed || !this._autoColors || this._sampling)
+            return;
+        this._sampling = true;
+        let colour = null;
+        try {
+            colour = await sampleWindowColor(this.clientActor);
+        } finally {
+            this._sampling = false;
+        }
+        if (this._destroyed || !this._autoColors)
+            return;
+        if (!colour) {
+            if (!retried)
+                this._scheduleSample(SAMPLE_RETRY_MS, true);
+            return;
+        }
+        this._contentColors = deriveChromeColors(colour);
+        const {dark, titlebarBg, titlebarFg, border} = this._contentColors;
+        console.log(`[ssd-frame-shell] colours ${this.win.get_id()} ` +
+            `${titlebarBg} ${dark ? 'dark' : 'light'} ` +
+            `rgb=${colour.r},${colour.g},${colour.b} border=${border} ` +
+            `fg=${titlebarFg}`);
+        this._applyTitlebarStyle();
+        this._applyFrameStyle();
+    }
+
+    /**
+     * Follow the Shell's colour scheme and high-contrast setting.
+     */
     applyTheme() {
         if (this._destroyed || !this.actor)
             return;
@@ -392,6 +478,9 @@ export class Frame {
             this._themeMode = mode;
             console.log(`[ssd-frame-shell] theme ${this.win.get_id()} ${mode}`);
         }
+        // The sampled palette is skipped in high contrast, so a theme switch
+        // has to reapply the titlebar colours as well.
+        this._applyTitlebarStyle();
         this._applyFrameStyle();
     }
 
@@ -422,6 +511,7 @@ export class Frame {
         this._destroyed = true;
         this._endDrag();
         this._stopHoverTimer();
+        this._cancelSample();
         try {
             this.win.disconnectObject(this);
         } catch (_e) {
@@ -660,10 +750,14 @@ export class Frame {
         const cssRadii = this._radii.map(value => `${value + border}px`).join(' ');
         let style = `border-radius: ${cssRadii};`;
         if (this._compactMode()) {
-            const color = this._themeMode === 'hc' ? '#ffffff'
-                : (this._themeMode === 'dark'
-                    ? 'rgba(255, 255, 255, 0.14)'
-                    : 'rgba(0, 0, 0, 0.20)');
+            const sampled = this._themeMode === 'hc'
+                ? null
+                : this._contentColors;
+            const color = sampled?.border ??
+                (this._themeMode === 'hc' ? '#ffffff'
+                    : (this._themeMode === 'dark'
+                        ? 'rgba(255, 255, 255, 0.14)'
+                        : 'rgba(0, 0, 0, 0.20)'));
             style += ` border: ${border}px solid ${color}; box-shadow: none;`;
         } else if (this._overlay) {
             style += ' box-shadow: none;';

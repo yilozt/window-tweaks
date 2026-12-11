@@ -45,6 +45,7 @@ export class FrameTracker {
             radius: 12,
             panelMerge: true,
             showTitle: true,
+            autoColors: false,
             rules: [],
         };
     }
@@ -85,6 +86,7 @@ export class FrameTracker {
             radius: this._effectiveRadius(),
             panelMerge: this._settings.get_boolean('panel-merge'),
             showTitle: this._settings.get_boolean('show-title'),
+            autoColors: this._settings.get_boolean('auto-colors'),
             rules,
         };
     }

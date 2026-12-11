@@ -39,6 +39,10 @@ PROBE3_PID=
 PROBE4_PID=
 PROBE5_PID=
 PROBE6_PID=
+ACTIVATED_PID=
+ACTIVATED_CLIENT_PID=
+OVERRIDE_PID=
+OVERRIDE_CLIENT_PID=
 CLIENT_CSD_PID=
 CLIENT_SSD_PID=
 STARTED=0
@@ -132,6 +136,22 @@ PROBE4_PID=
     if [ -n "$PROBE6_PID" ]; then
         kill -- "-$PROBE6_PID" 2>/dev/null || kill "$PROBE6_PID" 2>/dev/null
         PROBE6_PID=
+    fi
+    if [ -n "$ACTIVATED_PID" ]; then
+        kill -- "-$ACTIVATED_PID" 2>/dev/null || kill "$ACTIVATED_PID" 2>/dev/null
+        ACTIVATED_PID=
+    fi
+    if [ -n "$ACTIVATED_CLIENT_PID" ]; then
+        kill "$ACTIVATED_CLIENT_PID" 2>/dev/null
+        ACTIVATED_CLIENT_PID=
+    fi
+    if [ -n "$OVERRIDE_PID" ]; then
+        kill -- "-$OVERRIDE_PID" 2>/dev/null || kill "$OVERRIDE_PID" 2>/dev/null
+        OVERRIDE_PID=
+    fi
+    if [ -n "$OVERRIDE_CLIENT_PID" ]; then
+        kill "$OVERRIDE_CLIENT_PID" 2>/dev/null
+        OVERRIDE_CLIENT_PID=
     fi
     for pid in "$CLIENT_CSD_PID" "$CLIENT_SSD_PID"; do
         [ -n "$pid" ] && kill "$pid" 2>/dev/null
@@ -887,6 +907,137 @@ sleep 0.3
 kill -- "-$PROBE6_PID" 2>/dev/null || true
 PROBE6_PID=
 
+echo "== upstream selection and socket activation =="
+ORIGINAL_DISPLAY=$(getenv WAYLAND_DISPLAY)
+
+# The listening socket is never a valid upstream: the proxy would connect to
+# its own acceptor. The guard runs before binding, so the name stays free.
+if timeout 3 env SSD_DECORATION_UPSTREAM=wayland-own \
+    WAYLAND_DISPLAY=wayland-own "$PROBE" --listen wayland-own \
+    >"$STATE/own-upstream.log" 2>&1; then
+    OWN_STATUS=0
+else
+    OWN_STATUS=1
+fi
+check 'the proxy refuses its own socket as upstream' "$OWN_STATUS"
+check 'the refusal names the upstream variable' \
+    "$(grep -q 'SSD_DECORATION_UPSTREAM' "$STATE/own-upstream.log" && echo 1 || echo 0)"
+
+# With WAYLAND_DISPLAY pointing at the proxy itself, only the explicit
+# upstream can reach Mutter. This is the layout the user service uses.
+MARK=$(wc -l < "$LOG")
+WAYLAND_DISPLAY=wayland-ssd SSD_DECORATION_UPSTREAM=$ORIGINAL_DISPLAY \
+    setsid "$PROBE" --listen override-proxy >"$STATE/upstream-proxy.log" 2>&1 &
+OVERRIDE_PID=$!
+for _ in $(seq 1 50); do
+    [ -S "$XDG_RUNTIME_DIR/override-proxy" ] && break
+    sleep 0.1
+done
+check 'the proxy listens with an explicit upstream' \
+    "$([ -S "$XDG_RUNTIME_DIR/override-proxy" ] && echo 1 || echo 0)"
+check 'the proxy logs the upstream override' \
+    "$(grep -q "session proxy -> $ORIGINAL_DISPLAY" \
+        "$STATE/upstream-proxy.log" && echo 1 || echo 0)"
+WAYLAND_DISPLAY=override-proxy setsid "$CLIENT" \
+    >"$STATE/override-client.log" 2>&1 &
+OVERRIDE_CLIENT_PID=$!
+WINDOWS=0
+for _ in $(seq 1 100); do
+    WINDOWS=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
+    [ "$WINDOWS" -ge 1 ] && break
+    sleep 0.1
+done
+OVERRIDE_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["tag"] == "ssd-frame:ssd"), "")' 2>/dev/null || true)
+check 'a client through the explicit upstream is tagged' \
+    "$([ "$OVERRIDE_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" \
+    "tag=${OVERRIDE_TAG:-none}"
+for _ in $(seq 1 30); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && break
+    sleep 0.1
+done
+check 'the Shell decorates the client from the explicit upstream' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+call "$HOOK.WindowClose" probe-default
+kill "$OVERRIDE_CLIENT_PID" 2>/dev/null || true
+OVERRIDE_CLIENT_PID=
+for _ in $(seq 1 50); do
+    [ "$(field 'len(d["windows"])' 2>/dev/null || echo 0)" = 0 ] && break
+    sleep 0.1
+done
+kill "$OVERRIDE_PID" 2>/dev/null || true
+OVERRIDE_PID=
+sleep 0.2
+
+# The installed user socket owns wayland-ssd and passes the listening fd to
+# the service. Simulate systemd: a Python parent binds, moves the fd to 3 and
+# execs the proxy with LISTEN_FDS, so the proxy must not create or unlink the
+# socket itself.
+ACTIVATED=wayland-activated
+MARK=$(wc -l < "$LOG")
+python3 - "$XDG_RUNTIME_DIR/$ACTIVATED" "$PROBE" "$ACTIVATED" "$ORIGINAL_DISPLAY" \
+    >"$STATE/activated-proxy.log" 2>&1 <<'PY' &
+import os
+import socket
+import sys
+
+path, proxy, name, upstream = sys.argv[1:5]
+try:
+    os.unlink(path)
+except FileNotFoundError:
+    pass
+sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+sock.bind(path)
+sock.listen(16)
+fd = sock.fileno()
+os.set_inheritable(fd, True)
+os.dup2(fd, 3)
+os.environ["LISTEN_FDS"] = "1"
+os.environ["LISTEN_PID"] = str(os.getpid())
+os.environ["SSD_DECORATION_UPSTREAM"] = upstream
+os.environ["WAYLAND_DISPLAY"] = name
+os.execv(proxy, [proxy, "--listen", name])
+PY
+ACTIVATED_PID=$!
+for _ in $(seq 1 50); do
+    "$PROBE" --check --display "$ACTIVATED" >/dev/null 2>&1 && break
+    sleep 0.1
+done
+check 'the activated proxy answers the connectivity check' \
+    "$("$PROBE" --check --display "$ACTIVATED" >/dev/null 2>&1 && echo 1 || echo 0)"
+check 'the proxy logs the inherited socket' \
+    "$(grep -q 'socket activation' "$STATE/activated-proxy.log" && echo 1 || echo 0)"
+WAYLAND_DISPLAY=$ACTIVATED setsid "$CLIENT" \
+    >"$STATE/activated-client.log" 2>&1 &
+ACTIVATED_CLIENT_PID=$!
+WINDOWS=0
+for _ in $(seq 1 100); do
+    WINDOWS=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
+    [ "$WINDOWS" -ge 1 ] && break
+    sleep 0.1
+done
+ACTIVATED_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["tag"] == "ssd-frame:ssd"), "")' 2>/dev/null || true)
+check 'a client on the activated socket is tagged' \
+    "$([ "$ACTIVATED_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" \
+    "tag=${ACTIVATED_TAG:-none}"
+for _ in $(seq 1 30); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && break
+    sleep 0.1
+done
+check 'the Shell decorates a client from the activated socket' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+call "$HOOK.WindowClose" probe-default
+kill "$ACTIVATED_CLIENT_PID" 2>/dev/null || true
+ACTIVATED_CLIENT_PID=
+for _ in $(seq 1 50); do
+    [ "$(field 'len(d["windows"])' 2>/dev/null || echo 0)" = 0 ] && break
+    sleep 0.1
+done
+kill "$ACTIVATED_PID" 2>/dev/null || true
+ACTIVATED_PID=
+check 'the activated proxy leaves the socket to systemd' \
+    "$([ -S "$XDG_RUNTIME_DIR/$ACTIVATED" ] && echo 1 || echo 0)"
+rm -f "$XDG_RUNTIME_DIR/$ACTIVATED"
+
 echo "== session helper =="
 ORIGINAL_DISPLAY=$(getenv WAYLAND_DISPLAY)
 check 'the proxy check rejects a missing socket' \
@@ -902,6 +1053,9 @@ check 'the session helper starts the listening proxy' \
     "$([ -S "$XDG_RUNTIME_DIR/wayland-ssd" ] && echo 1 || echo 0)"
 check 'the listening proxy answers the connectivity check' \
     "$("$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)"
+check 'the session helper records the service upstream' \
+    "$([ "$(cat "$XDG_RUNTIME_DIR/ssd-decoration-session/env" 2>/dev/null)" = \
+        "SSD_DECORATION_UPSTREAM=$WAYLAND_DISPLAY" ] && echo 1 || echo 0)"
 for _ in $(seq 1 50); do
     [ "$(getenv WAYLAND_DISPLAY)" = wayland-ssd ] && break
     sleep 0.2

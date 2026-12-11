@@ -38,12 +38,21 @@ WAYLAND_DISPLAY=wayland-0 ssd-decoration-proxy --listen wayland-ssd &
 WAYLAND_DISPLAY=wayland-ssd gtk4-demo
 ```
 
+[`session/ssd-decoration-proxy.socket`](session/ssd-decoration-proxy.socket)
+owns `%t/wayland-ssd` and starts
 [`session/ssd-decoration-proxy.service`](session/ssd-decoration-proxy.service)
-starts the listening proxy as a user service. Clients must then use
-`WAYLAND_DISPLAY=wayland-ssd`, for example through
-`systemctl --user set-environment WAYLAND_DISPLAY=wayland-ssd` followed by
-`dbus-update-activation-environment --systemd WAYLAND_DISPLAY` for the
-session. The proxy does not spawn or own a child in this mode.
+on the first client, so a crashed proxy leaves the socket in place and the
+next connection activates a fresh one. The service reads
+`SSD_DECORATION_UPSTREAM` from `%t/ssd-decoration-session/env`, written by the
+session helper at login; without that file it falls back to the user
+manager's `WAYLAND_DISPLAY`, and it refuses an upstream that is its own
+socket. The inherited listening descriptor arrives through systemd socket
+activation (`LISTEN_FDS`), so the service does not create or unlink the path.
+
+[`session/ssd-decoration-session-setup.desktop`](session/ssd-decoration-session-setup.desktop)
+is the login autostart entry: it runs `ssd-decoration-session --setup
+--no-start` to record Mutter's display before the socket first activates the
+proxy.
 
 A liveness check performs one real Wayland round trip before a caller points
 new clients at the socket; a socket left behind by a crashed proxy fails it:
@@ -56,19 +65,21 @@ The Shell extension uses this check for its `route-launches` setting and sets
 `WAYLAND_DISPLAY` in the Shell process while it passes, so new application
 launches get SSD chrome without changing the rest of the session.
 
-A per-user installer sets the helper, the listening proxy and the extension up:
+A per-user installer sets the helper, the listening proxy, the socket,
+service, login entry and the extension up:
 
 ```sh
 apps/ssd-decoration-proxy/script/install-session.sh --no-enable
 apps/ssd-decoration-proxy/script/install-session.sh --uninstall
 ```
 
-`--no-enable` only writes the files (extension, proxy, helper and user unit);
-without it the user service is enabled and started. It does not change the
-global WAYLAND_DISPLAY. `script/check-install.sh` runs install and uninstall
-under a temporary HOME and XDG tree and checks the resulting layout, so the
-installer is covered without touching the real session; the headless smoke
-test runs it too.
+`--no-enable` only writes the files (extension, proxy, helper and user
+units); without it the installer records the current display, enables the
+extension and starts the user socket. It does not change the global
+WAYLAND_DISPLAY. `script/check-install.sh` runs both the file-only and the
+enabled path under a temporary HOME and XDG tree with fake
+`systemctl`/`gnome-extensions`, so the installer is covered without touching
+the real session; the headless smoke test runs it too.
 
 A session helper runs clients through the proxy without touching the global
 environment:
@@ -80,12 +91,14 @@ apps/ssd-decoration-proxy/script/ssd-decoration-session --status
 apps/ssd-decoration-proxy/script/ssd-decoration-session --stop
 ```
 
-It remembers Mutter's display, starts the listening proxy detached (or
-`--no-start` for a packaged user service) and launches apps with
-`WAYLAND_DISPLAY=wayland-ssd`, falling back to Mutter when the proxy does not
-answer the liveness check (a missing socket, or one left behind by a crashed
-proxy). `--setup`, `--run`, `--print-env` and `--status` all use the check
-when the proxy binary is available.
+It remembers Mutter's display in `$XDG_RUNTIME_DIR/ssd-decoration-session/`
+(`upstream` for the helper, `env` for the service), starts the listening
+proxy through an already-active user socket or detached (or `--no-start` to
+only record the display and let the socket activate the proxy) and launches
+apps with `WAYLAND_DISPLAY=wayland-ssd`, falling back to Mutter when the proxy
+does not answer the liveness check (a missing socket, or one left behind by a
+crashed proxy). `--setup`, `--run`, `--print-env` and `--status` all use the
+check when the proxy binary is available.
 
 `run-test.sh` builds the proxy, starts it on a private socket, points
 `WAYLAND_DISPLAY` at it and runs the client. The bundled GTK client opens one
@@ -122,6 +135,7 @@ normal Mutter window. `SSD_DECORATION_NO_TAG=1` disables tagging for debugging.
 
 | variable | effect |
 | --- | --- |
+| `SSD_DECORATION_UPSTREAM` | Mutter's display for `--listen`; defaults to `WAYLAND_DISPLAY` |
 | `SSD_DECORATION_POLICY` | `gtk-default` or `explicit` |
 | `SSD_DECORATION_REQUIRE_SHELL` | `0` skips the extension readiness check |
 | `SSD_DECORATION_NO_TAG` | do not set `xdg_toplevel_tag` |

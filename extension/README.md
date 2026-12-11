@@ -84,9 +84,10 @@ or older than 90 s, so a client keeps its CSD instead of losing its chrome.
 
 Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 
-- the one-way session switchover: Shell launches route through an available
-  proxy, but the shipped session still starts the router/nested backend and
-  non-Shell launchers, D-Bus activated apps and the old router are not moved;
+- the one-way session switchover: the Shell route has a socket-activated user
+  service and a login setup entry, but the shipped session still starts the
+  router/nested backend, so non-Shell launchers, D-Bus activated apps and the
+  old router are not moved;
 - fullscreen scanout is only checked as "effect off, frame hidden" in the
   headless shell, not on real hardware.
 
@@ -97,7 +98,7 @@ extension/script/install.sh            # copies into ~/.local/share
 extension/script/install.sh --enable   # and enables the extension
 extension/script/install.sh --uninstall
 
-# extension + proxy + helper + systemd user unit:
+# extension + proxy + helper + user socket/service + login setup entry:
 apps/ssd-decoration-proxy/script/install-session.sh --no-enable
 
 # the settings window:
@@ -107,7 +108,7 @@ gnome-extensions prefs ssd-frame@local
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 187 checks
+extension/script/smoke-test.sh       # 199 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
@@ -141,8 +142,11 @@ decoration proxy around the bundled GTK client and checks:
   overlay mode and shows the preview during the drag;
 - the right edge and the top edge resize the window;
 - the close button closes the client (from the overlay strip);
-- the session installer writes the user unit, proxy, helper and compiled
-  extension under a temporary HOME, and uninstalls them again;
+- the session installer writes the user socket, service, login setup entry,
+  proxy, helper and compiled extension under a temporary HOME, then enables
+  and uninstalls them through fake `systemctl`/`gnome-extensions`;
+- the proxy takes its upstream from `SSD_DECORATION_UPSTREAM`, refuses its own
+  socket as upstream and serves clients from a systemd-activated socket;
 - the preferences window builds, each row writes its key, the per-app rule
   editor adds, edits, switches and removes rules, and `gnome-extensions prefs`
   opens the installed window.

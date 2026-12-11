@@ -2,10 +2,14 @@
 # Session-side helper for the Shell frame decoration proxy.
 #
 #   ssd-decoration-session --setup [--no-start]
-#       Remember Mutter's real WAYLAND_DISPLAY and start the listening proxy
-#       on wayland-ssd (detached, or leave it to the packaged user service
-#       with --no-start). It does not change the global WAYLAND_DISPLAY:
-#       gnome-shell, portals and system services must stay on Mutter.
+#       Remember Mutter's real WAYLAND_DISPLAY in
+#       $XDG_RUNTIME_DIR/ssd-decoration-session/{upstream,env}; then start the
+#       listening proxy on wayland-ssd, through the installed systemd user
+#       socket when it is active or detached otherwise. --no-start only
+#       records the display; the socket starts the proxy on the first client.
+#       The login autostart entry uses --no-start. The helper does not change
+#       the global WAYLAND_DISPLAY: gnome-shell, portals and system services
+#       must stay on Mutter.
 #
 #   ssd-decoration-session --run [--] APP [ARGS...]
 #       Launch APP with WAYLAND_DISPLAY=wayland-ssd when the proxy answers a
@@ -26,10 +30,19 @@ set -u
 MODE=
 START=1
 NAME=${SSD_DECORATION_DISPLAY:-wayland-ssd}
-PROXY=${SSD_DECORATION_BIN:-ssd-decoration-proxy}
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)
+PROXY=${SSD_DECORATION_BIN:-}
+if [ -z "$PROXY" ]; then
+    if [ -x "$SELF_DIR/ssd-decoration-proxy" ]; then
+        PROXY=$SELF_DIR/ssd-decoration-proxy
+    else
+        PROXY=ssd-decoration-proxy
+    fi
+fi
 RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 STATE=$RUNTIME/ssd-decoration-session
 UPSTREAM_FILE=$STATE/upstream
+ENV_FILE=$STATE/env
 PID_FILE=$STATE/pid
 LOG=$STATE/proxy.log
 COMMAND=()
@@ -76,6 +89,15 @@ listening() {
     "$PROXY" --check --display "$NAME" >/dev/null 2>&1
 }
 
+# The installed user socket owns wayland-ssd. Starting a detached proxy while
+# it is active would unlink the path systemd holds and split the session, so
+# setup lets the socket activate the service instead.
+systemd_socket_active() {
+    command -v systemctl >/dev/null 2>&1 || return 1
+    systemctl --user is-active --quiet ssd-decoration-proxy.socket \
+        >/dev/null 2>&1
+}
+
 case "$MODE" in
     setup)
         mkdir -p "$STATE" || die "cannot create $STATE"
@@ -83,26 +105,38 @@ case "$MODE" in
         display=$(upstream)
         [ -n "$display" ] || die "cannot determine Mutter's WAYLAND_DISPLAY"
         printf '%s\n' "$display" > "$UPSTREAM_FILE"
+        printf 'SSD_DECORATION_UPSTREAM=%s\n' "$display" > "$ENV_FILE"
         if listening; then
             echo "already listening on $NAME"
             exit 0
         fi
         if [ "$START" = 1 ]; then
-            if ! command -v "$PROXY" >/dev/null 2>&1; then
-                die "proxy binary not found: $PROXY"
+            if systemd_socket_active; then
+                if ! command -v "$PROXY" >/dev/null 2>&1; then
+                    die "proxy binary not found: $PROXY"
+                fi
+                systemctl --user start ssd-decoration-proxy.socket \
+                    >/dev/null 2>&1 || true
+                listening ||
+                    die "the user socket did not start the proxy (check journalctl --user -u ssd-decoration-proxy.service)"
+                echo "listening on $NAME -> $display (systemd socket)"
+            else
+                if ! command -v "$PROXY" >/dev/null 2>&1; then
+                    die "proxy binary not found: $PROXY"
+                fi
+                WAYLAND_DISPLAY=$display SSD_DECORATION_UPSTREAM=$display \
+                    setsid "$PROXY" --listen "$NAME" >"$LOG" 2>&1 &
+                echo $! > "$PID_FILE"
+                for _ in $(seq 1 50); do
+                    listening && break
+                    sleep 0.1
+                done
+                listening ||
+                    die "the proxy did not answer on $RUNTIME/$NAME (see $LOG)"
+                echo "listening on $NAME -> $display"
             fi
-            WAYLAND_DISPLAY=$display setsid "$PROXY" --listen "$NAME" \
-                >"$LOG" 2>&1 &
-            echo $! > "$PID_FILE"
-            for _ in $(seq 1 50); do
-                listening && break
-                sleep 0.1
-            done
-            listening ||
-                die "the proxy did not answer on $RUNTIME/$NAME (see $LOG)"
-            echo "listening on $NAME -> $display"
         else
-            echo "start the user service, then use --run (upstream $display)"
+            echo "the user socket starts the proxy on the first client (upstream $display)"
         fi
         echo "launch apps with: $0 --run -- APP"
         echo "extension marker: $RUNTIME/ssd-frame-shell-ready"

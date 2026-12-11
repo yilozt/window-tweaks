@@ -1,16 +1,30 @@
+# Installed by script/install-session.sh, which replaces @BIN_DIR@ with the
+# user's binary directory; keep the two in sync.
 [Unit]
 Description=SSD Frame decoration proxy (Shell frame backend)
-Documentation=file:///usr/share/doc/ssd-frame/shell-frame.md
 PartOf=graphical-session.target
 After=graphical-session.target
+# The socket unit owns wayland-ssd and keeps it across proxy restarts, so a
+# client that connects while the proxy is down starts it instead of failing.
+Requires=ssd-decoration-proxy.socket
+After=ssd-decoration-proxy.socket
+# A crash must be retried until Mutter's display is available again; an
+# explicit `systemctl --user stop` still stops the unit.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-# The upstream display comes from the user manager's WAYLAND_DISPLAY
-# (normally wayland-0). Clients use wayland-ssd instead.
-ExecStart=/usr/bin/ssd-decoration-proxy --listen wayland-ssd
+# The session helper records Mutter's display here at login. A proxy started
+# before the file exists falls back to the user manager's WAYLAND_DISPLAY.
+EnvironmentFile=-%t/ssd-decoration-session/env
+ExecStart=@BIN_DIR@/ssd-decoration-proxy --listen wayland-ssd
 Restart=on-failure
 RestartSec=1
+TimeoutStopSec=5
+KillMode=mixed
 
 [Install]
-WantedBy=graphical-session.target
+# The socket activates this service. Keep only ssd-decoration-proxy.socket
+# enabled so an early client cannot start a proxy before the session helper
+# has recorded the upstream display.
+WantedBy=default.target

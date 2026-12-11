@@ -115,11 +115,16 @@ fi
 cat "$ART/install.out"
 
 UNIT=$CONFIG/systemd/user/ssd-decoration-proxy.service
+SOCKET_UNIT=$CONFIG/systemd/user/ssd-decoration-proxy.socket
+AUTOSTART=$CONFIG/autostart/ssd-decoration-session-setup.desktop
 EXTENSION=$DATA/gnome-shell/extensions/ssd-frame@local
 INSTALLED_PROXY=$BIN_DIR/ssd-decoration-proxy
 INSTALLED_HELPER=$BIN_DIR/ssd-decoration-session
+STATE=$RUNTIME/ssd-decoration-session
 
 check "installer writes the user unit" test -f "$UNIT"
+check "installer writes the user socket" test -f "$SOCKET_UNIT"
+check "installer writes the login setup entry" test -f "$AUTOSTART"
 check "installer installs the proxy" test -x "$INSTALLED_PROXY"
 check "installer installs the helper" test -x "$INSTALLED_HELPER"
 check "installer copies the requested proxy binary" \
@@ -131,14 +136,44 @@ check "unit joins the graphical session" \
     has_line 'PartOf=graphical-session.target' "$UNIT"
 check "unit starts after the session target" \
     has_line 'After=graphical-session.target' "$UNIT"
+check "unit requires its socket" \
+    has_line 'Requires=ssd-decoration-proxy.socket' "$UNIT"
+check "unit orders itself after its socket" \
+    has_line 'After=ssd-decoration-proxy.socket' "$UNIT"
 check "unit restarts a failed proxy" \
     has_line 'Restart=on-failure' "$UNIT"
 check "unit has a bounded restart delay" \
     has_line 'RestartSec=1' "$UNIT"
+check "unit reads the recorded upstream" \
+    has_line 'EnvironmentFile=-%t/ssd-decoration-session/env' "$UNIT"
 check "unit listens on the client display" \
     has_line "ExecStart=$BIN_DIR/ssd-decoration-proxy --listen wayland-ssd" "$UNIT"
-check "unit is wanted by the graphical session" \
-    has_line 'WantedBy=graphical-session.target' "$UNIT"
+
+check "socket owns the client display" \
+    has_line 'ListenStream=%t/wayland-ssd' "$SOCKET_UNIT"
+check "socket keeps its path mode private" \
+    has_line 'SocketMode=0600' "$SOCKET_UNIT"
+check "socket removes its path on stop" \
+    has_line 'RemoveOnStop=yes' "$SOCKET_UNIT"
+check "socket activates the proxy service" \
+    has_line 'Service=ssd-decoration-proxy.service' "$SOCKET_UNIT"
+check "socket starts with sockets and the session" \
+    has_line 'WantedBy=sockets.target graphical-session.target' "$SOCKET_UNIT"
+
+check "login setup runs the helper without touching systemd" \
+    has_text "Exec=$BIN_DIR/ssd-decoration-session --setup --no-start" "$AUTOSTART"
+
+echo
+echo "== helper setup writes the upstream =="
+if ! SSD_DECORATION_UPSTREAM=wayland-9 "$INSTALLED_HELPER" --setup \
+    --no-start >"$ART/setup.out" 2>&1; then
+    fail "helper setup failed"
+fi
+cat "$ART/setup.out"
+check "setup records Mutter's display" \
+    has_line 'wayland-9' "$STATE/upstream"
+check "setup writes the service environment file" \
+    has_line 'SSD_DECORATION_UPSTREAM=wayland-9' "$STATE/env"
 
 check "installer writes the extension entry point" \
     test -f "$EXTENSION/extension.js"
@@ -162,6 +197,8 @@ fi
 cat "$ART/uninstall.out"
 
 check "uninstall removes the user unit" test ! -e "$UNIT"
+check "uninstall removes the user socket" test ! -e "$SOCKET_UNIT"
+check "uninstall removes the login setup entry" test ! -e "$AUTOSTART"
 check "uninstall removes the proxy" test ! -e "$INSTALLED_PROXY"
 check "uninstall removes the helper" test ! -e "$INSTALLED_HELPER"
 check "uninstall removes the extension" test ! -e "$EXTENSION"
@@ -169,6 +206,37 @@ check "uninstall disables the extension" \
     has_text 'disable ssd-frame@local' "$SSD_DECORATION_FAKE_GNOME_EXTENSIONS_LOG"
 check "uninstall does not call systemctl with --no-enable" \
     bash -c '! test -s "$1"' _ "$SSD_DECORATION_FAKE_SYSTEMCTL_LOG"
+
+echo
+echo "== install --enable with a fake session manager =="
+: >"$SSD_DECORATION_FAKE_GNOME_EXTENSIONS_LOG"
+: >"$SSD_DECORATION_FAKE_SYSTEMCTL_LOG"
+export WAYLAND_DISPLAY=wayland-9
+if ! "$HERE/install-session.sh" --bin "$FAKE_PROXY" \
+    >"$ART/install-enable.out" 2>&1; then
+    fail "enabled installer failed"
+fi
+cat "$ART/install-enable.out"
+
+check "enabled install starts the socket" \
+    has_text 'enable --now ssd-decoration-proxy.socket' \
+    "$SSD_DECORATION_FAKE_SYSTEMCTL_LOG"
+check "enabled install reloads the user manager" \
+    has_text 'daemon-reload' "$SSD_DECORATION_FAKE_SYSTEMCTL_LOG"
+check "enabled install enables the extension" \
+    has_text 'enable ssd-frame@local' "$SSD_DECORATION_FAKE_GNOME_EXTENSIONS_LOG"
+check "enabled install records the upstream for the service" \
+    has_line 'SSD_DECORATION_UPSTREAM=wayland-9' "$STATE/env"
+
+if ! "$HERE/install-session.sh" --uninstall \
+    >"$ART/uninstall-enable.out" 2>&1; then
+    fail "enabled uninstaller failed"
+fi
+cat "$ART/uninstall-enable.out"
+check "uninstall stops the user socket" \
+    has_text 'disable --now ssd-decoration-proxy.socket' \
+    "$SSD_DECORATION_FAKE_SYSTEMCTL_LOG"
+check "uninstall removes the enabled socket" test ! -e "$SOCKET_UNIT"
 
 echo
 if [ "$FAILURES" -gt 0 ]; then

@@ -31,12 +31,19 @@
 //! `wl_display.sync` round trip. A path check alone cannot tell a live proxy
 //! from a socket left behind by a crashed one; the extension uses this probe
 //! before it points new launches at the socket.
+//!
+//! Session mode (`--listen NAME`, or a socket inherited from systemd through
+//! `LISTEN_FDS`) forwards to `SSD_DECORATION_UPSTREAM`, falling back to
+//! `WAYLAND_DISPLAY`; the listen socket itself is refused as an upstream.
 
 use std::{
     cell::{Cell, RefCell},
     env, fs,
     io::{Read, Write},
-    os::unix::net::UnixStream,
+    os::{
+        fd::{FromRawFd, OwnedFd},
+        unix::net::UnixStream,
+    },
     path::Path,
     process::exit,
     rc::Rc,
@@ -45,6 +52,7 @@ use std::{
 };
 
 use wl_proxy::{
+    acceptor::Acceptor,
     baseline::Baseline,
     global_mapper::GlobalMapper,
     object::{Object, ObjectCoreApi, ObjectRcUtils, ObjectUtils},
@@ -900,6 +908,63 @@ fn run_check(args: &[String]) {
     }
 }
 
+/// Picks the Mutter display a listening proxy forwards to.
+///
+/// The session helper records it in `SSD_DECORATION_UPSTREAM`; a service
+/// started by systemd without that file falls back to the display in the
+/// user manager's environment. The listen socket itself is never a valid
+/// upstream: it would make the proxy connect to its own acceptor.
+fn resolve_upstream(
+    listen: &str,
+    upstream: Option<String>,
+    display: Option<String>,
+) -> Result<String, String> {
+    let upstream = upstream
+        .filter(|value| !value.is_empty())
+        .or_else(|| display.filter(|value| !value.is_empty()))
+        .ok_or_else(|| {
+            "no upstream display: set SSD_DECORATION_UPSTREAM (or WAYLAND_DISPLAY)".to_string()
+        })?;
+    if upstream == listen {
+        return Err(format!(
+            "upstream {upstream} is the proxy's own socket; \
+             set SSD_DECORATION_UPSTREAM to Mutter's display"
+        ));
+    }
+    Ok(upstream)
+}
+
+/// Uses the listening socket systemd passes in `LISTEN_FDS`, if any.
+///
+/// The socket unit owns the path, so the acceptor must not unlink it and the
+/// proxy must not create a second socket. Without socket activation the
+/// process listens on `display` itself, as in a manual session setup.
+fn activated_acceptor(display: &str) -> Result<Option<Rc<Acceptor>>, String> {
+    let Ok(count) = env::var("LISTEN_FDS") else {
+        return Ok(None);
+    };
+    let count: i32 = count
+        .parse()
+        .map_err(|_| format!("invalid LISTEN_FDS={count:?}"))?;
+    if count < 1 {
+        return Ok(None);
+    }
+    if let Ok(pid) = env::var("LISTEN_PID") {
+        let pid: u32 = pid
+            .parse()
+            .map_err(|_| format!("invalid LISTEN_PID={pid:?}"))?;
+        if pid != std::process::id() {
+            return Ok(None);
+        }
+    }
+    // systemd passes the first listening descriptor as fd 3.
+    let fd = unsafe { OwnedFd::from_raw_fd(3) };
+    let acceptor = Acceptor::from_fd(fd, display)
+        .map_err(|e| format!("cannot use the activated socket for {display}: {e}"))?;
+    println!("[decor] using systemd socket activation for {display}");
+    Ok(Some(acceptor))
+}
+
 fn main() {
     let mut args: Vec<String> = env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--check") {
@@ -908,8 +973,9 @@ fn main() {
     if args.first().map(String::as_str) == Some("--") {
         args.remove(0);
     }
-    // Session mode: listen on a fixed socket and proxy every client that
-    // connects. The upstream display is this process's WAYLAND_DISPLAY.
+    // Session mode: listen on a fixed socket (or the socket systemd passes)
+    // and proxy every client that connects. SSD_DECORATION_UPSTREAM names
+    // Mutter's display; WAYLAND_DISPLAY is the fallback.
     let listen = if args.first().map(String::as_str) == Some("--listen") {
         Some(args.get(1).cloned().unwrap_or_else(|| "wayland-ssd".into()))
     } else {
@@ -938,16 +1004,45 @@ fn main() {
         );
     }
 
-    let server = match listen.as_deref() {
-        Some(name) => SimpleProxy::new_named(Baseline::ALL_OF_THEM, name),
-        None => SimpleProxy::new(Baseline::ALL_OF_THEM),
-    };
-    let server = match server {
-        Ok(server) => server,
-        Err(e) => {
-            eprintln!("[decor] could not create proxy: {e}");
-            exit(1);
+    let (server, upstream) = match listen.as_deref() {
+        Some(name) => {
+            let upstream = match resolve_upstream(
+                name,
+                env::var("SSD_DECORATION_UPSTREAM").ok(),
+                env::var("WAYLAND_DISPLAY").ok(),
+            ) {
+                Ok(upstream) => upstream,
+                Err(error) => {
+                    eprintln!("[decor] {error}");
+                    exit(2);
+                }
+            };
+            let activated = match activated_acceptor(name) {
+                Ok(acceptor) => acceptor,
+                Err(error) => {
+                    eprintln!("[decor] {error}");
+                    exit(1);
+                }
+            };
+            let server = match activated {
+                Some(acceptor) => SimpleProxy::from_acceptor(Baseline::ALL_OF_THEM, acceptor),
+                None => match SimpleProxy::new_named(Baseline::ALL_OF_THEM, name) {
+                    Ok(server) => server,
+                    Err(e) => {
+                        eprintln!("[decor] could not create proxy: {e}");
+                        exit(1);
+                    }
+                },
+            };
+            (server.with_server_display(&upstream), Some(upstream))
         }
+        None => match SimpleProxy::new(Baseline::ALL_OF_THEM) {
+            Ok(server) => (server, None),
+            Err(e) => {
+                eprintln!("[decor] could not create proxy: {e}");
+                exit(1);
+            }
+        },
     };
 
     match listen.as_deref() {
@@ -955,7 +1050,7 @@ fn main() {
             println!(
                 "[decor] listening on {} (session proxy -> {})",
                 server.display(),
-                env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into())
+                upstream.as_deref().unwrap_or("?")
             );
         }
         None => {
@@ -982,4 +1077,51 @@ fn main() {
     });
     eprintln!("[decor] proxy terminated: {err}");
     exit(1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_upstream;
+
+    #[test]
+    fn upstream_prefers_the_explicit_variable() {
+        assert_eq!(
+            resolve_upstream(
+                "wayland-ssd",
+                Some("wayland-1".into()),
+                Some("wayland-0".into())
+            )
+            .unwrap(),
+            "wayland-1"
+        );
+    }
+
+    #[test]
+    fn upstream_falls_back_to_the_process_display() {
+        assert_eq!(
+            resolve_upstream("wayland-ssd", None, Some("wayland-0".into())).unwrap(),
+            "wayland-0"
+        );
+        assert_eq!(
+            resolve_upstream("wayland-ssd", Some(String::new()), Some("wayland-0".into())).unwrap(),
+            "wayland-0"
+        );
+    }
+
+    #[test]
+    fn upstream_rejects_its_own_socket() {
+        let error = resolve_upstream(
+            "wayland-ssd",
+            Some("wayland-ssd".into()),
+            Some("wayland-0".into()),
+        )
+        .unwrap_err();
+        assert!(error.contains("own socket"), "{error}");
+    }
+
+    #[test]
+    fn upstream_requires_a_display() {
+        assert!(resolve_upstream("wayland-ssd", None, None).is_err());
+        assert!(resolve_upstream("wayland-ssd", Some(String::new()), None).is_err());
+    }
 }

@@ -1,7 +1,8 @@
 # Shell frame
 
 Status: **P0-P3 implemented; P4 switchover, the real-session P5 checks and
-P6 chrome modes open.** The nested Adw frame described in
+P6 chrome modes are open (the compact border mode is in).** The nested Adw
+frame described in
 [`nested-frame.md`](nested-frame.md)
 is the current interim backend and is removed when this path passes
 acceptance. It is **not** kept as a fallback:
@@ -217,6 +218,12 @@ target uses `move_resize_frame`, not Mutter's tile state, so the window can be
 dragged away again; the client is clamped so at least 120 px stay on the
 monitor.
 
+`chrome-mode=border` skips the titlebar reservation entirely: the client keeps
+the rect Mutter gave it and the frame actor draws a 1 px outline around the
+content, with all four corners rounded by the content shader and no shadow.
+The titlebar actor is hidden, so moving such a window uses Mutter's native
+Super+drag gesture rather than the frame drag.
+
 ## 7. Stacking
 
 The frame is an St actor, not a window:
@@ -271,7 +278,8 @@ Implemented for the SSD frame:
 - content corners: `lib/decorationEffect.js` is a small `Clutter.ShaderEffect`
   on the client actor with a per-corner rounded-rect SDF; the top corners stay
   square (the titlebar sits above them) and the bottom corners follow the
-  resolved radius, antialiased with the actor's resource scale;
+  resolved radius, antialiased with the actor's resource scale; compact border
+  mode has no titlebar, so all four corners are rounded;
 - shadow and outline: St `box-shadow` on the frame actor behind/around the
   window (one owner, so no double shadow), with focused, backdrop, high-
   contrast and dialog variants from the installed libadwaita stylesheet; a
@@ -371,14 +379,15 @@ Acceptance:
   supported surface. An unsupported Shell means no SSD chrome, not the
   nested frame.
 - Settings: the Shell extension has its own schema
-  (`org.gnome.shell.extensions.ssd-frame`): `titlebar-height`,
+  (`org.gnome.shell.extensions.ssd-frame`): `chrome-mode` (`always`|`border`),
+  `titlebar-height`,
   `corner-radius`, `panel-merge`, `show-title` and a JSON `app-rules` list
   matched against wm_class/instance/application ids. The schema keys are
   edited in the extension's preferences window (`prefs.js` → `lib/prefsWindow.js`):
-  spin rows for the height and radius, switches for the title and panel
-  merge, a reset that drops the radius override so libadwaita applies, and an
-  add/remove rule editor that writes the JSON list. The nested backend's
-  chrome keys do not apply to this path.
+  a mode row, spin rows for the height and radius, switches for the title and
+  panel merge, a reset that drops the radius override so libadwaita applies,
+  and an add/remove rule editor that writes the JSON list. The nested
+  backend's chrome keys do not apply to this path.
 
 ## 12. Milestones
 
@@ -420,25 +429,28 @@ Acceptance:
   (`ssd-decoration-session --setup/--run`) and a per-user installer
   (`install-session.sh`, verified in a temporary home). The one-way session
   default switch and the nested deletion are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (90 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (98 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, the session helper,
   and the preferences window driven row by row), Qt client, two-monitor test,
   fractional-scale test, fullscreen/overview state checks, latency check,
   plus separate fractional-scale and RTL scripts.
   Open: real-session scanout and hardware fractional-scale/RTL checks.
-- **P6 — chrome modes and window colours. Open.** Beyond the always-shown
-  titlebar, the extension is to offer a sliding (auto-hide) titlebar, a hover
-  capsule, a compact border that reserves no client space, and automatic
-  chrome colours sampled from the window content (border and titlebar colour,
-  and the light/dark choice). Each mode becomes a state behind one
-  `chrome-mode` setting; the preferences window gains the mode and colour
-  controls.
+- **P6 — chrome modes and window colours. In progress.** `chrome-mode`
+  selects `always` (the reserved titlebar) or `border`: a 1 px frame around
+  the content with no reserved strip, all four content corners rounded and no
+  shadow. The preferences window has the mode row, and the smoke test
+  switches both ways and checks the strip and re-reservation. Open: the
+  sliding (auto-hide) titlebar, the hover capsule, and automatic chrome
+  colours sampled from the window content (border and titlebar colour, and
+  the light/dark choice). Each mode becomes a state behind the one
+  `chrome-mode` setting; the preferences window gains their controls.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 90 checks across
-  the tag, reserved strip, drag, maximize/panel/restore, fullscreen,
+- `extension/script/smoke-test.sh`: private headless Shell; 98 checks across
+  the tag, reserved strip, compact border switch, drag,
+  maximize/panel/restore, fullscreen,
   edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,
   dialog decoration, the no-extension readiness run and the preferences
   window.

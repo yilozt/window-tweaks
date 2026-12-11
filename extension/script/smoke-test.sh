@@ -324,6 +324,29 @@ NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 're-decorating reserves the strip again' \
     "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
 
+echo "== compact border mode =="
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame chrome-mode border
+sleep 0.7
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'the compact border drops the reserved strip' \
+    "$([ -n "$OLD_Y" ] && [ "$NEW_Y" = "$OLD_Y" ] && echo 1 || echo 0)" \
+    "y=$NEW_Y expected=${OLD_Y:-unknown}"
+check 'the frame switches to the border chrome' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* border' && echo 1 || echo 0)"
+check 'the compact border draws no shadow' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'shadow .* border' && echo 1 || echo 0)"
+call "$HOOK.CaptureStage" "$STATE/chrome-border.png"
+
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame chrome-mode always
+sleep 0.7
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'switching back reserves the titlebar strip' \
+    "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
+check 'the always chrome is back' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* always' && echo 1 || echo 0)"
+
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 W=$(field 'd["windows"][0]["frame_rect"]["width"]')

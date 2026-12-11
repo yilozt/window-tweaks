@@ -1,7 +1,8 @@
 # SSD Frame — Shell extension
 
-**Status: P1-P3 implemented; P4 switchover and real-session scanout are
-open.** It draws a real titlebar for windows tagged
+**Status: P1-P3 implemented; P4 switchover, real-session scanout and the
+remaining P6 chrome modes are open.** It draws a real titlebar for windows
+tagged
 `ssd-frame:ssd` by [`apps/ssd-decoration-proxy`](../apps/ssd-decoration-proxy)
 and leaves every other window a normal Mutter window. The client is not
 wrapped, resized by a nested compositor, or rendered through an offscreen
@@ -11,6 +12,9 @@ Current behaviour:
 
 - normal windows: the titlebar reserves a 37 px strip, and the client is
   moved down once when the tag appears;
+- `chrome-mode=border`: no strip and no titlebar; a 1 px frame follows the
+  client rect, all four content corners are rounded and the frame has no
+  shadow;
 - windows with no room above them (tiled, or moved to the work-area top): the
   frame switches to an overlay strip above the content instead of pushing it
   under the panel;
@@ -37,11 +41,11 @@ Current behaviour:
 - bottom corners are clipped by a shader on the client actor, with a 1 px
   outline and a shadow from the frame actor (removed in fullscreen and when
   maximized, where a window is square);
-- settings: titlebar height, corner radius, panel merge, show title and a
-  JSON per-app rule list (`{"glob": "*app*", "chrome": "none"}`) update the
-  live chrome; the extension's preferences window (`prefs.js`, built by
-  `lib/prefsWindow.js`) edits all of them, keeps the per-app rules as an
-  add/remove list, and can drop the corner-radius override to follow
+- settings: chrome mode, titlebar height, corner radius, panel merge, show
+  title and a JSON per-app rule list (`{"glob": "*app*", "chrome": "none"}`)
+  update the live chrome; the extension's preferences window (`prefs.js`,
+  built by `lib/prefsWindow.js`) edits all of them, keeps the per-app rules as
+  an add/remove list, and can drop the corner-radius override to follow
   libadwaita again.
 
 Tearing down a window must not call `Meta.Window` workspace methods: Mutter
@@ -59,8 +63,8 @@ Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 - real-session packaging and the one-way session switchover (the proxy has a
   listening mode and a unit, but the shipped session still starts the
   router/nested backend);
-- the chrome modes (sliding auto-hide titlebar, hover capsule, compact border
-  that reserves no space) and window-colour sampling (P6);
+- the sliding (auto-hide) titlebar, the hover capsule and window-colour
+  sampling (P6; the always and compact-border modes are in);
 - fullscreen scanout is only checked as "effect off, frame hidden" in the
   headless shell, not on real hardware.
 
@@ -81,7 +85,7 @@ gnome-extensions prefs ssd-frame@local
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 90 checks
+extension/script/smoke-test.sh       # 98 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
@@ -95,6 +99,8 @@ decoration proxy around the bundled GTK client and checks:
 
 - the proxy tags `ssd-frame:ssd` and the Shell decorates the window;
 - the client is moved down by the titlebar height;
+- switching `chrome-mode` to border gives the strip back to the client;
+  switching back reserves it again;
 - dragging moves the window by the same delta as the pointer;
 - double-click maximizes, the panel title takes over and restore returns the
   frame;

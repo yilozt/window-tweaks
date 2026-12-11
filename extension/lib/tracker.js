@@ -40,6 +40,7 @@ export class FrameTracker {
         this._extensionPath = extensionPath;
         this._systemStyle = null;
         this._config = {
+            chromeMode: 'always',
             height: TITLEBAR_HEIGHT,
             radius: 12,
             panelMerge: true,
@@ -76,6 +77,9 @@ export class FrameTracker {
             console.log(`[ssd-frame-shell] ignoring app-rules: ${e}`);
         }
         this._config = {
+            chromeMode: this._settings.get_string('chrome-mode') === 'border'
+                ? 'border'
+                : 'always',
             height: this._settings.get_int('titlebar-height'),
             radius: this._effectiveRadius(),
             panelMerge: this._settings.get_boolean('panel-merge'),

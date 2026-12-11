@@ -24,6 +24,7 @@ const CORNER_RADIUS = 12;
 const CLICK_DISTANCE = 12;
 const DOUBLE_CLICK_MS = 300;
 const SNAP_THRESHOLD = 16;
+const BORDER_WIDTH = 1;
 
 /**
  * A frame is created only once a window carries the SSD tag. It owns:
@@ -47,6 +48,7 @@ export class Frame {
         this._preview = null;
         this._resizeLayer = null;
         this._resizeHandles = null;
+        this._chromeMode = options.chromeMode === 'border' ? 'border' : 'always';
         this._baseHeight = options.height ?? TITLEBAR_HEIGHT;
         this._scale = this._monitorScale();
         this.height = Math.round(this._baseHeight * this._scale);
@@ -73,6 +75,8 @@ export class Frame {
             reactive: false,
             layout_manager: new Clutter.FixedLayout(),
         });
+        if (this._borderMode())
+            this.actor.add_style_class_name('ssd-frame-border');
 
         this._effect = new RoundedContentEffect();
         this.clientActor.add_effect(this._effect);
@@ -81,6 +85,7 @@ export class Frame {
             style_class: 'ssd-frame-titlebar',
             reactive: true,
             x_expand: true,
+            visible: !this._borderMode(),
         });
         this.actor.add_child(this.titlebar);
 
@@ -153,7 +158,7 @@ export class Frame {
 
         console.log(`[ssd-frame-shell] decorate ${win.get_id()} ` +
             `"${this._title()}" tag=${TAG_SSD} dialog=${this._isDialog} ` +
-            `scale=${this._scale} bar=${this.height}`);
+            `chrome=${this._chromeMode} scale=${this._scale} bar=${this.height}`);
 
         // The titlebar mirrors with Clutter's text direction. Log the
         // allocated sides once, so a test can check that the controls moved
@@ -209,9 +214,57 @@ export class Frame {
         this._layout();
     }
 
-    setSettings({height, radius, showTitle, panelMerge}) {
+    _borderMode() {
+        return this._chromeMode === 'border';
+    }
+
+    _borderWidth() {
+        return Math.max(1, Math.round(BORDER_WIDTH * this._scale));
+    }
+
+    /**
+     * Switch the chrome mode live. Border mode gives the reserved strip back
+     * to the client; always mode reserves it again. Maximized, fullscreen and
+     * tiled windows stay where Mutter put them; their own policy owns the
+     * geometry.
+     */
+    _setChromeMode(mode) {
+        const next = mode === 'border' ? 'border' : 'always';
+        if (next === this._chromeMode)
+            return;
+        const wasBorder = this._borderMode();
+        // A drag or snap owning the hidden titlebar must not outlive the mode.
+        this._endDrag();
+        this._chromeMode = next;
+        if (next === 'border') {
+            this.actor.add_style_class_name('ssd-frame-border');
+            this.titlebar.visible = false;
+            if (this.reserved && !this._overlay &&
+                !this.win.is_maximized() && !this.win.is_fullscreen() &&
+                !this.win.minimized) {
+                const r = this.win.get_frame_rect();
+                this.win.move_frame(true, r.x, r.y - this.height);
+            }
+            this.reserved = false;
+        } else {
+            this.actor.remove_style_class_name('ssd-frame-border');
+            this.titlebar.visible = true;
+            if (wasBorder)
+                this._reserve();
+        }
+        this._lastLayout = null;
+        this._applyFrameStyle();
+        this._layout();
+        this.sync();
+        console.log(`[ssd-frame-shell] chrome ${this.win.get_id()} ` +
+            `${this._chromeMode} reserved=${this.reserved}`);
+    }
+
+    setSettings({height, radius, showTitle, panelMerge, chromeMode}) {
         if (this._destroyed)
             return;
+        if (chromeMode !== undefined && chromeMode !== this._chromeMode)
+            this._setChromeMode(chromeMode);
         if (panelMerge !== undefined && panelMerge !== this._panelMerge) {
             this._panelMerge = panelMerge;
             this.sync();
@@ -329,7 +382,7 @@ export class Frame {
     }
 
     _reserve() {
-        if (this.reserved)
+        if (this.reserved || this._borderMode())
             return;
         if (this.win.is_maximized() || this.win.is_fullscreen() ||
             this.win.minimized)
@@ -363,7 +416,8 @@ export class Frame {
     }
 
     _overlayMode() {
-        if (this.win.is_fullscreen())
+        // Border mode owns no strip; the frame just follows the client rect.
+        if (this._borderMode() || this.win.is_fullscreen())
             return false;
         if (this.win.is_maximized())
             return !this._panelEligible();
@@ -421,10 +475,17 @@ export class Frame {
             // it above the window actor so it stays clickable.
             this.actor.set_position(r.x, r.y);
             this.actor.set_size(width, this.height);
+        } else if (this._borderMode()) {
+            // Compact border: a thin frame just outside the client, with no
+            // reserved strip and no titlebar.
+            const border = this._borderWidth();
+            this.actor.set_position(r.x - border, r.y - border);
+            this.actor.set_size(width + 2 * border, height + 2 * border);
         } else {
             this.actor.set_position(r.x, r.y - this.height);
             this.actor.set_size(width, height + this.height);
         }
+        this.titlebar.visible = !this._borderMode();
         this.titlebar.set_position(0, 0);
         this.titlebar.set_size(width, this.height);
         this._layoutResizeLayer();
@@ -435,9 +496,13 @@ export class Frame {
             const scale = this._scale;
             const texelScale = this.clientActor.get_resource_scale() || 1;
             // The titlebar hides the top corners; clip only the bottom ones.
-            this._effect.update(width, height, [0, 0,
-                Math.round(this._radii[2] * scale),
-                Math.round(this._radii[3] * scale)], texelScale);
+            // Border mode has no titlebar, so all four corners are rounded.
+            const radii = this._borderMode()
+                ? this._radii.map(value => Math.round(value * scale))
+                : [0, 0,
+                    Math.round(this._radii[2] * scale),
+                    Math.round(this._radii[3] * scale)];
+            this._effect.update(width, height, radii, texelScale);
             const effectEnabled = !this.win.is_maximized() &&
                 !this.win.is_fullscreen();
             if (this._effect.enabled !== effectEnabled) {
@@ -447,13 +512,23 @@ export class Frame {
             }
         }
 
-        const key = `${overlay}:${r.x},${r.y},${width}x${height}`;
+        const key = `${this._chromeMode}:${overlay}:` +
+            `${r.x},${r.y},${width}x${height}`;
         if (this._lastLayout !== key) {
             this._lastLayout = key;
+            const border = this._borderMode() ? this._borderWidth() : 0;
+            const left = this._overlay ? r.x : r.x - border;
+            const top = this._overlay
+                ? r.y
+                : (this._borderMode() ? r.y - border : r.y - this.height);
+            const outerWidth = width + 2 * border;
+            const outerHeight = this._overlay
+                ? this.height
+                : (this._borderMode() ? height + 2 * border
+                    : height + this.height);
             console.log(`[ssd-frame-shell] layout ${this.win.get_id()} ` +
-                `${overlay ? 'overlay' : 'reserved'} ${r.x},` +
-                `${overlay ? r.y : r.y - this.height} ` +
-                `${width}x${overlay ? this.height : height + this.height}`);
+                `${this._chromeMode} ${left},${top} ` +
+                `${outerWidth}x${outerHeight}`);
         }
     }
 
@@ -472,11 +547,25 @@ export class Frame {
                 : (this._backdropShadow ?? this._shadow));
         // A tiled/edge-aligned window is not floating; libadwaita removes the
         // large shadow there, so the overlay strip gets a flat edge instead.
-        const cssRadii = this._radii.map(value => `${value}px`).join(' ');
-        this.actor.set_style(`border-radius: ${cssRadii};` +
-            (this._overlay ? ' box-shadow: none;'
-                : (shadow ? ` box-shadow: ${shadow};` : '')));
-        const source = this._overlay ? 'flat' : (focused ? 'focus' : 'backdrop');
+        // The compact border is its own outline and needs no shadow.
+        const border = this._borderMode() ? this._borderWidth() : 0;
+        const cssRadii = this._radii.map(value => `${value + border}px`).join(' ');
+        let style = `border-radius: ${cssRadii};`;
+        if (this._borderMode()) {
+            const color = this._themeMode === 'hc' ? '#ffffff'
+                : (this._themeMode === 'dark'
+                    ? 'rgba(255, 255, 255, 0.14)'
+                    : 'rgba(0, 0, 0, 0.20)');
+            style += ` border: ${border}px solid ${color}; box-shadow: none;`;
+        } else if (this._overlay) {
+            style += ' box-shadow: none;';
+        } else if (shadow) {
+            style += ` box-shadow: ${shadow};`;
+        }
+        this.actor.set_style(style);
+        const source = this._borderMode()
+            ? 'border'
+            : (this._overlay ? 'flat' : (focused ? 'focus' : 'backdrop'));
         if (this._shadowSource !== source) {
             this._shadowSource = source;
             console.log(`[ssd-frame-shell] shadow ${this.win.get_id()} ${source}`);
@@ -554,14 +643,18 @@ export class Frame {
         if (!this._resizeLayer || this._destroyed)
             return;
         const r = this.win.get_frame_rect();
-        const top = this._overlay ? r.y : r.y - this.height;
+        const border = this._borderMode() ? this._borderWidth() : 0;
+        const top = this._overlay
+            ? r.y
+            : (this._borderMode() ? r.y - border : r.y - this.height);
         const height = this._overlay
             ? r.height
-            : r.height + this.height;
-        const width = Math.max(1, r.width);
+            : (this._borderMode() ? r.height + 2 * border
+                : r.height + this.height);
+        const width = Math.max(1, r.width + 2 * border);
         const edge = Math.max(2, Math.round(6 * this._scale));
         const corner = Math.max(3, Math.round(10 * this._scale));
-        this._resizeLayer.set_position(r.x, top);
+        this._resizeLayer.set_position(r.x - border, top);
         this._resizeLayer.set_size(width, height);
         const rects = {
             nw: [0, 0, corner, corner],

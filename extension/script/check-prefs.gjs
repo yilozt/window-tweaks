@@ -36,7 +36,8 @@ function find(widget, name) {
 }
 
 const settings = new Gio.Settings({schema_id: SCHEMA_ID});
-for (const key of ['titlebar-height', 'corner-radius', 'show-title', 'panel-merge'])
+for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',
+    'show-title', 'panel-merge'])
     settings.reset(key);
 settings.set_string('app-rules', '[{"glob":"*Foo*","chrome":"none"}]');
 
@@ -44,6 +45,13 @@ const readRules = () => parseAppRules(settings.get_string('app-rules'));
 
 const window = new Adw.PreferencesWindow();
 buildPreferencesWindow(window, settings);
+
+const chromeMode = find(window, 'ssd-prefs-chrome-mode');
+check('the window has a chrome mode row', chromeMode !== null);
+check('the chrome mode shows the default', chromeMode?.selected === 0);
+chromeMode.selected = 1;
+check('changing the chrome mode writes the setting',
+    settings.get_string('chrome-mode') === 'border');
 
 const height = find(window, 'ssd-prefs-titlebar-height');
 check('the window has a titlebar height row', height !== null);
@@ -103,7 +111,8 @@ removeRule[1].emit('clicked');
 check('removing a rule stores one fewer rule', readRules().length === 1);
 
 settings.set_string('app-rules', '[]');
-for (const key of ['titlebar-height', 'corner-radius', 'show-title', 'panel-merge'])
+for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',
+    'show-title', 'panel-merge'])
     settings.reset(key);
 
 if (failures > 0) {

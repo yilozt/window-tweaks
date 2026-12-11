@@ -14,6 +14,9 @@ export const SCHEMA_ID = 'org.gnome.shell.extensions.ssd-frame';
 const CHROME_VALUES = ['full', 'none'];
 const CHROME_LABELS = ['Decorated', 'No chrome'];
 
+export const CHROME_MODES = ['always', 'border'];
+const CHROME_MODE_LABELS = ['Always show a titlebar', 'Compact border'];
+
 export function parseAppRules(text) {
     try {
         const parsed = JSON.parse(text);
@@ -149,6 +152,21 @@ export function buildPreferencesWindow(window, settings) {
         title: 'Window chrome',
         description: 'Changes apply to open windows immediately.',
     });
+
+    const modeRow = new Adw.ComboRow({
+        title: 'Chrome mode',
+        subtitle: 'Always keeps a titlebar above the content; the compact ' +
+            'border draws only a thin frame and reserves no space.',
+        model: Gtk.StringList.new(CHROME_MODE_LABELS),
+        selected: Math.max(0,
+            CHROME_MODES.indexOf(settings.get_string('chrome-mode'))),
+    });
+    modeRow.set_name('ssd-prefs-chrome-mode');
+    modeRow.connect('notify::selected', () => {
+        settings.set_string('chrome-mode',
+            CHROME_MODES[modeRow.selected] ?? 'always');
+    });
+    chromeGroup.add(modeRow);
 
     const heightRow = buildSpinRow('ssd-prefs-titlebar-height',
         'Titlebar height',

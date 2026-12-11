@@ -43,6 +43,7 @@ PROBE2_PID=
 PROBE3_PID=
 PROBE4_PID=
 PROBE5_PID=
+PROBE6_PID=
 CLIENT_CSD_PID=
 CLIENT_SSD_PID=
 STARTED=0
@@ -126,6 +127,10 @@ PROBE4_PID=
     if [ -n "$PROBE5_PID" ]; then
         kill -- "-$PROBE5_PID" 2>/dev/null || kill "$PROBE5_PID" 2>/dev/null
         PROBE5_PID=
+    fi
+    if [ -n "$PROBE6_PID" ]; then
+        kill -- "-$PROBE6_PID" 2>/dev/null || kill "$PROBE6_PID" 2>/dev/null
+        PROBE6_PID=
     fi
     for pid in "$CLIENT_CSD_PID" "$CLIENT_SSD_PID"; do
         [ -n "$pid" ] && kill "$pid" 2>/dev/null
@@ -583,6 +588,39 @@ call "$HOOK.WindowClose" probe-csd-main
 sleep 0.3
 kill -- "-$PROBE4_PID" 2>/dev/null || true
 PROBE4_PID=
+
+echo "== multiple windows in one client =="
+MARK=$(wc -l < "$LOG")
+setsid env -u SSD_DECORATION_TEST_SINGLE \
+    SSD_DECORATION_TEST_STAY=1 "$PROBE" -- "$CLIENT" \
+    >"$STATE/probe-multi.log" 2>&1 &
+PROBE6_PID=$!
+COUNT=0
+for _ in $(seq 1 100); do
+    COUNT=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
+    [ "$COUNT" -ge 3 ] && break
+    sleep 0.1
+done
+TAGGED=$(field 'sum(1 for w in d["windows"] if w.get("tag") == "ssd-frame:ssd")' 2>/dev/null || echo 0)
+check 'the multi-window client opened three windows' \
+    "$([ "$COUNT" -ge 3 ] && echo 1 || echo 0)" "windows=$COUNT"
+check 'every SSD toplevel is tagged' \
+    "$([ "$TAGGED" -ge 2 ] && echo 1 || echo 0)" "tagged=$TAGGED"
+for _ in $(seq 1 30); do
+    [ "$(tail -n +$((MARK + 1)) "$LOG" | grep -c 'decorate')" -ge "$TAGGED" ] && break
+    sleep 0.1
+done
+FRAMES=$(tail -n +$((MARK + 1)) "$LOG" | grep -c 'decorate')
+check 'each tagged toplevel gets its own frame' \
+    "$([ "$FRAMES" -ge "$TAGGED" ] && echo 1 || echo 0)" "frames=$FRAMES tagged=$TAGGED"
+check 'the CSD window gets no frame' \
+    "$([ "$FRAMES" = "$TAGGED" ] && echo 1 || echo 0)" "frames=$FRAMES tagged=$TAGGED"
+for title in probe-default probe-custom probe-undecorated; do
+    call "$HOOK.WindowClose" "$title"
+done
+sleep 0.3
+kill -- "-$PROBE6_PID" 2>/dev/null || true
+PROBE6_PID=
 
 echo "== session helper =="
 MARK=$(wc -l < "$LOG")

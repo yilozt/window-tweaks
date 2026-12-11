@@ -73,7 +73,7 @@ apps/ssd-decoration-proxy/script/install-session.sh --no-enable
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 62 checks
+extension/script/smoke-test.sh       # 66 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks

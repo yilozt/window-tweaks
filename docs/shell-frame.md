@@ -1,7 +1,8 @@
 # Shell frame
 
 Status: **P0-P3 implemented; P4 switchover, the real-session P5 checks and
-P6 chrome modes are open (the compact border and sliding modes are in).** The nested Adw
+P6 chrome modes are open (the compact border, sliding and capsule modes
+are in).** The nested Adw
 frame described in
 [`nested-frame.md`](nested-frame.md)
 is the current interim backend and is removed when this path passes
@@ -232,6 +233,16 @@ it (120 ms) when the pointer leaves the bar. The revealed bar drags, maximizes
 and closes like the reserved one; the window keeps its rect while the bar is
 out. Overview, minimize and fullscreen close the bar.
 
+`chrome-mode=capsule` keeps the compact outline too but draws the titlebar as
+a centred pill that floats over the top of the content, capped at 460 logical
+pixels and inset from the outline. The pill is hidden until the pointer
+reaches the window's top edge or the pill itself; it fades in (120 ms) and
+fades out once the pointer leaves both. The frame actor sits above the client
+in this mode so the pill stays clickable, while its outline stays a 1 px
+border and the content keeps the exact rect Mutter gave it. A maximized window
+still merges its title into the panel when it is focused on the primary
+monitor; otherwise the capsule keeps its outline and hover pill.
+
 ## 7. Stacking
 
 The frame is an St actor, not a window:
@@ -388,7 +399,7 @@ Acceptance:
   nested frame.
 - Settings: the Shell extension has its own schema
   (`org.gnome.shell.extensions.ssd-frame`): `chrome-mode`
-  (`always`|`border`|`sliding`), `titlebar-height`,
+  (`always`|`border`|`sliding`|`capsule`), `titlebar-height`,
   `corner-radius`, `panel-merge`, `show-title` and a JSON `app-rules` list
   matched against wm_class/instance/application ids. The schema keys are
   edited in the extension's preferences window (`prefs.js` → `lib/prefsWindow.js`):
@@ -437,7 +448,7 @@ Acceptance:
   (`ssd-decoration-session --setup/--run`) and a per-user installer
   (`install-session.sh`, verified in a temporary home). The one-way session
   default switch and the nested deletion are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (105 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (111 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, the session helper,
   and the preferences window driven row by row), Qt client, two-monitor test,
@@ -447,19 +458,21 @@ Acceptance:
 - **P6 — chrome modes and window colours. In progress.** `chrome-mode`
   selects `always` (the reserved titlebar), `border` (a 1 px frame around the
   content with no reserved strip, all four content corners rounded and no
-  shadow) or `sliding` (the same compact outline, with a titlebar that slides
+  shadow), `sliding` (the same compact outline, with a titlebar that slides
   out over the content when the pointer reaches the top edge and retracts when
-  it leaves). The preferences window has the mode row, and the smoke test
-  switches all three ways, checks the strip, the re-reservation and the
-  sliding open/close. Open: the hover capsule and automatic chrome colours
-  sampled from the window content (border and titlebar colour, and the
-  light/dark choice). Each mode becomes a state behind the one `chrome-mode`
-  setting; the preferences window gains their controls.
+  it leaves) or `capsule` (the same compact outline with a centred titlebar
+  pill that floats over the content and fades in on hover). The preferences
+  window has the mode row, and the smoke test
+  switches all four ways, checks the strip, the re-reservation, the
+  sliding open/close and the capsule open/close. Open: automatic chrome
+  colours sampled from the window content (border and titlebar colour, and
+  the light/dark choice). Each mode becomes a state behind the one
+  `chrome-mode` setting; the preferences window gains their controls.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 105 checks across
-  the tag, reserved strip, compact border and sliding switches, drag,
+- `extension/script/smoke-test.sh`: private headless Shell; 111 checks across
+  the tag, reserved strip, compact border, sliding and capsule switches, drag,
   maximize/panel/restore, fullscreen,
   edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,
   dialog decoration, the no-extension readiness run and the preferences

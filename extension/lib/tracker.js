@@ -78,7 +78,9 @@ export class FrameTracker {
         }
         const mode = this._settings.get_string('chrome-mode');
         this._config = {
-            chromeMode: ['border', 'sliding'].includes(mode) ? mode : 'always',
+            chromeMode: ['border', 'sliding', 'capsule'].includes(mode)
+                ? mode
+                : 'always',
             height: this._settings.get_int('titlebar-height'),
             radius: this._effectiveRadius(),
             panelMerge: this._settings.get_boolean('panel-merge'),

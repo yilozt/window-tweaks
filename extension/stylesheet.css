@@ -80,6 +80,23 @@
     color: #ffffff;
 }
 
+/* Hover capsule: a floating pill over the content, so it needs its own
+ * edge and shadow instead of the frame's titlebar corners. */
+.ssd-frame-light .ssd-frame-capsule {
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.10),
+        0 2px 8px 1px rgba(0, 0, 0, 0.28);
+}
+
+.ssd-frame-dark .ssd-frame-capsule {
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.10),
+        0 2px 10px 1px rgba(0, 0, 0, 0.50);
+}
+
+.ssd-frame-hc .ssd-frame-capsule {
+    border: 1px solid #ffffff;
+    box-shadow: none;
+}
+
 .ssd-frame-title {
     font-size: 13px;
     font-weight: 600;

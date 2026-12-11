@@ -383,12 +383,38 @@ sleep 0.6
 check 'leaving the bar slides it away' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'slide .* close' && echo 1 || echo 0)"
 
+echo "== hover capsule mode =="
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame chrome-mode capsule
+sleep 0.7
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'the hover capsule drops the reserved strip' \
+    "$([ "$NEW_Y" = "$SLID_Y" ] && echo 1 || echo 0)" \
+    "y=$NEW_Y expected=$SLID_Y"
+check 'the frame switches to the hover capsule' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* capsule' && echo 1 || echo 0)"
+check 'the capsule draws the compact outline' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'shadow .* border' && echo 1 || echo 0)"
+
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 2))"
+sleep 0.5
+check 'hovering the top edge opens the capsule' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'capsule .* open' && echo 1 || echo 0)"
+call "$HOOK.CaptureStage" "$STATE/chrome-capsule.png"
+
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 200))"
+sleep 0.5
+check 'leaving the capsule closes it' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'capsule .* close' && echo 1 || echo 0)"
+
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame chrome-mode always
 sleep 0.7
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'switching back from sliding reserves the titlebar strip' \
-    "$([ "$NEW_Y" = $((SY + 37)) ] && echo 1 || echo 0)" "y=$NEW_Y"
+check 'switching back from the capsule reserves the titlebar strip' \
+    "$([ "$NEW_Y" = $((SLID_Y + 37)) ] && echo 1 || echo 0)" "y=$NEW_Y"
 check 'the always chrome is back' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* always' && echo 1 || echo 0)"
 

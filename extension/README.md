@@ -1,7 +1,7 @@
 # SSD Frame — Shell extension
 
-**Status: P1-P3 implemented; P4 switchover, real-session scanout and the
-remaining P6 chrome modes are open.** It draws a real titlebar for windows
+**Status: P1-P3 implemented; P4 switchover, real-session scanout and window
+colour sampling are open.** It draws a real titlebar for windows
 tagged
 `ssd-frame:ssd` by [`apps/ssd-decoration-proxy`](../apps/ssd-decoration-proxy)
 and leaves every other window a normal Mutter window. The client is not
@@ -19,6 +19,9 @@ Current behaviour:
   slides down over the content when the pointer reaches the top edge and
   retracts when the pointer leaves the bar; the revealed bar drags, maximizes
   and closes like the reserved one;
+- `chrome-mode=capsule`: the same compact outline, with the titlebar drawn as a
+  centred pill floating over the top of the content; it fades in when the
+  pointer reaches the top edge or the pill and fades out when it leaves both;
 - windows with no room above them (tiled, or moved to the work-area top): the
   frame switches to an overlay strip above the content instead of pushing it
   under the panel;
@@ -67,8 +70,8 @@ Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 - real-session packaging and the one-way session switchover (the proxy has a
   listening mode and a unit, but the shipped session still starts the
   router/nested backend);
-- the hover capsule mode and window-colour sampling (P6; the always,
-  compact-border and sliding modes are in);
+- window-colour sampling (P6; the always, compact-border, sliding and
+  capsule modes are in);
 - fullscreen scanout is only checked as "effect off, frame hidden" in the
   headless shell, not on real hardware.
 
@@ -89,7 +92,7 @@ gnome-extensions prefs ssd-frame@local
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 105 checks
+extension/script/smoke-test.sh       # 111 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
@@ -105,7 +108,8 @@ decoration proxy around the bundled GTK client and checks:
 - the client is moved down by the titlebar height;
 - switching `chrome-mode` to border gives the strip back to the client;
   switching to sliding keeps the strip free and slides the titlebar out on a
-  top-edge hover, and switching back reserves it again;
+  top-edge hover; switching to capsule keeps it free and fades the pill in on
+  a top-edge hover; switching back reserves it again;
 - dragging moves the window by the same delta as the pointer;
 - double-click maximizes, the panel title takes over and restore returns the
   frame;

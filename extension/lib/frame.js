@@ -25,7 +25,8 @@ const CLICK_DISTANCE = 12;
 const DOUBLE_CLICK_MS = 300;
 const SNAP_THRESHOLD = 16;
 const BORDER_WIDTH = 1;
-const SLIDE_POLL_MS = 50;
+const HOVER_POLL_MS = 50;
+const CAPSULE_MAX_WIDTH = 460;
 
 /**
  * A frame is created only once a window carries the SSD tag. It owns:
@@ -51,10 +52,14 @@ export class Frame {
         this._resizeHandles = null;
         this._slidingOpen = false;
         this._slideClosing = false;
-        this._slideTimerId = 0;
-        this._chromeMode = ['border', 'sliding'].includes(options.chromeMode)
-            ? options.chromeMode
-            : 'always';
+        this._hoverTimerId = 0;
+        this._capsuleOpen = false;
+        this._capsuleClosing = false;
+        this._capsuleGeometry = null;
+        this._chromeMode =
+            ['border', 'sliding', 'capsule'].includes(options.chromeMode)
+                ? options.chromeMode
+                : 'always';
         this._baseHeight = options.height ?? TITLEBAR_HEIGHT;
         this._scale = this._monitorScale();
         this.height = Math.round(this._baseHeight * this._scale);
@@ -72,6 +77,8 @@ export class Frame {
         this._contrastBackdropShadow = null;
         this._shadowSource = null;
         this._themeMode = null;
+        this._titlebarStyle = null;
+        this._buttonStyle = null;
         this._accent = options.accent ?? '#3584e4';
         this._isDialog = win.get_window_type() !== Meta.WindowType.NORMAL ||
             Boolean(win.get_transient_for?.());
@@ -93,6 +100,8 @@ export class Frame {
             x_expand: true,
             visible: !this._compactMode(),
         });
+        if (this._capsuleMode())
+            this.titlebar.add_style_class_name('ssd-frame-capsule');
         this.actor.add_child(this.titlebar);
 
         // Only this box starts a move grab. The window controls are a sibling,
@@ -161,7 +170,7 @@ export class Frame {
         this._layout();
         this._syncFocus();
         this.sync();
-        this._startSlideTimer();
+        this._startHoverTimer();
 
         console.log(`[ssd-frame-shell] decorate ${win.get_id()} ` +
             `"${this._title()}" tag=${TAG_SSD} dialog=${this._isDialog} ` +
@@ -210,15 +219,39 @@ export class Frame {
             this._systemStyle?.contrastBackdropShadow ?? null;
         const bg = style?.headerbarBg;
         const fg = style?.headerbarFg;
-        const titleStyle = `border-radius: ${this._radii[0]}px ${this._radii[1]}px 0 0;` +
-            (bg ? ` background-color: ${bg};` : '') +
-            (fg ? ` color: ${fg};` : '');
-        this.titlebar.set_style(titleStyle);
-        for (const button of [this.minimizeButton, this.maximizeButton,
-            this.closeButton])
-            button.set_style(fg ? `color: ${fg};` : null);
+        this._applyTitlebarStyle();
         this._applyFrameStyle();
         this._layout();
+    }
+
+    /**
+     * Headerbar colours and radius. The capsule floats over the content, so
+     * it always uses a full pill radius instead of the titlebar's top-only
+     * corners.
+     */
+    _applyTitlebarStyle() {
+        if (this._destroyed || !this.titlebar)
+            return;
+        const style = this._userStyle;
+        const bg = style?.headerbarBg;
+        const fg = style?.headerbarFg;
+        const radius = this._capsuleMode()
+            ? `border-radius: ${Math.round(this.height / 2)}px;`
+            : `border-radius: ${this._radii[0]}px ${this._radii[1]}px 0 0;`;
+        const text = radius +
+            (bg ? ` background-color: ${bg};` : '') +
+            (fg ? ` color: ${fg};` : '');
+        if (this._titlebarStyle !== text) {
+            this._titlebarStyle = text;
+            this.titlebar.set_style(text);
+        }
+        const buttonStyle = fg ? `color: ${fg};` : null;
+        if (this._buttonStyle !== buttonStyle) {
+            this._buttonStyle = buttonStyle;
+            for (const button of [this.minimizeButton, this.maximizeButton,
+                this.closeButton])
+                button.set_style(buttonStyle);
+        }
     }
 
     _borderMode() {
@@ -229,12 +262,21 @@ export class Frame {
         return this._chromeMode === 'sliding';
     }
 
+    _capsuleMode() {
+        return this._chromeMode === 'capsule';
+    }
+
     /**
-     * Border and sliding chrome reserve no strip: the client keeps the rect
-     * Mutter gave it and the frame follows it (with an outline) instead.
+     * Border, sliding and capsule chrome reserve no strip: the client keeps
+     * the rect Mutter gave it and the frame follows it (with an outline)
+     * instead.
      */
     _compactMode() {
-        return this._borderMode() || this._sliding();
+        return this._borderMode() || this._sliding() || this._capsuleMode();
+    }
+
+    _hoverPollMode() {
+        return this._sliding() || this._capsuleMode();
     }
 
     _borderWidth() {
@@ -248,13 +290,20 @@ export class Frame {
      * geometry.
      */
     _setChromeMode(mode) {
-        const next = ['border', 'sliding'].includes(mode) ? mode : 'always';
+        const next = ['border', 'sliding', 'capsule'].includes(mode)
+            ? mode
+            : 'always';
         if (next === this._chromeMode)
             return;
         // A drag or snap owning the hidden titlebar must not outlive the mode.
         this._endDrag();
         this._closeSlide(true);
+        this._closeCapsule(true);
         this._chromeMode = next;
+        if (this._capsuleMode())
+            this.titlebar.add_style_class_name('ssd-frame-capsule');
+        else
+            this.titlebar.remove_style_class_name('ssd-frame-capsule');
         if (this._compactMode()) {
             this.actor.add_style_class_name('ssd-frame-border');
             this.titlebar.visible = false;
@@ -271,14 +320,19 @@ export class Frame {
             this._reserve();
         }
         this.titlebar.translation_y = 0;
+        this.titlebar.opacity = 255;
+        this._titlebarStyle = null;
+        this._applyTitlebarStyle();
         this._lastLayout = null;
+        this._shadowSource = null;
         this._applyFrameStyle();
         this._layout();
+        this.restack();
         this.sync();
-        if (this._sliding())
-            this._startSlideTimer();
+        if (this._hoverPollMode())
+            this._startHoverTimer();
         else
-            this._stopSlideTimer();
+            this._stopHoverTimer();
         console.log(`[ssd-frame-shell] chrome ${this.win.get_id()} ` +
             `${this._chromeMode} reserved=${this.reserved}`);
     }
@@ -351,7 +405,9 @@ export class Frame {
         if (!actor || actor.get_parent() !== global.window_group)
             return;
         try {
-            if (this._overlay)
+            // The capsule floats over the content while it is out, so the
+            // whole frame (outline included) stays above the client there.
+            if (this._overlay || this._capsuleMode())
                 global.window_group.set_child_above_sibling(this.actor, actor);
             else
                 global.window_group.set_child_below_sibling(this.actor, actor);
@@ -365,7 +421,7 @@ export class Frame {
             return;
         this._destroyed = true;
         this._endDrag();
-        this._stopSlideTimer();
+        this._stopHoverTimer();
         try {
             this.win.disconnectObject(this);
         } catch (_e) {
@@ -446,8 +502,10 @@ export class Frame {
         // while it is out (or still retracting).
         if (this._sliding())
             return this._slidingOpen || this._slideClosing;
-        // Border mode owns no strip; the frame just follows the client rect.
-        if (this._borderMode())
+        // Border and capsule modes own no strip; the frame just follows the
+        // client rect. The capsule is always drawn as a compact frame and
+        // floats its pill on top while it is out.
+        if (this._borderMode() || this._capsuleMode())
             return false;
         if (this.win.is_maximized())
             return !this._panelEligible();
@@ -517,10 +575,26 @@ export class Frame {
             this.actor.set_position(r.x, r.y - this.height);
             this.actor.set_size(width, height + this.height);
         }
-        this.titlebar.visible = !this._compactMode() ||
-            (this._sliding() && (this._slidingOpen || this._slideClosing));
-        this.titlebar.set_position(0, 0);
-        this.titlebar.set_size(width, this.height);
+        if (this._capsuleMode()) {
+            // A pill centred over the top of the content, inside the outline.
+            const border = this._borderWidth();
+            const inset = Math.max(2, Math.round(6 * this._scale));
+            const maxWidth = Math.round(CAPSULE_MAX_WIDTH * this._scale);
+            const capsuleWidth = Math.max(1,
+                Math.min(width - 2 * inset, maxWidth));
+            const x = Math.round((width + 2 * border - capsuleWidth) / 2);
+            this._capsuleGeometry = {x, y: border + inset,
+                width: capsuleWidth, height: this.height};
+            this.titlebar.visible = this._capsuleOpen || this._capsuleClosing;
+            this.titlebar.set_position(x, border + inset);
+            this.titlebar.set_size(capsuleWidth, this.height);
+            this._applyTitlebarStyle();
+        } else {
+            this.titlebar.visible = !this._compactMode() ||
+                (this._sliding() && (this._slidingOpen || this._slideClosing));
+            this.titlebar.set_position(0, 0);
+            this.titlebar.set_size(width, this.height);
+        }
         this._layoutResizeLayer();
 
         if (this._effect) {
@@ -626,34 +700,35 @@ export class Frame {
         this._applyFrameStyle();
     }
 
-    /**
-     * The sliding bar has no actor to hover while it is hidden, and a stage
-     * captured-event would stop arriving after the drag grab. Watch the
-     * pointer from a small timeout instead: it also works while another
-     * application holds a grab.
-     */
-    _startSlideTimer() {
-        if (this._slideTimerId || !this._sliding())
+    // The sliding bar has no actor to hover while it is hidden, and a stage
+    // captured-event would stop arriving after the drag grab. Watch the
+    // pointer from a small timeout instead: it also works while another
+    // application holds a grab. The capsule uses the same poll.
+    _startHoverTimer() {
+        if (this._hoverTimerId || !this._hoverPollMode())
             return;
-        this._slideTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
-            SLIDE_POLL_MS, () => {
+        this._hoverTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            HOVER_POLL_MS, () => {
                 if (this._destroyed) {
-                    this._slideTimerId = 0;
+                    this._hoverTimerId = 0;
                     return GLib.SOURCE_REMOVE;
                 }
-                if (this._sliding() && this.actor?.visible) {
+                if (this._hoverPollMode() && this.actor?.visible) {
                     const [x, y] = global.get_pointer();
-                    this._updateSlide(x, y);
+                    if (this._sliding())
+                        this._updateSlide(x, y);
+                    else
+                        this._updateCapsule(x, y);
                 }
                 return GLib.SOURCE_CONTINUE;
             });
     }
 
-    _stopSlideTimer() {
-        if (!this._slideTimerId)
+    _stopHoverTimer() {
+        if (!this._hoverTimerId)
             return;
-        GLib.source_remove(this._slideTimerId);
-        this._slideTimerId = 0;
+        GLib.source_remove(this._hoverTimerId);
+        this._hoverTimerId = 0;
     }
 
     _updateSlide(x, y) {
@@ -717,6 +792,84 @@ export class Frame {
                 this._lastLayout = null;
                 this._layout();
                 console.log(`[ssd-frame-shell] slide ${this.win.get_id()} close`);
+            },
+        });
+    }
+
+    /**
+     * The capsule is a pill that floats over the top of the content. It opens
+     * when the pointer reaches the window's top edge (or the pill itself) and
+     * fades away once the pointer leaves both, so it never costs the client
+     * any geometry.
+     */
+    _updateCapsule(x, y) {
+        if (this._destroyed || this._closing || !this._capsuleMode() ||
+            this._drag || this._capsuleClosing)
+            return;
+        const r = this.win.get_frame_rect();
+        const inside = x >= r.x && x < r.x + Math.max(1, r.width);
+        if (this._capsuleOpen) {
+            const g = this._capsuleGeometry;
+            const overCapsule = g && this.actor &&
+                x >= this.actor.x + g.x && x < this.actor.x + g.x + g.width &&
+                y >= this.actor.y + g.y && y < this.actor.y + g.y + g.height;
+            const band = Math.max(3, Math.round(8 * this._scale));
+            if (!inside || (!overCapsule && !(y >= r.y && y < r.y + band)))
+                this._closeCapsule();
+            return;
+        }
+        const trigger = Math.max(3, Math.round(6 * this._scale));
+        if (inside && y >= r.y && y < r.y + trigger)
+            this._openCapsule();
+    }
+
+    _openCapsule() {
+        if (this._destroyed || this._capsuleOpen || this._capsuleClosing)
+            return;
+        const r = this.win.get_frame_rect();
+        this._capsuleOpen = true;
+        this._lastLayout = null;
+        this._layout();
+        this.titlebar.remove_transition('opacity');
+        this.titlebar.opacity = 0;
+        this.titlebar.ease({
+            opacity: 255,
+            duration: 120,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+        console.log(`[ssd-frame-shell] capsule ${this.win.get_id()} open ` +
+            `y=${r.y} width=${this._capsuleGeometry?.width ?? 0}`);
+    }
+
+    _closeCapsule(immediate = false) {
+        if (this._destroyed || (!this._capsuleOpen && !this._capsuleClosing))
+            return;
+        this._capsuleOpen = false;
+        this.titlebar?.remove_transition('opacity');
+        if (immediate) {
+            this._capsuleClosing = false;
+            if (this.titlebar) {
+                this.titlebar.opacity = 255;
+                this.titlebar.visible = false;
+            }
+            this._lastLayout = null;
+            this._layout();
+            return;
+        }
+        this._capsuleClosing = true;
+        this.titlebar.ease({
+            opacity: 0,
+            duration: 120,
+            mode: Clutter.AnimationMode.EASE_IN_QUAD,
+            onComplete: () => {
+                if (this._destroyed || !this.titlebar || !this._capsuleClosing)
+                    return;
+                this._capsuleClosing = false;
+                this.titlebar.opacity = 255;
+                this.titlebar.visible = false;
+                this._lastLayout = null;
+                this._layout();
+                console.log(`[ssd-frame-shell] capsule ${this.win.get_id()} close`);
             },
         });
     }
@@ -817,8 +970,10 @@ export class Frame {
         const panel = this._panelEligible();
         const visible = !win.minimized && !win.is_fullscreen() && !panel &&
             !Main.overview.visible && onScreen;
-        if (!visible)
+        if (!visible) {
             this._closeSlide(true);
+            this._closeCapsule(true);
+        }
         if (this.actor.visible !== visible) {
             console.log(`[ssd-frame-shell] state ${this.win.get_id()} ` +
                 `visible=${visible} overview=${Main.overview.visible} ` +

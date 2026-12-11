@@ -13,6 +13,7 @@ export const SCHEMA_ID = 'org.gnome.shell.extensions.ssd-frame';
 
 const CHROME_VALUES = ['full', 'none'];
 const CHROME_LABELS = ['Decorated', 'No chrome'];
+const COLOR_LABELS = ['Sampled', 'Theme'];
 
 export const CHROME_MODES = ['always', 'border', 'sliding', 'capsule'];
 const CHROME_MODE_LABELS = ['Always show a titlebar', 'Compact border',
@@ -28,6 +29,7 @@ export function parseAppRules(text) {
             .map(rule => ({
                 glob: rule.glob,
                 chrome: rule.chrome === 'none' ? 'none' : 'full',
+                colors: rule.colors !== false,
             }));
     } catch (_e) {
         return [];
@@ -50,7 +52,7 @@ class RuleEditor {
         this._addRow.set_name('ssd-prefs-add-rule');
         this._addRow.connect('activated', () => {
             const rules = this._read();
-            rules.push({glob: '', chrome: 'full'});
+            rules.push({glob: '', chrome: 'full', colors: true});
             this._write(rules);
             this._rebuild();
         });
@@ -94,6 +96,23 @@ class RuleEditor {
                 this._write(rules);
             });
             row.add_suffix(chrome);
+
+            const colors = new Gtk.DropDown({
+                model: Gtk.StringList.new(COLOR_LABELS),
+                selected: rule.colors ? 0 : 1,
+                valign: Gtk.Align.CENTER,
+                tooltip_text: 'Tint this application from its window colours, ' +
+                    'or keep the theme colours',
+            });
+            colors.set_name('ssd-prefs-rule-colors');
+            colors.connect('notify::selected', () => {
+                const rules = this._read();
+                if (!rules[index])
+                    return;
+                rules[index].colors = colors.selected !== 1;
+                this._write(rules);
+            });
+            row.add_suffix(colors);
 
             const remove = new Gtk.Button({
                 icon_name: 'user-trash-symbolic',
@@ -261,7 +280,8 @@ export function buildPreferencesWindow(window, settings) {
         title: 'Per-application rules',
         description: 'A rule matches the window class, instance or application ' +
             'id (for example firefox or org.gnome.Nautilus). * and ? are ' +
-            'wildcards; the first match wins.',
+            'wildcards; the first match wins. The colour choice can keep the ' +
+            'theme colours when window sampling is on.',
     });
     new RuleEditor(rulesGroup, settings);
     rulesPage.add(rulesGroup);

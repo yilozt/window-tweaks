@@ -454,6 +454,37 @@ check 'refreshing the sample reads the window again' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && echo 1 || echo 0)"
 
 MARK=$(wc -l < "$LOG")
+SAMPLE_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules \
+    '[{"glob":"*SsdProbeTest*","chrome":"full","colors":false}]'
+for _ in $(seq 1 40); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* off' && break
+    sleep 0.1
+done
+check 'an app rule can opt out of colour sampling' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* off' && echo 1 || echo 0)"
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'the colour opt-out keeps the chrome' \
+    "$([ "$NEW_Y" = "$SAMPLE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
+
+MARK=$(wc -l < "$LOG")
+TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.ssd-frame resample-colors)
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame resample-colors \
+    $((TOKEN + 1))
+sleep 0.7
+check 'a colour refresh leaves an opted-out window alone' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && echo 0 || echo 1)"
+
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules '[]'
+for _ in $(seq 1 40); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && break
+    sleep 0.1
+done
+check 'removing the rule samples the window again' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && echo 1 || echo 0)"
+
+MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors false
 sleep 0.5
 check 'turning sampling off restores the theme colours' \

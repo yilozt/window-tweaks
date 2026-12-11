@@ -425,12 +425,15 @@ Acceptance:
   (`always`|`border`|`sliding`|`capsule`), `titlebar-height`,
   `corner-radius`, `panel-merge`, `show-title`, `auto-colors`,
   `resample-colors` and a JSON `app-rules` list
-  matched against wm_class/instance/application ids. The schema keys are
+  matched against wm_class/instance/application ids, where an entry can drop
+  the chrome (`"chrome": "none"`) or keep the theme colours for that app
+  (`"colors": false`). The schema keys are
   edited in the extension's preferences window (`prefs.js` → `lib/prefsWindow.js`):
   a mode row, spin rows for the height and radius, switches for the title,
   panel merge and colour sampling, a refresh action that increases
   `resample-colors`, a reset that drops the radius override so
-  libadwaita applies, and an add/remove rule editor that writes the JSON list.
+  libadwaita applies, and an add/remove rule editor that writes the JSON list,
+  including a per-rule Sampled/Theme colour choice.
   The nested backend's chrome keys do not apply to this path.
 
 ## 12. Milestones
@@ -473,11 +476,12 @@ Acceptance:
   (`ssd-decoration-session --setup/--run`) and a per-user installer
   (`install-session.sh`, verified in a temporary home). The one-way session
   default switch and the nested deletion are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (147 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (158 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, the session helper,
-  colour sampling of a live window, the colour derivation checks, and the
-  preferences window driven row by row), Qt client, two-monitor test,
+  colour sampling of a live window and its per-app opt-out, the colour
+  derivation checks, and the preferences window driven row by row), Qt client,
+  two-monitor test,
   fractional-scale test, fullscreen/overview state checks, latency check,
   plus separate fractional-scale and RTL scripts.
   Open: real-session scanout and hardware fractional-scale/RTL checks.
@@ -494,11 +498,14 @@ Acceptance:
   window content once and tints the titlebar and compact border from it,
   picking the dark or light chrome by luminance; the preferences window has
   the switch and the smoke test checks the sampled RGB, the dark choice, a
-  refresh of the sample and the restore. Open: a per-app opt-out for sampling.
+  refresh of the sample and the restore. A per-app rule can set
+  `"colors": false` to keep the theme colours for that application, and a
+  colour refresh leaves it alone; the preferences rule editor has the choice
+  and the smoke test covers the opt-out and its removal.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 147 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 158 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, colour
   sampling of a live window, drag, maximize/panel/restore, fullscreen,
   edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,

@@ -39,7 +39,8 @@ const settings = new Gio.Settings({schema_id: SCHEMA_ID});
 for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',
     'show-title', 'panel-merge', 'auto-colors', 'resample-colors'])
     settings.reset(key);
-settings.set_string('app-rules', '[{"glob":"*Foo*","chrome":"none"}]');
+settings.set_string('app-rules',
+    '[{"glob":"*Foo*","chrome":"none","colors":false}]');
 
 const readRules = () => parseAppRules(settings.get_string('app-rules'));
 
@@ -118,6 +119,17 @@ chrome[0].selected = 0;
 check('changing the chrome updates the stored rule',
     readRules()[0]?.chrome === 'full');
 
+let colors = findAll(window, 'ssd-prefs-rule-colors');
+check('the saved rule keeps its colour choice', colors[0]?.selected === 1);
+check('a theme-colour rule parses as a sampling opt-out',
+    readRules()[0]?.colors === false);
+colors[0].selected = 0;
+check('changing the colour choice samples the rule again',
+    readRules()[0]?.colors === true);
+colors[0].selected = 1;
+check('changing the colour choice back opts the rule out',
+    readRules()[0]?.colors === false);
+
 rows[0].text = '*Bar*';
 rows[0].emit('changed');
 check('editing the application id updates the stored rule',
@@ -127,8 +139,12 @@ const addRule = find(window, 'ssd-prefs-add-rule');
 check('the window offers an add-rule row', addRule !== null);
 addRule.emit('activated');
 check('adding a rule stores one more rule', readRules().length === 2);
+check('a new rule samples colours by default', readRules()[1]?.colors === true);
 rows = findAll(window, 'ssd-prefs-rule');
 check('the editor shows both rules', rows.length === 2);
+colors = findAll(window, 'ssd-prefs-rule-colors');
+check('every rule has a colour choice', colors.length === 2);
+check('a new rule shows the sampled choice', colors[1]?.selected === 0);
 
 const removeRule = findAll(window, 'ssd-prefs-remove-rule');
 check('every rule has a remove button', removeRule.length === 2);

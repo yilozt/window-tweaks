@@ -73,6 +73,7 @@ export class FrameTracker {
                     .map(rule => ({
                         glob: globToRegExp(rule.glob),
                         chrome: rule.chrome === 'none' ? 'none' : 'full',
+                        colors: rule.colors !== false,
                     }));
             }
         } catch (e) {
@@ -108,6 +109,13 @@ export class FrameTracker {
         return null;
     }
 
+    /** Global sampling, unless the matched app rule opts that window out. */
+    _autoColorsFor(win) {
+        if (!this._config.autoColors)
+            return false;
+        return this._ruleFor(win)?.colors !== false;
+    }
+
     _onSettingsChanged() {
         const token = this._settings?.get_int('resample-colors') ?? 0;
         const resample = token !== this._colorToken;
@@ -121,7 +129,10 @@ export class FrameTracker {
                 console.log(`[ssd-frame-shell] drop ${win.get_id()} rule`);
                 continue;
             }
-            frame.setSettings(this._config);
+            frame.setSettings({
+                ...this._config,
+                autoColors: this._autoColorsFor(win),
+            });
             if (resample)
                 frame.resampleColors();
         }
@@ -381,6 +392,7 @@ export class FrameTracker {
 
         const frame = new Frame(win, actor, {
             ...this._config,
+            autoColors: this._config.autoColors && rule?.colors !== false,
             systemStyle: this._systemStyle,
             accent: this._accent,
         });

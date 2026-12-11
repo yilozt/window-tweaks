@@ -56,11 +56,13 @@ Current behaviour:
   maximized, where a window is square);
 - settings: chrome mode, titlebar height, corner radius, panel merge, show
   title, content colour sampling and a JSON per-app rule list
-  (`{"glob": "*app*", "chrome": "none"}`)
+  (`{"glob": "*app*", "chrome": "none", "colors": false}`; `colors: false`
+  keeps the theme colours for that app)
   update the live chrome; the extension's preferences window (`prefs.js`,
   built by `lib/prefsWindow.js`) edits all of them, keeps the per-app rules as
-  an add/remove list, can refresh the sampled colours and can drop the
-  corner-radius override to follow libadwaita again.
+  an add/remove list with a Sampled/Theme colour choice, can refresh the
+  sampled colours and can drop the corner-radius override to follow
+  libadwaita again.
 
 Tearing down a window must not call `Meta.Window` workspace methods: Mutter
 asserts in `meta_window_get_workspaces()` once the workspace state is gone.
@@ -97,7 +99,7 @@ gnome-extensions prefs ssd-frame@local
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 147 checks
+extension/script/smoke-test.sh       # 158 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
@@ -117,7 +119,8 @@ decoration proxy around the bundled GTK client and checks:
   a top-edge hover; switching back reserves it again;
 - turning on `auto-colors` samples the client's dark blue content, picks the
   dark chrome, re-samples when the refresh token increases and restores the
-  theme colours when turned off;
+  theme colours when turned off; an app rule with `colors: false` keeps the
+  theme colours, ignores a refresh and samples again when the rule is removed;
 - the colour derivation tests pin the palette, the light/dark boundary and
   the colour arithmetic;
 - dragging moves the window by the same delta as the pointer;

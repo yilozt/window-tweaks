@@ -88,6 +88,7 @@ export class Frame {
         this._contentColors = null;
         this._sampleId = 0;
         this._sampling = false;
+        this._resamplePending = false;
         this._isDialog = win.get_window_type() !== Meta.WindowType.NORMAL ||
             Boolean(win.get_transient_for?.());
 
@@ -400,9 +401,24 @@ export class Frame {
         }
         this._cancelSample();
         this._contentColors = null;
+        this._resamplePending = false;
         console.log(`[ssd-frame-shell] colours ${this.win.get_id()} off`);
         this._applyTitlebarStyle();
         this._applyFrameStyle();
+    }
+
+    /**
+     * Sample the content again after the user asks for it. A request that
+     * lands while a sample is in flight is folded into one more run.
+     */
+    resampleColors() {
+        if (this._destroyed || !this._autoColors)
+            return;
+        if (this._sampling) {
+            this._resamplePending = true;
+            return;
+        }
+        this._scheduleSample(0);
     }
 
     _cancelSample() {
@@ -440,9 +456,12 @@ export class Frame {
         }
         if (this._destroyed || !this._autoColors)
             return;
+        // A refresh request that arrived during the sample is not lost.
+        const resample = this._resamplePending;
+        this._resamplePending = false;
         if (!colour) {
-            if (!retried)
-                this._scheduleSample(SAMPLE_RETRY_MS, true);
+            if (resample || !retried)
+                this._scheduleSample(SAMPLE_RETRY_MS, !resample);
             return;
         }
         this._contentColors = deriveChromeColors(colour);
@@ -453,6 +472,8 @@ export class Frame {
             `fg=${titlebarFg}`);
         this._applyTitlebarStyle();
         this._applyFrameStyle();
+        if (resample)
+            this._scheduleSample(0);
     }
 
     /**

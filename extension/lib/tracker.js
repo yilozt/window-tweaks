@@ -39,6 +39,7 @@ export class FrameTracker {
         this._settings = settings;
         this._extensionPath = extensionPath;
         this._systemStyle = null;
+        this._colorToken = 0;
         this._config = {
             chromeMode: 'always',
             height: TITLEBAR_HEIGHT,
@@ -108,6 +109,9 @@ export class FrameTracker {
     }
 
     _onSettingsChanged() {
+        const token = this._settings?.get_int('resample-colors') ?? 0;
+        const resample = token !== this._colorToken;
+        this._colorToken = token;
         this._loadSettings();
         this._panelTitle?.setEnabled(this._config.panelMerge);
         for (const [win, frame] of [...this._frames]) {
@@ -118,6 +122,8 @@ export class FrameTracker {
                 continue;
             }
             frame.setSettings(this._config);
+            if (resample)
+                frame.resampleColors();
         }
         // A rule that was removed or changed to "full" may decorate a window
         // again; clear the skip marks and re-evaluate every watched window.
@@ -129,6 +135,7 @@ export class FrameTracker {
 
     enable() {
         this._loadSettings();
+        this._colorToken = this._settings?.get_int('resample-colors') ?? 0;
         this._systemStyle = readLibadwaitaStyle(this._extensionPath);
         this._config.radius = this._effectiveRadius();
         console.log(`[ssd-frame-shell] libadwaita radius=${this._systemStyle?.radius ?? 'unknown'} ` +

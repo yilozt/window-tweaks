@@ -230,6 +230,27 @@ export function buildPreferencesWindow(window, settings) {
         Gio.SettingsBindFlags.DEFAULT);
     chromeGroup.add(colorsRow);
 
+    const resampleRow = new Adw.ActionRow({
+        title: 'Refresh the window colours',
+        subtitle: 'Sample the open windows again, for example after their ' +
+            'content changed.',
+    });
+    const resampleButton = new Gtk.Button({
+        label: 'Refresh',
+        valign: Gtk.Align.CENTER,
+    });
+    resampleButton.set_name('ssd-prefs-resample');
+    // Sampling has to be on for a refresh to change anything.
+    settings.bind('auto-colors', resampleButton, 'sensitive',
+        Gio.SettingsBindFlags.GET | Gio.SettingsBindFlags.NO_SENSITIVITY);
+    resampleButton.connect('clicked', () => {
+        // Wrap instead of overflowing the signed int key after a long life.
+        const next = (settings.get_int('resample-colors') + 1) % 2147483647;
+        settings.set_int('resample-colors', next);
+    });
+    resampleRow.add_suffix(resampleButton);
+    chromeGroup.add(resampleRow);
+
     appearancePage.add(chromeGroup);
 
     const rulesPage = new Adw.PreferencesPage({

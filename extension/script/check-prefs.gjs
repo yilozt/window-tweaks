@@ -37,7 +37,7 @@ function find(widget, name) {
 
 const settings = new Gio.Settings({schema_id: SCHEMA_ID});
 for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',
-    'show-title', 'panel-merge', 'auto-colors'])
+    'show-title', 'panel-merge', 'auto-colors', 'resample-colors'])
     settings.reset(key);
 settings.set_string('app-rules', '[{"glob":"*Foo*","chrome":"none"}]');
 
@@ -98,7 +98,17 @@ check('the colour sampling switch mirrors the setting',
 autoColors.active = true;
 check('turning colour sampling on writes the setting',
     settings.get_boolean('auto-colors') === true);
+
+const resample = find(window, 'ssd-prefs-resample');
+check('the window offers a colour refresh', resample !== null);
+check('the colour refresh needs sampling on', resample?.sensitive === true);
+const token = settings.get_int('resample-colors');
+resample.emit('clicked');
+check('refreshing the colours bumps the token',
+    settings.get_int('resample-colors') === token + 1);
 autoColors.active = false;
+check('the colour refresh follows the sampling switch',
+    resample?.sensitive === false);
 
 let rows = findAll(window, 'ssd-prefs-rule');
 check('a saved rule appears in the editor', rows.length === 1);
@@ -127,7 +137,7 @@ check('removing a rule stores one fewer rule', readRules().length === 1);
 
 settings.set_string('app-rules', '[]');
 for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',
-    'show-title', 'panel-merge', 'auto-colors'])
+    'show-title', 'panel-merge', 'auto-colors', 'resample-colors'])
     settings.reset(key);
 
 if (failures > 0) {

@@ -443,6 +443,17 @@ check 'the sampled titlebar and border are logged' \
         echo 1 || echo 0)"
 
 MARK=$(wc -l < "$LOG")
+TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.ssd-frame resample-colors)
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame resample-colors \
+    $((TOKEN + 1))
+for _ in $(seq 1 40); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && break
+    sleep 0.1
+done
+check 'refreshing the sample reads the window again' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && echo 1 || echo 0)"
+
+MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors false
 sleep 0.5
 check 'turning sampling off restores the theme colours' \

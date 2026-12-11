@@ -24,7 +24,8 @@ Current behaviour:
   pointer reaches the top edge or the pill and fades out when it leaves both;
 - `auto-colors`: the titlebar and the compact border take a tint from the
   window content, sampled once when the frame appears (the window actor is
-  painted to a small pixbuf and averaged); the sampled brightness picks the
+  painted to a small pixbuf and averaged); the preferences window refreshes
+  the sample on demand; the sampled brightness picks the
   dark or light chrome with matching text. It overrides a gtk.css headerbar
   colour and follows only the frame shadow with the Shell theme;
 - windows with no room above them (tiled, or moved to the work-area top): the
@@ -58,8 +59,8 @@ Current behaviour:
   (`{"glob": "*app*", "chrome": "none"}`)
   update the live chrome; the extension's preferences window (`prefs.js`,
   built by `lib/prefsWindow.js`) edits all of them, keeps the per-app rules as
-  an add/remove list, and can drop the corner-radius override to follow
-  libadwaita again.
+  an add/remove list, can refresh the sampled colours and can drop the
+  corner-radius override to follow libadwaita again.
 
 Tearing down a window must not call `Meta.Window` workspace methods: Mutter
 asserts in `meta_window_get_workspaces()` once the workspace state is gone.
@@ -96,7 +97,7 @@ gnome-extensions prefs ssd-frame@local
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 142 checks
+extension/script/smoke-test.sh       # 147 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
@@ -115,7 +116,8 @@ decoration proxy around the bundled GTK client and checks:
   top-edge hover; switching to capsule keeps it free and fades the pill in on
   a top-edge hover; switching back reserves it again;
 - turning on `auto-colors` samples the client's dark blue content, picks the
-  dark chrome and restores the theme colours when turned off;
+  dark chrome, re-samples when the refresh token increases and restores the
+  theme colours when turned off;
 - the colour derivation tests pin the palette, the light/dark boundary and
   the colour arithmetic;
 - dragging moves the window by the same delta as the pointer;

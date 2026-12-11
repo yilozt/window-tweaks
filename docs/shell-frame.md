@@ -246,7 +246,9 @@ monitor; otherwise the capsule keeps its outline and hover pill.
 
 `auto-colors` samples the client content once when the frame appears (and when
 the option is turned on) and tints the titlebar and the compact border with
-that colour. The sample is the average of the opaque pixels of the window
+that colour. The preferences window's Refresh button increases the
+`resample-colors` token, which samples every open window again after its
+content changed. The sample is the average of the opaque pixels of the window
 actor painted to an offscreen pixbuf (the same call the Shell's screenshot UI
 uses), scaled down to 8x8, so no other window can leak into it. Its sRGB
 luminance picks the chrome variant: dark content gets a darker titlebar with
@@ -334,8 +336,8 @@ Implemented for the SSD frame:
   screenshot path), scales it to 8x8 and averages the opaque pixels;
   `lib/contentColors.js` turns that colour into the titlebar background,
   foreground and border, and picks the dark or light chrome by sRGB
-  luminance. The sample runs once when the frame appears and when the option
-  is enabled, never on damage;
+  luminance. The sample runs once when the frame appears, when the option is
+  enabled and when the `resample-colors` token increases, never on damage;
 - the content effect is disabled in fullscreen and for maximized windows
   (square corners, no effect), so fullscreen keeps the scanout path.
 
@@ -421,12 +423,13 @@ Acceptance:
 - Settings: the Shell extension has its own schema
   (`org.gnome.shell.extensions.ssd-frame`): `chrome-mode`
   (`always`|`border`|`sliding`|`capsule`), `titlebar-height`,
-  `corner-radius`, `panel-merge`, `show-title`, `auto-colors` and a JSON
-  `app-rules` list
+  `corner-radius`, `panel-merge`, `show-title`, `auto-colors`,
+  `resample-colors` and a JSON `app-rules` list
   matched against wm_class/instance/application ids. The schema keys are
   edited in the extension's preferences window (`prefs.js` → `lib/prefsWindow.js`):
   a mode row, spin rows for the height and radius, switches for the title,
-  panel merge and colour sampling, a reset that drops the radius override so
+  panel merge and colour sampling, a refresh action that increases
+  `resample-colors`, a reset that drops the radius override so
   libadwaita applies, and an add/remove rule editor that writes the JSON list.
   The nested backend's chrome keys do not apply to this path.
 
@@ -470,7 +473,7 @@ Acceptance:
   (`ssd-decoration-session --setup/--run`) and a per-user installer
   (`install-session.sh`, verified in a temporary home). The one-way session
   default switch and the nested deletion are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (142 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (147 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, the session helper,
   colour sampling of a live window, the colour derivation checks, and the
@@ -490,13 +493,12 @@ Acceptance:
   sliding open/close and the capsule open/close. `auto-colors` samples the
   window content once and tints the titlebar and compact border from it,
   picking the dark or light chrome by luminance; the preferences window has
-  the switch and the smoke test checks the sampled RGB, the dark choice and
-  the restore. Open: a re-sample trigger (for example a manual refresh in the
-  settings) and a per-app opt-out for sampling.
+  the switch and the smoke test checks the sampled RGB, the dark choice, a
+  refresh of the sample and the restore. Open: a per-app opt-out for sampling.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 142 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 147 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, colour
   sampling of a live window, drag, maximize/panel/restore, fullscreen,
   edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,

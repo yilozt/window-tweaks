@@ -46,7 +46,9 @@ export class Frame {
         this._preview = null;
         this._resizeLayer = null;
         this._resizeHandles = null;
-        this.height = options.height ?? TITLEBAR_HEIGHT;
+        this._baseHeight = options.height ?? TITLEBAR_HEIGHT;
+        this._scale = this._monitorScale();
+        this.height = Math.round(this._baseHeight * this._scale);
         this._settingsRadius = options.radius ?? CORNER_RADIUS;
         this._showTitle = options.showTitle ?? true;
         this._panelMerge = options.panelMerge ?? true;
@@ -149,7 +151,8 @@ export class Frame {
         this.sync();
 
         console.log(`[ssd-frame-shell] decorate ${win.get_id()} ` +
-            `"${this._title()}" tag=${TAG_SSD} dialog=${this._isDialog}`);
+            `"${this._title()}" tag=${TAG_SSD} dialog=${this._isDialog} ` +
+            `scale=${this._scale} bar=${this.height}`);
     }
 
     /**
@@ -206,16 +209,18 @@ export class Frame {
             this._showTitle = showTitle;
             this.title.visible = showTitle;
         }
-        if (height !== undefined && height !== this.height) {
+        if (height !== undefined && height !== this._baseHeight) {
             // Reserved mode moved the client down by the old height; move it
             // by the difference so the strip stays exact.
+            const newHeight = Math.round(height * this._scale);
+            const delta = newHeight - this.height;
             if (this.reserved && !this._overlay &&
                 !this.win.is_maximized() && !this.win.is_fullscreen()) {
                 const r = this.win.get_frame_rect();
-                this.win.move_frame(true, r.x,
-                    r.y + (height - this.height));
+                this.win.move_frame(true, r.x, r.y + delta);
             }
-            this.height = height;
+            this._baseHeight = height;
+            this.height = newHeight;
             this._lastLayout = null;
             this._layout();
         }
@@ -333,6 +338,15 @@ export class Frame {
             !Main.overview.visible;
     }
 
+    _monitorScale() {
+        try {
+            return Math.max(1,
+                global.display.get_monitor_scale(this.win.get_monitor()));
+        } catch (_e) {
+            return 1;
+        }
+    }
+
     _overlayMode() {
         if (this.win.is_fullscreen())
             return false;
@@ -354,6 +368,23 @@ export class Frame {
         const r = this.win.get_frame_rect();
         const width = Math.max(1, r.width);
         const height = Math.max(1, r.height);
+
+        // The titlebar height is configured in logical pixels; the stage is in
+        // device pixels, so a fractional monitor scale changes both the bar and
+        // the reserved strip.
+        const scale = this._monitorScale();
+        if (scale !== this._scale) {
+            this._scale = scale;
+            const newHeight = Math.round(this._baseHeight * scale);
+            if (this.reserved && !this._overlay &&
+                !this.win.is_maximized() && !this.win.is_fullscreen() &&
+                !this.win.minimized) {
+                const current = this.win.get_frame_rect();
+                this.win.move_frame(true, current.x,
+                    current.y + (newHeight - this.height));
+            }
+            this.height = newHeight;
+        }
 
         const overlay = this._overlayMode();
         if (overlay !== this._overlay) {
@@ -381,11 +412,14 @@ export class Frame {
         this._layoutResizeLayer();
 
         if (this._effect) {
-            const scale = this.clientActor.get_resource_scale() || 1;
+            // Radii are logical pixels; the shader still antialiases at the
+            // actor's (possibly larger) resource scale.
+            const scale = this._scale;
+            const texelScale = this.clientActor.get_resource_scale() || 1;
             // The titlebar hides the top corners; clip only the bottom ones.
             this._effect.update(width, height, [0, 0,
                 Math.round(this._radii[2] * scale),
-                Math.round(this._radii[3] * scale)], scale);
+                Math.round(this._radii[3] * scale)], texelScale);
             const effectEnabled = !this.win.is_maximized() &&
                 !this.win.is_fullscreen();
             if (this._effect.enabled !== effectEnabled) {
@@ -507,8 +541,8 @@ export class Frame {
             ? r.height
             : r.height + this.height;
         const width = Math.max(1, r.width);
-        const edge = 6;
-        const corner = 10;
+        const edge = Math.max(2, Math.round(6 * this._scale));
+        const corner = Math.max(3, Math.round(10 * this._scale));
         this._resizeLayer.set_position(r.x, top);
         this._resizeLayer.set_size(width, height);
         const rects = {
@@ -676,9 +710,10 @@ export class Frame {
             return null;
         const workspace = global.workspace_manager.get_active_workspace();
         const area = workspace.get_work_area_for_monitor(monitor);
-        const nearLeft = x <= area.x + SNAP_THRESHOLD;
-        const nearRight = x >= area.x + area.width - SNAP_THRESHOLD;
-        const nearTop = y <= area.y + SNAP_THRESHOLD;
+        const threshold = Math.round(SNAP_THRESHOLD * this._scale);
+        const nearLeft = x <= area.x + threshold;
+        const nearRight = x >= area.x + area.width - threshold;
+        const nearTop = y <= area.y + threshold;
         if (!nearLeft && !nearRight && !nearTop)
             return null;
 

@@ -1,0 +1,166 @@
+#!/bin/bash
+# Fractional-scale smoke test for the Shell frame backend.
+#
+# Applies a fractional scale to the headless shell's virtual monitor, then
+# checks that the titlebar and the reserved strip are scaled by the monitor
+# scale (a 37 logical-px bar becomes round(37 * scale) stage pixels).
+#
+# Usage:
+#   extension/script/smoke-scale.sh
+#   extension/script/smoke-scale.sh --name my-scale-test
+
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+RUN_SHELL=$ROOT/extension/test/run-test-shell.sh
+PROBE=$ROOT/target/debug/ssd-decoration-proxy
+CLIENT=$ROOT/apps/ssd-decoration-proxy/test/test-client
+SET_SCALE=$HERE/set-monitor-scale.gjs
+NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-scale-$$}
+SIZE=1280x800
+EXT_UUID=ssd-frame@local
+HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
+HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
+STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
+PROBE_PID=
+STARTED=0
+CHECKS=0
+FAILURES=0
+
+die() {
+    echo "!! $*" >&2
+    exit 2
+}
+
+check() {
+    local label=$1 ok=$2 detail=${3:-}
+    CHECKS=$((CHECKS + 1))
+    if [ "$ok" = 1 ]; then
+        printf '   ok   %s\n' "$label"
+    else
+        FAILURES=$((FAILURES + 1))
+        printf '   FAIL %s%s\n' "$label" "${detail:+ ($detail)}"
+    fi
+}
+
+info() {
+    gdbus call --session --dest org.gnome.Shell --object-path "$HOOK_PATH" \
+        --method "$HOOK.GetInfo" |
+        python3 -c 'import ast,sys; print(ast.literal_eval(sys.stdin.read().strip())[0])'
+}
+
+field() {
+    info | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+print($1)
+"
+}
+
+call() {
+    gdbus call --session --dest org.gnome.Shell --object-path "$HOOK_PATH" \
+        --method "$1" "${@:2}" >/dev/null
+}
+
+stop_all() {
+    if [ -n "$PROBE_PID" ]; then
+        kill -- "-$PROBE_PID" 2>/dev/null || kill "$PROBE_PID" 2>/dev/null
+        PROBE_PID=
+    fi
+    if [ "$STARTED" = 1 ]; then
+        "$RUN_SHELL" --name "$NAME" --stop >/dev/null 2>&1
+        STARTED=0
+    fi
+}
+trap stop_all EXIT INT TERM HUP
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --name) NAME=$2; shift 2 ;;
+        --name=*) NAME=${1#*=}; shift ;;
+        -h|--help) echo "usage: $0 [--name NAME]"; exit 0 ;;
+        *) die "unknown option: $1" ;;
+    esac
+done
+case "$STATE" in
+    /*) ;;
+    *) STATE=$PWD/$STATE ;;
+esac
+LOG=$STATE/shell.log
+
+echo "== building =="
+CARGO=${CARGO:-cargo}
+"$CARGO" build -p ssd-decoration-proxy >/dev/null || die "could not build the proxy"
+if [ ! -x "$CLIENT" ] ||
+    [ "$ROOT/apps/ssd-decoration-proxy/test/test-client.c" -nt "$CLIENT" ]; then
+    # shellcheck disable=SC2046
+    cc -O2 -o "$CLIENT" "$ROOT/apps/ssd-decoration-proxy/test/test-client.c" \
+        $(pkg-config --cflags --libs gtk4) || die "could not build the client"
+fi
+
+echo "== starting the private shell =="
+SSD_FRAME_TEST_HOOK=1 \
+SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
+SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
+    "$RUN_SHELL" --name "$NAME" --size "$SIZE" >/dev/null ||
+    die "shell start failed"
+STARTED=1
+for _ in $(seq 1 50); do
+    grep -qF '[ssd-frame-shell] enabled' "$LOG" && break
+    sleep 0.1
+done
+grep -qF '[ssd-frame-shell] enabled' "$LOG" || die "extension did not load"
+
+# shellcheck disable=SC1090
+. "$STATE/env.sh"
+SCALE=$(gjs -m "$SET_SCALE" 1.25 2>/dev/null | tail -n 1)
+[ -n "$SCALE" ] || die "could not apply a fractional scale"
+sleep 0.6
+
+LOGICAL_WIDTH=$(field 'd["monitors"][0]["width"]')
+check 'the monitor uses a fractional scale' \
+    "$(python3 -c "import sys; print(1 if $SCALE > 1 else 0)")" \
+    "scale=$SCALE"
+check 'the logical monitor is smaller than the physical size' \
+    "$([ "$LOGICAL_WIDTH" -lt 1280 ] && echo 1 || echo 0)" "width=$LOGICAL_WIDTH"
+
+export SSD_DECORATION_TEST_SINGLE=1
+export SSD_DECORATION_TEST_STAY=1
+setsid "$PROBE" -- "$CLIENT" >"$STATE/probe.log" 2>&1 &
+PROBE_PID=$!
+
+WINDOWS=0
+for _ in $(seq 1 100); do
+    WINDOWS=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
+    [ "$WINDOWS" = 1 ] && break
+    sleep 0.1
+done
+check 'the client window appeared' "$([ "$WINDOWS" = 1 ] && echo 1 || echo 0)"
+
+for _ in $(seq 1 50); do
+    grep -qF '[ssd-frame-shell] decorate' "$LOG" && break
+    sleep 0.1
+done
+BAR=$(sed -n 's/.*decorate [0-9]* .* scale=[0-9.]* bar=\([0-9]*\).*/\1/p' "$LOG" | tail -n 1)
+EXPECTED=$(python3 -c "print(round(37 * $SCALE))")
+check 'the titlebar height follows the monitor scale' \
+    "$([ -n "$BAR" ] && [ "$BAR" = "$EXPECTED" ] && echo 1 || echo 0)" \
+    "bar=${BAR:-none} expected=$EXPECTED"
+
+RESERVE=$(sed -n 's/.*reserve [0-9]* y \([0-9]*\) -> \([0-9]*\).*/\1 \2/p' "$LOG" | tail -n 1)
+GAP=$(( ${RESERVE#* } - ${RESERVE% *} ))
+check 'the reserved strip follows the monitor scale' \
+    "$([ "$GAP" = "$EXPECTED" ] && echo 1 || echo 0)" "gap=$GAP expected=$EXPECTED"
+
+call "$HOOK.Warmup"
+call "$HOOK.Key" 65307
+sleep 0.4
+call "$HOOK.CaptureStage" "$STATE/scale.png"
+call "$HOOK.WindowClose" probe-default
+sleep 0.3
+
+echo
+echo "== $CHECKS checks, $FAILURES failed =="
+echo "   state: $STATE"
+[ "$FAILURES" -eq 0 ]

@@ -161,6 +161,7 @@ export class FrameTracker {
             // no gtk.css; theme classes only
         }
         console.log(`[ssd-frame-shell] style radius=${this._userStyle?.radius ?? 'default'} ` +
+            `radii=${this._userStyle?.radii?.join(',') ?? 'uniform'} ` +
             `headerbar=${this._userStyle?.headerbarBg ?? 'theme'} ` +
             `shadow=${this._userStyle?.shadow ? 'user' : (this._systemStyle?.shadow ? 'libadwaita' : 'css')}`);
 
@@ -199,6 +200,7 @@ export class FrameTracker {
         for (const frame of this._frames.values())
             frame.applyUserStyle(this._userStyle);
         console.log(`[ssd-frame-shell] style radius=${this._userStyle?.radius ?? 'default'} ` +
+            `radii=${this._userStyle?.radii?.join(',') ?? 'uniform'} ` +
             `headerbar=${this._userStyle?.headerbarBg ?? 'theme'} ` +
             `shadow=${this._userStyle?.shadow ? 'user' : (this._systemStyle?.shadow ? 'libadwaita' : 'css')}`);
     }

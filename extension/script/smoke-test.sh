@@ -193,7 +193,7 @@ cat > "$STATE/config/gtk-4.0/gtk.css" <<'CSS'
 @define-color headerbar_bg_color #7a1f1f;
 @define-color headerbar_fg_color #ffffff;
 :root { --window-radius: 20px; }
-window.csd { box-shadow: 0 0 0 2px #00ff00; }
+window.csd { border-radius: 4px 6px 16px 20px; box-shadow: 0 0 0 2px #00ff00; }
 CSS
 
 echo "== starting the private shell =="
@@ -240,7 +240,7 @@ done
 check 'the Shell decorated the window' \
     "$(grep -qF '[ssd-frame-shell] decorate' "$LOG" && echo 1 || echo 0)"
 check 'the chrome reads gtk.css colours, radius and shadow' \
-    "$(grep -qF 'style radius=20 headerbar=#7a1f1f shadow=user' "$LOG" && echo 1 || echo 0)"
+    "$(grep -qF 'style radius=20 radii=4,6,16,20 headerbar=#7a1f1f shadow=user' "$LOG" && echo 1 || echo 0)"
 check 'libadwaita supplies the default radius and shadow' \
     "$(grep -qF 'libadwaita radius=15 shadow=3 layers' "$LOG" && echo 1 || echo 0)"
 

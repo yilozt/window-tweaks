@@ -51,6 +51,8 @@ export class Frame {
         this._showTitle = options.showTitle ?? true;
         this._panelMerge = options.panelMerge ?? true;
         this._radius = this._settingsRadius;
+        this._radii = [this._settingsRadius, this._settingsRadius,
+            this._settingsRadius, this._settingsRadius];
         this._userStyle = null;
         this._systemStyle = options.systemStyle ?? null;
 
@@ -153,13 +155,17 @@ export class Frame {
         this._radius = radius !== null && radius !== undefined
             ? Math.min(Math.max(radius, 0), 32)
             : this._settingsRadius;
+        this._radii = (style?.radii ?? [this._radius, this._radius,
+            this._radius, this._radius])
+            .map(value => Math.min(Math.max(value, 0), 32));
 
         const shadow = style?.shadow ?? this._systemStyle?.shadow ?? null;
-        this.actor.set_style(`border-radius: ${this._radius}px;` +
+        const cssRadii = this._radii.map(value => `${value}px`).join(' ');
+        this.actor.set_style(`border-radius: ${cssRadii};` +
             (shadow ? ` box-shadow: ${shadow};` : ''));
         const bg = style?.headerbarBg;
         const fg = style?.headerbarFg;
-        const titleStyle = `border-radius: ${this._radius}px ${this._radius}px 0 0;` +
+        const titleStyle = `border-radius: ${this._radii[0]}px ${this._radii[1]}px 0 0;` +
             (bg ? ` background-color: ${bg};` : '') +
             (fg ? ` color: ${fg};` : '');
         this.titlebar.set_style(titleStyle);
@@ -353,8 +359,10 @@ export class Frame {
 
         if (this._effect) {
             const scale = this.clientActor.get_resource_scale() || 1;
-            this._effect.update(width, height,
-                Math.round(this._radius * scale), scale);
+            // The titlebar hides the top corners; clip only the bottom ones.
+            this._effect.update(width, height, [0, 0,
+                Math.round(this._radii[2] * scale),
+                Math.round(this._radii[3] * scale)], scale);
             const effectEnabled = !this.win.is_maximized() &&
                 !this.win.is_fullscreen();
             if (this._effect.enabled !== effectEnabled) {

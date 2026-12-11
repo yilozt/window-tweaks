@@ -57,12 +57,12 @@ class RoundedContentEffect extends Clutter.ShaderEffect {
     /**
      * @param {number} width - Actor width in stage pixels.
      * @param {number} height - Actor height in stage pixels.
-     * @param {number} radius - Bottom corner radius in stage pixels.
+     * @param {number[]} radii - Clockwise from top-left, in stage pixels.
      * @param {number} scale - The actor's resource scale.
      */
-    update(width, height, radius, scale) {
+    update(width, height, radii, scale) {
         this._set('size', [Math.max(1, width), Math.max(1, height)]);
-        this._set('radii', [0, 0, radius, radius]);
+        this._set('radii', radii);
         this._set('texelScale', [scale > 0 ? scale : 1]);
     }
 

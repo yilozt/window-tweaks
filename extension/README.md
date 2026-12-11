@@ -32,7 +32,8 @@ Current behaviour:
   window shadow, and `~/.config/gtk-4.0/gtk.css` can override
   `window_bg_color`, `window_fg_color`, `headerbar_bg_color`,
   `headerbar_fg_color`, `accent_bg_color`/`accent_color`,
-  `--window-radius` and `window.csd { box-shadow }`;
+  `--window-radius`, a per-corner `window.csd { border-radius }` and
+  `window.csd { box-shadow }`;
 - bottom corners are clipped by a shader on the client actor, with a 1 px
   outline and a shadow from the frame actor (removed in fullscreen and when
   maximized, where a window is square);

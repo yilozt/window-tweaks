@@ -273,9 +273,9 @@ Implemented for the SSD frame:
   actor spans the decorated rect, which also makes overlay mode work;
 - titlebar: St CSS with light, dark and high-contrast classes, a focused and
   a backdrop variant, and libadwaita headerbar colours;
-- `lib/userStyle.js` reads the window colours, accent, `--window-radius` and
-  a plain `window.csd` box-shadow from `~/.config/gtk-4.0/gtk.css` and
-  watches the file;
+- `lib/userStyle.js` reads the window colours, accent, `--window-radius`, a
+  per-corner `window.csd { border-radius }` and a plain `window.csd`
+  box-shadow from `~/.config/gtk-4.0/gtk.css` and watches the file;
 - `lib/adwaitaStyle.js` runs `tools/adw-probe.js` once at enable to read the
   installed libadwaita stylesheet: the default 15 px radius and the
   three-layer `window.csd` shadow, converted from GTK's `RGB(r g b / a%)` to
@@ -386,8 +386,9 @@ Acceptance:
   titlebar's outer strip) are done. Open: the move/resize feedback loops and
   real-session multi-monitor coverage.
 - **P2 — visuals. Done, with limits.** Rounded bottom corners, the
-  libadwaita radius and three-layer window shadow (with a gtk.css override),
-  outline, light/dark/high-contrast, focused/backdrop titlebar and
+  libadwaita radius and three-layer window shadow (with gtk.css radius and
+  per-corner radius overrides), outline, light/dark/high-contrast,
+  focused/backdrop titlebar and
   effect-off in fullscreen/maximized are in. Open: the remaining
   libadwaita CSS (backdrop-specific shadows, per-corner radii), accent
   controls and fractional-scale hardware verification.

@@ -39,7 +39,10 @@ Current behaviour:
   maximized, where a window is square);
 - settings: titlebar height, corner radius, panel merge, show title and a
   JSON per-app rule list (`{"glob": "*app*", "chrome": "none"}`) update the
-  live chrome.
+  live chrome; the extension's preferences window (`prefs.js`, built by
+  `lib/prefsWindow.js`) edits all of them, keeps the per-app rules as an
+  add/remove list, and can drop the corner-radius override to follow
+  libadwaita again.
 
 Tearing down a window must not call `Meta.Window` workspace methods: Mutter
 asserts in `meta_window_get_workspaces()` once the workspace state is gone.
@@ -56,6 +59,8 @@ Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 - real-session packaging and the one-way session switchover (the proxy has a
   listening mode and a unit, but the shipped session still starts the
   router/nested backend);
+- the chrome modes (sliding auto-hide titlebar, hover capsule, compact border
+  that reserves no space) and window-colour sampling (P6);
 - fullscreen scanout is only checked as "effect off, frame hidden" in the
   headless shell, not on real hardware.
 
@@ -68,12 +73,15 @@ extension/script/install.sh --uninstall
 
 # extension + proxy + helper + systemd user unit:
 apps/ssd-decoration-proxy/script/install-session.sh --no-enable
+
+# the settings window:
+gnome-extensions prefs ssd-frame@local
 ```
 
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 66 checks
+extension/script/smoke-test.sh       # 90 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
@@ -93,7 +101,10 @@ decoration proxy around the bundled GTK client and checks:
 - dragging to the left edge snaps to the left half, switches the frame to
   overlay mode and shows the preview during the drag;
 - the right edge and the top edge resize the window;
-- the close button closes the client (from the overlay strip).
+- the close button closes the client (from the overlay strip);
+- the preferences window builds, each row writes its key, the per-app rule
+  editor adds, edits, switches and removes rules, and `gnome-extensions prefs`
+  opens the installed window.
 
 The latency check starts the same private shell and runs the raw presentation
 probe twice: directly (native) and through the decoration proxy. The decorated

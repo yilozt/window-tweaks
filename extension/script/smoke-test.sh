@@ -29,15 +29,10 @@ RUN_SHELL=$ROOT/extension/test/run-test-shell.sh
 PROBE=$ROOT/target/debug/ssd-decoration-proxy
 CLIENT=$ROOT/apps/ssd-decoration-proxy/test/test-client
 NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-smoke-$$}
-NOEXT_NAME=$NAME-noext
 SIZE=1280x800
 EXT_UUID=ssd-frame@local
 HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
 HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
-STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
-NOEXT_STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}-noext
-LATE_NAME=$NAME-late
-LATE_STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}-late
 PROBE_PID=
 PROBE2_PID=
 PROBE3_PID=
@@ -173,6 +168,12 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
+
+STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
+NOEXT_NAME=$NAME-noext
+NOEXT_STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}-noext
+LATE_NAME=$NAME-late
+LATE_STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}-late
 
 case "$STATE" in
     /*) ;;
@@ -750,6 +751,51 @@ PROBE5_PID=
 sleep 0.3
 "$RUN_SHELL" --name "$LATE_NAME" --stop >/dev/null 2>&1
 STARTED_LATE=0
+
+echo "== preferences window =="
+# shellcheck disable=SC1090
+. "$STATE/env.sh"
+PREFS_LOG=$STATE/prefs.log
+GSETTINGS_SCHEMA_DIR=$SCHEMA_DIR GDK_BACKEND=wayland \
+    gjs -m "$HERE/check-prefs.gjs" >"$PREFS_LOG" 2>&1
+PREFS_STATUS=$?
+check 'the preferences window builds' \
+    "$([ "$PREFS_STATUS" = 0 ] && echo 1 || echo 0)"
+check 'the preferences window logs no warnings' \
+    "$(! grep -qE 'CRITICAL|WARNING' "$PREFS_LOG" && echo 1 || echo 0)"
+while IFS= read -r line; do
+    case "$line" in
+        "ok "*) check "${line#ok }" 1 ;;
+        "fail "*) check "${line#fail }" 0 ;;
+    esac
+done <"$PREFS_LOG"
+if [ "$PREFS_STATUS" != 0 ]; then
+    sed 's/^/     /' "$PREFS_LOG" | tail -n 20 >&2
+fi
+
+echo "== installed preferences launcher =="
+MARK=$(wc -l < "$LOG")
+gnome-extensions prefs "$EXT_UUID" >"$STATE/prefs-app.log" 2>&1
+for _ in $(seq 1 60); do
+    tail -n +$((MARK + 1)) "$LOG" |
+        grep -qF '[ssd-frame-prefs] window filled' && break
+    sleep 0.1
+done
+check 'gnome-extensions prefs opens the installed window' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qF '[ssd-frame-prefs] window filled' && echo 1 || echo 0)"
+# The prefs window lives in the session's extension-prefs service; stop that
+# one process (it belongs to this private bus) so the shell can shut down.
+PREFS_OWNER=$(gdbus call --session --dest org.freedesktop.DBus \
+    --object-path /org/freedesktop/DBus \
+    --method org.freedesktop.DBus.GetNameOwner \
+    org.gnome.Shell.Extensions 2>/dev/null |
+    sed -E "s/.*'(:[^']+)'.*/\1/")
+PREFS_PID=$(gdbus call --session --dest org.freedesktop.DBus \
+    --object-path /org/freedesktop/DBus \
+    --method org.freedesktop.DBus.GetConnectionUnixProcessID \
+    "$PREFS_OWNER" 2>/dev/null | tr -dc '0-9')
+[ -n "$PREFS_PID" ] && kill "$PREFS_PID" 2>/dev/null || true
 
 echo
 echo "== $CHECKS checks, $FAILURES failed =="

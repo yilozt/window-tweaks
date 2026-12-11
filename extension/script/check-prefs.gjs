@@ -1,0 +1,112 @@
+#!/usr/bin/env -S gjs -m
+// Checks the preferences window without the Shell's prefs runtime.
+//
+// It builds the same window prefs.js fills, drives its rows and compares the
+// result with the GSettings keys the extension reads. Run inside the private
+// test shell's session (WAYLAND_DISPLAY and GSETTINGS_SCHEMA_DIR set); it
+// prints one "ok"/"fail" line per check and exits non-zero on a failure.
+
+import Adw from 'gi://Adw';
+import Gio from 'gi://Gio';
+import Gtk from 'gi://Gtk';
+
+import {buildPreferencesWindow, parseAppRules, SCHEMA_ID} from '../lib/prefsWindow.js';
+
+Gtk.init();
+Adw.init();
+
+let failures = 0;
+
+function check(label, ok) {
+    print(`${ok ? 'ok' : 'fail'} ${label}`);
+    if (!ok)
+        failures++;
+}
+
+function findAll(widget, name, out = []) {
+    if (widget.get_name?.() === name)
+        out.push(widget);
+    for (let child = widget.get_first_child?.(); child; child = child.get_next_sibling())
+        findAll(child, name, out);
+    return out;
+}
+
+function find(widget, name) {
+    return findAll(widget, name)[0] ?? null;
+}
+
+const settings = new Gio.Settings({schema_id: SCHEMA_ID});
+for (const key of ['titlebar-height', 'corner-radius', 'show-title', 'panel-merge'])
+    settings.reset(key);
+settings.set_string('app-rules', '[{"glob":"*Foo*","chrome":"none"}]');
+
+const readRules = () => parseAppRules(settings.get_string('app-rules'));
+
+const window = new Adw.PreferencesWindow();
+buildPreferencesWindow(window, settings);
+
+const height = find(window, 'ssd-prefs-titlebar-height');
+check('the window has a titlebar height row', height !== null);
+check('the titlebar height shows the schema default', height?.value === 37);
+height.value = 44;
+check('changing the titlebar height writes the setting',
+    settings.get_int('titlebar-height') === 44);
+
+const radius = find(window, 'ssd-prefs-corner-radius');
+check('the window has a corner radius row', radius !== null);
+check('the corner radius shows the schema default', radius?.value === 15);
+radius.value = 4;
+check('changing the corner radius sets a user value',
+    settings.get_int('corner-radius') === 4);
+
+const resetRadius = find(window, 'ssd-prefs-reset-radius');
+check('the window offers a system radius reset', resetRadius !== null);
+resetRadius.emit('clicked');
+check('the reset drops the corner radius override',
+    settings.get_user_value('corner-radius') === null);
+
+const showTitle = find(window, 'ssd-prefs-show-title');
+check('the title switch mirrors the setting', showTitle?.active === true);
+showTitle.active = false;
+check('turning the title off writes the setting',
+    settings.get_boolean('show-title') === false);
+
+const panelMerge = find(window, 'ssd-prefs-panel-merge');
+check('the panel switch mirrors the setting', panelMerge?.active === true);
+panelMerge.active = false;
+check('turning the panel merge off writes the setting',
+    settings.get_boolean('panel-merge') === false);
+
+let rows = findAll(window, 'ssd-prefs-rule');
+check('a saved rule appears in the editor', rows.length === 1);
+let chrome = findAll(window, 'ssd-prefs-rule-chrome');
+check('the saved rule keeps its chrome choice', chrome[0]?.selected === 1);
+chrome[0].selected = 0;
+check('changing the chrome updates the stored rule',
+    readRules()[0]?.chrome === 'full');
+
+rows[0].text = '*Bar*';
+rows[0].emit('changed');
+check('editing the application id updates the stored rule',
+    readRules()[0]?.glob === '*Bar*');
+
+const addRule = find(window, 'ssd-prefs-add-rule');
+check('the window offers an add-rule row', addRule !== null);
+addRule.emit('activated');
+check('adding a rule stores one more rule', readRules().length === 2);
+rows = findAll(window, 'ssd-prefs-rule');
+check('the editor shows both rules', rows.length === 2);
+
+const removeRule = findAll(window, 'ssd-prefs-remove-rule');
+check('every rule has a remove button', removeRule.length === 2);
+removeRule[1].emit('clicked');
+check('removing a rule stores one fewer rule', readRules().length === 1);
+
+settings.set_string('app-rules', '[]');
+for (const key of ['titlebar-height', 'corner-radius', 'show-title', 'panel-merge'])
+    settings.reset(key);
+
+if (failures > 0) {
+    print(`failures: ${failures}`);
+    imports.system.exit(1);
+}

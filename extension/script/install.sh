@@ -51,7 +51,7 @@ command -v glib-compile-schemas >/dev/null 2>&1 ||
 
 rm -rf "$DEST"
 mkdir -p "$DEST"
-for item in extension.js metadata.json stylesheet.css lib tools schemas; do
+for item in extension.js prefs.js metadata.json stylesheet.css lib tools schemas; do
     cp -a "$SRC/$item" "$DEST/"
 done
 glib-compile-schemas "$DEST/schemas"

@@ -1,0 +1,219 @@
+// The preferences window of the SSD Frame extension.
+//
+// Kept apart from prefs.js so the window can be built and checked without
+// the Shell's prefs runtime: prefs.js only supplies ExtensionPreferences and
+// the settings object.
+
+import Adw from 'gi://Adw';
+import Gio from 'gi://Gio';
+import Gtk from 'gi://Gtk';
+
+export const RULES_KEY = 'app-rules';
+export const SCHEMA_ID = 'org.gnome.shell.extensions.ssd-frame';
+
+const CHROME_VALUES = ['full', 'none'];
+const CHROME_LABELS = ['Decorated', 'No chrome'];
+
+export function parseAppRules(text) {
+    try {
+        const parsed = JSON.parse(text);
+        if (!Array.isArray(parsed))
+            return [];
+        return parsed
+            .filter(rule => rule && typeof rule.glob === 'string')
+            .map(rule => ({
+                glob: rule.glob,
+                chrome: rule.chrome === 'none' ? 'none' : 'full',
+            }));
+    } catch (_e) {
+        return [];
+    }
+}
+
+function serializeAppRules(rules) {
+    return JSON.stringify(rules);
+}
+
+class RuleEditor {
+    constructor(group, settings) {
+        this._group = group;
+        this._settings = settings;
+        this._rows = [];
+        this._addRow = new Adw.ButtonRow({
+            title: 'Add a rule',
+            start_icon_name: 'list-add-symbolic',
+        });
+        this._addRow.set_name('ssd-prefs-add-rule');
+        this._addRow.connect('activated', () => {
+            const rules = this._read();
+            rules.push({glob: '', chrome: 'full'});
+            this._write(rules);
+            this._rebuild();
+        });
+        this._rebuild();
+    }
+
+    _read() {
+        return parseAppRules(this._settings.get_string(RULES_KEY));
+    }
+
+    _write(rules) {
+        this._settings.set_string(RULES_KEY, serializeAppRules(rules));
+    }
+
+    _rebuild() {
+        for (const row of this._rows)
+            this._group.remove(row);
+        this._rows = [];
+        if (this._addRow.get_parent())
+            this._group.remove(this._addRow);
+
+        for (const [index, rule] of this._read().entries()) {
+            const row = new Adw.EntryRow({
+                title: 'Application id',
+                text: rule.glob,
+            });
+            row.set_name('ssd-prefs-rule');
+
+            const chrome = new Gtk.DropDown({
+                model: Gtk.StringList.new(CHROME_LABELS),
+                selected: Math.max(0, CHROME_VALUES.indexOf(rule.chrome)),
+                valign: Gtk.Align.CENTER,
+                tooltip_text: 'Keep the chrome or leave the window untouched',
+            });
+            chrome.set_name('ssd-prefs-rule-chrome');
+            chrome.connect('notify::selected', () => {
+                const rules = this._read();
+                if (!rules[index])
+                    return;
+                rules[index].chrome = CHROME_VALUES[chrome.selected] ?? 'full';
+                this._write(rules);
+            });
+            row.add_suffix(chrome);
+
+            const remove = new Gtk.Button({
+                icon_name: 'user-trash-symbolic',
+                valign: Gtk.Align.CENTER,
+                tooltip_text: 'Remove the rule',
+            });
+            remove.add_css_class('flat');
+            remove.set_name('ssd-prefs-remove-rule');
+            remove.connect('clicked', () => {
+                const rules = this._read();
+                rules.splice(index, 1);
+                this._write(rules);
+                this._rebuild();
+            });
+            row.add_suffix(remove);
+
+            row.connect('changed', () => {
+                const rules = this._read();
+                if (!rules[index])
+                    return;
+                rules[index].glob = row.text;
+                this._write(rules);
+            });
+
+            this._group.add(row);
+            this._rows.push(row);
+        }
+
+        this._group.add(this._addRow);
+    }
+}
+
+function buildSpinRow(name, title, subtitle, lower, upper) {
+    const adjustment = new Gtk.Adjustment({
+        lower,
+        upper,
+        step_increment: 1,
+        page_increment: 4,
+    });
+    const row = new Adw.SpinRow({
+        title,
+        subtitle,
+        adjustment,
+        digits: 0,
+    });
+    row.set_name(name);
+    return row;
+}
+
+export function buildPreferencesWindow(window, settings) {
+    const appearancePage = new Adw.PreferencesPage({
+        title: 'Appearance',
+        icon_name: 'applications-graphics-symbolic',
+    });
+
+    const chromeGroup = new Adw.PreferencesGroup({
+        title: 'Window chrome',
+        description: 'Changes apply to open windows immediately.',
+    });
+
+    const heightRow = buildSpinRow('ssd-prefs-titlebar-height',
+        'Titlebar height',
+        'Pixels reserved above the window content.',
+        24, 64);
+    settings.bind('titlebar-height', heightRow.adjustment, 'value',
+        Gio.SettingsBindFlags.DEFAULT);
+    chromeGroup.add(heightRow);
+
+    const radiusRow = buildSpinRow('ssd-prefs-corner-radius',
+        'Window corner radius',
+        'Follows the libadwaita radius until you change it.',
+        0, 32);
+    settings.bind('corner-radius', radiusRow.adjustment, 'value',
+        Gio.SettingsBindFlags.DEFAULT);
+    chromeGroup.add(radiusRow);
+
+    const resetRadius = new Adw.ActionRow({
+        title: 'Follow the system radius',
+        subtitle: 'Drop the override and use libadwaita again.',
+    });
+    const resetRadiusButton = new Gtk.Button({
+        label: 'Reset',
+        valign: Gtk.Align.CENTER,
+    });
+    resetRadiusButton.set_name('ssd-prefs-reset-radius');
+    resetRadiusButton.connect('clicked', () => settings.reset('corner-radius'));
+    resetRadius.add_suffix(resetRadiusButton);
+    chromeGroup.add(resetRadius);
+
+    const titleRow = new Adw.SwitchRow({
+        title: 'Show the window title',
+        subtitle: 'Off keeps only the icon and the window controls.',
+    });
+    titleRow.set_name('ssd-prefs-show-title');
+    settings.bind('show-title', titleRow, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    chromeGroup.add(titleRow);
+
+    const panelRow = new Adw.SwitchRow({
+        title: 'Merge maximized titles into the panel',
+        subtitle: 'When off, a maximized window keeps an overlay titlebar.',
+    });
+    panelRow.set_name('ssd-prefs-panel-merge');
+    settings.bind('panel-merge', panelRow, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    chromeGroup.add(panelRow);
+
+    appearancePage.add(chromeGroup);
+
+    const rulesPage = new Adw.PreferencesPage({
+        title: 'Applications',
+        icon_name: 'applications-utilities-symbolic',
+    });
+    const rulesGroup = new Adw.PreferencesGroup({
+        title: 'Per-application rules',
+        description: 'A rule matches the window class, instance or application ' +
+            'id (for example firefox or org.gnome.Nautilus). * and ? are ' +
+            'wildcards; the first match wins.',
+    });
+    new RuleEditor(rulesGroup, settings);
+    rulesPage.add(rulesGroup);
+
+    window.add(appearancePage);
+    window.add(rulesPage);
+    window.set_default_size(640, 560);
+    return window;
+}

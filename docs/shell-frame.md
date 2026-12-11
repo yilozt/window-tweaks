@@ -1,7 +1,8 @@
 # Shell frame
 
-Status: **P0-P3 implemented; P4 session switchover and real-session scanout
-open.** The nested Adw frame described in [`nested-frame.md`](nested-frame.md)
+Status: **P0-P3 implemented; P4 switchover, the real-session P5 checks and
+P6 chrome modes open.** The nested Adw frame described in
+[`nested-frame.md`](nested-frame.md)
 is the current interim backend and is removed when this path passes
 acceptance. It is **not** kept as a fallback:
 the Shell frame is the only target SSD backend. If the extension is
@@ -120,6 +121,9 @@ Implemented layout under `extension/`:
 
 ```
 extension.js                 enable/disable
+prefs.js                     ExtensionPreferences entry for the settings window
+lib/prefsWindow.js           the preferences window (Adw), testable without
+                             the Shell prefs runtime
 lib/tracker.js               tag/poll ↔ Frame lifecycle, stacking, settings,
                              readiness marker, theme and gtk.css reload
 lib/frame.js                 titlebar, buttons, reserved/overlay strip, drag,
@@ -369,7 +373,11 @@ Acceptance:
 - Settings: the Shell extension has its own schema
   (`org.gnome.shell.extensions.ssd-frame`): `titlebar-height`,
   `corner-radius`, `panel-merge`, `show-title` and a JSON `app-rules` list
-  matched against wm_class/instance/application ids. The nested backend's
+  matched against wm_class/instance/application ids. The schema keys are
+  edited in the extension's preferences window (`prefs.js` → `lib/prefsWindow.js`):
+  spin rows for the height and radius, switches for the title and panel
+  merge, a reset that drops the radius override so libadwaita applies, and an
+  add/remove rule editor that writes the JSON list. The nested backend's
   chrome keys do not apply to this path.
 
 ## 12. Milestones
@@ -399,9 +407,10 @@ Acceptance:
   real-hardware fractional-scale verification.
 - **P3 — controls. Done.** Titlebar buttons, drag/double-click, all edge
   resizes, settings (`titlebar-height`, `corner-radius`, `panel-merge`,
-  `show-title`, `app-rules`) with live updates, a per-app skip rule, and
-  dialog/modal toplevels. `panel-merge=false` keeps a maximized window on the
-  overlay strip instead of the panel.
+  `show-title`, `app-rules`) with live updates, a per-app skip rule, dialog/
+  modal toplevels, and the extension's preferences window (Adw pages for the
+  chrome keys and an add/remove per-app rule editor). `panel-merge=false`
+  keeps a maximized window on the overlay strip instead of the panel.
 - **P4 — latency + switchover. Latency verified; switchover open.** The
   latency check meets p50 ≤ native + 1 ms and p95 ≤ native + 2 ms with the
   decorated probe. The recipes now build and install the proxy and the Shell
@@ -411,20 +420,32 @@ Acceptance:
   (`ssd-decoration-session --setup/--run`) and a per-user installer
   (`install-session.sh`, verified in a temporary home). The one-way session
   default switch and the nested deletion are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (62 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (90 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
-  high-contrast toggle, minimize and workspace switching, and the session
-  helper), Qt client, two-monitor test, fractional-scale test,
-  fullscreen/overview state checks, latency check, plus separate
-  fractional-scale and RTL scripts.
+  high-contrast toggle, minimize and workspace switching, the session helper,
+  and the preferences window driven row by row), Qt client, two-monitor test,
+  fractional-scale test, fullscreen/overview state checks, latency check,
+  plus separate fractional-scale and RTL scripts.
   Open: real-session scanout and hardware fractional-scale/RTL checks.
+- **P6 — chrome modes and window colours. Open.** Beyond the always-shown
+  titlebar, the extension is to offer a sliding (auto-hide) titlebar, a hover
+  capsule, a compact border that reserves no client space, and automatic
+  chrome colours sampled from the window content (border and titlebar colour,
+  and the light/dark choice). Each mode becomes a state behind one
+  `chrome-mode` setting; the preferences window gains the mode and colour
+  controls.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 62 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 90 checks across
   the tag, reserved strip, drag, maximize/panel/restore, fullscreen,
   edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,
-  dialog decoration and the no-extension readiness run.
+  dialog decoration, the no-extension readiness run and the preferences
+  window.
+- `extension/script/check-prefs.gjs`: builds the preferences window under
+  the private shell's Wayland display, drives each row and compares the
+  GSettings values, including the per-app rule editor; the smoke test runs it
+  and then opens the installed window through `gnome-extensions prefs`.
 - `extension/script/smoke-monitors.sh`: two virtual monitors; the frame
   follows to the second monitor, maximizes as an overlay strip and does not
   use the primary panel title (9 checks).

@@ -36,12 +36,18 @@ HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
 HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
 STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
 NOEXT_STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}-noext
+LATE_NAME=$NAME-late
+LATE_STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}-late
 PROBE_PID=
 PROBE2_PID=
 PROBE3_PID=
 PROBE4_PID=
+PROBE5_PID=
+CLIENT_CSD_PID=
+CLIENT_SSD_PID=
 STARTED=0
 STARTED_NOEXT=0
+STARTED_LATE=0
 CHECKS=0
 FAILURES=0
 
@@ -116,6 +122,19 @@ PROBE4_PID=
     if [ "$STARTED_NOEXT" = 1 ]; then
         "$RUN_SHELL" --name "$NOEXT_NAME" --stop >/dev/null 2>&1
         STARTED_NOEXT=0
+    fi
+    if [ -n "$PROBE5_PID" ]; then
+        kill -- "-$PROBE5_PID" 2>/dev/null || kill "$PROBE5_PID" 2>/dev/null
+        PROBE5_PID=
+    fi
+    for pid in "$CLIENT_CSD_PID" "$CLIENT_SSD_PID"; do
+        [ -n "$pid" ] && kill "$pid" 2>/dev/null
+    done
+    CLIENT_CSD_PID=
+    CLIENT_SSD_PID=
+    if [ "$STARTED_LATE" = 1 ]; then
+        "$RUN_SHELL" --name "$LATE_NAME" --stop >/dev/null 2>&1
+        STARTED_LATE=0
     fi
 }
 trap stop_all EXIT INT TERM HUP
@@ -550,6 +569,73 @@ call "$HOOK.WindowClose" probe-default
 sleep 0.5
 "$RUN_SHELL" --name "$NOEXT_NAME" --stop >/dev/null 2>&1
 STARTED_NOEXT=0
+
+echo "== a proxy started before the extension =="
+SSD_FRAME_TEST_HOOK=1 \
+SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
+SSD_FRAME_TEST_EXTRA_EXTENSION_DISABLED=1 \
+SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
+    "$RUN_SHELL" --name "$LATE_NAME" --size "$SIZE" >/dev/null ||
+    die "the late-readiness shell did not start"
+STARTED_LATE=1
+# shellcheck disable=SC1090
+. "$LATE_STATE/env.sh"
+LATE_LOG=$LATE_STATE/shell.log
+LATE_PROXY_LOG=$LATE_STATE/proxy.log
+setsid "$PROBE" --listen late-proxy >"$LATE_PROXY_LOG" 2>&1 &
+PROBE5_PID=$!
+for _ in $(seq 1 50); do
+    [ -S "$XDG_RUNTIME_DIR/late-proxy" ] && break
+    sleep 0.1
+done
+check 'the proxy starts without the extension' \
+    "$(grep -q 'shell_ready=false' "$LATE_PROXY_LOG" && echo 1 || echo 0)"
+
+WAYLAND_DISPLAY=late-proxy SSD_DECORATION_TEST_SINGLE=1 \
+SSD_DECORATION_TEST_STAY=1 setsid "$CLIENT" \
+    >"$LATE_STATE/client-csd.log" 2>&1 &
+CLIENT_CSD_PID=$!
+WINDOWS=0
+for _ in $(seq 1 100); do
+    WINDOWS=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
+    [ "$WINDOWS" -ge 1 ] && break
+    sleep 0.1
+done
+TAG=$(field 'd["windows"][0].get("tag", "")' 2>/dev/null || true)
+check 'a client before the extension stays untagged' \
+    "$([ "$WINDOWS" -ge 1 ] && [ -z "$TAG" ] && echo 1 || echo 0)" "tag=${TAG:-none}"
+
+gnome-extensions enable "$EXT_UUID"
+for _ in $(seq 1 50); do
+    grep -qF '[ssd-frame-shell] enabled' "$LATE_LOG" && break
+    sleep 0.1
+done
+check 'the extension can be enabled at runtime' \
+    "$(grep -qF '[ssd-frame-shell] enabled' "$LATE_LOG" && echo 1 || echo 0)"
+
+WAYLAND_DISPLAY=late-proxy SSD_DECORATION_TEST_SINGLE=1 \
+SSD_DECORATION_TEST_STAY=1 setsid "$CLIENT" \
+    >"$LATE_STATE/client-ssd.log" 2>&1 &
+CLIENT_SSD_PID=$!
+WINDOWS=0
+for _ in $(seq 1 100); do
+    WINDOWS=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
+    [ "$WINDOWS" -ge 2 ] && break
+    sleep 0.1
+done
+TAGGED=$(field 'sum(1 for w in d["windows"] if w.get("tag") == "ssd-frame:ssd")' 2>/dev/null || echo 0)
+check 'the next client through the same proxy is tagged' \
+    "$([ "$TAGGED" -ge 1 ] && echo 1 || echo 0)" "tagged=$TAGGED"
+check 'the Shell decorates the late client' \
+    "$(grep -q 'decorate' "$LATE_LOG" && echo 1 || echo 0)"
+call "$HOOK.WindowClose" probe-default
+call "$HOOK.WindowClose" probe-default
+kill "$CLIENT_CSD_PID" "$CLIENT_SSD_PID" 2>/dev/null || true
+kill "$PROBE5_PID" 2>/dev/null || true
+PROBE5_PID=
+sleep 0.3
+"$RUN_SHELL" --name "$LATE_NAME" --stop >/dev/null 2>&1
+STARTED_LATE=0
 
 echo
 echo "== $CHECKS checks, $FAILURES failed =="

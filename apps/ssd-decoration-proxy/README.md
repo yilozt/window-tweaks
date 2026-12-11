@@ -110,8 +110,10 @@ The `SSD_DECORATION_TEST_*` variables belong to the bundled test client
   the bar per window once the Shell side has per-app rules.
 - Toplevels tagged after they map are picked up by the extension's poll, but
   the proxy's decision is per toplevel at creation time.
-- Readiness is checked once at startup: the extension writes
+- Readiness is checked when each client connects: the extension writes
   `$XDG_RUNTIME_DIR/ssd-frame-shell-ready` and refreshes it every 30 s, and
   the proxy withholds both decoration globals (and the tag manager) when the
-  file is missing or older than 90 s. `SSD_DECORATION_REQUIRE_SHELL=0` skips
-  the check for tests.
+  file is missing or older than 90 s. A proxy started before the extension
+  logs `shell_ready=false` and keeps serving; clients that connect after the
+  extension starts are decorated without restarting it.
+  `SSD_DECORATION_REQUIRE_SHELL=0` skips the check for tests.

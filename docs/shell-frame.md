@@ -349,11 +349,13 @@ Acceptance:
   tag before the client's first commit. A client that can use CSD does so; a
   client that cannot stays an undecorated normal window. The nested host is
   not started and the session does not silently drop to the slower path.
-- Readiness is decided once, early: the extension writes
+- Readiness is checked when each client connects: the extension writes
   `$XDG_RUNTIME_DIR/ssd-frame-shell-ready` and refreshes it every 30 s; the
   proxy withholds both decoration globals (and the tag manager) when the file
-  is missing or older than 90 s. Mid-session extension crashes are not
-  recovered by switching backends.
+  is missing or older than 90 s. A proxy started before the extension logs
+  `shell_ready=false`; a client that connects after the extension is enabled
+  is still decorated, and an existing connection is never migrated. The smoke
+  test covers the late-enable case.
 - CSD: no tag/frame; normal Mutter window.
 - X11/Xwayland: out of scope for the first version; tag via X11 decoration
   hints only if needed later.
@@ -401,14 +403,14 @@ Acceptance:
   session mode, a unit and a session helper (`ssd-decoration-session
   --setup/--run`). The one-way session default switch and the nested deletion
   are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (44 checks, including
-  a dialog child in a CSD app), Qt client, two-monitor test,
-  fullscreen/overview state checks, latency check.
+- **P5 — tests. Mostly done.** Headless Shell smoke test (50 checks, including
+  a dialog child in a CSD app and a proxy started before the extension), Qt
+  client, two-monitor test, fullscreen/overview state checks, latency check.
   Open: real-session scanout and hardware fractional-scale/RTL checks.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 44 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 50 checks across
   the tag, reserved strip, drag, maximize/panel/restore, fullscreen,
   edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,
   dialog decoration and the no-extension readiness run.

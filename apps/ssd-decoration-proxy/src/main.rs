@@ -806,14 +806,17 @@ fn main() {
     }
 
     let policy = DecorationPolicy::from_env();
-    let decorations = shell_ready();
+    // Logged once for diagnostics; the actual decision is made per client
+    // connection, so a proxy started before the extension still decorates
+    // clients that connect after it.
+    let ready_at_startup = shell_ready();
     println!(
-        "[decor] decoration policy={} (SSD_DECORATION_POLICY) shell_ready={decorations}",
+        "[decor] decoration policy={} (SSD_DECORATION_POLICY) shell_ready={ready_at_startup}",
         policy.name()
     );
-    if !decorations {
+    if !ready_at_startup {
         println!(
-            "[decor] the Shell extension is not running; server-side decoration is not advertised"
+            "[decor] the Shell extension is not running at startup; a client that connects now keeps CSD"
         );
     }
 
@@ -856,7 +859,7 @@ fn main() {
     let err = server.run(|| {
         println!("[client] connection");
         ClientWlDisplay {
-            state: Rc::new(ClientState::new(policy, decorations)),
+            state: Rc::new(ClientState::new(policy, shell_ready())),
         }
     });
     eprintln!("[decor] proxy terminated: {err}");

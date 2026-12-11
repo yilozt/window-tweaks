@@ -14,8 +14,9 @@ export const SCHEMA_ID = 'org.gnome.shell.extensions.ssd-frame';
 const CHROME_VALUES = ['full', 'none'];
 const CHROME_LABELS = ['Decorated', 'No chrome'];
 
-export const CHROME_MODES = ['always', 'border'];
-const CHROME_MODE_LABELS = ['Always show a titlebar', 'Compact border'];
+export const CHROME_MODES = ['always', 'border', 'sliding'];
+const CHROME_MODE_LABELS = ['Always show a titlebar', 'Compact border',
+    'Sliding titlebar'];
 
 export function parseAppRules(text) {
     try {
@@ -156,7 +157,9 @@ export function buildPreferencesWindow(window, settings) {
     const modeRow = new Adw.ComboRow({
         title: 'Chrome mode',
         subtitle: 'Always keeps a titlebar above the content; the compact ' +
-            'border draws only a thin frame and reserves no space.',
+            'border draws only a thin frame and reserves no space; the ' +
+            'sliding titlebar stays hidden until the pointer reaches the ' +
+            'top edge.',
         model: Gtk.StringList.new(CHROME_MODE_LABELS),
         selected: Math.max(0,
             CHROME_MODES.indexOf(settings.get_string('chrome-mode'))),

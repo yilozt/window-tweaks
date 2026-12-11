@@ -25,6 +25,7 @@ const CLICK_DISTANCE = 12;
 const DOUBLE_CLICK_MS = 300;
 const SNAP_THRESHOLD = 16;
 const BORDER_WIDTH = 1;
+const SLIDE_POLL_MS = 50;
 
 /**
  * A frame is created only once a window carries the SSD tag. It owns:
@@ -48,7 +49,12 @@ export class Frame {
         this._preview = null;
         this._resizeLayer = null;
         this._resizeHandles = null;
-        this._chromeMode = options.chromeMode === 'border' ? 'border' : 'always';
+        this._slidingOpen = false;
+        this._slideClosing = false;
+        this._slideTimerId = 0;
+        this._chromeMode = ['border', 'sliding'].includes(options.chromeMode)
+            ? options.chromeMode
+            : 'always';
         this._baseHeight = options.height ?? TITLEBAR_HEIGHT;
         this._scale = this._monitorScale();
         this.height = Math.round(this._baseHeight * this._scale);
@@ -75,7 +81,7 @@ export class Frame {
             reactive: false,
             layout_manager: new Clutter.FixedLayout(),
         });
-        if (this._borderMode())
+        if (this._compactMode())
             this.actor.add_style_class_name('ssd-frame-border');
 
         this._effect = new RoundedContentEffect();
@@ -85,7 +91,7 @@ export class Frame {
             style_class: 'ssd-frame-titlebar',
             reactive: true,
             x_expand: true,
-            visible: !this._borderMode(),
+            visible: !this._compactMode(),
         });
         this.actor.add_child(this.titlebar);
 
@@ -155,6 +161,7 @@ export class Frame {
         this._layout();
         this._syncFocus();
         this.sync();
+        this._startSlideTimer();
 
         console.log(`[ssd-frame-shell] decorate ${win.get_id()} ` +
             `"${this._title()}" tag=${TAG_SSD} dialog=${this._isDialog} ` +
@@ -218,25 +225,37 @@ export class Frame {
         return this._chromeMode === 'border';
     }
 
+    _sliding() {
+        return this._chromeMode === 'sliding';
+    }
+
+    /**
+     * Border and sliding chrome reserve no strip: the client keeps the rect
+     * Mutter gave it and the frame follows it (with an outline) instead.
+     */
+    _compactMode() {
+        return this._borderMode() || this._sliding();
+    }
+
     _borderWidth() {
         return Math.max(1, Math.round(BORDER_WIDTH * this._scale));
     }
 
     /**
-     * Switch the chrome mode live. Border mode gives the reserved strip back
-     * to the client; always mode reserves it again. Maximized, fullscreen and
+     * Switch the chrome mode live. Border and sliding give the reserved strip
+     * back to the client; always reserves it again. Maximized, fullscreen and
      * tiled windows stay where Mutter put them; their own policy owns the
      * geometry.
      */
     _setChromeMode(mode) {
-        const next = mode === 'border' ? 'border' : 'always';
+        const next = ['border', 'sliding'].includes(mode) ? mode : 'always';
         if (next === this._chromeMode)
             return;
-        const wasBorder = this._borderMode();
         // A drag or snap owning the hidden titlebar must not outlive the mode.
         this._endDrag();
+        this._closeSlide(true);
         this._chromeMode = next;
-        if (next === 'border') {
+        if (this._compactMode()) {
             this.actor.add_style_class_name('ssd-frame-border');
             this.titlebar.visible = false;
             if (this.reserved && !this._overlay &&
@@ -249,13 +268,17 @@ export class Frame {
         } else {
             this.actor.remove_style_class_name('ssd-frame-border');
             this.titlebar.visible = true;
-            if (wasBorder)
-                this._reserve();
+            this._reserve();
         }
+        this.titlebar.translation_y = 0;
         this._lastLayout = null;
         this._applyFrameStyle();
         this._layout();
         this.sync();
+        if (this._sliding())
+            this._startSlideTimer();
+        else
+            this._stopSlideTimer();
         console.log(`[ssd-frame-shell] chrome ${this.win.get_id()} ` +
             `${this._chromeMode} reserved=${this.reserved}`);
     }
@@ -342,6 +365,7 @@ export class Frame {
             return;
         this._destroyed = true;
         this._endDrag();
+        this._stopSlideTimer();
         try {
             this.win.disconnectObject(this);
         } catch (_e) {
@@ -382,7 +406,7 @@ export class Frame {
     }
 
     _reserve() {
-        if (this.reserved || this._borderMode())
+        if (this.reserved || this._compactMode())
             return;
         if (this.win.is_maximized() || this.win.is_fullscreen() ||
             this.win.minimized)
@@ -416,8 +440,14 @@ export class Frame {
     }
 
     _overlayMode() {
+        if (this.win.is_fullscreen())
+            return false;
+        // The sliding bar has no reserved strip; it floats over the content
+        // while it is out (or still retracting).
+        if (this._sliding())
+            return this._slidingOpen || this._slideClosing;
         // Border mode owns no strip; the frame just follows the client rect.
-        if (this._borderMode() || this.win.is_fullscreen())
+        if (this._borderMode())
             return false;
         if (this.win.is_maximized())
             return !this._panelEligible();
@@ -462,7 +492,9 @@ export class Frame {
         if (overlay !== this._overlay) {
             this._overlay = overlay;
             this.titlebar.remove_style_class_name('ssd-frame-overlay');
-            if (overlay)
+            // A tiled/top-edge bar is flush with the monitor edge; a sliding
+            // bar keeps its rounded top corners over the content.
+            if (overlay && !this._sliding())
                 this.titlebar.add_style_class_name('ssd-frame-overlay');
             this.restack();
             this._applyFrameStyle();
@@ -475,7 +507,7 @@ export class Frame {
             // it above the window actor so it stays clickable.
             this.actor.set_position(r.x, r.y);
             this.actor.set_size(width, this.height);
-        } else if (this._borderMode()) {
+        } else if (this._compactMode()) {
             // Compact border: a thin frame just outside the client, with no
             // reserved strip and no titlebar.
             const border = this._borderWidth();
@@ -485,7 +517,8 @@ export class Frame {
             this.actor.set_position(r.x, r.y - this.height);
             this.actor.set_size(width, height + this.height);
         }
-        this.titlebar.visible = !this._borderMode();
+        this.titlebar.visible = !this._compactMode() ||
+            (this._sliding() && (this._slidingOpen || this._slideClosing));
         this.titlebar.set_position(0, 0);
         this.titlebar.set_size(width, this.height);
         this._layoutResizeLayer();
@@ -496,8 +529,9 @@ export class Frame {
             const scale = this._scale;
             const texelScale = this.clientActor.get_resource_scale() || 1;
             // The titlebar hides the top corners; clip only the bottom ones.
-            // Border mode has no titlebar, so all four corners are rounded.
-            const radii = this._borderMode()
+            // Compact modes have no fixed titlebar above the content, so all
+            // four corners are rounded.
+            const radii = this._compactMode()
                 ? this._radii.map(value => Math.round(value * scale))
                 : [0, 0,
                     Math.round(this._radii[2] * scale),
@@ -516,15 +550,15 @@ export class Frame {
             `${r.x},${r.y},${width}x${height}`;
         if (this._lastLayout !== key) {
             this._lastLayout = key;
-            const border = this._borderMode() ? this._borderWidth() : 0;
+            const border = this._compactMode() ? this._borderWidth() : 0;
             const left = this._overlay ? r.x : r.x - border;
             const top = this._overlay
                 ? r.y
-                : (this._borderMode() ? r.y - border : r.y - this.height);
+                : (this._compactMode() ? r.y - border : r.y - this.height);
             const outerWidth = width + 2 * border;
             const outerHeight = this._overlay
                 ? this.height
-                : (this._borderMode() ? height + 2 * border
+                : (this._compactMode() ? height + 2 * border
                     : height + this.height);
             console.log(`[ssd-frame-shell] layout ${this.win.get_id()} ` +
                 `${this._chromeMode} ${left},${top} ` +
@@ -548,10 +582,10 @@ export class Frame {
         // A tiled/edge-aligned window is not floating; libadwaita removes the
         // large shadow there, so the overlay strip gets a flat edge instead.
         // The compact border is its own outline and needs no shadow.
-        const border = this._borderMode() ? this._borderWidth() : 0;
+        const border = this._compactMode() ? this._borderWidth() : 0;
         const cssRadii = this._radii.map(value => `${value + border}px`).join(' ');
         let style = `border-radius: ${cssRadii};`;
-        if (this._borderMode()) {
+        if (this._compactMode()) {
             const color = this._themeMode === 'hc' ? '#ffffff'
                 : (this._themeMode === 'dark'
                     ? 'rgba(255, 255, 255, 0.14)'
@@ -563,7 +597,7 @@ export class Frame {
             style += ` box-shadow: ${shadow};`;
         }
         this.actor.set_style(style);
-        const source = this._borderMode()
+        const source = this._compactMode()
             ? 'border'
             : (this._overlay ? 'flat' : (focused ? 'focus' : 'backdrop'));
         if (this._shadowSource !== source) {
@@ -590,6 +624,101 @@ export class Frame {
                 `${focused ? 'true' : 'false'}`);
         }
         this._applyFrameStyle();
+    }
+
+    /**
+     * The sliding bar has no actor to hover while it is hidden, and a stage
+     * captured-event would stop arriving after the drag grab. Watch the
+     * pointer from a small timeout instead: it also works while another
+     * application holds a grab.
+     */
+    _startSlideTimer() {
+        if (this._slideTimerId || !this._sliding())
+            return;
+        this._slideTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            SLIDE_POLL_MS, () => {
+                if (this._destroyed) {
+                    this._slideTimerId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+                if (this._sliding() && this.actor?.visible) {
+                    const [x, y] = global.get_pointer();
+                    this._updateSlide(x, y);
+                }
+                return GLib.SOURCE_CONTINUE;
+            });
+    }
+
+    _stopSlideTimer() {
+        if (!this._slideTimerId)
+            return;
+        GLib.source_remove(this._slideTimerId);
+        this._slideTimerId = 0;
+    }
+
+    _updateSlide(x, y) {
+        if (this._destroyed || this._closing || !this._sliding() ||
+            this._drag || this._slideClosing)
+            return;
+        const r = this.win.get_frame_rect();
+        const inside = x >= r.x && x < r.x + Math.max(1, r.width);
+        if (this._slidingOpen) {
+            if (!inside || y < r.y || y >= r.y + this.height)
+                this._closeSlide();
+            return;
+        }
+        const trigger = Math.max(2, Math.round(8 * this._scale));
+        if (inside && y >= r.y && y < r.y + trigger)
+            this._openSlide();
+    }
+
+    _openSlide() {
+        if (this._destroyed || this._slidingOpen || this._slideClosing)
+            return;
+        const r = this.win.get_frame_rect();
+        this._slidingOpen = true;
+        this._lastLayout = null;
+        this._layout();
+        this.titlebar.translation_y = -this.height;
+        this.titlebar.ease({
+            translation_y: 0,
+            duration: 140,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+        console.log(`[ssd-frame-shell] slide ${this.win.get_id()} open ` +
+            `y=${r.y} bar=${Math.max(1, r.width)}x${this.height}`);
+    }
+
+    /**
+     * Retract the bar. The frame stays above the client until the transition
+     * ends, so the bar does not disappear behind the content mid-slide.
+     */
+    _closeSlide(immediate = false) {
+        if (this._destroyed || (!this._slidingOpen && !this._slideClosing))
+            return;
+        this._slidingOpen = false;
+        if (immediate) {
+            this._slideClosing = false;
+            this.titlebar.translation_y = 0;
+            this._lastLayout = null;
+            this._layout();
+            return;
+        }
+        this._slideClosing = true;
+        this.titlebar.ease({
+            translation_y: -this.height,
+            duration: 120,
+            mode: Clutter.AnimationMode.EASE_IN_QUAD,
+            onComplete: () => {
+                if (this._destroyed || !this.titlebar)
+                    return;
+                this._slideClosing = false;
+                this.titlebar.translation_y = 0;
+                this._lastLayout = null;
+                this._layout();
+                console.log(`[ssd-frame-shell] slide ${this.win.get_id()} close`);
+            },
+        });
     }
 
     _buildResizeLayer() {
@@ -643,13 +772,13 @@ export class Frame {
         if (!this._resizeLayer || this._destroyed)
             return;
         const r = this.win.get_frame_rect();
-        const border = this._borderMode() ? this._borderWidth() : 0;
+        const border = this._compactMode() ? this._borderWidth() : 0;
         const top = this._overlay
             ? r.y
-            : (this._borderMode() ? r.y - border : r.y - this.height);
+            : (this._compactMode() ? r.y - border : r.y - this.height);
         const height = this._overlay
             ? r.height
-            : (this._borderMode() ? r.height + 2 * border
+            : (this._compactMode() ? r.height + 2 * border
                 : r.height + this.height);
         const width = Math.max(1, r.width + 2 * border);
         const edge = Math.max(2, Math.round(6 * this._scale));
@@ -688,6 +817,8 @@ export class Frame {
         const panel = this._panelEligible();
         const visible = !win.minimized && !win.is_fullscreen() && !panel &&
             !Main.overview.visible && onScreen;
+        if (!visible)
+            this._closeSlide(true);
         if (this.actor.visible !== visible) {
             console.log(`[ssd-frame-shell] state ${this.win.get_id()} ` +
                 `visible=${visible} overview=${Main.overview.visible} ` +

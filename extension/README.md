@@ -15,6 +15,10 @@ Current behaviour:
 - `chrome-mode=border`: no strip and no titlebar; a 1 px frame follows the
   client rect, all four content corners are rounded and the frame has no
   shadow;
+- `chrome-mode=sliding`: the same compact outline, with a hidden titlebar that
+  slides down over the content when the pointer reaches the top edge and
+  retracts when the pointer leaves the bar; the revealed bar drags, maximizes
+  and closes like the reserved one;
 - windows with no room above them (tiled, or moved to the work-area top): the
   frame switches to an overlay strip above the content instead of pushing it
   under the panel;
@@ -63,8 +67,8 @@ Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 - real-session packaging and the one-way session switchover (the proxy has a
   listening mode and a unit, but the shipped session still starts the
   router/nested backend);
-- the sliding (auto-hide) titlebar, the hover capsule and window-colour
-  sampling (P6; the always and compact-border modes are in);
+- the hover capsule mode and window-colour sampling (P6; the always,
+  compact-border and sliding modes are in);
 - fullscreen scanout is only checked as "effect off, frame hidden" in the
   headless shell, not on real hardware.
 
@@ -85,7 +89,7 @@ gnome-extensions prefs ssd-frame@local
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 98 checks
+extension/script/smoke-test.sh       # 105 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
@@ -100,7 +104,8 @@ decoration proxy around the bundled GTK client and checks:
 - the proxy tags `ssd-frame:ssd` and the Shell decorates the window;
 - the client is moved down by the titlebar height;
 - switching `chrome-mode` to border gives the strip back to the client;
-  switching back reserves it again;
+  switching to sliding keeps the strip free and slides the titlebar out on a
+  top-edge hover, and switching back reserves it again;
 - dragging moves the window by the same delta as the pointer;
 - double-click maximizes, the panel title takes over and restore returns the
   frame;

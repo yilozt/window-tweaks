@@ -338,12 +338,57 @@ check 'the compact border draws no shadow' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'shadow .* border' && echo 1 || echo 0)"
 call "$HOOK.CaptureStage" "$STATE/chrome-border.png"
 
+echo "== sliding titlebar mode =="
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame chrome-mode sliding
+sleep 0.7
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'the sliding chrome drops the reserved strip' \
+    "$([ -n "$OLD_Y" ] && [ "$NEW_Y" = "$OLD_Y" ] && echo 1 || echo 0)" \
+    "y=$NEW_Y expected=${OLD_Y:-unknown}"
+check 'the frame switches to the sliding chrome' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* sliding' && echo 1 || echo 0)"
+
+SX=$(field 'd["windows"][0]["frame_rect"]["x"]')
+SY=$(field 'd["windows"][0]["frame_rect"]["y"]')
+SW=$(field 'd["windows"][0]["frame_rect"]["width"]')
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((SX + SW / 2))" "$((SY + 2))"
+sleep 0.5
+check 'hovering the top edge slides the titlebar out' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'slide .* open' && echo 1 || echo 0)"
+check 'the sliding bar floats over the content' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
+call "$HOOK.CaptureStage" "$STATE/chrome-sliding.png"
+
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((SX + SW / 2))" "$((SY + 19))"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((SX + SW / 2 + 60))" "$((SY + 19))"
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+SLID_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+SLID_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+SLID_W=$(field 'd["windows"][0]["frame_rect"]["width"]')
+check 'the revealed bar drags the window' \
+    "$([ $((SLID_X - SX)) -ge 50 ] && [ $((SLID_X - SX)) -le 70 ] && \
+        [ "$SLID_Y" = "$SY" ] && echo 1 || echo 0)" \
+    "dx=$((SLID_X - SX)) dy=$((SLID_Y - SY))"
+
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 200))"
+sleep 0.6
+check 'leaving the bar slides it away' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'slide .* close' && echo 1 || echo 0)"
+
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame chrome-mode always
 sleep 0.7
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'switching back reserves the titlebar strip' \
-    "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
+check 'switching back from sliding reserves the titlebar strip' \
+    "$([ "$NEW_Y" = $((SY + 37)) ] && echo 1 || echo 0)" "y=$NEW_Y"
 check 'the always chrome is back' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* always' && echo 1 || echo 0)"
 
@@ -352,9 +397,11 @@ Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 W=$(field 'd["windows"][0]["frame_rect"]["width"]')
 
 echo "== dragging the titlebar =="
+call "$HOOK.PointerMove" "$((X + W / 2))" "$((Y - 19))"
+sleep 0.1
 call "$HOOK.PointerButton" 1 true
 sleep 0.2
-call "$HOOK.PointerMove" $((TITLE_X + 80)) $((TITLE_Y + 40))
+call "$HOOK.PointerMove" $((X + W / 2 + 80)) $((Y + 21))
 sleep 0.2
 call "$HOOK.PointerButton" 1 false
 sleep 0.5

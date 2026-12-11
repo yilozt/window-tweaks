@@ -52,6 +52,9 @@ check('the chrome mode shows the default', chromeMode?.selected === 0);
 chromeMode.selected = 1;
 check('changing the chrome mode writes the setting',
     settings.get_string('chrome-mode') === 'border');
+chromeMode.selected = 2;
+check('the chrome mode offers the sliding titlebar',
+    settings.get_string('chrome-mode') === 'sliding');
 
 const height = find(window, 'ssd-prefs-titlebar-height');
 check('the window has a titlebar height row', height !== null);

@@ -76,10 +76,9 @@ export class FrameTracker {
         } catch (e) {
             console.log(`[ssd-frame-shell] ignoring app-rules: ${e}`);
         }
+        const mode = this._settings.get_string('chrome-mode');
         this._config = {
-            chromeMode: this._settings.get_string('chrome-mode') === 'border'
-                ? 'border'
-                : 'always',
+            chromeMode: ['border', 'sliding'].includes(mode) ? mode : 'always',
             height: this._settings.get_int('titlebar-height'),
             radius: this._effectiveRadius(),
             panelMerge: this._settings.get_boolean('panel-merge'),

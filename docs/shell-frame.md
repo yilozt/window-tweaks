@@ -116,21 +116,30 @@ has the table. A toplevel has only one tag, so a client that uses
 
 ## 5. Shell extension components
 
-P0 layout under `extension/`:
+Implemented layout under `extension/`:
 
 ```
 extension.js                 enable/disable
-lib/tracker.js               Meta.Window tag/poll ↔ Frame lifecycle; stacking
-lib/frame.js                 titlebar, buttons, reserved strip, drag, states
-stylesheet.css               P0 fixed light chrome
-script/smoke-test.sh         private headless Shell; tag, geometry, input
-README.md                    behaviour, limits, test
+lib/tracker.js               tag/poll ↔ Frame lifecycle, stacking, settings,
+                             readiness marker, theme and gtk.css reload
+lib/frame.js                 titlebar, buttons, reserved/overlay strip, drag,
+                             snapping, resize strips, panel eligibility
+lib/panelTitle.js            maximized title and controls in the top panel
+lib/decorationEffect.js      rounded-bottom-corner shader on the client actor
+lib/userStyle.js             window colours/radius subset of gtk.css
+stylesheet.css               theme classes, shadow, backdrop, snap preview
+schemas/                     extension GSettings schema
+script/smoke-test.sh         private headless Shell; state and input checks
+script/smoke-monitors.sh     two-monitor checks
+script/latency-check.sh      native vs the proxy route
+script/install.sh            user install/uninstall
+README.md                    behaviour, settings, limits, tests
 ```
 
-P1–P2 add `lib/frameController.js` (maximize/tile policy),
-`lib/decorationEffect.js` (rounded corners + box-shadow shader),
-`lib/styleResolver.js`, `lib/cssParse.js`, `lib/cssValues.js`,
-`lib/shadowProfile.js`, `lib/settings.js` and `schemas/`.
+`lib/frameController.js`, a full `lib/styleResolver.js`/`cssParse.js`
+libadwaita parser and `lib/shadowProfile.js` were not separated: the state
+machine lives in `frame.js`/`tracker.js`, and the style subset is
+`userStyle.js` plus the shader's corner SDF.
 
 The extension must not patch Shell methods; it only uses public Shell/Meta/St
 API, as the reference extensions do.
@@ -376,7 +385,9 @@ Acceptance:
   hardware verification.
 - **P3 — controls. Done.** Titlebar buttons, drag/double-click, all edge
   resizes, settings (`titlebar-height`, `corner-radius`, `panel-merge`,
-  `show-title`, `app-rules`) with live updates, and a per-app skip rule.
+  `show-title`, `app-rules`) with live updates, a per-app skip rule, and
+  dialog/modal toplevels. `panel-merge=false` keeps a maximized window on the
+  overlay strip instead of the panel.
 - **P4 — latency + switchover. Latency verified; switchover open.** The
   latency check meets p50 ≤ native + 1 ms and p95 ≤ native + 2 ms with the
   decorated probe. The nested route and `ssd-frame` packaging still exist and
@@ -384,14 +395,14 @@ Acceptance:
   session mode, a unit and a session helper (`ssd-decoration-session
   --setup/--run`). The one-way session default switch and the nested deletion
   are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (42 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (44 checks, including
   a dialog child in a CSD app), Qt client, two-monitor test,
   fullscreen/overview state checks, latency check.
   Open: real-session scanout and hardware fractional-scale/RTL checks.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 42 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 44 checks across
   the tag, reserved strip, drag, maximize/panel/restore, fullscreen,
   edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,
   dialog decoration and the no-extension readiness run.

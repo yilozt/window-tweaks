@@ -305,6 +305,10 @@ check 'the client moved down with the titlebar drag' \
 echo "== maximizing and restoring =="
 X=$NEW_X
 Y=$NEW_Y
+SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
+GSETTINGS=(gsettings --schemadir "$SCHEMA_DIR")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame panel-merge false
+sleep 0.3
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((X + W / 2))" "$((Y - 19))"
 call "$HOOK.PointerClick" "$((X + W / 2))" "$((Y - 19))" 1
@@ -313,10 +317,18 @@ sleep 0.8
 MAX=$(field 'd["windows"][0]["maximized"]')
 check 'double-click maximizes the window' \
     "$([ "$MAX" = True ] && echo 1 || echo 0)"
-check 'the frame hides when maximized' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 1 || echo 0)"
-check 'the panel title takes over when maximized' \
+check 'panel-merge=false keeps an overlay strip' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
+check 'panel-merge=false keeps the frame visible' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 0 || echo 1)"
+
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame panel-merge true
+sleep 0.7
+check 'enabling panel-merge takes the title into the panel' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'panel title [0-9]' && echo 1 || echo 0)"
+check 'enabling panel-merge hides the frame' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 1 || echo 0)"
 call "$HOOK.CaptureStage" "$STATE/p0-maximized.png"
 
 MARK=$(wc -l < "$LOG")

@@ -49,6 +49,7 @@ export class Frame {
         this.height = options.height ?? TITLEBAR_HEIGHT;
         this._settingsRadius = options.radius ?? CORNER_RADIUS;
         this._showTitle = options.showTitle ?? true;
+        this._panelMerge = options.panelMerge ?? true;
         this._radius = this._settingsRadius;
         this._userStyle = null;
 
@@ -165,9 +166,13 @@ export class Frame {
         this._layout();
     }
 
-    setSettings({height, radius, showTitle}) {
+    setSettings({height, radius, showTitle, panelMerge}) {
         if (this._destroyed)
             return;
+        if (panelMerge !== undefined && panelMerge !== this._panelMerge) {
+            this._panelMerge = panelMerge;
+            this.sync();
+        }
         if (radius !== undefined && radius !== this._settingsRadius) {
             this._settingsRadius = radius;
             this.applyUserStyle(this._userStyle);
@@ -290,7 +295,8 @@ export class Frame {
     }
 
     _panelEligible() {
-        return this.win.is_maximized() &&
+        return this._panelMerge &&
+            this.win.is_maximized() &&
             this.win.get_monitor() === Main.layoutManager.primaryIndex &&
             this.win === global.display.focus_window &&
             !Main.overview.visible;

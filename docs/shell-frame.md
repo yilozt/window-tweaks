@@ -313,9 +313,11 @@ Acceptance:
   tag before the client's first commit. A client that can use CSD does so; a
   client that cannot stays an undecorated normal window. The nested host is
   not started and the session does not silently drop to the slower path.
-- Readiness is decided once, early: the proxy checks the extension's D-Bus
-  name (or a settings/session marker) before it classifies the first client.
-  Mid-session extension crashes are not recovered by switching backends.
+- Readiness is decided once, early: the extension writes
+  `$XDG_RUNTIME_DIR/ssd-frame-shell-ready` and refreshes it every 30 s; the
+  proxy withholds both decoration globals (and the tag manager) when the file
+  is missing or older than 90 s. Mid-session extension crashes are not
+  recovered by switching backends.
 - CSD: no tag/frame; normal Mutter window.
 - X11/Xwayland: out of scope for the first version; tag via X11 decoration
   hints only if needed later.
@@ -333,7 +335,8 @@ Acceptance:
   tag round-trip through Mutter work; the frame actor sits directly below the
   client actor, paints, takes input, reserves the titlebar strip, drags by
   pointer delta, maximizes on double-click, and closes from its button. The
-  headless smoke test passes 17/17.
+  headless smoke test passes 20/20, including a run without the extension
+where the proxy withholds SSD.
 - **P1 — geometry.** Done: maximized windows show their title and controls in
   the top panel (focused, primary monitor) with the frame hidden; a window
   with no room above it (tiled or at the work-area top) switches the frame to
@@ -348,7 +351,8 @@ Acceptance:
   per-app/toolkit rules and settings.
 - **P4 — latency + switchover.** Baseline comparison, fullscreen scanout,
   deletion of the nested route and `ssd-frame` host packaging, docs and the
-  single-backend session policy.
+  single-backend session policy. The readiness handshake is already in
+  place.
 - **P5 — tests.** Headless Shell smoke test, tagged GTK/Qt/probe clients,
   maximize/tile/overview/fullscreen, real-session fullscreen scanout opt-in.
 

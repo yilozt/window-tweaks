@@ -65,6 +65,7 @@ normal Mutter window. `SSD_DECORATION_NO_TAG=1` disables tagging for debugging.
 | variable | effect |
 | --- | --- |
 | `SSD_DECORATION_POLICY` | `gtk-default` or `explicit` |
+| `SSD_DECORATION_REQUIRE_SHELL` | `0` skips the extension readiness check |
 | `SSD_DECORATION_NO_TAG` | do not set `xdg_toplevel_tag` |
 | `SSD_DECORATION_DECISION_FILE` | append one JSON decision per toplevel to this path |
 | `SSD_DECORATION_CHILD_DEBUG` | keep the client's stdout/stderr attached |
@@ -79,6 +80,8 @@ The `SSD_DECORATION_TEST_*` variables belong to the bundled test client
   the bar per window once the Shell side has per-app rules.
 - Toplevels tagged after they map are picked up by the extension's poll, but
   the proxy's decision is per toplevel at creation time.
-- The proxy does not check whether the Shell extension is installed yet; it
-  always advertises decorations. The readiness check (withhold the globals
-  when the extension is missing) is the next step.
+- Readiness is checked once at startup: the extension writes
+  `$XDG_RUNTIME_DIR/ssd-frame-shell-ready` and refreshes it every 30 s, and
+  the proxy withholds both decoration globals (and the tag manager) when the
+  file is missing or older than 90 s. `SSD_DECORATION_REQUIRE_SHELL=0` skips
+  the check for tests.

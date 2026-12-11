@@ -29,10 +29,12 @@
 
 use std::{
     cell::{Cell, RefCell},
-    env,
+    env, fs,
+    path::Path,
     process::exit,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, SystemTime},
 };
 
 use wl_proxy::{
@@ -251,9 +253,34 @@ fn log_win(win: &Rc<RefCell<WinInfo>>) {
     println!("[{}]", win.summary());
 }
 
+/// The Shell extension writes this file and refreshes it every 30 s. A stale
+/// file (the Shell or the extension died) is treated as "no extension", so
+/// clients keep CSD instead of losing their decorations.
+const READY_NAME: &str = "ssd-frame-shell-ready";
+const READY_MAX_AGE: Duration = Duration::from_secs(90);
+
+fn shell_ready() -> bool {
+    match env::var_os("SSD_DECORATION_REQUIRE_SHELL") {
+        Some(value) if value == "0" => return true,
+        _ => {}
+    }
+    let Some(dir) = env::var_os("XDG_RUNTIME_DIR") else {
+        return false;
+    };
+    let path = Path::new(&dir).join(READY_NAME);
+    let Ok(modified) = fs::metadata(&path).and_then(|meta| meta.modified()) else {
+        return false;
+    };
+    SystemTime::now()
+        .duration_since(modified)
+        .map(|age| age < READY_MAX_AGE)
+        .unwrap_or(false)
+}
+
 /// Per-connection state shared by all handlers of one client.
 struct ClientState {
     policy: DecorationPolicy,
+    decorations: bool,
     kde_bound: Cell<bool>,
     xdg_bound: Cell<bool>,
     tag_manager: RefCell<Option<Rc<XdgToplevelTagManagerV1>>>,
@@ -266,9 +293,10 @@ struct ClientState {
 }
 
 impl ClientState {
-    fn new(policy: DecorationPolicy) -> Self {
+    fn new(policy: DecorationPolicy, decorations: bool) -> Self {
         Self {
             policy,
+            decorations,
             kde_bound: Cell::new(false),
             xdg_bound: Cell::new(false),
             tag_manager: RefCell::new(None),
@@ -498,16 +526,19 @@ impl WlRegistryHandler for ClientWlRegistry {
     ) {
         if !self.init {
             self.init = true;
-            self.mapper
-                .add_synthetic_global(slf, ObjectInterface::ZxdgDecorationManagerV1, 1);
-            self.mapper.add_synthetic_global(
-                slf,
-                ObjectInterface::OrgKdeKwinServerDecorationManager,
-                1,
-            );
+            if self.state.decorations {
+                self.mapper
+                    .add_synthetic_global(slf, ObjectInterface::ZxdgDecorationManagerV1, 1);
+                self.mapper.add_synthetic_global(
+                    slf,
+                    ObjectInterface::OrgKdeKwinServerDecorationManager,
+                    1,
+                );
+            }
         }
 
-        if interface == ObjectInterface::XdgToplevelTagManagerV1
+        if self.state.decorations
+            && interface == ObjectInterface::XdgToplevelTagManagerV1
             && self.state.tag_manager.borrow().is_none()
         {
             let manager = slf.state().create_object::<XdgToplevelTagManagerV1>(1);
@@ -768,10 +799,16 @@ fn main() {
     }
 
     let policy = DecorationPolicy::from_env();
+    let decorations = shell_ready();
     println!(
-        "[decor] decoration policy={} (SSD_DECORATION_POLICY)",
+        "[decor] decoration policy={} (SSD_DECORATION_POLICY) shell_ready={decorations}",
         policy.name()
     );
+    if !decorations {
+        println!(
+            "[decor] the Shell extension is not running; server-side decoration is not advertised"
+        );
+    }
 
     let server = match SimpleProxy::new(Baseline::ALL_OF_THEM) {
         Ok(server) => server,
@@ -798,7 +835,7 @@ fn main() {
     let err = server.run(|| {
         println!("[client] connection");
         ClientWlDisplay {
-            state: Rc::new(ClientState::new(policy)),
+            state: Rc::new(ClientState::new(policy, decorations)),
         }
     });
     eprintln!("[decor] proxy terminated: {err}");

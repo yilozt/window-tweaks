@@ -29,13 +29,17 @@ RUN_SHELL=$ROOT/extension/test/run-test-shell.sh
 PROBE=$ROOT/target/debug/ssd-decoration-proxy
 CLIENT=$ROOT/apps/ssd-decoration-proxy/test/test-client
 NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-smoke-$$}
+NOEXT_NAME=$NAME-noext
 SIZE=1280x800
 EXT_UUID=ssd-frame@local
 HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
 HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
 STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
+NOEXT_STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}-noext
 PROBE_PID=
+PROBE2_PID=
 STARTED=0
+STARTED_NOEXT=0
 CHECKS=0
 FAILURES=0
 
@@ -94,9 +98,17 @@ stop_all() {
         kill -- "-$PROBE_PID" 2>/dev/null || kill "$PROBE_PID" 2>/dev/null
         PROBE_PID=
     fi
+    if [ -n "$PROBE2_PID" ]; then
+        kill -- "-$PROBE2_PID" 2>/dev/null || kill "$PROBE2_PID" 2>/dev/null
+        PROBE2_PID=
+    fi
     if [ "$STARTED" = 1 ]; then
         "$RUN_SHELL" --name "$NAME" --stop >/dev/null 2>&1
         STARTED=0
+    fi
+    if [ "$STARTED_NOEXT" = 1 ]; then
+        "$RUN_SHELL" --name "$NOEXT_NAME" --stop >/dev/null 2>&1
+        STARTED_NOEXT=0
     fi
 }
 trap stop_all EXIT INT TERM HUP
@@ -335,6 +347,33 @@ for _ in $(seq 1 30); do
     sleep 0.1
 done
 check 'the close button closes the client' "$CLOSED"
+
+echo "== without the extension: no SSD advertisement =="
+SSD_FRAME_TEST_HOOK=1 \
+    "$RUN_SHELL" --name "$NOEXT_NAME" --size "$SIZE" >/dev/null ||
+    die "the no-extension shell did not start"
+STARTED_NOEXT=1
+# shellcheck disable=SC1090
+. "$NOEXT_STATE/env.sh"
+setsid "$PROBE" -- "$CLIENT" >"$STATE/probe-noext.log" 2>&1 &
+PROBE2_PID=$!
+WINDOWS=0
+for _ in $(seq 1 100); do
+    WINDOWS=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
+    [ "$WINDOWS" = 1 ] && break
+    sleep 0.1
+done
+check 'the client still maps without the extension' \
+    "$([ "$WINDOWS" = 1 ] && echo 1 || echo 0)"
+TAG=$(field 'd["windows"][0].get("tag", "")' 2>/dev/null || true)
+check 'no toplevel tag without the extension' \
+    "$([ -z "$TAG" ] && echo 1 || echo 0)" "tag=${TAG:-none}"
+check 'the proxy reports the extension is missing' \
+    "$(grep -q 'shell_ready=false' "$STATE/probe-noext.log" && echo 1 || echo 0)"
+call "$HOOK.WindowClose" probe-default
+sleep 0.5
+"$RUN_SHELL" --name "$NOEXT_NAME" --stop >/dev/null 2>&1
+STARTED_NOEXT=0
 
 echo
 echo "== $CHECKS checks, $FAILURES failed =="

@@ -32,12 +32,15 @@ asserts in `meta_window_get_workspaces()` once the workspace state is gone.
 Use the client actor's visibility, `win.get_monitor()` and
 `Meta.Workspace.get_work_area_for_monitor()` instead.
 
+While enabled, the extension writes
+`$XDG_RUNTIME_DIR/ssd-frame-shell-ready` and refreshes it every 30 s; the
+decoration proxy withholds server-side decoration when that file is missing
+or older than 90 s, so a client keeps its CSD instead of losing its chrome.
+
 Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 
 - max/tile policy: a maximized window currently loses its titlebar; tiled
   windows overlap their neighbours; the top edge cannot resize;
-- the decoration proxy always advertises SSD, even when this extension is
-  missing (readiness handshake);
 - per-corner radius/shadow/outline shader, style from libadwaita and
   `~/.config/gtk-4.0/gtk.css`, light/dark/high-contrast;
 - dialogs, per-app rules, settings, real-session packaging.

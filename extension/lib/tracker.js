@@ -7,6 +7,7 @@
 // Nothing here changes a client that is not tagged: CSD windows stay normal
 // Mutter windows.
 
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 
@@ -17,6 +18,8 @@ import {PanelTitle} from './panelTitle.js';
 
 const POLL_MS = 150;
 const TAG_TIMEOUT_US = 5_000_000;
+const READY_NAME = 'ssd-frame-shell-ready';
+const READY_REFRESH_SECONDS = 30;
 
 export class FrameTracker {
     enable() {
@@ -42,6 +45,14 @@ export class FrameTracker {
         this._panelTitle = new PanelTitle();
         this._panelTitle.enable();
 
+        // The decoration proxy only advertises SSD while this file is fresh.
+        this._writeReady();
+        this._readyId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
+            READY_REFRESH_SECONDS, () => {
+                this._writeReady();
+                return GLib.SOURCE_CONTINUE;
+            });
+
         this._pollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, POLL_MS, () => {
             this._poll();
             return GLib.SOURCE_CONTINUE;
@@ -54,6 +65,11 @@ export class FrameTracker {
     }
 
     destroy() {
+        if (this._readyId) {
+            GLib.source_remove(this._readyId);
+            this._readyId = 0;
+        }
+        this._clearReady();
         if (this._pollId) {
             GLib.source_remove(this._pollId);
             this._pollId = 0;
@@ -76,6 +92,38 @@ export class FrameTracker {
         this._watched.clear();
         this._seenAt.clear();
         this._skipped.clear();
+    }
+
+    _readyPath() {
+        const dir = GLib.get_user_runtime_dir();
+        if (!dir)
+            return null;
+        return GLib.build_filenamev([dir, READY_NAME]);
+    }
+
+    _writeReady() {
+        const path = this._readyPath();
+        if (!path)
+            return;
+        try {
+            const file = Gio.File.new_for_path(path);
+            file.replace_contents(
+                `${Math.floor(GLib.get_monotonic_time() / 1000)}\n`,
+                null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+        } catch (e) {
+            console.log(`[ssd-frame-shell] could not write ${path}: ${e}`);
+        }
+    }
+
+    _clearReady() {
+        const path = this._readyPath();
+        if (!path)
+            return;
+        try {
+            Gio.File.new_for_path(path).delete(null);
+        } catch (_e) {
+            // already gone
+        }
     }
 
     _watch(win) {

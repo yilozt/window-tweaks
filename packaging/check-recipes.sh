@@ -206,6 +206,8 @@ check "PKGBUILD package() installs the frame binary" \
     package_has "$PACKAGE_FN" '$pkgdir/usr/bin/ssd-frame'
 check "PKGBUILD package() installs the settings binary" \
     package_has "$PACKAGE_FN" '$pkgdir/usr/bin/extension/prefs.js'
+check "PKGBUILD package() installs the proxy binary" \
+    package_has "$PACKAGE_FN" '$pkgdir/usr/bin/ssd-decoration-proxy'
 check "PKGBUILD build() includes both binaries" \
     bash -c 'grep -Fq -- "--package ssd-decoration-proxy --package ssd-frame" "$1"' \
         _ "$PKGBUILD"
@@ -381,6 +383,9 @@ check "Debian install lists the frame binary" \
 check "Debian install lists the settings binary" \
     grep -Eq '^debian/cargo-target/release/extension/prefs.js[[:space:]]+usr/bin$' \
         "$DEB_INSTALL"
+check "Debian install lists the proxy binary" \
+    grep -Eq '^debian/cargo-target/release/ssd-decoration-proxy[[:space:]]+usr/bin$' \
+        "$DEB_INSTALL"
 check "Debian install ships the licenses" \
     grep -Fq 'usr/share/doc/ssd-frame' "$DEB_INSTALL"
 check "Debian conffiles covers the autostart entry" \
@@ -431,6 +436,12 @@ check "RPM spec ships no system-manager unit" \
     bash -c '! grep -Fq "/etc/systemd/system" "$1"' _ "$RPM_SPEC"
 check "RPM spec ships the Shell extension" \
     grep -Fq '%{_datadir}/gnome-shell/extensions/window-tweaks@yilozt' "$RPM_SPEC"
+check "RPM spec ships the Shell frame extension" \
+    grep -Fq '%{_datadir}/gnome-shell/extensions/ssd-frame@local' "$RPM_SPEC"
+check "RPM spec ships the Shell frame schema" \
+    grep -Fq '%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml' "$RPM_SPEC"
+check "RPM spec ships the proxy binary" \
+    grep -Fq '%{_bindir}/ssd-decoration-proxy' "$RPM_SPEC"
 check "openSUSE notes map Mesa gbm" \
     grep -Fq 'Mesa-libgbm-devel' "$ROOT/packaging/opensuse/README.md"
 check "openSUSE notes use pkgconf-pkg-config" \
@@ -492,6 +503,12 @@ check "openSUSE spec requires glib2" \
 check "openSUSE spec ships the appearance schema" \
     grep -Fq '%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml' \
         "$OPENSUSE_SPEC"
+check "openSUSE spec ships the Shell frame extension" \
+    grep -Fq '%{_datadir}/gnome-shell/extensions/ssd-frame@local' "$OPENSUSE_SPEC"
+check "openSUSE spec ships the Shell frame schema" \
+    grep -Fq '%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml' "$OPENSUSE_SPEC"
+check "openSUSE spec ships the proxy binary" \
+    grep -Fq '%{_bindir}/ssd-decoration-proxy' "$OPENSUSE_SPEC"
 check "openSUSE spec calls the session installer" \
     grep -Fq 'install-session.sh' "$OPENSUSE_SPEC"
 check "openSUSE spec stages into buildroot" \
@@ -557,6 +574,10 @@ check "staged install writes the autostart entry" \
     test -f "$STAGE/etc/xdg/autostart/ssd-decoration-session-setup.desktop"
 check "staged install writes the Shell extension" \
     test -f "$STAGE/usr/share/gnome-shell/extensions/window-tweaks@yilozt/metadata.json"
+check "staged install writes the Shell frame extension" \
+    test -f "$STAGE/usr/share/gnome-shell/extensions/ssd-frame@local/metadata.json"
+check "staged install writes the Shell frame schema" \
+    test -f "$STAGE/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml"
 check "staged install writes the appearance schema" \
     test -f "$STAGE/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml"
 check "staged package ships no compiled schema cache" \

@@ -19,7 +19,7 @@ router/frame sources or the long-running session contract described in
 
 ## What the package installs
 
-The recipes build three binaries and then call the existing installer with
+The recipes build four binaries and then call the existing installer with
 `--system --prefix /usr --sysconfdir /etc --destdir <package root>`:
 
 | Path | Purpose |
@@ -27,13 +27,16 @@ The recipes build three binaries and then call the existing installer with
 | `/usr/bin/ssd-decoration-proxy` | session Wayland router |
 | `/usr/bin/ssd-frame` | nested libadwaita frame / compositor |
 | `/usr/bin/extension/prefs.js` | standalone GTK 4 / libadwaita appearance settings app |
+| `/usr/bin/ssd-decoration-proxy` | Shell-frame decoration proxy (single program or `--listen`) |
 | `/usr/bin/ssd-decoration-session` | per-user setup, launch and status helper |
 | `/usr/bin/ssd-decoration-proxy` | `ExecStart` wrapper for the user service |
 | `/usr/lib/systemd/user/ssd-decoration-proxy.{socket,service}` | systemd **user** unit templates |
 | `/usr/lib/systemd/user-preset/80-ssd-decoration-proxy.preset` | enables the user socket when presets are applied |
 | `/etc/xdg/autostart/ssd-decoration-session-setup.desktop` | runs `ssd-decoration-session --setup` at GNOME login |
 | `/usr/share/gnome-shell/extensions/window-tweaks@yilozt/` | Shell launch integration |
+| `/usr/share/gnome-shell/extensions/ssd-frame@local/` | Shell frame backend (titlebar, panel title, rounded content, settings) |
 | `/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml` | shared appearance schema (26 keys) |
+| `/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml` | Shell frame settings schema |
 | `/usr/share/applications/org.gnome.shell.extensions.window-tweaks.Settings.desktop` | settings app launcher |
 | `/usr/share/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg` | settings app icon |
 | `/usr/share/doc/ssd-frame/` | architecture, router, frame, session, menu and packaging docs, plus the env example |
@@ -207,11 +210,14 @@ extension with `gnome-extensions` when it is available. The service has
 router without a per-user upstream. A Shell reload or logout/login may be
 needed before the extension takes effect.
 
-The Shell extension is installed at
-`/usr/share/gnome-shell/extensions/window-tweaks@yilozt`; `/usr/share` is in the
-default `XDG_DATA_DIRS`. A custom prefix would require the packager to add
-`$PREFIX/share` to `XDG_DATA_DIRS`. The extension is still enabled per user;
-the package does not write dconf.
+The Shell extensions are installed at
+`/usr/share/gnome-shell/extensions/window-tweaks@yilozt` and
+`.../ssd-frame@local`; `/usr/share` is in the default `XDG_DATA_DIRS`. A
+custom prefix would require the packager to add `$PREFIX/share` to
+`XDG_DATA_DIRS`. Both are enabled per user; the package does not write dconf.
+The shipped session still starts the router (nested backend); the Shell frame
+extension and proxy are available for the opt-in route
+(`ssd-decoration-session --run`), not enabled by the package.
 
 The appearance schema is system-wide, but every value is per user. The
 `extension/prefs.js` app writes only through `gio::Settings` (dconf); the

@@ -400,10 +400,11 @@ Acceptance:
   overlay strip instead of the panel.
 - **P4 — latency + switchover. Latency verified; switchover open.** The
   latency check meets p50 ≤ native + 1 ms and p95 ≤ native + 2 ms with the
-  decorated probe. The nested route and `ssd-frame` packaging still exist and
-  the shipped session still starts the router; the proxy has a listening
-  session mode, a unit, a session helper (`ssd-decoration-session
-  --setup/--run`) and a per-user installer
+  decorated probe. The recipes now build and install the proxy and the Shell
+  extension (plus its schema); the nested route and `ssd-frame` packaging
+  still exist, and the shipped session still starts the router. The proxy has
+  a listening session mode, a unit, a session helper
+  (`ssd-decoration-session --setup/--run`) and a per-user installer
   (`install-session.sh`, verified in a temporary home). The one-way session
   default switch and the nested deletion are the remaining steps.
 - **P5 — tests. Mostly done.** Headless Shell smoke test (56 checks, including

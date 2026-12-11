@@ -44,7 +44,7 @@ override_dh_auto_build:
 	done; \
 	[ "$$missing" -eq 0 ] || exit 1
 	cargo build --release --locked $(CARGO_OFFLINE) $(CARGO_VENDOR_CONFIG) \
-		--package ssd-decoration-proxy --package ssd-frame --package extension/prefs.js
+		--package ssd-decoration-proxy --package ssd-frame --package extension/prefs.js --package ssd-decoration-proxy
 
 override_dh_auto_test:
 	@# The router tests need a live Wayland session; the headless session

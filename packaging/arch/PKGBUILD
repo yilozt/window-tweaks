@@ -90,7 +90,7 @@ build() {
     done
 
     export CARGO_TARGET_DIR="$srcdir/target"
-    cargo build --release --locked --package ssd-decoration-proxy --package ssd-frame --package extension/prefs.js
+    cargo build --release --locked --package ssd-decoration-proxy --package ssd-frame --package extension/prefs.js --package ssd-decoration-proxy
 }
 
 package() {
@@ -106,6 +106,8 @@ package() {
         "$pkgdir/usr/bin/ssd-frame"
     install -Dm755 "$srcdir/target/release/extension/prefs.js" \
         "$pkgdir/usr/bin/extension/prefs.js"
+    install -Dm755 "$srcdir/target/release/ssd-decoration-proxy" \
+        "$pkgdir/usr/bin/ssd-decoration-proxy"
 
     apps/ssd-decoration-proxy/script/install-session.sh --system \
         --prefix /usr \

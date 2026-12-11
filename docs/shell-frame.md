@@ -393,10 +393,10 @@ Acceptance:
   with gtk.css radius and per-corner radius overrides), outline,
   light/dark/high-contrast, focused/backdrop titlebar and
   effect-off in fullscreen/maximized are in. The titlebar, reserved strip,
-  resize edges and snap threshold follow the monitor scale; a virtual 1.25
-  test passes. Open: the remaining libadwaita CSS (the full parser beyond
-  window.csd rules), accent-coloured widget states and real-hardware
-  fractional-scale verification.
+  resize edges and snap threshold follow the monitor scale, including a move
+  between monitors at 1 and 1.25. Open: the remaining libadwaita CSS (the
+  full parser beyond window.csd rules), accent-coloured widget states and
+  real-hardware fractional-scale verification.
 - **P3 — controls. Done.** Titlebar buttons, drag/double-click, all edge
   resizes, settings (`titlebar-height`, `corner-radius`, `panel-merge`,
   `show-title`, `app-rules`) with live updates, a per-app skip rule, and
@@ -426,9 +426,10 @@ Acceptance:
 - `extension/script/smoke-monitors.sh`: two virtual monitors; the frame
   follows to the second monitor, maximizes as an overlay strip and does not
   use the primary panel title (9 checks).
-- `extension/script/smoke-scale.sh`: applies a 1.25 fractional scale to the
-  virtual monitor through Mutter's DisplayConfig and checks that the titlebar
-  and reserved strip become round(37 * scale) stage pixels (5 checks).
+- `extension/script/smoke-scale.sh`: two virtual monitors at scales 1 and
+  1.25 through Mutter's DisplayConfig; the titlebar and reserved strip become
+  round(37 * scale) stage pixels, and moving a window between the monitors
+  updates both and back (8 checks).
 - `extension/script/latency-check.sh`: native vs the decoration-proxy route
   with the raw presentation probe, 180 frames, pass/fail on the acceptance
   budget.

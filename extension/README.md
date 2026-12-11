@@ -75,7 +75,7 @@ apps/ssd-decoration-proxy/script/install-session.sh --no-enable
 ```sh
 extension/script/smoke-test.sh       # 57 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
-extension/script/smoke-scale.sh      # fractional monitor scale, 5 checks
+extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/latency-check.sh    # native vs the proxy route
 ```
 

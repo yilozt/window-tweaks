@@ -374,6 +374,7 @@ export class Frame {
         // the reserved strip.
         const scale = this._monitorScale();
         if (scale !== this._scale) {
+            const oldScale = this._scale;
             this._scale = scale;
             const newHeight = Math.round(this._baseHeight * scale);
             if (this.reserved && !this._overlay &&
@@ -384,6 +385,8 @@ export class Frame {
                     current.y + (newHeight - this.height));
             }
             this.height = newHeight;
+            console.log(`[ssd-frame-shell] scale ${this.win.get_id()} ` +
+                `${oldScale} -> ${scale} bar=${this.height}`);
         }
 
         const overlay = this._overlayMode();

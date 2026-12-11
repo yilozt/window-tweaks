@@ -103,6 +103,7 @@ echo "== starting the private shell =="
 SSD_FRAME_TEST_HOOK=1 \
 SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
 SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
+SSD_FRAME_TEST_EXTRA_MONITORS=$SIZE \
     "$RUN_SHELL" --name "$NAME" --size "$SIZE" >/dev/null ||
     die "shell start failed"
 STARTED=1
@@ -114,16 +115,18 @@ grep -qF '[ssd-frame-shell] enabled' "$LOG" || die "extension did not load"
 
 # shellcheck disable=SC1090
 . "$STATE/env.sh"
-SCALE=$(gjs -m "$SET_SCALE" 1.25 2>/dev/null | tail -n 1)
-[ -n "$SCALE" ] || die "could not apply a fractional scale"
+SCALES=$(gjs -m "$SET_SCALE" 1,1.25 2>/dev/null | tail -n 1)
+[ -n "$SCALES" ] || die "could not apply fractional scales"
+SCALE2=${SCALES#*,}
 sleep 0.6
 
-LOGICAL_WIDTH=$(field 'd["monitors"][0]["width"]')
-check 'the monitor uses a fractional scale' \
-    "$(python3 -c "import sys; print(1 if $SCALE > 1 else 0)")" \
-    "scale=$SCALE"
-check 'the logical monitor is smaller than the physical size' \
-    "$([ "$LOGICAL_WIDTH" -lt 1280 ] && echo 1 || echo 0)" "width=$LOGICAL_WIDTH"
+MONITORS=$(field 'len(d["monitors"])')
+SECOND_WIDTH=$(field 'd["monitors"][1]["width"]')
+check 'both monitors are present' \
+    "$([ "$MONITORS" = 2 ] && echo 1 || echo 0)" "monitors=$MONITORS"
+check 'the second monitor uses a fractional scale' \
+    "$([ "$SECOND_WIDTH" -lt 1280 ] && echo 1 || echo 0)" \
+    "scales=$SCALES width=$SECOND_WIDTH"
 
 export SSD_DECORATION_TEST_SINGLE=1
 export SSD_DECORATION_TEST_STAY=1
@@ -142,21 +145,36 @@ for _ in $(seq 1 50); do
     grep -qF '[ssd-frame-shell] decorate' "$LOG" && break
     sleep 0.1
 done
-BAR=$(sed -n 's/.*decorate [0-9]* .* scale=[0-9.]* bar=\([0-9]*\).*/\1/p' "$LOG" | tail -n 1)
-EXPECTED=$(python3 -c "print(round(37 * $SCALE))")
-check 'the titlebar height follows the monitor scale' \
-    "$([ -n "$BAR" ] && [ "$BAR" = "$EXPECTED" ] && echo 1 || echo 0)" \
+check 'the unscaled monitor keeps the 37 px bar' \
+    "$(grep -qF 'decorate' "$LOG" && grep -qF 'scale=1 bar=37' "$LOG" && echo 1 || echo 0)"
+
+echo "== moving to the scaled monitor =="
+MARK=$(wc -l < "$LOG")
+call "$HOOK.WindowMove" probe-default 1400 200
+sleep 0.7
+BAR=$(sed -n 's/.*scale [0-9]* [0-9.]* -> [0-9.]* bar=\([0-9]*\).*/\1/p' "$LOG" | tail -n 1)
+EXPECTED=$(python3 -c "print(round(37 * $SCALE2))")
+check 'the bar follows the new monitor scale' \
+    "$([ "$BAR" = "$EXPECTED" ] && echo 1 || echo 0)" \
     "bar=${BAR:-none} expected=$EXPECTED"
-
-RESERVE=$(sed -n 's/.*reserve [0-9]* y \([0-9]*\) -> \([0-9]*\).*/\1 \2/p' "$LOG" | tail -n 1)
-GAP=$(( ${RESERVE#* } - ${RESERVE% *} ))
-check 'the reserved strip follows the monitor scale' \
-    "$([ "$GAP" = "$EXPECTED" ] && echo 1 || echo 0)" "gap=$GAP expected=$EXPECTED"
-
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'the reserved strip moves with the bar' \
+    "$([ "$NEW_Y" -ge $((200 + EXPECTED - 37 - 2)) ] && \
+       [ "$NEW_Y" -le $((200 + EXPECTED - 37 + 2)) ] && echo 1 || echo 0)" \
+    "y=$NEW_Y"
+check 'the scaled scale change is logged' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'scale .* -> 1.25 bar=' && echo 1 || echo 0)"
 call "$HOOK.Warmup"
 call "$HOOK.Key" 65307
-sleep 0.4
+sleep 0.3
 call "$HOOK.CaptureStage" "$STATE/scale.png"
+
+echo "== moving back to the unscaled monitor =="
+MARK=$(wc -l < "$LOG")
+call "$HOOK.WindowMove" probe-default 200 200
+sleep 0.7
+check 'the bar returns to 37 px' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'scale .* -> 1 bar=37' && echo 1 || echo 0)"
 call "$HOOK.WindowClose" probe-default
 sleep 0.3
 

@@ -793,8 +793,15 @@ fn main() {
     if args.first().map(String::as_str) == Some("--") {
         args.remove(0);
     }
-    if args.is_empty() {
-        eprintln!("usage: ssd-decoration-proxy [--] <program> [args...]");
+    // Session mode: listen on a fixed socket and proxy every client that
+    // connects. The upstream display is this process's WAYLAND_DISPLAY.
+    let listen = if args.first().map(String::as_str) == Some("--listen") {
+        Some(args.get(1).cloned().unwrap_or_else(|| "wayland-ssd".into()))
+    } else {
+        None
+    };
+    if listen.is_none() && args.is_empty() {
+        eprintln!("usage: ssd-decoration-proxy [--listen [NAME] | -- <program> [args...]]");
         exit(2);
     }
 
@@ -810,7 +817,11 @@ fn main() {
         );
     }
 
-    let server = match SimpleProxy::new(Baseline::ALL_OF_THEM) {
+    let server = match listen.as_deref() {
+        Some(name) => SimpleProxy::new_named(Baseline::ALL_OF_THEM, name),
+        None => SimpleProxy::new(Baseline::ALL_OF_THEM),
+    };
+    let server = match server {
         Ok(server) => server,
         Err(e) => {
             eprintln!("[decor] could not create proxy: {e}");
@@ -818,18 +829,28 @@ fn main() {
         }
     };
 
-    println!("[decor] WAYLAND_DISPLAY={} -> {}", server.display(), args.join(" "));
-
-    let mut command = std::process::Command::new(&args[0]);
-    command
-        .args(&args[1..])
-        .with_wayland_display(server.display());
-    if env::var_os("SSD_DECORATION_CHILD_DEBUG").is_some() {
-        command.env("WAYLAND_DEBUG", "client");
-    }
-    if let Err(e) = command.spawn_and_forward_exit_code() {
-        eprintln!("[decor] could not spawn client: {e}");
-        exit(1);
+    match listen.as_deref() {
+        Some(_) => {
+            println!(
+                "[decor] listening on {} (session proxy -> {})",
+                server.display(),
+                env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into())
+            );
+        }
+        None => {
+            println!("[decor] WAYLAND_DISPLAY={} -> {}", server.display(), args.join(" "));
+            let mut command = std::process::Command::new(&args[0]);
+            command
+                .args(&args[1..])
+                .with_wayland_display(server.display());
+            if env::var_os("SSD_DECORATION_CHILD_DEBUG").is_some() {
+                command.env("WAYLAND_DEBUG", "client");
+            }
+            if let Err(e) = command.spawn_and_forward_exit_code() {
+                eprintln!("[decor] could not spawn client: {e}");
+                exit(1);
+            }
+        }
     }
 
     let err = server.run(|| {

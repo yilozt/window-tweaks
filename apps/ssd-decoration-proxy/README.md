@@ -22,12 +22,28 @@ whatever decorations it draws itself.
 
 ## Usage
 
+One program (the proxy spawns it on a private socket):
+
 ```sh
 source /tmp/ssd-frame-test-$(id -u)-<name>/env.sh
 apps/ssd-decoration-proxy/run-test.sh gtk
 apps/ssd-decoration-proxy/run-test.sh --policy explicit gtk
 apps/ssd-decoration-proxy/run-test.sh -- gnome-calculator
 ```
+
+A whole session (listens on a fixed socket, one connection per client):
+
+```sh
+WAYLAND_DISPLAY=wayland-0 ssd-decoration-proxy --listen wayland-ssd &
+WAYLAND_DISPLAY=wayland-ssd gtk4-demo
+```
+
+[`session/ssd-decoration-proxy.service`](session/ssd-decoration-proxy.service)
+starts the listening proxy as a user service. Clients must then use
+`WAYLAND_DISPLAY=wayland-ssd`, for example through
+`systemctl --user set-environment WAYLAND_DISPLAY=wayland-ssd` followed by
+`dbus-update-activation-environment --systemd WAYLAND_DISPLAY` for the
+session. The proxy does not spawn or own a child in this mode.
 
 `run-test.sh` builds the proxy, starts it on a private socket, points
 `WAYLAND_DISPLAY` at it and runs the client. The bundled GTK client opens one

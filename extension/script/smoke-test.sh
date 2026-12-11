@@ -707,6 +707,58 @@ check 'the overlay window uses a flat shadow' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'shadow .* flat' && echo 1 || echo 0)"
 call "$HOOK.CaptureStage" "$STATE/p1-snapped.png"
 
+echo "== dragging away from the top edge =="
+# The snapped window has no reserved strip: its bar is drawn over the top of
+# the content. Pulling it down has to reserve the strip in the same motion,
+# or the bar jumps above the pointer and the client stays un-offset.
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((SW / 2))" "$((SY + 19))"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((SW / 2 + 40))" "$((SY + 219))"
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.6
+DRAG_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+DRAG_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'the drag takes the window off the top edge' \
+    "$([ "$DRAG_X" = 40 ] && [ "$DRAG_Y" -gt $((SY + 100)) ] && echo 1 || echo 0)" \
+    "rect=$DRAG_X,$DRAG_Y"
+check 'leaving the top edge reserves the titlebar strip' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'reserve .* drag' && echo 1 || echo 0)"
+check 'the bar keeps following the pointer out of the overlay' \
+    "$([ "$DRAG_Y" = $((SY + 200 + 37)) ] && echo 1 || echo 0)" \
+    "y=$DRAG_Y expected=$((SY + 200 + 37))"
+check 'the frame returns to the reserved layout' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* reserved' && echo 1 || echo 0)"
+
+# Dragging a reserved window up keeps its bar in the work area instead of
+# letting it slide behind the top panel and flipping the frame to overlay.
+MARK=$(wc -l < "$LOG")
+BAR_Y=$((DRAG_Y - 37))
+call "$HOOK.PointerMove" "$((DRAG_X + SW / 2))" "$((BAR_Y + 19))"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((DRAG_X + SW / 2))" 0
+sleep 0.3
+TOP_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'dragging a reserved window up stops the bar at the work area top' \
+    "$([ "$TOP_Y" = 69 ] && echo 1 || echo 0)" "y=$TOP_Y"
+check 'the reserved window does not flip into the overlay' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 0 || echo 1)"
+call "$HOOK.PointerMove" "$((DRAG_X + SW / 2))" 120
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+
+MARK=$(wc -l < "$LOG")
+call "$HOOK.WindowMove" probe-default "$SX" "$SY"
+sleep 0.6
+RESTORED_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'moving back to the top edge returns to the overlay strip' \
+    "$([ "$RESTORED_Y" = "$SY" ] && tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'mode .* overlay' && echo 1 || echo 0)" "y=$RESTORED_Y"
+
 echo "== closing from the overlay titlebar =="
 call "$HOOK.PointerClick" "$((SW - 18))" "$((SY + 19))" 1
 CLOSED=0

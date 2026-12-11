@@ -1154,7 +1154,8 @@ export class Frame {
     _startDrag(event) {
         const [x, y] = event.get_coords();
         const rect = this.win.get_frame_rect();
-        this._drag = {x, y, winX: rect.x, winY: rect.y, winW: rect.width};
+        this._drag = {x, y, winX: rect.x, winY: rect.y, winW: rect.width,
+            overlay: this._overlay};
         if (!this._preview) {
             this._preview = new St.Widget({
                 style_class: 'ssd-snap-preview',
@@ -1203,8 +1204,30 @@ export class Frame {
         const keepVisible = Math.min(120, this._drag.winW);
         winX = Math.min(Math.max(winX, area.x - this._drag.winW + keepVisible),
             area.x + area.width - keepVisible);
-        winY = Math.min(Math.max(winY, area.y),
+        // The grabbed bar keeps its top edge in the work area. A reserved bar
+        // sits above the client rect and a top-edge overlay bar over the
+        // content, so the client clamp differs by the bar height. The compact
+        // modes draw their bar over the content and keep the plain clamp.
+        const barOffset = this._compactMode() || this._drag.overlay
+            ? 0
+            : this.height;
+        winY = Math.min(Math.max(winY, area.y + barOffset),
             area.y + area.height - this.height * 2);
+
+        // Leaving the top edge: the bar has to move above the content. Move
+        // the client down by the same amount in this motion, otherwise the bar
+        // jumps up out from under the pointer and the client keeps no strip.
+        if (this._drag.overlay && !this._compactMode() &&
+            !this.win.is_maximized() && !this.win.is_fullscreen() &&
+            winY >= area.y + this.height) {
+            const oldY = winY;
+            winY += this.height;
+            this._drag.winY += this.height;
+            this._drag.overlay = false;
+            this.reserved = true;
+            console.log(`[ssd-frame-shell] reserve ${this.win.get_id()} ` +
+                `y ${oldY} -> ${winY} drag`);
+        }
         this.win.move_frame(true, winX, winY);
 
         this._snap = this._snapTarget(x, y);

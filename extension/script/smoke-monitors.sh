@@ -148,7 +148,7 @@ X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 check 'the client moves to the second monitor' \
     "$([ "$X" = 1400 ] && echo 1 || echo 0)" "x=$X"
 check 'the frame follows with a reserved strip' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'reserved 1400,' && echo 1 || echo 0)"
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'layout .* always 1400,163 ' && echo 1 || echo 0)"
 
 echo "== maximizing on the second monitor =="
 MARK=$(wc -l < "$LOG")

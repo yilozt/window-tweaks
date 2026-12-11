@@ -218,7 +218,9 @@ A manual drag shows a translucent preview near a monitor edge and, on release,
 applies the left/right half, a quarter, or maximize for the top edge. The
 target uses `move_resize_frame`, not Mutter's tile state, so the window can be
 dragged away again; the client is clamped so at least 120 px stay on the
-monitor.
+monitor. A reserved window keeps its bar at the work-area top while it is
+dragged up, and a window pulled out of the top-edge overlay gains the reserved
+strip in the same motion, so the bar always follows the pointer.
 
 `chrome-mode=border` skips the titlebar reservation entirely: the client keeps
 the rect Mutter gave it and the frame actor draws a 1 px outline around the
@@ -480,12 +482,13 @@ Acceptance:
   (`ssd-decoration-session --setup/--run`) and a per-user installer
   (`install-session.sh`, verified in a temporary home). The one-way session
   default switch and the nested deletion are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (164 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (171 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, an extension
   disable that releases the strip and a re-enable without drift, the session
   helper, colour sampling of a live window and its per-app opt-out, the colour
-  derivation checks, and the preferences window driven row by row), Qt client,
+  derivation checks, a drag out of the top-edge overlay and back, and the
+  preferences window driven row by row), Qt client,
   two-monitor test,
   fractional-scale test, fullscreen/overview state checks, latency check,
   plus separate fractional-scale and RTL scripts.
@@ -510,10 +513,11 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 164 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 171 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, colour
   sampling of a live window, drag, maximize/panel/restore, fullscreen,
-  edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,
+  edge resizes, snap preview, a drag out of the overlay and back, settings,
+  app rule, close, Qt client, backdrop,
   a disabled/re-enabled extension, dialog decoration, the no-extension
   readiness run and the preferences window.
 - `extension/script/check-colors.gjs`: the pure content-colour palette —

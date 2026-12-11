@@ -30,7 +30,8 @@ Current behaviour:
   colour and follows only the frame shadow with the Shell theme;
 - windows with no room above them (tiled, or moved to the work-area top): the
   frame switches to an overlay strip above the content instead of pushing it
-  under the panel;
+  under the panel; a drag that pulls such a window away from the top edge
+  reserves the strip in the same motion, so the bar stays under the pointer;
 - maximized windows: the title and window controls move into the top panel
   (focused window, primary monitor) and the frame hides;
 - icon, title, minimize/maximize/close (St actors), double-click maximize,
@@ -99,7 +100,7 @@ gnome-extensions prefs ssd-frame@local
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 164 checks
+extension/script/smoke-test.sh       # 171 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks

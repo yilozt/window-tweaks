@@ -70,7 +70,7 @@ extension/script/install.sh --uninstall
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 53 checks
+extension/script/smoke-test.sh       # 54 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/latency-check.sh    # native vs the proxy route
 ```

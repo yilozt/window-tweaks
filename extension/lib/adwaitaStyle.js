@@ -15,6 +15,7 @@ const WINDOW_BACKDROP = /window\.csd:backdrop\s*\{([^}]*)\}/;
 const BOX_SHADOW = /box-shadow\s*:\s*([^;]+);/;
 const CONTRAST = /@media \(prefers-contrast: more\) \{\s*window\.csd\s*\{([^}]*)\}\s*\}/;
 const CONTRAST_BACKDROP = /@media \(prefers-contrast: more\) \{\s*window\.csd:backdrop\s*\{([^}]*)\}\s*\}/;
+const DIALOG = /window\.csd\.dialog\.message,\s*window\.csd\.messagedialog\s*\{([^}]*)\}/;
 
 function splitLayers(value) {
     const layers = [];
@@ -63,6 +64,7 @@ export function parseLibadwaitaStyle(css) {
     const contrastShadow = text.match(CONTRAST)?.[1]?.match(BOX_SHADOW)?.[1];
     const contrastBackdrop = text.match(CONTRAST_BACKDROP)?.[1]
         ?.match(BOX_SHADOW)?.[1];
+    const dialogShadow = text.match(DIALOG)?.[1]?.match(BOX_SHADOW)?.[1];
     if (!radius && !shadow && !backdropShadow && !contrastShadow)
         return null;
     return {
@@ -77,6 +79,7 @@ export function parseLibadwaitaStyle(css) {
         contrastBackdropShadow: contrastBackdrop
             ? normalizeShadow(contrastBackdrop)
             : null,
+        dialogShadow: dialogShadow ? normalizeShadow(dialogShadow) : null,
         layers: shadow ? splitLayers(shadow).length : 0,
     };
 }

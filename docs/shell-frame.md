@@ -277,9 +277,10 @@ Implemented for the SSD frame:
   per-corner `window.csd { border-radius }` and a plain `window.csd`
   box-shadow from `~/.config/gtk-4.0/gtk.css` and watches the file;
 - `lib/adwaitaStyle.js` runs `tools/adw-probe.js` once at enable to read the
-  installed libadwaita stylesheet: the default 15 px radius and the
-  three-layer `window.csd` shadow, converted from GTK's `RGB(r g b / a%)` to
-  `rgba()`. An explicit user gtk.css value wins, then an explicitly set
+  installed libadwaita stylesheet: the default 15 px radius, the
+  three-layer `window.csd` shadow (focused, backdrop, high contrast) and the
+  message-dialog shadow, converted from GTK's `RGB(r g b / a%)` to `rgba()`.
+  An explicit user gtk.css value wins, then an explicitly set
   `corner-radius`, then libadwaita, then the schema default;
 - the content effect is disabled in fullscreen and for maximized windows
   (square corners, no effect), so fullscreen keeps the scanout path.
@@ -404,7 +405,7 @@ Acceptance:
   session mode, a unit and a session helper (`ssd-decoration-session
   --setup/--run`). The one-way session default switch and the nested deletion
   are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (53 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (54 checks, including
   a dialog child in a CSD app, a proxy started before the extension and a
   high-contrast toggle), Qt client, two-monitor test, fullscreen/overview
   state checks, latency check.
@@ -412,7 +413,7 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 53 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 54 checks across
   the tag, reserved strip, drag, maximize/panel/restore, fullscreen,
   edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,
   dialog decoration and the no-extension readiness run.

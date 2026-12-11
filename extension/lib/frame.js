@@ -62,6 +62,8 @@ export class Frame {
         this._shadowSource = null;
         this._themeMode = null;
         this._accent = options.accent ?? '#3584e4';
+        this._isDialog = win.get_window_type() !== Meta.WindowType.NORMAL ||
+            Boolean(win.get_transient_for?.());
 
         this.actor = new St.Widget({
             style_class: 'ssd-frame',
@@ -147,7 +149,7 @@ export class Frame {
         this.sync();
 
         console.log(`[ssd-frame-shell] decorate ${win.get_id()} ` +
-            `"${this._title()}" tag=${TAG_SSD}`);
+            `"${this._title()}" tag=${TAG_SSD} dialog=${this._isDialog}`);
     }
 
     /**
@@ -166,7 +168,11 @@ export class Frame {
             this._radius, this._radius])
             .map(value => Math.min(Math.max(value, 0), 32));
 
-        this._shadow = style?.shadow ?? this._systemStyle?.shadow ?? null;
+        // libadwaita gives message dialogs a lighter shadow of their own.
+        const systemShadow = this._isDialog
+            ? (this._systemStyle?.dialogShadow ?? this._systemStyle?.shadow)
+            : this._systemStyle?.shadow;
+        this._shadow = style?.shadow ?? systemShadow ?? null;
         this._backdropShadow = style?.backdropShadow ??
             this._systemStyle?.backdropShadow ?? null;
         this._contrastShadow = this._systemStyle?.contrastShadow ?? null;

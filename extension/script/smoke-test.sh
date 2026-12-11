@@ -247,6 +247,8 @@ check 'libadwaita supplies the default radius and shadow' \
     "$(grep -qF 'libadwaita radius=15 shadow=3 layers' "$LOG" && echo 1 || echo 0)"
 check 'libadwaita supplies a high-contrast shadow' \
     "$(grep -qF 'contrast-shadow=yes' "$LOG" && echo 1 || echo 0)"
+check 'libadwaita supplies a dialog shadow' \
+    "$(grep -qF 'dialog-shadow=yes' "$LOG" && echo 1 || echo 0)"
 
 # The frame reserves a titlebar strip: the client moves down by exactly the
 # titlebar height from Mutter's placement. The extension logs both values.

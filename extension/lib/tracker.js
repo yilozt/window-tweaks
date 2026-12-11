@@ -168,7 +168,8 @@ export class FrameTracker {
             `accent=${this._accent} ` +
             `shadow=${this._userStyle?.shadow ? 'user' : (this._systemStyle?.shadow ? 'libadwaita' : 'css')} ` +
             `backdrop-shadow=${this._userStyle?.backdropShadow ? 'user' : (this._systemStyle?.backdropShadow ? 'libadwaita' : 'none')} ` +
-            `contrast-shadow=${this._systemStyle?.contrastShadow ? 'yes' : 'no'}`);
+            `contrast-shadow=${this._systemStyle?.contrastShadow ? 'yes' : 'no'} ` +
+            `dialog-shadow=${this._systemStyle?.dialogShadow ? 'yes' : 'no'}`);
 
         this._settingsId = this._settings?.connect('changed',
             () => this._onSettingsChanged());

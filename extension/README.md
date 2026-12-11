@@ -1,6 +1,7 @@
 # SSD Frame — Shell extension
 
-**Status: P1 work in progress.** It draws a real titlebar for windows tagged
+**Status: P1-P3 implemented; P4 switchover and real-session scanout are
+open.** It draws a real titlebar for windows tagged
 `ssd-frame:ssd` by [`apps/ssd-decoration-proxy`](../apps/ssd-decoration-proxy)
 and leaves every other window a normal Mutter window. The client is not
 wrapped, resized by a nested compositor, or rendered through an offscreen
@@ -26,8 +27,16 @@ Current behaviour:
   minimized, fullscreen, off the active workspace, and when the client actor
   is hidden;
 - chrome follows the Shell's colour scheme (light, dark, high contrast) with
-  libadwaita headerbar colours; there is still no decoration effect, no
-  `gtk.css` resolution and no rounded bottom corners.
+  libadwaita headerbar colours, and reads `window_bg_color`,
+  `window_fg_color`, `headerbar_bg_color`, `headerbar_fg_color`,
+  `accent_bg_color`/`accent_color` and `--window-radius` from
+  `~/.config/gtk-4.0/gtk.css`;
+- bottom corners are clipped by a shader on the client actor, with a 1 px
+  outline and a shadow from the frame actor (removed in fullscreen and when
+  maximized, where a window is square);
+- settings: titlebar height, corner radius, panel merge, show title and a
+  JSON per-app rule list (`{"glob": "*app*", "chrome": "none"}`) update the
+  live chrome.
 
 Tearing down a window must not call `Meta.Window` workspace methods: Mutter
 asserts in `meta_window_get_workspaces()` once the workspace state is gone.
@@ -41,16 +50,28 @@ or older than 90 s, so a client keeps its CSD instead of losing its chrome.
 
 Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 
-- max/tile policy: a maximized window currently loses its titlebar; tiled
-  windows overlap their neighbours; the top edge cannot resize;
-- per-corner radius/shadow/outline shader, style from libadwaita and
-  `~/.config/gtk-4.0/gtk.css`, light/dark/high-contrast;
-- dialogs, per-app rules, settings, real-session packaging.
+- dialogs and modal transients are not decorated (only normal toplevels are
+  tracked);
+- real-session packaging and the one-way session switchover (the proxy has a
+  listening mode and a unit, but the shipped session still starts the
+  router/nested backend);
+- fullscreen scanout is only checked as "effect off, frame hidden" in the
+  headless shell, not on real hardware.
+
+## Install
+
+```sh
+extension/script/install.sh            # copies into ~/.local/share
+extension/script/install.sh --enable   # and enables the extension
+extension/script/install.sh --uninstall
+```
 
 ## Test
 
 ```sh
-extension/script/smoke-test.sh
+extension/script/smoke-test.sh       # 31 checks
+extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
+extension/script/latency-check.sh    # native vs the proxy route
 ```
 
 It starts a private headless GNOME Shell (own D-Bus session, runtime dir and
@@ -68,6 +89,11 @@ decoration proxy around the bundled GTK client and checks:
 - the right edge and the top edge resize the window;
 - the close button closes the client (from the overlay strip).
 
+The latency check starts the same private shell and runs the raw presentation
+probe twice: directly (native) and through the decoration proxy. The decorated
+probe is tagged `ssd-frame:ssd`, so the chrome is active during the
+measurement; the acceptance is p50 <= native + 1 ms and p95 <= native + 2 ms.
+
 Screenshots, the shell log and the proxy log stay in
-`${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-<name>/`. The test never touches the
+`${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-<name>/`. The tests never touch the
 running desktop.

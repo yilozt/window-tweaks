@@ -276,6 +276,25 @@ export function buildPreferencesWindow(window, settings) {
         title: 'Applications',
         icon_name: 'applications-utilities-symbolic',
     });
+
+    const launchGroup = new Adw.PreferencesGroup({
+        title: 'Application launches',
+        description: 'Only the Shell process changes: new application ' +
+            'launches use the decoration proxy while it is running, and the ' +
+            'previous display comes back when it stops. D-Bus activated ' +
+            'services stay on Mutter.',
+    });
+    const launchRow = new Adw.SwitchRow({
+        title: 'Route new application launches',
+        subtitle: 'Set WAYLAND_DISPLAY in the Shell while the decoration ' +
+            'proxy answers.',
+    });
+    launchRow.set_name('ssd-prefs-route-launches');
+    settings.bind('route-launches', launchRow, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    launchGroup.add(launchRow);
+    rulesPage.add(launchGroup);
+
     const rulesGroup = new Adw.PreferencesGroup({
         title: 'Per-application rules',
         description: 'A rule matches the window class, instance or application ' +

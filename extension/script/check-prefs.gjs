@@ -37,7 +37,8 @@ function find(widget, name) {
 
 const settings = new Gio.Settings({schema_id: SCHEMA_ID});
 for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',
-    'show-title', 'panel-merge', 'auto-colors', 'resample-colors'])
+    'show-title', 'panel-merge', 'auto-colors', 'resample-colors',
+    'route-launches'])
     settings.reset(key);
 settings.set_string('app-rules',
     '[{"glob":"*Foo*","chrome":"none","colors":false}]');
@@ -91,6 +92,17 @@ check('the panel switch mirrors the setting', panelMerge?.active === true);
 panelMerge.active = false;
 check('turning the panel merge off writes the setting',
     settings.get_boolean('panel-merge') === false);
+
+const routeLaunches = find(window, 'ssd-prefs-route-launches');
+check('the window has a launch routing switch', routeLaunches !== null);
+check('the launch routing switch mirrors the setting',
+    routeLaunches?.active === true);
+routeLaunches.active = false;
+check('turning launch routing off writes the setting',
+    settings.get_boolean('route-launches') === false);
+routeLaunches.active = true;
+check('turning launch routing back on writes the setting',
+    settings.get_boolean('route-launches') === true);
 
 const autoColors = find(window, 'ssd-prefs-auto-colors');
 check('the window has a colour sampling switch', autoColors !== null);
@@ -153,7 +165,8 @@ check('removing a rule stores one fewer rule', readRules().length === 1);
 
 settings.set_string('app-rules', '[]');
 for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',
-    'show-title', 'panel-merge', 'auto-colors', 'resample-colors'])
+    'show-title', 'panel-merge', 'auto-colors', 'resample-colors',
+    'route-launches'])
     settings.reset(key);
 
 if (failures > 0) {

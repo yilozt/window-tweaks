@@ -86,7 +86,8 @@ Shell extension
   ├─ FrameActor (St)              titlebar, buttons, border; not a window
   ├─ DecorationEffect             per-corner radius, outline, box-shadow
   ├─ StyleResolver                libadwaita + gtk.css subset
-  └─ FrameController              titlebar reservation, stacking, states
+  ├─ FrameController              titlebar reservation, stacking, states
+  └─ LaunchRoute                  Shell launch display, gated on `--check`
 ```
 
 The client never connects to a nested display on this path. The proxy only
@@ -134,6 +135,7 @@ lib/decorationEffect.js      rounded-bottom-corner shader on the client actor
 lib/contentColors.js         chrome palette from the sampled content colour
 lib/windowColors.js          average window colour through a pixbuf sample
 lib/userStyle.js             window colours/radius subset of gtk.css
+lib/launchRoute.js           route new Shell launches at the proxy socket
 stylesheet.css               theme classes, shadow, backdrop, snap preview
 schemas/                     extension GSettings schema
 script/smoke-test.sh         private headless Shell; state and input checks
@@ -482,15 +484,26 @@ Acceptance:
   (`ssd-decoration-session --setup/--run`) and a per-user installer
   (`install-session.sh`). `check-install.sh` exercises the installer in an
   isolated XDG tree: `--no-enable` writes the unit, proxy, helper and compiled
-  extension, and `--uninstall` removes them. The one-way session default
-  switch and the nested deletion are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (172 checks, including
+  extension, and `--uninstall` removes them. The extension has a
+  `route-launches` setting (default on): while the proxy answers
+  `ssd-decoration-proxy --check --display wayland-ssd`, it sets
+  `WAYLAND_DISPLAY` in the Shell process so new application launches get SSD
+  chrome; it restores the previous display when the socket disappears or
+  stops answering, the setting is turned off or the extension is disabled,
+  and D-Bus activated services stay on Mutter. The session helper
+  uses the same probe for `--setup`, `--run` and `--print-env`, so a socket
+  left behind by a crashed proxy falls back to Mutter instead of being
+  reported as listening. The one-way session default switch (non-Shell
+  launchers and the old router) and the nested deletion are the remaining
+  steps.
+- **P5 — tests. Mostly done.** Headless Shell smoke test (187 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, an extension
   disable that releases the strip and a re-enable without drift, the session
-  helper, the isolated installer layout, colour sampling of a live window and
-  its per-app opt-out, the colour derivation checks, a drag out of the
-  top-edge overlay and back, and the
+  helper, the isolated installer layout, the proxy connectivity check, launch
+  routing through the Shell environment and its restore, colour sampling of a
+  live window and its per-app opt-out, the colour derivation checks, a drag
+  out of the top-edge overlay and back, and the
   preferences window driven row by row), Qt client,
   two-monitor test,
   fractional-scale test, fullscreen/overview state checks, latency check,
@@ -516,13 +529,15 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 172 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 187 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, colour
   sampling of a live window, drag, maximize/panel/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, settings,
   app rule, close, Qt client, backdrop,
   a disabled/re-enabled extension, dialog decoration, the session installer,
-  the no-extension readiness run and the preferences window.
+  the proxy connectivity check, launch routing and its restore after a stop
+  and after a crash that leaves a stale socket (the helper falls back to
+  Mutter), the no-extension readiness run and the preferences window.
 - `apps/ssd-decoration-proxy/script/check-install.sh`: isolated install/
   uninstall of the user unit, proxy, session helper and extension under a
   temporary HOME and XDG tree; the smoke test runs it too.

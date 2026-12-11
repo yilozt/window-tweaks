@@ -45,6 +45,17 @@ starts the listening proxy as a user service. Clients must then use
 `dbus-update-activation-environment --systemd WAYLAND_DISPLAY` for the
 session. The proxy does not spawn or own a child in this mode.
 
+A liveness check performs one real Wayland round trip before a caller points
+new clients at the socket; a socket left behind by a crashed proxy fails it:
+
+```sh
+ssd-decoration-proxy --check --display wayland-ssd
+```
+
+The Shell extension uses this check for its `route-launches` setting and sets
+`WAYLAND_DISPLAY` in the Shell process while it passes, so new application
+launches get SSD chrome without changing the rest of the session.
+
 A per-user installer sets the helper, the listening proxy and the extension up:
 
 ```sh
@@ -71,8 +82,10 @@ apps/ssd-decoration-proxy/script/ssd-decoration-session --stop
 
 It remembers Mutter's display, starts the listening proxy detached (or
 `--no-start` for a packaged user service) and launches apps with
-`WAYLAND_DISPLAY=wayland-ssd`, falling back to Mutter when the socket is
-missing.
+`WAYLAND_DISPLAY=wayland-ssd`, falling back to Mutter when the proxy does not
+answer the liveness check (a missing socket, or one left behind by a crashed
+proxy). `--setup`, `--run`, `--print-env` and `--status` all use the check
+when the proxy binary is available.
 
 `run-test.sh` builds the proxy, starts it on a private socket, points
 `WAYLAND_DISPLAY` at it and runs the client. The bundled GTK client opens one

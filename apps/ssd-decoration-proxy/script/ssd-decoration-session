@@ -8,8 +8,9 @@
 #       gnome-shell, portals and system services must stay on Mutter.
 #
 #   ssd-decoration-session --run [--] APP [ARGS...]
-#       Launch APP with WAYLAND_DISPLAY=wayland-ssd when the socket is
-#       available, otherwise fall back to Mutter's display.
+#       Launch APP with WAYLAND_DISPLAY=wayland-ssd when the proxy answers a
+#       Wayland round trip, otherwise fall back to Mutter's display. A socket
+#       left behind by a crashed proxy does not count as available.
 #
 #   ssd-decoration-session --status
 #   ssd-decoration-session --print-env
@@ -66,12 +67,13 @@ upstream() {
     fi
 }
 
-running() {
+# A socket file can outlive a crashed proxy. Ask the proxy for one real
+# Wayland round trip when the binary is available; fall back to the path check
+# for a service installation whose binary is not in PATH.
+listening() {
     [ -S "$RUNTIME/$NAME" ] || return 1
-    local pid
-    pid=$(cat "$PID_FILE" 2>/dev/null) || return 0
-    [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null || return 0
-    return 0
+    command -v "$PROXY" >/dev/null 2>&1 || return 0
+    "$PROXY" --check --display "$NAME" >/dev/null 2>&1
 }
 
 case "$MODE" in
@@ -81,7 +83,7 @@ case "$MODE" in
         display=$(upstream)
         [ -n "$display" ] || die "cannot determine Mutter's WAYLAND_DISPLAY"
         printf '%s\n' "$display" > "$UPSTREAM_FILE"
-        if [ -S "$RUNTIME/$NAME" ]; then
+        if listening; then
             echo "already listening on $NAME"
             exit 0
         fi
@@ -93,11 +95,11 @@ case "$MODE" in
                 >"$LOG" 2>&1 &
             echo $! > "$PID_FILE"
             for _ in $(seq 1 50); do
-                [ -S "$RUNTIME/$NAME" ] && break
+                listening && break
                 sleep 0.1
             done
-            [ -S "$RUNTIME/$NAME" ] ||
-                die "the proxy did not create $RUNTIME/$NAME (see $LOG)"
+            listening ||
+                die "the proxy did not answer on $RUNTIME/$NAME (see $LOG)"
             echo "listening on $NAME -> $display"
         else
             echo "start the user service, then use --run (upstream $display)"
@@ -108,7 +110,7 @@ case "$MODE" in
     run)
         [ "${#COMMAND[@]}" -gt 0 ] || die "--run needs a program"
         display=$NAME
-        if [ ! -S "$RUNTIME/$NAME" ]; then
+        if ! listening; then
             display=$(upstream)
         fi
         [ -n "$display" ] || die "no Wayland display available"
@@ -117,8 +119,10 @@ case "$MODE" in
     status)
         display=$(upstream)
         echo "upstream=${display:-unknown}"
-        if [ -S "$RUNTIME/$NAME" ]; then
+        if listening; then
             echo "state=listening socket=$RUNTIME/$NAME"
+        elif [ -S "$RUNTIME/$NAME" ]; then
+            echo "state=stale socket=$RUNTIME/$NAME"
         else
             echo "state=stopped"
         fi
@@ -131,7 +135,7 @@ case "$MODE" in
     print-env)
         display=$(upstream)
         [ -n "$display" ] || die "no upstream display recorded; run --setup"
-        if [ -S "$RUNTIME/$NAME" ]; then
+        if listening; then
             printf 'export WAYLAND_DISPLAY=%q\n' "$NAME"
         else
             printf 'export WAYLAND_DISPLAY=%q\n' "$display"

@@ -56,14 +56,21 @@ Current behaviour:
   outline and a shadow from the frame actor (removed in fullscreen and when
   maximized, where a window is square);
 - settings: chrome mode, titlebar height, corner radius, panel merge, show
-  title, content colour sampling and a JSON per-app rule list
+  title, content colour sampling, launch routing and a JSON per-app rule list
   (`{"glob": "*app*", "chrome": "none", "colors": false}`; `colors: false`
   keeps the theme colours for that app)
   update the live chrome; the extension's preferences window (`prefs.js`,
   built by `lib/prefsWindow.js`) edits all of them, keeps the per-app rules as
   an add/remove list with a Sampled/Theme colour choice, can refresh the
   sampled colours and can drop the corner-radius override to follow
-  libadwaita again.
+  libadwaita again;
+- `route-launches` (default on): while the listening decoration proxy answers
+  `ssd-decoration-proxy --check --display wayland-ssd`, the extension sets
+  `WAYLAND_DISPLAY` in the Shell process, so new application launches get the
+  proxy. Only the Shell process changes; D-Bus activated services stay on
+  Mutter. The previous display is restored when the socket disappears or
+  stops answering (the check runs again every 30 s), the setting is turned
+  off or the extension is disabled.
 
 Tearing down a window must not call `Meta.Window` workspace methods: Mutter
 asserts in `meta_window_get_workspaces()` once the workspace state is gone.
@@ -77,9 +84,9 @@ or older than 90 s, so a client keeps its CSD instead of losing its chrome.
 
 Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 
-- real-session packaging and the one-way session switchover (the proxy has a
-  listening mode and a unit, but the shipped session still starts the
-  router/nested backend);
+- the one-way session switchover: Shell launches route through an available
+  proxy, but the shipped session still starts the router/nested backend and
+  non-Shell launchers, D-Bus activated apps and the old router are not moved;
 - fullscreen scanout is only checked as "effect off, frame hidden" in the
   headless shell, not on real hardware.
 
@@ -100,7 +107,7 @@ gnome-extensions prefs ssd-frame@local
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 172 checks
+extension/script/smoke-test.sh       # 187 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks

@@ -16,6 +16,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Frame, TAG_SSD, TITLEBAR_HEIGHT} from './frame.js';
+import {LaunchRoute} from './launchRoute.js';
 import {PanelTitle} from './panelTitle.js';
 import {readUserStyle} from './userStyle.js';
 import {readLibadwaitaStyle} from './adwaitaStyle.js';
@@ -121,6 +122,7 @@ export class FrameTracker {
         const resample = token !== this._colorToken;
         this._colorToken = token;
         this._loadSettings();
+        this._launchRoute?.sync();
         this._panelTitle?.setEnabled(this._config.panelMerge);
         for (const [win, frame] of [...this._frames]) {
             if (this._ruleFor(win)?.chrome === 'none') {
@@ -199,6 +201,9 @@ export class FrameTracker {
         this._settingsId = this._settings?.connect('changed',
             () => this._onSettingsChanged());
 
+        // Route new Shell launches at the decoration proxy once it answers.
+        this._launchRoute = new LaunchRoute(this._settings);
+
         this._themeSettings = St.Settings.get();
         this._themeIds = [
             [this._themeSettings, this._themeSettings.connect(
@@ -272,6 +277,8 @@ export class FrameTracker {
             // already gone
         }
         this._styleMonitor = null;
+        this._launchRoute?.destroy();
+        this._launchRoute = null;
         if (this._readyId) {
             GLib.source_remove(this._readyId);
             this._readyId = 0;

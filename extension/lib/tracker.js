@@ -267,7 +267,10 @@ export class FrameTracker {
     _watch(win) {
         if (this._watched.has(win))
             return;
-        if (win.get_window_type() !== Meta.WindowType.NORMAL)
+        const type = win.get_window_type();
+        if (type !== Meta.WindowType.NORMAL &&
+            type !== Meta.WindowType.DIALOG &&
+            type !== Meta.WindowType.MODAL_DIALOG)
             return;
         if (win.is_override_redirect() || win.is_skip_taskbar())
             return;

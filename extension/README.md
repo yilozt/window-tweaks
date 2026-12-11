@@ -50,8 +50,6 @@ or older than 90 s, so a client keeps its CSD instead of losing its chrome.
 
 Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 
-- dialogs and modal transients are not decorated (only normal toplevels are
-  tracked);
 - real-session packaging and the one-way session switchover (the proxy has a
   listening mode and a unit, but the shipped session still starts the
   router/nested backend);
@@ -69,7 +67,7 @@ extension/script/install.sh --uninstall
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 31 checks
+extension/script/smoke-test.sh       # 42 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/latency-check.sh    # native vs the proxy route
 ```

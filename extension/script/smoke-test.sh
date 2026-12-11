@@ -39,6 +39,7 @@ NOEXT_STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAM
 PROBE_PID=
 PROBE2_PID=
 PROBE3_PID=
+PROBE4_PID=
 STARTED=0
 STARTED_NOEXT=0
 CHECKS=0
@@ -106,6 +107,7 @@ stop_all() {
     if [ -n "$PROBE3_PID" ]; then
         kill -- "-$PROBE3_PID" 2>/dev/null || kill "$PROBE3_PID" 2>/dev/null
         PROBE3_PID=
+PROBE4_PID=
     fi
     if [ "$STARTED" = 1 ]; then
         "$RUN_SHELL" --name "$NAME" --stop >/dev/null 2>&1
@@ -348,6 +350,17 @@ check 'leaving fullscreen restores the frame' \
 check 'leaving fullscreen restores the effect' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'effect .* on' && echo 1 || echo 0)"
 
+echo "== overview =="
+MARK=$(wc -l < "$LOG")
+call "$HOOK.SetOverview" true
+sleep 0.9
+check 'the overview hides the frame' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false' && echo 1 || echo 0)"
+call "$HOOK.SetOverview" false
+sleep 0.9
+check 'leaving the overview restores the frame' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
+
 echo "== resizing from the edges =="
 call "$HOOK.Focus" probe-default
 sleep 0.4
@@ -433,7 +446,8 @@ if pkg-config --exists Qt6Widgets; then
     fi
     MARK=$(wc -l < "$LOG")
     setsid "$PROBE" -- "$QT_BIN" >"$STATE/probe-qt.log" 2>&1 &
-    PROBE3_PID=$!
+    PROBE3_PID=
+PROBE4_PID=$!
     COUNT=0
     for _ in $(seq 1 100); do
         COUNT=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
@@ -459,9 +473,41 @@ if pkg-config --exists Qt6Widgets; then
     sleep 0.3
     kill -- "-$PROBE3_PID" 2>/dev/null || true
     PROBE3_PID=
+PROBE4_PID=
 else
     echo "   skip Qt: Qt6Widgets is not installed"
 fi
+
+echo "== a dialog child in a CSD application =="
+MARK=$(wc -l < "$LOG")
+SSD_DECORATION_TEST_SSD_CHILD=1 setsid "$PROBE" -- "$CLIENT" \
+    >"$STATE/probe-dialog.log" 2>&1 &
+PROBE4_PID=$!
+COUNT=0
+for _ in $(seq 1 100); do
+    COUNT=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
+    [ "$COUNT" -ge 2 ] && break
+    sleep 0.1
+done
+CHILD_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["title"] == "probe-ssd-child"), "")' 2>/dev/null || true)
+MAIN_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["title"] == "probe-csd-main"), "")' 2>/dev/null || true)
+check 'the SSD dialog child appeared' \
+    "$([ "$COUNT" -ge 2 ] && echo 1 || echo 0)" "windows=$COUNT"
+check 'the dialog child is tagged SSD' \
+    "$([ "$CHILD_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${CHILD_TAG:-none}"
+for _ in $(seq 1 30); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate.*probe-ssd-child' && break
+    sleep 0.1
+done
+check 'the Shell decorates the dialog child' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate.*probe-ssd-child' && echo 1 || echo 0)"
+check 'the CSD main window stays untagged' \
+    "$([ "$MAIN_TAG" != ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${MAIN_TAG:-none}"
+call "$HOOK.WindowClose" probe-ssd-child
+call "$HOOK.WindowClose" probe-csd-main
+sleep 0.3
+kill -- "-$PROBE4_PID" 2>/dev/null || true
+PROBE4_PID=
 
 echo "== without the extension: no SSD advertisement =="
 SSD_FRAME_TEST_HOOK=1 \

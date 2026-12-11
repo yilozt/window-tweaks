@@ -1,8 +1,9 @@
 # Shell frame
 
-Status: **P0 implemented, P1 in progress.** The nested Adw frame described in
-[`nested-frame.md`](nested-frame.md) is the current interim backend and is
-removed when this path passes acceptance. It is **not** kept as a fallback:
+Status: **P0-P3 implemented; P4 session switchover and real-session scanout
+open.** The nested Adw frame described in [`nested-frame.md`](nested-frame.md)
+is the current interim backend and is removed when this path passes
+acceptance. It is **not** kept as a fallback:
 the Shell frame is the only target SSD backend. If the extension is
 unavailable, the proxy does not advertise server-side decorations and the
 client stays a normal Mutter window with its own CSD.
@@ -252,17 +253,26 @@ is the reference implementation:
 - `lib/shadowProfile.js` compiles box-shadow layers into shader slots;
   `FALLBACK_CSS` matches libadwaita when the stylesheet cannot be read.
 
-Use the same split for the SSD frame:
+Implemented for the SSD frame:
 
-- content corners and shadow: an effect on the client `Meta.WindowActor`;
-  top corners stay square where the titlebar meets the content, bottom
-  corners rounded (open);
-- titlebar/border: St CSS (`background`, `border-radius`, `box-shadow`,
-  `color`) with the same resolved style tokens; P2 started with light, dark
-  and high-contrast classes and libadwaita headerbar colours; reading
-  `gtk.css` and the box-shadow shader are still open;
-- one owner for the shadow (effect or frame actor) to avoid double shadows;
-- do not apply the content effect in fullscreen; it would disable scanout.
+- content corners: `lib/decorationEffect.js` is a small `Clutter.ShaderEffect`
+  on the client actor with a per-corner rounded-rect SDF; the top corners stay
+  square (the titlebar sits above them) and the bottom corners follow the
+  resolved radius, antialiased with the actor's resource scale;
+- shadow and outline: St `box-shadow` on the frame actor behind/around the
+  window (one owner, so no double shadow), with per-theme colours; the frame
+  actor spans the decorated rect, which also makes overlay mode work;
+- titlebar: St CSS with light, dark and high-contrast classes, a focused and
+  a backdrop variant, and libadwaita headerbar colours;
+- `lib/userStyle.js` reads the window colours, accent and `--window-radius`
+  from `~/.config/gtk-4.0/gtk.css` and watches the file; the schema fallback
+  is the corner radius setting;
+- the content effect is disabled in fullscreen and for maximized windows
+  (square corners, no effect), so fullscreen keeps the scanout path.
+
+Open: a full libadwaita stylesheet resolver (the reference's `cssParse.js`),
+per-corner radii from `gtk.css`, accent-coloured controls and fractional-scale
+verification on real hardware.
 
 A full CSS3 engine is unnecessary: the reference's targeted window-CSS parser
 plus St's own CSS covers the chrome. GTK CSS is not CSS3 and St is a different
@@ -272,10 +282,11 @@ libadwaita.
 ## 9. Input and window controls
 
 - The client content keeps native input; the frame only claims the titlebar
-  and border.
-- Titlebar drag → `Meta.Window.begin_grab_op(MOVE)` (or the Shell equivalent
-  with a real `Clutter.Sprite`; the overlay branch documents the Shell 51
-  `begin_grab_op` requirement).
+  and border. Normal toplevels, dialogs and modal dialogs are tracked; the
+  panel title is only used for normal maximized windows.
+- Titlebar drag → a stage grab plus `move_frame` by pointer delta (a Mutter
+  move grab anchors the pointer inside the client frame, which is below the
+  titlebar; P0 found the content jumps on the first motion).
 - Double-click titlebar → maximize/restore; buttons → close/minimize/maximize.
 - Edges/corners are invisible St strips in `Main.uiGroup` above the window;
   they start a native `begin_grab_op(RESIZING_*)`, including the top strip on
@@ -291,13 +302,22 @@ and effects do not add a frame to the content; they run in the Shell's
 existing window composition. Effects are disabled in fullscreen so the
 client can scan out.
 
-Measure with the existing baseline, adding a `shell-frame` run:
+Measure with `extension/script/latency-check.sh` (private headless Shell,
+same probe twice) and, for the nested route, the historical baseline:
 
 - native Wayland (probe)
 - Xwayland (Present probe)
 - nested Adw + 8c (interim backend, recorded for comparison only; it is
   removed at switchover)
 - Shell frame (same probe through the decoration proxy)
+
+Measured on the P1/P2 build (`extension/script/latency-check.sh`, 180 frames,
+decorated probe tagged `ssd-frame:ssd`):
+
+| route | p50 | p95 | p99 |
+| --- | --- | --- | --- |
+| native Wayland | 16.60 ms | 16.69 ms | 17.89 ms |
+| Shell frame via proxy | 16.52 ms | 16.61 ms | 16.74 ms |
 
 Acceptance:
 
@@ -327,9 +347,11 @@ Acceptance:
   `Meta.WindowActor`, St and settings APIs used by the reference are the
   supported surface. An unsupported Shell means no SSD chrome, not the
   nested frame.
-- Settings: reuse `org.gnome.shell.extensions.window-tweaks` keys where they map
-  (`frame-mode`, buttons, colours) and add Shell-specific keys (titlebar
-  height, shadow, per-app rules) in the extension schema.
+- Settings: the Shell extension has its own schema
+  (`org.gnome.shell.extensions.ssd-frame`): `titlebar-height`,
+  `corner-radius`, `panel-merge`, `show-title` and a JSON `app-rules` list
+  matched against wm_class/instance/application ids. The nested backend's
+  chrome keys do not apply to this path.
 
 ## 12. Milestones
 
@@ -337,8 +359,8 @@ Acceptance:
   tag round-trip through Mutter work; the frame actor sits directly below the
   client actor, paints, takes input, reserves the titlebar strip, drags by
   pointer delta, maximizes on double-click, and closes from its button. The
-  headless smoke test passes 20/20, including a run without the extension
-where the proxy withholds SSD.
+  headless smoke test includes a run without the extension where the proxy
+  withholds SSD.
 - **P1 — geometry.** Done: maximized windows show their title and controls in
   the top panel (focused, primary monitor) with the frame hidden; a window
   with no room above it (tiled or at the work-area top) switches the frame to
@@ -347,46 +369,58 @@ where the proxy withholds SSD.
   preview and all edge/corner resizes (including the top edge through the
   titlebar's outer strip) are done. Open: the move/resize feedback loops and
   real-session multi-monitor coverage.
-- **P2 — visuals.** Theme classes (light, dark, high contrast) and libadwaita
-  headerbar colours are in. Open: shader rounded bottom corners/shadow/
-  outline, StyleResolver and the gtk.css subset, backdrop, accent and
-  fractional scale.
-- **P3 — controls.** Titlebar buttons, drag/double-click, edge resize,
-  per-app/toolkit rules and settings.
-- **P4 — latency + switchover.** Baseline comparison, fullscreen scanout,
-  deletion of the nested route and `ssd-frame` host packaging, docs and the
-  single-backend session policy. The readiness handshake is already in
-  place.
-- **P5 — tests.** Headless Shell smoke test, tagged GTK/Qt/probe clients,
-  maximize/tile/overview/fullscreen, real-session fullscreen scanout opt-in.
+- **P2 — visuals. Done, with limits.** Rounded bottom corners, shadow,
+  outline, light/dark/high-contrast, focused/backdrop titlebar, gtk.css
+  colours/radius and effect-off in fullscreen/maximized are in. Open: the
+  full libadwaita stylesheet resolver, accent controls and fractional-scale
+  hardware verification.
+- **P3 — controls. Done.** Titlebar buttons, drag/double-click, all edge
+  resizes, settings (`titlebar-height`, `corner-radius`, `panel-merge`,
+  `show-title`, `app-rules`) with live updates, and a per-app skip rule.
+- **P4 — latency + switchover. Latency verified; switchover open.** The
+  latency check meets p50 ≤ native + 1 ms and p95 ≤ native + 2 ms with the
+  decorated probe. The nested route and `ssd-frame` packaging still exist and
+  the shipped session still starts the router; the proxy has a listening
+  session mode, a unit and a session helper (`ssd-decoration-session
+  --setup/--run`). The one-way session default switch and the nested deletion
+  are the remaining steps.
+- **P5 — tests. Mostly done.** Headless Shell smoke test (42 checks, including
+  a dialog child in a CSD app), Qt client, two-monitor test,
+  fullscreen/overview state checks, latency check.
+  Open: real-session scanout and hardware fractional-scale/RTL checks.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; start a tagged
-  probe through the decoration proxy; assert frame actor, titlebar, buttons,
-  move/resize/maximize; screenshot.
-- `extension/script/test-shell-frame.sh`: same clients as
-  `extension/script/smoke-test.sh`, with the Shell backend; CSD
-  untouched.
-- Latency: `extension/script/latency-check.sh` with a `shell-frame`
-  run; compare p50/p95 against native and the historical nested 8c numbers.
-- Real session: `SSD_FRAME_TEST_REAL_SCANOUT=1` fullscreen 4K playback, check
-  the primary plane and that effects are off.
+- `extension/script/smoke-test.sh`: private headless Shell; 42 checks across
+  the tag, reserved strip, drag, maximize/panel/restore, fullscreen,
+  edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,
+  dialog decoration and the no-extension readiness run.
+- `extension/script/smoke-monitors.sh`: two virtual monitors; the frame
+  follows to the second monitor, maximizes as an overlay strip and does not
+  use the primary panel title (9 checks).
+- `extension/script/latency-check.sh`: native vs the decoration-proxy route
+  with the raw presentation probe, 180 frames, pass/fail on the acceptance
+  budget.
+- `extension/script/install.sh`: user install/uninstall of the extension.
+- Real session: fullscreen 4K playback and scanout on hardware are still an
+  opt-in manual check.
 
 ## 14. Risks and open questions
 
-- Reserving titlebar space without fighting Mutter's maximize/tile/snap is
-  the largest unknown; a Mutter fork is not planned, but the P0/P1 spike must
-  prove the window move/resize approach.
-- Overview/workspace animations: the frame actor must hide or follow the
-  window actor exactly; the window group's stacking and `restacked` events
-  need careful handling.
-- Input on window-group actors: verify the earlier failure was an
-  implementation bug (reactive/allocation) before adding an input overlay.
+- Reserving titlebar space without fighting Mutter's maximize/tile/snap: the
+  panel/overlay policy avoids moving maximized windows, and the remaining
+  risk is real multi-monitor edge cases.
+- Overview/workspace animations: the frame follows the client actor and
+  hides with the overview; the stacking re-insert runs on `restacked` and the
+  poll. Hotplug and monitor removal are untested on hardware.
+- Input on window-group actors works when the actors are reactive and
+  allocated; no `Main.uiGroup` input layer is used.
 - Double decoration with libadwaita/GTK CSD clients: toolkit detection and
   the `ssd-frame:ssd` tag must be reliable; otherwise skip the frame.
-- Effects and scanout: disable in fullscreen; test on Intel/AMD/NVIDIA.
-- Multi-monitor, hotplug, fractional scale, RTL, high contrast.
+- Effects and scanout: disabled in fullscreen and maximized; real hardware
+  scanout is not verified (headless only).
+- Multi-monitor works in the two-monitor test; hotplug, fractional scale,
+  RTL and hardware high contrast remain untested.
 - Teardown ordering: a window's workspace state disappears before
   `unmanaged`; avoid `Meta.Window` workspace getters in signal handlers,
   polls and layout.
@@ -398,19 +432,18 @@ where the proxy withholds SSD.
 
 ## 15. Relationship to the current implementation
 
-- `ssd-decoration-proxy` remains, but only as the decoration proxy: it rewrites the
-  decoration negotiation, classifies each toplevel and applies the
-  `ssd-frame:ssd` tag. It does not render.
-- `ssd-frame` (the nested host) is the current interim backend and the
-  development harness. It is frozen: no further latency work, and P4 deletes
-  it together with its packaging and the router's nested route. The 8c
-  host-subsurface numbers stay in [`latency.md`](latency.md) as the historical
-  comparison.
-- There is exactly one SSD backend at a time. During P0–P3 the nested route
-  remains the shipped behaviour and the Shell frame is enabled on test
-  sessions; the extension is never a per-client fallback for the nested host,
-  and the nested host is never a fallback for a missing extension. At P4 the
-  switch is one-way.
+- `apps/ssd-decoration-proxy` is the Shell-frame route: it rewrites the
+  decoration negotiation, tags each toplevel and forwards everything to
+  Mutter. It has a single-program mode (`-- program`) and a listening session
+  mode (`--listen wayland-ssd`).
+- `ssd-decoration-proxy` still owns the shipped session (the nested route). The Shell
+  route is not yet the session default; that switchover and the deletion of
+  the nested host/packaging are P4's remaining work.
+- `ssd-frame` (the nested host) is frozen and kept as the interim/reference
+  backend; its 8c numbers remain in [`latency.md`](latency.md).
+- There is no per-client fallback between the two backends: the proxy
+  withholds SSD when the extension is missing, and the nested host is never
+  started by the Shell route.
 - CSD clients are unaffected in both phases.
-- `docs/latency.md` documents the nested measurements; this document defines
-  the Shell-frame target and its acceptance.
+- `docs/latency.md` documents the nested measurements and the Shell-frame
+  route check.

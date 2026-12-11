@@ -45,6 +45,20 @@ starts the listening proxy as a user service. Clients must then use
 `dbus-update-activation-environment --systemd WAYLAND_DISPLAY` for the
 session. The proxy does not spawn or own a child in this mode.
 
+A session helper does the same without touching the global environment:
+
+```sh
+apps/ssd-decoration-proxy/script/ssd-decoration-session --setup
+apps/ssd-decoration-proxy/script/ssd-decoration-session --run -- gtk4-demo
+apps/ssd-decoration-proxy/script/ssd-decoration-session --status
+apps/ssd-decoration-proxy/script/ssd-decoration-session --stop
+```
+
+It remembers Mutter's display, starts the listening proxy detached (or
+`--no-start` for a packaged user service) and launches apps with
+`WAYLAND_DISPLAY=wayland-ssd`, falling back to Mutter when the socket is
+missing.
+
 `run-test.sh` builds the proxy, starts it on a private socket, points
 `WAYLAND_DISPLAY` at it and runs the client. The bundled GTK client opens one
 SSD window (`probe-default`) and quits after 12 seconds; set

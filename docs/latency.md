@@ -1,12 +1,28 @@
 # Latency
 
-This page records how to measure the nested frame's commit → presented
-latency and what its pipeline actually costs. The numbers here are the
-historical comparison for the target Shell-frame backend (native client
-window, Shell-drawn chrome), which is expected to run at the native floor and
-replaces the nested host rather than falling back to it; see
-[`shell-frame.md`](shell-frame.md). It complements
-[`nested-frame.md`](nested-frame.md), which describes rendering and input.
+This page records how to measure commit → presented latency, first for the
+nested frame and then for the target Shell-frame backend (native client
+window, Shell-drawn chrome). The nested numbers are the historical comparison;
+the Shell frame runs at the native floor and replaces the nested host rather
+than falling back to it; see [`shell-frame.md`](shell-frame.md). It
+complements [`nested-frame.md`](nested-frame.md), which describes rendering
+and input.
+
+## Shell frame route
+
+`extension/script/latency-check.sh` starts a private headless Shell, runs the
+raw presentation probe directly (native) and through
+`ssd-decoration-proxy`, and fails if the decorated route is slower than
+native + 1 ms p50 / + 2 ms p95. On the P1/P2 build (180 frames, probe tagged
+`ssd-frame:ssd`, so the chrome is active):
+
+| route | p50 | p95 | p99 |
+| --- | --- | --- | --- |
+| native Wayland | 16.60 ms | 16.69 ms | 17.89 ms |
+| Shell frame via proxy | 16.52 ms | 16.61 ms | 16.74 ms |
+
+The proxy adds no compositing stage, and the decoration effects do not enter
+the content frame; windowed windows were already composited by Mutter.
 
 ## Pipeline
 

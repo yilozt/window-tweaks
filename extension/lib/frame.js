@@ -57,7 +57,11 @@ export class Frame {
         this._systemStyle = options.systemStyle ?? null;
         this._shadow = null;
         this._backdropShadow = null;
+        this._contrastShadow = null;
+        this._contrastBackdropShadow = null;
         this._shadowSource = null;
+        this._themeMode = null;
+        this._accent = options.accent ?? '#3584e4';
 
         this.actor = new St.Widget({
             style_class: 'ssd-frame',
@@ -165,6 +169,9 @@ export class Frame {
         this._shadow = style?.shadow ?? this._systemStyle?.shadow ?? null;
         this._backdropShadow = style?.backdropShadow ??
             this._systemStyle?.backdropShadow ?? null;
+        this._contrastShadow = this._systemStyle?.contrastShadow ?? null;
+        this._contrastBackdropShadow =
+            this._systemStyle?.contrastBackdropShadow ?? null;
         const bg = style?.headerbarBg;
         const fg = style?.headerbarFg;
         const titleStyle = `border-radius: ${this._radii[0]}px ${this._radii[1]}px 0 0;` +
@@ -224,6 +231,12 @@ export class Frame {
         this.actor.add_style_class_name(highContrast
             ? 'ssd-frame-hc'
             : (dark ? 'ssd-frame-dark' : 'ssd-frame-light'));
+        const mode = highContrast ? 'hc' : (dark ? 'dark' : 'light');
+        if (this._themeMode !== mode) {
+            this._themeMode = mode;
+            console.log(`[ssd-frame-shell] theme ${this.win.get_id()} ${mode}`);
+        }
+        this._applyFrameStyle();
     }
 
     /** Keep the frame below the client, or above it in overlay mode. */
@@ -389,9 +402,15 @@ export class Frame {
         if (this._destroyed)
             return;
         const focused = Boolean(this.win.appears_focused);
-        const shadow = focused
-            ? this._shadow
-            : (this._backdropShadow ?? this._shadow);
+        const highContrast = Boolean(St.Settings.get().highContrast);
+        const shadow = highContrast
+            ? (focused
+                ? (this._contrastShadow ?? this._shadow)
+                : (this._contrastBackdropShadow ?? this._backdropShadow ??
+                    this._shadow))
+            : (focused
+                ? this._shadow
+                : (this._backdropShadow ?? this._shadow));
         const cssRadii = this._radii.map(value => `${value}px`).join(' ');
         this.actor.set_style(`border-radius: ${cssRadii};` +
             (shadow ? ` box-shadow: ${shadow};` : ''));
@@ -561,6 +580,19 @@ export class Frame {
     // the titlebar is outside that rectangle; the first motion would pull the
     // content top to the pointer. Move the window ourselves instead, keeping
     // the pointer where it was grabbed. Snapping and edge tiling are P1.
+    setAccent(accent) {
+        this._accent = accent || '#3584e4';
+        this._applyAccent();
+    }
+
+    _applyAccent() {
+        if (!this._preview || this._destroyed)
+            return;
+        this._preview.set_style(
+            `background-color: ${this._accent}; border: 2px solid ${this._accent};`);
+        this._preview.opacity = 72;
+    }
+
     _startDrag(event) {
         const [x, y] = event.get_coords();
         const rect = this.win.get_frame_rect();
@@ -572,6 +604,7 @@ export class Frame {
                 visible: false,
             });
             Main.uiGroup.add_child(this._preview);
+            this._applyAccent();
         }
         try {
             this._grab = global.stage.grab(this.dragBox);

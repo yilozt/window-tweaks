@@ -390,8 +390,8 @@ Acceptance:
   with gtk.css radius and per-corner radius overrides), outline,
   light/dark/high-contrast, focused/backdrop titlebar and
   effect-off in fullscreen/maximized are in. Open: the remaining
-  libadwaita CSS (backdrop-specific shadows, per-corner radii), accent
-  controls and fractional-scale hardware verification.
+  libadwaita CSS (the full parser beyond window.csd rules), accent-coloured
+  widget states and fractional-scale hardware verification.
 - **P3 — controls. Done.** Titlebar buttons, drag/double-click, all edge
   resizes, settings (`titlebar-height`, `corner-radius`, `panel-merge`,
   `show-title`, `app-rules`) with live updates, a per-app skip rule, and
@@ -404,14 +404,15 @@ Acceptance:
   session mode, a unit and a session helper (`ssd-decoration-session
   --setup/--run`). The one-way session default switch and the nested deletion
   are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (51 checks, including
-  a dialog child in a CSD app and a proxy started before the extension), Qt
-  client, two-monitor test, fullscreen/overview state checks, latency check.
+- **P5 — tests. Mostly done.** Headless Shell smoke test (53 checks, including
+  a dialog child in a CSD app, a proxy started before the extension and a
+  high-contrast toggle), Qt client, two-monitor test, fullscreen/overview
+  state checks, latency check.
   Open: real-session scanout and hardware fractional-scale/RTL checks.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 51 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 53 checks across
   the tag, reserved strip, drag, maximize/panel/restore, fullscreen,
   edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,
   dialog decoration and the no-extension readiness run.

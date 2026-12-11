@@ -13,6 +13,8 @@ const RADIUS = /--window-radius\s*:\s*([\d.]+)px/;
 const WINDOW_CSD = /window\.csd\s*\{([^}]*)\}/;
 const WINDOW_BACKDROP = /window\.csd:backdrop\s*\{([^}]*)\}/;
 const BOX_SHADOW = /box-shadow\s*:\s*([^;]+);/;
+const CONTRAST = /@media \(prefers-contrast: more\) \{\s*window\.csd\s*\{([^}]*)\}\s*\}/;
+const CONTRAST_BACKDROP = /@media \(prefers-contrast: more\) \{\s*window\.csd:backdrop\s*\{([^}]*)\}\s*\}/;
 
 function splitLayers(value) {
     const layers = [];
@@ -58,13 +60,22 @@ export function parseLibadwaitaStyle(css) {
     const shadow = text.match(WINDOW_CSD)?.[1]?.match(BOX_SHADOW)?.[1];
     const backdropShadow = text.match(WINDOW_BACKDROP)?.[1]
         ?.match(BOX_SHADOW)?.[1];
-    if (!radius && !shadow && !backdropShadow)
+    const contrastShadow = text.match(CONTRAST)?.[1]?.match(BOX_SHADOW)?.[1];
+    const contrastBackdrop = text.match(CONTRAST_BACKDROP)?.[1]
+        ?.match(BOX_SHADOW)?.[1];
+    if (!radius && !shadow && !backdropShadow && !contrastShadow)
         return null;
     return {
         radius: radius ? Number(radius[1]) : null,
         shadow: shadow ? normalizeShadow(shadow) : null,
         backdropShadow: backdropShadow
             ? normalizeShadow(backdropShadow)
+            : null,
+        contrastShadow: contrastShadow
+            ? normalizeShadow(contrastShadow)
+            : null,
+        contrastBackdropShadow: contrastBackdrop
+            ? normalizeShadow(contrastBackdrop)
             : null,
         layers: shadow ? splitLayers(shadow).length : 0,
     };

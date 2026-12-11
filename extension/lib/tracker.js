@@ -19,6 +19,7 @@ import {Frame, TAG_SSD, TITLEBAR_HEIGHT} from './frame.js';
 import {PanelTitle} from './panelTitle.js';
 import {readUserStyle} from './userStyle.js';
 import {readLibadwaitaStyle} from './adwaitaStyle.js';
+import {systemAccent} from './accent.js';
 
 const POLL_MS = 150;
 const TAG_TIMEOUT_US = 5_000_000;
@@ -149,6 +150,7 @@ export class FrameTracker {
         this._panelTitle.setEnabled(this._config.panelMerge);
 
         this._userStyle = readUserStyle();
+        this._accent = this._userStyle?.accent ?? systemAccent();
         this._styleMonitor = null;
         try {
             const path = GLib.build_filenamev([
@@ -163,8 +165,10 @@ export class FrameTracker {
         console.log(`[ssd-frame-shell] style radius=${this._userStyle?.radius ?? 'default'} ` +
             `radii=${this._userStyle?.radii?.join(',') ?? 'uniform'} ` +
             `headerbar=${this._userStyle?.headerbarBg ?? 'theme'} ` +
+            `accent=${this._accent} ` +
             `shadow=${this._userStyle?.shadow ? 'user' : (this._systemStyle?.shadow ? 'libadwaita' : 'css')} ` +
-            `backdrop-shadow=${this._userStyle?.backdropShadow ? 'user' : (this._systemStyle?.backdropShadow ? 'libadwaita' : 'none')}`);
+            `backdrop-shadow=${this._userStyle?.backdropShadow ? 'user' : (this._systemStyle?.backdropShadow ? 'libadwaita' : 'none')} ` +
+            `contrast-shadow=${this._systemStyle?.contrastShadow ? 'yes' : 'no'}`);
 
         this._settingsId = this._settings?.connect('changed',
             () => this._onSettingsChanged());
@@ -174,6 +178,8 @@ export class FrameTracker {
             this._themeSettings.connect('notify::color-scheme',
                 () => this._syncTheme()),
             this._themeSettings.connect('notify::high-contrast',
+                () => this._syncTheme()),
+            this._themeSettings.connect('notify::accent-color',
                 () => this._syncTheme()),
         ];
 
@@ -198,8 +204,11 @@ export class FrameTracker {
 
     _applyStyle() {
         this._userStyle = readUserStyle();
-        for (const frame of this._frames.values())
+        this._accent = this._userStyle?.accent ?? systemAccent();
+        for (const frame of this._frames.values()) {
             frame.applyUserStyle(this._userStyle);
+            frame.setAccent(this._accent);
+        }
         console.log(`[ssd-frame-shell] style radius=${this._userStyle?.radius ?? 'default'} ` +
             `radii=${this._userStyle?.radii?.join(',') ?? 'uniform'} ` +
             `headerbar=${this._userStyle?.headerbarBg ?? 'theme'} ` +
@@ -207,8 +216,11 @@ export class FrameTracker {
     }
 
     _syncTheme() {
-        for (const frame of this._frames.values())
+        this._accent = this._userStyle?.accent ?? systemAccent();
+        for (const frame of this._frames.values()) {
             frame.applyTheme();
+            frame.setAccent(this._accent);
+        }
     }
 
     destroy() {
@@ -355,6 +367,7 @@ export class FrameTracker {
         const frame = new Frame(win, actor, {
             ...this._config,
             systemStyle: this._systemStyle,
+            accent: this._accent,
         });
         frame.applyUserStyle(this._userStyle);
         this._frames.set(win, frame);

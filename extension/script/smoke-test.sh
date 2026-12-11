@@ -192,6 +192,7 @@ cat > "$STATE/config/gtk-4.0/gtk.css" <<'CSS'
 @define-color window_fg_color #ffffff;
 @define-color headerbar_bg_color #7a1f1f;
 @define-color headerbar_fg_color #ffffff;
+@define-color accent_bg_color #123456;
 :root { --window-radius: 20px; }
 window.csd { border-radius: 4px 6px 16px 20px; box-shadow: 0 0 0 2px #00ff00; }
 window.csd:backdrop { box-shadow: 0 0 0 3px #0000ff; }
@@ -241,9 +242,11 @@ done
 check 'the Shell decorated the window' \
     "$(grep -qF '[ssd-frame-shell] decorate' "$LOG" && echo 1 || echo 0)"
 check 'the chrome reads gtk.css colours, radius and shadow' \
-    "$(grep -qF 'style radius=20 radii=4,6,16,20 headerbar=#7a1f1f shadow=user backdrop-shadow=user' "$LOG" && echo 1 || echo 0)"
+    "$(grep -qF 'style radius=20 radii=4,6,16,20 headerbar=#7a1f1f accent=#123456 shadow=user backdrop-shadow=user' "$LOG" && echo 1 || echo 0)"
 check 'libadwaita supplies the default radius and shadow' \
     "$(grep -qF 'libadwaita radius=15 shadow=3 layers' "$LOG" && echo 1 || echo 0)"
+check 'libadwaita supplies a high-contrast shadow' \
+    "$(grep -qF 'contrast-shadow=yes' "$LOG" && echo 1 || echo 0)"
 
 # The frame reserves a titlebar strip: the client moves down by exactly the
 # titlebar height from Mutter's placement. The extension logs both values.
@@ -269,6 +272,15 @@ if [ -n "$RESERVE" ]; then
 else
     check 'the frame reserves a 37 px titlebar strip' 0 'no reserve log'
 fi
+
+echo "== high contrast =="
+MARK=$(wc -l < "$LOG")
+gsettings set org.gnome.desktop.a11y.interface high-contrast true
+sleep 0.6
+check 'the high-contrast theme reaches the frame' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'theme .* hc' && echo 1 || echo 0)"
+gsettings set org.gnome.desktop.a11y.interface high-contrast false
+sleep 0.4
 
 echo "== settings =="
 SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas

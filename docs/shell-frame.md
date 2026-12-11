@@ -480,14 +480,17 @@ Acceptance:
   still exist, and the shipped session still starts the router. The proxy has
   a listening session mode, a unit, a session helper
   (`ssd-decoration-session --setup/--run`) and a per-user installer
-  (`install-session.sh`, verified in a temporary home). The one-way session
-  default switch and the nested deletion are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (171 checks, including
+  (`install-session.sh`). `check-install.sh` exercises the installer in an
+  isolated XDG tree: `--no-enable` writes the unit, proxy, helper and compiled
+  extension, and `--uninstall` removes them. The one-way session default
+  switch and the nested deletion are the remaining steps.
+- **P5 — tests. Mostly done.** Headless Shell smoke test (172 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, an extension
   disable that releases the strip and a re-enable without drift, the session
-  helper, colour sampling of a live window and its per-app opt-out, the colour
-  derivation checks, a drag out of the top-edge overlay and back, and the
+  helper, the isolated installer layout, colour sampling of a live window and
+  its per-app opt-out, the colour derivation checks, a drag out of the
+  top-edge overlay and back, and the
   preferences window driven row by row), Qt client,
   two-monitor test,
   fractional-scale test, fullscreen/overview state checks, latency check,
@@ -513,13 +516,16 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 171 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 172 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, colour
   sampling of a live window, drag, maximize/panel/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, settings,
   app rule, close, Qt client, backdrop,
-  a disabled/re-enabled extension, dialog decoration, the no-extension
-  readiness run and the preferences window.
+  a disabled/re-enabled extension, dialog decoration, the session installer,
+  the no-extension readiness run and the preferences window.
+- `apps/ssd-decoration-proxy/script/check-install.sh`: isolated install/
+  uninstall of the user unit, proxy, session helper and extension under a
+  temporary HOME and XDG tree; the smoke test runs it too.
 - `extension/script/check-colors.gjs`: the pure content-colour palette —
   dark/light choice, titlebar background and foreground, border, luminance
   order, mix and hex clamping; the smoke test runs it and counts its checks.

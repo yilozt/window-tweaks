@@ -54,7 +54,10 @@ apps/ssd-decoration-proxy/script/install-session.sh --uninstall
 
 `--no-enable` only writes the files (extension, proxy, helper and user unit);
 without it the user service is enabled and started. It does not change the
-global WAYLAND_DISPLAY.
+global WAYLAND_DISPLAY. `script/check-install.sh` runs install and uninstall
+under a temporary HOME and XDG tree and checks the resulting layout, so the
+installer is covered without touching the real session; the headless smoke
+test runs it too.
 
 A session helper runs clients through the proxy without touching the global
 environment:

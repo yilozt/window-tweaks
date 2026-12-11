@@ -914,6 +914,15 @@ apps/ssd-decoration-proxy/script/ssd-decoration-session --stop \
     >/dev/null 2>&1 || true
 sleep 0.3
 
+echo "== session installer =="
+if "$ROOT/apps/ssd-decoration-proxy/script/check-install.sh" \
+    >"$STATE/install-check.log" 2>&1; then
+    check 'the session installer installs and uninstalls its files' 1
+else
+    check 'the session installer installs and uninstalls its files' 0
+    cat "$STATE/install-check.log"
+fi
+
 echo "== without the extension: no SSD advertisement =="
 SSD_FRAME_TEST_HOOK=1 \
     "$RUN_SHELL" --name "$NOEXT_NAME" --size "$SIZE" >/dev/null ||

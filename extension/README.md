@@ -100,7 +100,7 @@ gnome-extensions prefs ssd-frame@local
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 171 checks
+extension/script/smoke-test.sh       # 172 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
@@ -134,6 +134,8 @@ decoration proxy around the bundled GTK client and checks:
   overlay mode and shows the preview during the drag;
 - the right edge and the top edge resize the window;
 - the close button closes the client (from the overlay strip);
+- the session installer writes the user unit, proxy, helper and compiled
+  extension under a temporary HOME, and uninstalls them again;
 - the preferences window builds, each row writes its key, the per-app rule
   editor adds, edits, switches and removes rules, and `gnome-extensions prefs`
   opens the installed window.

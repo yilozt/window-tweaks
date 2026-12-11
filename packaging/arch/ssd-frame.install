@@ -1,0 +1,62 @@
+# glib2 owns glib-compile-schemas; keep the cache usable even when this hook
+# is the only thing that ran after an upgrade.
+_compile_schemas() {
+    if command -v glib-compile-schemas >/dev/null 2>&1; then
+        glib-compile-schemas /usr/share/glib-2.0/schemas ||
+            echo "warning: glib-compile-schemas failed; run it manually" >&2
+    else
+        echo "warning: glib-compile-schemas not found; install glib2" >&2
+    fi
+}
+
+post_install() {
+    _compile_schemas
+    cat <<'EOF'
+SSD Frame is installed for all users, but the router is a per-user session
+integration. Nothing was enabled or started by the package manager.
+
+Each user opts in once, normally at the next GNOME login when
+/etc/xdg/autostart/ssd-decoration-session-setup.desktop runs:
+
+    /usr/bin/ssd-decoration-session --setup
+
+or manually:
+
+    /usr/bin/ssd-decoration-session --setup
+    systemctl --user enable --now ssd-decoration-proxy.socket
+
+The units in /usr/lib/systemd/user are templates for each user's manager, not
+units for the system manager. The Shell extension lives in
+/usr/share/gnome-shell/extensions/window-tweaks@yilozt and is enabled per user.
+A Shell reload or logout/login may be required after the first setup.
+EOF
+}
+
+post_upgrade() {
+    _compile_schemas
+    cat <<'EOF'
+SSD Frame was upgraded. User units and the Shell extension are read again when
+each user's manager/Shell reloads; run the session setup again to pick up a new
+per-user environment:
+
+    /usr/bin/ssd-decoration-session --setup
+EOF
+}
+
+pre_remove() {
+    cat <<'EOF'
+Removing SSD Frame does not stop a running per-user router. Before removing it,
+each user can run:
+
+    /usr/bin/ssd-decoration-session --stop
+    systemctl --user disable --now ssd-decoration-proxy.socket ssd-decoration-proxy.service
+
+The package manager will remove the files it owns, including the per-user
+autostart entry, the Shell extension and the appearance schema. Package removal
+does not delete user dconf values.
+EOF
+}
+
+post_remove() {
+    _compile_schemas
+}

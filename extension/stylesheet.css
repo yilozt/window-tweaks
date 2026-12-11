@@ -1,0 +1,52 @@
+/* Chrome for the Shell frame backend.
+ *
+ * P0 uses one fixed light style. P2 replaces the colours, radius and shadow
+ * with tokens resolved from libadwaita and ~/.config/gtk-4.0/gtk.css.
+ */
+
+.ssd-frame {
+    background-color: transparent;
+}
+
+.ssd-frame-titlebar {
+    background-color: #f6f5f4;
+    border-radius: 12px 12px 0 0;
+    color: rgba(0, 0, 0, 0.8);
+    padding: 0 6px;
+    spacing: 6px;
+}
+
+.ssd-frame-focused {
+    background-color: #ffffff;
+    color: rgba(0, 0, 0, 0.9);
+}
+
+.ssd-frame-title {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 0 4px;
+}
+
+.ssd-frame-icon {
+    margin-right: 2px;
+}
+
+.ssd-frame-controls {
+    spacing: 2px;
+}
+
+.ssd-frame-button {
+    border-radius: 6px;
+    padding: 5px;
+    color: rgba(0, 0, 0, 0.72);
+}
+
+.ssd-frame-button:hover {
+    background-color: rgba(0, 0, 0, 0.08);
+    color: rgba(0, 0, 0, 0.9);
+}
+
+.ssd-frame-close:hover {
+    background-color: #e01b24;
+    color: #ffffff;
+}

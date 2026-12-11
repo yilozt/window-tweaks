@@ -1,0 +1,120 @@
+# Maintainer: SSD Frame Maintainers <packaging@ssd-frame.invalid>
+#
+# Build from this checkout (the default):
+#
+#   cd packaging/arch
+#   makepkg -s
+#
+# For a release, create a source tarball first and publish it next to the
+# PKGBUILD; prepare() prefers it over the checkout:
+#
+#   ./make-source.sh
+#
+# The tarball is not committed. Replace source=() with the release URL and a
+# real sha256sums entry for a repository package; see packaging/README.md.
+
+pkgname=ssd-frame
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Wayland session router and nested Adw frame for server-side decorations"
+arch=('x86_64' 'aarch64')
+url="https://github.com/yilozt/gnome-ssd-proxy"
+license=('GPL-3.0-only' 'MIT' 'Apache-2.0')
+depends=(
+    'bash'
+    'dconf'
+    'glib2'
+    'gtk4'
+    'libadwaita'
+    'libdrm'
+    'libxkbcommon'
+    'mesa'
+    'systemd'
+    'wayland'
+)
+makedepends=(
+    'rust'
+    'pkgconf'
+)
+optdepends=('gnome-shell: Shell launch integration (window-tweaks@yilozt)')
+provides=('ssd-decoration-proxy')
+install="$pkgname.install"
+backup=('etc/xdg/autostart/ssd-decoration-session-setup.desktop')
+# Rust links with lld. A distro makepkg.conf that enables the optional C `lto`
+# adds -flto=auto to CFLAGS; the uapi crate's small C helper then becomes a GCC
+# LTO object that rust-lld cannot resolve (undefined uapi_black_box). Cargo's
+# own release-profile LTO is independent of makepkg's C-level lto flag.
+options=('!lto')
+
+# Building from the tree that contains this recipe needs no downloaded source.
+# A generated release tarball is used when present (see prepare()).
+source=()
+sha256sums=()
+
+_recipe_dir=$(cd "$(dirname "${BASH_SOURCE[0]:-$startdir/PKGBUILD}")" && pwd)
+_srctree=$(cd "$_recipe_dir/../.." && pwd)
+
+prepare() {
+    mkdir -p "$srcdir/source"
+    if (( ${#source[@]} > 0 )) && [[ -d "$srcdir/$pkgname-$pkgver" ]]; then
+        # makepkg extracted a release source declared in source=().
+        cp -a "$srcdir/$pkgname-$pkgver/." "$srcdir/source/"
+    elif [[ -f "$_recipe_dir/$pkgname-$pkgver.tar.gz" ]]; then
+        tar -xzf "$_recipe_dir/$pkgname-$pkgver.tar.gz" \
+            -C "$srcdir/source" --strip-components=1
+    else
+        # Build the current checkout, including uncommitted recipe work.
+        tar -C "$_srctree" \
+            --exclude=.git \
+            --exclude=target \
+            --exclude=packaging/arch/pkg \
+            --exclude=packaging/arch/src \
+            -cf - . | tar -C "$srcdir/source" -xf -
+    fi
+}
+
+build() {
+    cd "$srcdir/source"
+
+    # A release package must ship the settings app and its data files. Fail
+    # here instead of producing a package with a schema but no way to edit it.
+    local asset
+    for asset in extension/Cargo.toml \
+        data/org.gnome.shell.extensions.window-tweaks.Settings.desktop \
+        data/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg; do
+        if [[ ! -e $asset ]]; then
+            echo "error: release build is missing $asset" >&2
+            echo "error: build extension/prefs.js and its desktop/icon first" >&2
+            return 1
+        fi
+    done
+
+    export CARGO_TARGET_DIR="$srcdir/target"
+    cargo build --release --locked --package ssd-decoration-proxy --package ssd-frame --package extension/prefs.js
+}
+
+package() {
+    cd "$srcdir/source"
+
+    # The session installer deliberately does not own the router/frame
+    # binaries, so install the freshly built ones first. It then stages the
+    # helpers, user unit templates, preset, autostart entry, Shell extension
+    # and documentation below $pkgdir.
+    install -Dm755 "$srcdir/target/release/ssd-decoration-proxy" \
+        "$pkgdir/usr/bin/ssd-decoration-proxy"
+    install -Dm755 "$srcdir/target/release/ssd-frame" \
+        "$pkgdir/usr/bin/ssd-frame"
+    install -Dm755 "$srcdir/target/release/extension/prefs.js" \
+        "$pkgdir/usr/bin/extension/prefs.js"
+
+    apps/ssd-decoration-proxy/script/install-session.sh --system \
+        --prefix /usr \
+        --sysconfdir /etc \
+        --destdir "$pkgdir"
+
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 wl-proxy/LICENSE-MIT \
+        "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+    install -Dm644 wl-proxy/LICENSE-APACHE \
+        "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+}

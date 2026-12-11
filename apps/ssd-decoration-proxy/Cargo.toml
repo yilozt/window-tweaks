@@ -1,0 +1,14 @@
+[package]
+name = "ssd-decoration-proxy"
+version = "0.1.0"
+edition = "2024"
+
+
+[dependencies.wl-proxy]
+path = "../../wl-proxy"
+features = [
+    "suite-wayland-protocols",
+    "protocol-org_kde_kwin_server_decoration_v1",
+    "protocol-xdg_decoration_unstable_v1",
+    "protocol-xdg_toplevel_tag_v1",
+]

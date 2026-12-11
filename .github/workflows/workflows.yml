@@ -32,9 +32,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v2
+      - name: Install
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdrm-dev libgtk-4-dev libadwaita-1-dev libwayland-dev libgbm-dev libegl-dev libxkbcommon-dev
       - name: Clippy
         run: |
-          cargo clippy --all-features --verbose -- -Dwarnings
+          cargo clippy --workspace --all-features --verbose -- -Dwarnings
   build:
     runs-on: ubuntu-latest
     steps:
@@ -42,7 +46,7 @@ jobs:
       - name: Install
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdrm-dev
+          sudo apt-get install -y libdrm-dev libgtk-4-dev libadwaita-1-dev libwayland-dev libgbm-dev libegl-dev libxkbcommon-dev
       - name: Build
         run: |
           cargo build
@@ -53,7 +57,7 @@ jobs:
       - name: Install
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdrm-dev
+          sudo apt-get install -y libdrm-dev libgtk-4-dev libadwaita-1-dev libwayland-dev libgbm-dev libegl-dev libxkbcommon-dev
       - name: Build
         run: |
           cargo build --all-features
@@ -64,7 +68,7 @@ jobs:
       - name: Install
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdrm-dev
+          sudo apt-get install -y libdrm-dev libgtk-4-dev libadwaita-1-dev libwayland-dev libgbm-dev libegl-dev libxkbcommon-dev
       - name: Test
         run: |
           cargo test --verbose --all-features

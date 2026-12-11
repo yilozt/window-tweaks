@@ -4,5 +4,6 @@ members = [
     "wl-proxy",
     "generator",
     "update-protocols",
+    "crates/*",
     "apps/*",
 ]

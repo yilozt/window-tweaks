@@ -1,0 +1,806 @@
+//! Probe which Wayland clients actually enter server-side-decoration mode,
+//! and tag the ones that do so the shell extension can trust the result.
+//!
+//! This proxy sits between a client and Mutter and:
+//!
+//! 1. announces the two decoration protocols Mutter does not implement:
+//!    `zxdg_decoration_manager_v1` and the legacy KDE
+//!    `org_kde_kwin_server_decoration_manager`;
+//! 2. logs, per toplevel, the app-id, title, decoration requests and the
+//!    `xdg_surface.set_window_geometry` rectangle;
+//! 3. sets `xdg_toplevel_tag` on the forwarded toplevels:
+//!      - `ssd-frame:ssd`   the client is (or was told to be) SSD
+//!      - `ssd-frame:csd`   the client keeps client-side decorations
+//!      - `ssd-frame:none`  no decoration protocol / frameless
+//!
+//! The decision follows `SSD_DECORATION_POLICY`:
+//!
+//! - `gtk-default` (default): the KDE manager advertises `default_mode=SERVER`.
+//!   GTK default-titlebar windows use SSD without creating a per-surface
+//!   decoration object, so a zero-origin toplevel from a KDE client is tagged
+//!   `ssd-frame:ssd`.
+//! - `explicit`: the KDE manager advertises `default_mode=CLIENT`, so GTK
+//!   default-titlebar windows keep CSD. Only an explicit KDE `create` /
+//!   `request_mode=SERVER` or `zxdg_toplevel_decoration_v1.set_mode(SERVER)`
+//!   tags a toplevel as SSD; an unrequested toplevel is `ssd-frame:none`
+//!   (or `ssd-frame:csd` when its window geometry shows a client shadow inset).
+//!
+//! The extension reads the tag via `Meta.Window.get_tag()`.
+
+use std::{
+    cell::{Cell, RefCell},
+    env,
+    process::exit,
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use wl_proxy::{
+    baseline::Baseline,
+    global_mapper::GlobalMapper,
+    object::{Object, ObjectCoreApi, ObjectRcUtils, ObjectUtils},
+    protocols::{
+        ObjectInterface,
+        org_kde_kwin_server_decoration_v1::{
+            org_kde_kwin_server_decoration::{
+                OrgKdeKwinServerDecoration, OrgKdeKwinServerDecorationHandler,
+                OrgKdeKwinServerDecorationMode,
+            },
+            org_kde_kwin_server_decoration_manager::{
+                OrgKdeKwinServerDecorationManager, OrgKdeKwinServerDecorationManagerHandler,
+                OrgKdeKwinServerDecorationManagerMode,
+            },
+        },
+        wayland::{
+            wl_display::{WlDisplay, WlDisplayHandler},
+            wl_registry::{WlRegistry, WlRegistryHandler},
+            wl_surface::WlSurface,
+        },
+        xdg_decoration_unstable_v1::{
+            zxdg_decoration_manager_v1::{ZxdgDecorationManagerV1, ZxdgDecorationManagerV1Handler},
+            zxdg_toplevel_decoration_v1::{
+                ZxdgToplevelDecorationV1, ZxdgToplevelDecorationV1Handler,
+                ZxdgToplevelDecorationV1Mode,
+            },
+        },
+        xdg_shell::{
+            xdg_surface::{XdgSurface, XdgSurfaceHandler},
+            xdg_toplevel::{XdgToplevel, XdgToplevelHandler},
+            xdg_wm_base::{XdgWmBase, XdgWmBaseHandler},
+        },
+        xdg_toplevel_tag_v1::xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1,
+    },
+    simple::{SimpleCommandExt, SimpleProxy},
+};
+
+static NEXT_WIN: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Copy, Clone, Default, PartialEq, Eq)]
+enum Decor {
+    #[default]
+    Unknown,
+    Server,
+    Client,
+    None,
+}
+
+/// How the proxy answers the decoration protocols it synthesizes.
+#[derive(Copy, Clone, Default, PartialEq, Eq)]
+enum DecorationPolicy {
+    /// Advertise KDE `default_mode=SERVER`; this is what GTK default-titlebar
+    /// windows rely on to drop CSD without a per-surface request.
+    #[default]
+    GtkDefault,
+    /// Advertise KDE `default_mode=CLIENT`. Only an explicit server-side
+    /// request is tagged SSD; an unrequested toplevel stays CSD/frameless.
+    Explicit,
+}
+
+impl DecorationPolicy {
+    fn from_env() -> Self {
+        match env::var("SSD_DECORATION_POLICY") {
+            Ok(value) if value == "gtk-default" => Self::GtkDefault,
+            Ok(value) if value == "explicit" => Self::Explicit,
+            Ok(value) => {
+                eprintln!(
+                    "[decor] warning: unknown SSD_DECORATION_POLICY={value:?} \
+                     (expected gtk-default or explicit); using gtk-default"
+                );
+                Self::GtkDefault
+            }
+            Err(env::VarError::NotPresent) => Self::GtkDefault,
+            Err(env::VarError::NotUnicode(_)) => {
+                eprintln!(
+                    "[decor] warning: SSD_DECORATION_POLICY is not valid UTF-8; \
+                     using gtk-default"
+                );
+                Self::GtkDefault
+            }
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::GtkDefault => "gtk-default",
+            Self::Explicit => "explicit",
+        }
+    }
+
+    fn kde_default_mode(self) -> OrgKdeKwinServerDecorationManagerMode {
+        match self {
+            Self::GtkDefault => OrgKdeKwinServerDecorationManagerMode::SERVER,
+            Self::Explicit => OrgKdeKwinServerDecorationManagerMode::CLIENT,
+        }
+    }
+
+    /// Tag for a toplevel whose window geometry starts at `(0, 0)` and whose
+    /// client created no per-surface decoration object.
+    fn unrequested_origin_tag(self, kde_bound: bool) -> &'static str {
+        match self {
+            // GTK default-titlebar windows use the KDE default mode and never
+            // create an object of their own.
+            Self::GtkDefault if kde_bound => "ssd-frame:ssd",
+            Self::GtkDefault | Self::Explicit => "ssd-frame:none",
+        }
+    }
+}
+
+#[derive(Default)]
+struct WinInfo {
+    id: u64,
+    is_toplevel: bool,
+    app_id: Option<String>,
+    title: Option<String>,
+    geometry: Option<[i32; 4]>,
+    /// Explicit decoration request from a decoration protocol object.
+    decor: Decor,
+    /// Decoration inferred from the first `set_window_geometry`, locked so a
+    /// later geometry change cannot flip an established CSD window to SSD.
+    inferred: Option<Decor>,
+    toplevel: Option<Rc<XdgToplevel>>,
+    tag: Option<String>,
+}
+
+/// What a tag decision was based on. Explicit and inferred decisions lock the
+/// decoration; a provisional `none` (explicit policy, no geometry yet) can
+/// still be replaced by an explicit request or a CSD inset.
+#[derive(Copy, Clone)]
+enum TagDecision {
+    Explicit(&'static str),
+    Inferred(&'static str),
+    Provisional(&'static str),
+}
+
+impl TagDecision {
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Explicit(tag) | Self::Inferred(tag) | Self::Provisional(tag) => tag,
+        }
+    }
+}
+
+fn tag_for_decor(decor: Decor) -> Option<&'static str> {
+    match decor {
+        Decor::Unknown => None,
+        Decor::Server => Some("ssd-frame:ssd"),
+        Decor::Client => Some("ssd-frame:csd"),
+        Decor::None => Some("ssd-frame:none"),
+    }
+}
+
+fn decor_for_tag(tag: &str) -> Decor {
+    match tag {
+        "ssd-frame:ssd" => Decor::Server,
+        "ssd-frame:csd" => Decor::Client,
+        _ => Decor::None,
+    }
+}
+
+impl WinInfo {
+    fn ensure_id(&mut self) -> u64 {
+        if self.id == 0 {
+            self.id = NEXT_WIN.fetch_add(1, Ordering::Relaxed);
+        }
+        self.id
+    }
+
+    fn summary(&self) -> String {
+        let id = if self.id == 0 {
+            "?".to_string()
+        } else {
+            self.id.to_string()
+        };
+        // Report the explicit protocol decision when there is one, otherwise
+        // the geometry-derived decision or the tag still in effect.
+        let decor = match self.decor {
+            Decor::Server => "server",
+            Decor::Client => "client",
+            Decor::None => "none",
+            Decor::Unknown => match (self.inferred, self.tag.as_deref()) {
+                (Some(decor), _) => match decor {
+                    Decor::Server => "server",
+                    Decor::Client => "client",
+                    _ => "none",
+                },
+                (None, Some("ssd-frame:ssd")) => "server",
+                (None, Some("ssd-frame:csd")) => "client",
+                (None, Some("ssd-frame:none")) => "none",
+                (None, _) => "?",
+            },
+        };
+        let mut s = format!(
+            "win {id} app={} title={} decor={decor}",
+            self.app_id.as_deref().unwrap_or("-"),
+            self.title.as_deref().unwrap_or("-"),
+        );
+        if let Some([x, y, w, h]) = self.geometry {
+            s.push_str(&format!(" geom=({x},{y},{w},{h})"));
+        }
+        if let Some(tag) = &self.tag {
+            s.push_str(&format!(" tag={tag}"));
+        }
+        s
+    }
+}
+
+fn log_win(win: &Rc<RefCell<WinInfo>>) {
+    let win = win.borrow();
+    if !win.is_toplevel {
+        return;
+    }
+    println!("[{}]", win.summary());
+}
+
+/// Per-connection state shared by all handlers of one client.
+struct ClientState {
+    policy: DecorationPolicy,
+    kde_bound: Cell<bool>,
+    xdg_bound: Cell<bool>,
+    tag_manager: RefCell<Option<Rc<XdgToplevelTagManagerV1>>>,
+    /// Toplevels seen on this connection, keyed by their `wl_surface`.
+    wins: RefCell<Vec<(Rc<WlSurface>, Rc<RefCell<WinInfo>>)>>,
+    /// Last explicit KDE decoration decision per surface. GTK creates the KDE
+    /// object *before* the `xdg_surface` for that `wl_surface`, so the decision
+    /// has to be remembered until the toplevel exists.
+    kde_modes: RefCell<Vec<(Rc<WlSurface>, Decor)>>,
+}
+
+impl ClientState {
+    fn new(policy: DecorationPolicy) -> Self {
+        Self {
+            policy,
+            kde_bound: Cell::new(false),
+            xdg_bound: Cell::new(false),
+            tag_manager: RefCell::new(None),
+            wins: RefCell::new(Vec::new()),
+            kde_modes: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn win_for_surface(&self, surface: &Rc<WlSurface>) -> Option<Rc<RefCell<WinInfo>>> {
+        self.wins
+            .borrow()
+            .iter()
+            .find(|(s, _)| Rc::ptr_eq(s, surface))
+            .map(|(_, win)| win.clone())
+    }
+
+    fn kde_mode_for(&self, surface: &Rc<WlSurface>) -> Option<Decor> {
+        self.kde_modes
+            .borrow()
+            .iter()
+            .find(|(s, _)| Rc::ptr_eq(s, surface))
+            .map(|(_, decor)| *decor)
+    }
+
+    /// Record an explicit KDE decoration decision and apply it to the
+    /// toplevel if it already exists.
+    fn set_kde_mode(&self, surface: &Rc<WlSurface>, decor: Decor, reason: &str) {
+        {
+            let mut modes = self.kde_modes.borrow_mut();
+            if let Some((_, current)) = modes.iter_mut().find(|(s, _)| Rc::ptr_eq(s, surface)) {
+                *current = decor;
+            } else {
+                modes.push((surface.clone(), decor));
+            }
+        }
+        if let Some(win) = self.win_for_surface(surface) {
+            win.borrow_mut().decor = decor;
+            tag_from_state(self, &win, reason);
+        }
+    }
+}
+
+fn set_tag(state: &ClientState, win: &Rc<RefCell<WinInfo>>, tag: &str, reason: &str) {
+    let (toplevel, current) = {
+        let w = win.borrow();
+        (w.toplevel.clone(), w.tag.clone())
+    };
+    if current.as_deref() == Some(tag) {
+        return;
+    }
+    let Some(toplevel) = toplevel else {
+        return;
+    };
+    let manager = state.tag_manager.borrow().clone();
+    let Some(manager) = manager else {
+        println!(
+            "[win {}] no tag manager yet, cannot set {tag}",
+            win.borrow().id
+        );
+        return;
+    };
+    if env::var_os("SSD_DECORATION_NO_TAG").is_none() {
+        manager.send_set_toplevel_tag(&toplevel, tag);
+    }
+    let (id, app_id, title) = {
+        let mut w = win.borrow_mut();
+        // `decor` keeps only explicit protocol decisions. Geometry inference
+        // is locked in `inferred`, while a provisional `none` stays
+        // re-evaluable so a later set_window_geometry can turn an unrequested
+        // toplevel into CSD.
+        w.tag = Some(tag.to_string());
+        println!("[win {}] tag={} ({reason})", w.id, tag);
+        (w.id, w.app_id.clone(), w.title.clone())
+    };
+
+    if let Some(path) = env::var_os("SSD_DECORATION_DECISION_FILE") {
+        let final_decision = !(tag == "ssd-frame:none" && reason == "toplevel");
+        let json = format!(
+            "{{\"tag\":{},\"reason\":{},\"final\":{},\"window_id\":{},\"app_id\":{},\"title\":{}}}\n",
+            json_escape(tag),
+            json_escape(reason),
+            final_decision,
+            id,
+            app_id.as_deref().map(json_escape).unwrap_or_else(|| "null".into()),
+            title.as_deref().map(json_escape).unwrap_or_else(|| "null".into()),
+        );
+        let path = std::path::PathBuf::from(path);
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+}
+
+fn json_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn decide_tag(state: &ClientState, win: &WinInfo) -> Option<TagDecision> {
+    if let Some(tag) = tag_for_decor(win.decor) {
+        return Some(TagDecision::Explicit(tag));
+    }
+    if let Some(tag) = win.inferred.and_then(tag_for_decor) {
+        return Some(TagDecision::Inferred(tag));
+    }
+    match win.geometry {
+        Some([x, y, _, _]) if x != 0 || y != 0 => {
+            // A client shadow inset is direct evidence of CSD, in both
+            // policies.
+            Some(TagDecision::Inferred("ssd-frame:csd"))
+        }
+        Some(_) => {
+            // No per-surface decoration object and no CSD inset. Under
+            // `gtk-default` a KDE-bound client may still rely on the KDE
+            // default mode (`SERVER`); under `explicit` the default mode is
+            // `CLIENT`, so this is an unrequested/frameless toplevel.
+            Some(TagDecision::Inferred(
+                state.policy.unrequested_origin_tag(state.kde_bound.get()),
+            ))
+        }
+        // Under `explicit` an unrequested toplevel is none even before it
+        // reports geometry. Under `gtk-default`, wait for geometry: an absent
+        // geometry is not yet evidence either way.
+        None => match state.policy {
+            DecorationPolicy::Explicit => Some(TagDecision::Provisional("ssd-frame:none")),
+            DecorationPolicy::GtkDefault => None,
+        },
+    }
+}
+
+fn tag_from_state(state: &ClientState, win: &Rc<RefCell<WinInfo>>, reason: &str) {
+    let decision = {
+        let w = win.borrow();
+        decide_tag(state, &w)
+    };
+    let Some(decision) = decision else {
+        return;
+    };
+    if let TagDecision::Inferred(tag) = decision {
+        win.borrow_mut().inferred = Some(decor_for_tag(tag));
+    }
+    set_tag(state, win, decision.tag(), reason);
+}
+
+struct ClientWlDisplay {
+    state: Rc<ClientState>,
+}
+
+impl WlDisplayHandler for ClientWlDisplay {
+    fn handle_get_registry(&mut self, slf: &Rc<WlDisplay>, registry: &Rc<WlRegistry>) {
+        registry.set_handler(ClientWlRegistry {
+            mapper: GlobalMapper::default(),
+            init: false,
+            state: self.state.clone(),
+        });
+        // We replaced the default handler, so forward the request ourselves.
+        slf.send_get_registry(registry);
+    }
+}
+
+struct ClientWlRegistry {
+    mapper: GlobalMapper,
+    init: bool,
+    state: Rc<ClientState>,
+}
+
+impl WlRegistryHandler for ClientWlRegistry {
+    fn handle_bind(&mut self, slf: &Rc<WlRegistry>, name: u32, id: Rc<dyn Object>) {
+        match id.interface() {
+            ObjectInterface::XdgWmBase => {
+                id.downcast::<XdgWmBase>().set_handler(ClientXdgWmBase {
+                    state: self.state.clone(),
+                });
+                self.mapper.forward_bind(slf, name, &id);
+            }
+            ObjectInterface::ZxdgDecorationManagerV1 => {
+                self.state.xdg_bound.set(true);
+                id.set_forward_to_server(false);
+                id.downcast::<ZxdgDecorationManagerV1>()
+                    .set_handler(ClientXdgDecorationManager {
+                        state: self.state.clone(),
+                    });
+                println!("[client] bind zxdg_decoration_manager_v1");
+            }
+            ObjectInterface::OrgKdeKwinServerDecorationManager => {
+                self.state.kde_bound.set(true);
+                id.set_forward_to_server(false);
+                let manager = id.downcast::<OrgKdeKwinServerDecorationManager>();
+                manager.set_handler(ClientKdeDecorationManager {
+                    state: self.state.clone(),
+                });
+                let mode = self.state.policy.kde_default_mode();
+                manager.send_default_mode(mode.0);
+                println!(
+                    "[client] bind org_kde_kwin_server_decoration_manager (default_mode={})",
+                    match mode.0 {
+                        2 => "SERVER",
+                        1 => "CLIENT",
+                        _ => "NONE",
+                    }
+                );
+            }
+            _ => self.mapper.forward_bind(slf, name, &id),
+        }
+    }
+
+    fn handle_global(
+        &mut self,
+        slf: &Rc<WlRegistry>,
+        name: u32,
+        interface: ObjectInterface,
+        version: u32,
+    ) {
+        if !self.init {
+            self.init = true;
+            self.mapper
+                .add_synthetic_global(slf, ObjectInterface::ZxdgDecorationManagerV1, 1);
+            self.mapper.add_synthetic_global(
+                slf,
+                ObjectInterface::OrgKdeKwinServerDecorationManager,
+                1,
+            );
+        }
+
+        if interface == ObjectInterface::XdgToplevelTagManagerV1
+            && self.state.tag_manager.borrow().is_none()
+        {
+            let manager = slf.state().create_object::<XdgToplevelTagManagerV1>(1);
+            manager.set_forward_to_client(false);
+            slf.send_bind(name, manager.clone());
+            *self.state.tag_manager.borrow_mut() = Some(manager);
+            println!("[client] bound xdg_toplevel_tag_manager_v1");
+        }
+
+        match interface {
+            ObjectInterface::ZxdgDecorationManagerV1
+            | ObjectInterface::OrgKdeKwinServerDecorationManager => {
+                // Would be a real global from the compositor; never advertised by
+                // Mutter today, but do not let it shadow ours.
+                self.mapper.ignore_global(name);
+            }
+            _ => self.mapper.forward_global(slf, name, interface, version),
+        }
+    }
+
+    fn handle_global_remove(&mut self, slf: &Rc<WlRegistry>, name: u32) {
+        self.mapper.forward_global_remove(slf, name);
+    }
+}
+
+struct ClientXdgWmBase {
+    state: Rc<ClientState>,
+}
+
+impl XdgWmBaseHandler for ClientXdgWmBase {
+    fn handle_get_xdg_surface(
+        &mut self,
+        slf: &Rc<XdgWmBase>,
+        id: &Rc<XdgSurface>,
+        surface: &Rc<WlSurface>,
+    ) {
+        let win = Rc::new(RefCell::new(WinInfo::default()));
+        // A KDE decoration object is normally created before the xdg_surface;
+        // carry its decision over to the toplevel.
+        if let Some(decor) = self.state.kde_mode_for(surface) {
+            win.borrow_mut().decor = decor;
+        }
+        self.state
+            .wins
+            .borrow_mut()
+            .push((surface.clone(), win.clone()));
+        id.set_handler(ClientXdgSurface {
+            win,
+            state: self.state.clone(),
+        });
+        slf.send_get_xdg_surface(id, surface);
+    }
+}
+
+struct ClientXdgSurface {
+    win: Rc<RefCell<WinInfo>>,
+    state: Rc<ClientState>,
+}
+
+impl XdgSurfaceHandler for ClientXdgSurface {
+    fn handle_get_toplevel(&mut self, slf: &Rc<XdgSurface>, id: &Rc<XdgToplevel>) {
+        {
+            let mut win = self.win.borrow_mut();
+            win.ensure_id();
+            win.is_toplevel = true;
+            win.toplevel = Some(id.clone());
+        }
+        println!("[win {}] toplevel created", self.win.borrow().id);
+        id.set_handler(ClientXdgToplevel {
+            win: self.win.clone(),
+        });
+        slf.send_get_toplevel(id);
+        // Apply a decoration decision that arrived before the toplevel, and
+        // tag immediately when the decision is already final (for example an
+        // explicit KDE request). The tag must be sent after the forwarded
+        // get_toplevel, otherwise the server has no toplevel to tag yet.
+        tag_from_state(&self.state, &self.win, "toplevel");
+    }
+
+    fn handle_set_window_geometry(
+        &mut self,
+        slf: &Rc<XdgSurface>,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) {
+        {
+            let mut win = self.win.borrow_mut();
+            win.geometry = Some([x, y, width, height]);
+        }
+        tag_from_state(&self.state, &self.win, "geometry");
+        log_win(&self.win);
+        slf.send_set_window_geometry(x, y, width, height);
+    }
+}
+
+struct ClientXdgToplevel {
+    win: Rc<RefCell<WinInfo>>,
+}
+
+impl XdgToplevelHandler for ClientXdgToplevel {
+    fn handle_set_app_id(&mut self, slf: &Rc<XdgToplevel>, app_id: &str) {
+        self.win.borrow_mut().app_id = Some(app_id.to_string());
+        log_win(&self.win);
+        slf.send_set_app_id(app_id);
+    }
+
+    fn handle_set_title(&mut self, slf: &Rc<XdgToplevel>, title: &str) {
+        self.win.borrow_mut().title = Some(title.to_string());
+        log_win(&self.win);
+        slf.send_set_title(title);
+    }
+}
+
+struct ClientKdeDecorationManager {
+    state: Rc<ClientState>,
+}
+
+impl OrgKdeKwinServerDecorationManagerHandler for ClientKdeDecorationManager {
+    fn handle_create(
+        &mut self,
+        _slf: &Rc<OrgKdeKwinServerDecorationManager>,
+        id: &Rc<OrgKdeKwinServerDecoration>,
+        surface: &Rc<WlSurface>,
+    ) {
+        id.set_handler(ClientKdeDecoration {
+            surface: surface.clone(),
+            state: self.state.clone(),
+        });
+        // Creating the object is itself an explicit request for decoration.
+        // The client's subsequent request_mode can still override it.
+        self.state
+            .set_kde_mode(surface, Decor::Server, "kde create");
+        id.send_mode(OrgKdeKwinServerDecorationMode::SERVER.0);
+        println!("[kde-deco] create -> reply SERVER");
+    }
+}
+
+struct ClientKdeDecoration {
+    surface: Rc<WlSurface>,
+    state: Rc<ClientState>,
+}
+
+impl OrgKdeKwinServerDecorationHandler for ClientKdeDecoration {
+    fn handle_release(&mut self, slf: &Rc<OrgKdeKwinServerDecoration>) {
+        slf.delete_id();
+    }
+
+    fn handle_request_mode(&mut self, slf: &Rc<OrgKdeKwinServerDecoration>, mode: u32) {
+        let name = match mode {
+            0 => "NONE",
+            1 => "CLIENT",
+            2 => "SERVER",
+            _ => "?",
+        };
+        let decor = match mode {
+            2 => Decor::Server,
+            1 => Decor::Client,
+            _ => Decor::None,
+        };
+        self.state
+            .set_kde_mode(&self.surface, decor, "kde request_mode");
+        println!("[kde-deco] request_mode={mode} ({name}) -> reply same");
+        slf.send_mode(mode);
+    }
+}
+
+struct ClientXdgDecorationManager {
+    state: Rc<ClientState>,
+}
+
+impl ZxdgDecorationManagerV1Handler for ClientXdgDecorationManager {
+    fn handle_destroy(&mut self, slf: &Rc<ZxdgDecorationManagerV1>) {
+        slf.delete_id();
+    }
+
+    fn handle_get_toplevel_decoration(
+        &mut self,
+        _slf: &Rc<ZxdgDecorationManagerV1>,
+        id: &Rc<ZxdgToplevelDecorationV1>,
+        toplevel: &Rc<XdgToplevel>,
+    ) {
+        let win = toplevel
+            .try_get_handler_ref::<ClientXdgToplevel>()
+            .ok()
+            .map(|h| h.win.clone());
+        if let Some(win) = &win {
+            win.borrow_mut().decor = Decor::Server;
+            set_tag(&self.state, win, "ssd-frame:ssd", "xdg server_side");
+            println!(
+                "[xdg-deco] get_toplevel_decoration for {}",
+                win.borrow().summary()
+            );
+        } else {
+            println!("[xdg-deco] get_toplevel_decoration for unknown toplevel");
+        }
+        id.set_handler(ClientXdgDecoration {
+            win,
+            state: self.state.clone(),
+        });
+        id.send_configure(ZxdgToplevelDecorationV1Mode::SERVER_SIDE);
+    }
+}
+
+struct ClientXdgDecoration {
+    win: Option<Rc<RefCell<WinInfo>>>,
+    state: Rc<ClientState>,
+}
+
+impl ZxdgToplevelDecorationV1Handler for ClientXdgDecoration {
+    fn handle_destroy(&mut self, slf: &Rc<ZxdgToplevelDecorationV1>) {
+        slf.delete_id();
+    }
+
+    fn handle_set_mode(
+        &mut self,
+        slf: &Rc<ZxdgToplevelDecorationV1>,
+        mode: ZxdgToplevelDecorationV1Mode,
+    ) {
+        println!("[xdg-deco] set_mode={} -> reply same", mode.0);
+        if let Some(win) = &self.win {
+            let decor = match mode.0 {
+                2 => Decor::Server,
+                1 => Decor::Client,
+                _ => Decor::None,
+            };
+            win.borrow_mut().decor = decor;
+            let tag = match decor {
+                Decor::Server => "ssd-frame:ssd",
+                Decor::Client => "ssd-frame:csd",
+                _ => "ssd-frame:none",
+            };
+            set_tag(&self.state, win, tag, "xdg set_mode");
+            log_win(win);
+        }
+        slf.send_configure(mode);
+    }
+
+    fn handle_unset_mode(&mut self, slf: &Rc<ZxdgToplevelDecorationV1>) {
+        println!("[xdg-deco] unset_mode -> reply SERVER_SIDE");
+        if let Some(win) = &self.win {
+            win.borrow_mut().decor = Decor::Server;
+            set_tag(&self.state, win, "ssd-frame:ssd", "xdg unset_mode");
+        }
+        slf.send_configure(ZxdgToplevelDecorationV1Mode::SERVER_SIDE);
+    }
+}
+
+fn main() {
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--") {
+        args.remove(0);
+    }
+    if args.is_empty() {
+        eprintln!("usage: ssd-decoration-proxy [--] <program> [args...]");
+        exit(2);
+    }
+
+    let policy = DecorationPolicy::from_env();
+    println!(
+        "[decor] decoration policy={} (SSD_DECORATION_POLICY)",
+        policy.name()
+    );
+
+    let server = match SimpleProxy::new(Baseline::ALL_OF_THEM) {
+        Ok(server) => server,
+        Err(e) => {
+            eprintln!("[decor] could not create proxy: {e}");
+            exit(1);
+        }
+    };
+
+    println!("[decor] WAYLAND_DISPLAY={} -> {}", server.display(), args.join(" "));
+
+    let mut command = std::process::Command::new(&args[0]);
+    command
+        .args(&args[1..])
+        .with_wayland_display(server.display());
+    if env::var_os("SSD_DECORATION_CHILD_DEBUG").is_some() {
+        command.env("WAYLAND_DEBUG", "client");
+    }
+    if let Err(e) = command.spawn_and_forward_exit_code() {
+        eprintln!("[decor] could not spawn client: {e}");
+        exit(1);
+    }
+
+    let err = server.run(|| {
+        println!("[client] connection");
+        ClientWlDisplay {
+            state: Rc::new(ClientState::new(policy)),
+        }
+    });
+    eprintln!("[decor] proxy terminated: {err}");
+    exit(1);
+}

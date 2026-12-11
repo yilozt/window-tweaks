@@ -1,0 +1,179 @@
+// Window tracking for the Shell frame backend.
+//
+// The decoration proxy tags exactly the toplevels that asked for server-side
+// decoration. This tracker watches for that tag, creates one Frame per tagged
+// window and keeps it stacked directly below the client's window actor.
+//
+// Nothing here changes a client that is not tagged: CSD windows stay normal
+// Mutter windows.
+
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import {Frame, TAG_SSD} from './frame.js';
+
+const POLL_MS = 150;
+const TAG_TIMEOUT_US = 5_000_000;
+
+export class FrameTracker {
+    enable() {
+        this._frames = new Map();
+        this._watched = new Set();
+        this._seenAt = new Map();
+        this._skipped = new Set();
+
+        this._signals = [
+            [global.display, global.display.connect('window-created',
+                (_display, win) => this._watch(win))],
+            [global.display, global.display.connect('restacked',
+                () => this._restackAll())],
+            [Main.overview, Main.overview.connect('showing', () => {
+                this._overviewVisible = true;
+                this._syncAll();
+            })],
+            [Main.overview, Main.overview.connect('hidden', () => {
+                        this._syncAll();
+            })],
+        ];
+
+        this._pollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, POLL_MS, () => {
+            this._poll();
+            return GLib.SOURCE_CONTINUE;
+        });
+
+        for (const win of global.display.list_all_windows())
+            this._watch(win);
+
+        console.log('[ssd-frame-shell] enabled');
+    }
+
+    destroy() {
+        if (this._pollId) {
+            GLib.source_remove(this._pollId);
+            this._pollId = 0;
+        }
+        for (const [obj, id] of this._signals) {
+            try {
+                obj.disconnect(id);
+            } catch (_e) {
+                // already gone
+            }
+        }
+        this._signals = [];
+
+        for (const frame of this._frames.values())
+            frame.destroy();
+        this._frames.clear();
+        this._watched.clear();
+        this._seenAt.clear();
+        this._skipped.clear();
+    }
+
+    _watch(win) {
+        if (this._watched.has(win))
+            return;
+        if (win.get_window_type() !== Meta.WindowType.NORMAL)
+            return;
+        if (win.is_override_redirect() || win.is_skip_taskbar())
+            return;
+
+        this._watched.add(win);
+        this._seenAt.set(win, GLib.get_monotonic_time());
+
+        win.connectObject(
+            'shown', () => this._maybeDecorate(win),
+            'notify::tag', () => this._onTag(win),
+            'unmanaged', () => this._forget(win),
+            this);
+
+        this._maybeDecorate(win);
+    }
+
+    _onTag(win) {
+        const frame = this._frames.get(win);
+        const tag = this._tag(win);
+        if (frame && tag !== TAG_SSD) {
+            this._frames.delete(win);
+            frame.release();
+            console.log(`[ssd-frame-shell] drop ${win.get_id()} ` +
+                `tag=${tag ?? 'none'}`);
+        }
+        if (tag === TAG_SSD)
+            this._skipped.delete(win);
+        this._maybeDecorate(win);
+    }
+
+    _tag(win) {
+        try {
+            return win.get_tag?.() ?? null;
+        } catch (_e) {
+            return null;
+        }
+    }
+
+    _maybeDecorate(win) {
+        if (this._frames.has(win) || this._skipped.has(win))
+            return;
+        if (this._tag(win) !== TAG_SSD)
+            return;
+
+        const actor = win.get_compositor_private();
+        if (!actor)
+            return;
+
+        const rect = win.get_frame_rect();
+        if (rect.width < 120 || rect.height < 80)
+            return;
+
+        const frame = new Frame(win, actor);
+        this._frames.set(win, frame);
+        frame.restack();
+    }
+
+    _forget(win) {
+        this._watched.delete(win);
+        this._seenAt.delete(win);
+        this._skipped.delete(win);
+        const frame = this._frames.get(win);
+        if (frame) {
+            this._frames.delete(win);
+            frame.destroy();
+        }
+    }
+
+    _poll() {
+        const now = GLib.get_monotonic_time();
+        for (const win of this._watched) {
+            if (this._frames.has(win) || this._skipped.has(win))
+                continue;
+            if (this._tag(win) === TAG_SSD) {
+                this._maybeDecorate(win);
+                continue;
+            }
+            const seen = this._seenAt.get(win) ?? now;
+            if (now - seen > TAG_TIMEOUT_US) {
+                this._skipped.add(win);
+                console.log(`[ssd-frame-shell] skip ${win.get_id()} ` +
+                    'no tag after 5 s');
+            }
+        }
+        this._syncAll();
+    }
+
+    _syncAll() {
+        for (const frame of this._frames.values()) {
+            frame.sync();
+            // Window actors are reparented during the overview transition;
+            // put the frame back under its client once they return.
+            if (!Main.overview.visible)
+                frame.restack();
+        }
+    }
+
+    _restackAll() {
+        for (const frame of this._frames.values())
+            frame.restack();
+    }
+}

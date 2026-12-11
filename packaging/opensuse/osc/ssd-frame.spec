@@ -1,0 +1,91 @@
+%global debug_package %{nil}
+%global cargo_home %{_builddir}/cargo-home
+
+Name:           ssd-frame
+Version:        0.1.0
+Release:        0
+Summary:        Wayland session router and nested Adw frame for server-side decorations
+License:        GPL-3.0-or-later
+URL:            https://github.com/yilozt/gnome-ssd-proxy
+Source0:        %{name}-%{version}.tar.gz
+BuildRequires:  cargo
+BuildRequires:  rust
+BuildRequires:  pkgconf-pkg-config
+BuildRequires:  gtk4-devel
+BuildRequires:  libadwaita-devel
+BuildRequires:  libdrm-devel
+BuildRequires:  Mesa-libgbm-devel
+BuildRequires:  libxkbcommon-devel
+BuildRequires:  wayland-devel
+BuildRequires:  wayland-protocols-devel
+BuildRequires:  systemd-rpm-macros
+Requires:       gtk4
+Requires:       libadwaita-1-0
+Requires:       Mesa-libgbm1
+Requires:       libdrm2
+Requires:       libxkbcommon0
+Requires:       libwayland-server0
+Requires:       systemd
+Requires:       bash
+Requires:       glib2
+Requires:       dconf
+Recommends:     gnome-shell
+
+%description
+A per-user Wayland router that sends server-side-decoration clients into a
+nested compositor and presents them in an Adw frame, while client-side
+decoration applications stay on Mutter.
+
+The package ships systemd user unit templates, a user preset, an autostart
+setup entry and the GNOME Shell extension. It intentionally does not enable a
+system-manager unit; each user runs `ssd-decoration-session --setup`.
+
+%prep
+%autosetup -n %{name}-%{version}
+
+%build
+export CARGO_HOME=%{cargo_home}
+for asset in \
+    extension/Cargo.toml \
+    data/org.gnome.shell.extensions.window-tweaks.Settings.desktop \
+    data/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg; do
+    if [ ! -e "$asset" ]; then
+        echo "error: release build is missing $asset" >&2
+        exit 1
+    fi
+done
+cargo build --release --package ssd-decoration-proxy --package ssd-frame --package extension/prefs.js
+
+%install
+install -Dm755 target/release/ssd-decoration-proxy %{buildroot}%{_bindir}/ssd-decoration-proxy
+install -Dm755 target/release/ssd-frame %{buildroot}%{_bindir}/ssd-frame
+install -Dm755 target/release/extension/prefs.js %{buildroot}%{_bindir}/extension/prefs.js
+# The installer stages the schema XML and settings desktop/icon but not
+# gschemas.compiled; glib2's file trigger compiles the system schema directory.
+%{_builddir}/%{name}-%{version}/apps/ssd-decoration-proxy/script/install-session.sh \
+    --system \
+    --prefix %{_prefix} \
+    --sysconfdir %{_sysconfdir} \
+    --destdir %{buildroot}
+install -Dm644 LICENSE %{buildroot}%{_datadir}/licenses/%{name}/LICENSE
+
+%files
+%{_bindir}/ssd-decoration-proxy
+%{_bindir}/ssd-frame
+%{_bindir}/extension/prefs.js
+%{_bindir}/ssd-decoration-session
+%{_bindir}/ssd-decoration-proxy
+%{_prefix}/lib/systemd/user/ssd-decoration-proxy.service
+%{_prefix}/lib/systemd/user/ssd-decoration-proxy.socket
+%{_prefix}/lib/systemd/user-preset/80-ssd-decoration-proxy.preset
+%{_sysconfdir}/xdg/autostart/ssd-decoration-session-setup.desktop
+%{_datadir}/gnome-shell/extensions/window-tweaks@yilozt
+%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml
+%{_datadir}/applications/org.gnome.shell.extensions.window-tweaks.Settings.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg
+%{_datadir}/doc/ssd-frame
+%license LICENSE
+
+%changelog
+* Mon Oct 26 2026 SSD Frame Maintainers <packaging@ssd-frame.invalid> - 0.1.0-0
+- Initial openSUSE package

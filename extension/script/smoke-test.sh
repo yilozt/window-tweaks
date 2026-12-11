@@ -1,0 +1,272 @@
+#!/bin/bash
+# Headless smoke test for the Shell frame backend (P0).
+#
+# It starts a disposable GNOME Shell with the ssd-frame extension and its
+# test hook, runs the decoration proxy around a GTK client, and checks:
+#
+#   * the proxy tags the toplevel ssd-frame:ssd and the Shell decorates it;
+#   * the client is moved down by the titlebar height (reserved strip);
+#   * dragging the titlebar moves the client window;
+#   * double-clicking the titlebar maximizes it and hides the frame;
+#   * restoring brings the frame back;
+#   * the close button closes the client.
+#
+# The nested Adw backend is not involved. Nothing here touches the user's
+# desktop: the shell, its D-Bus session and its Wayland socket are private.
+#
+# Usage:
+#   extension/script/smoke-test.sh
+#   extension/script/smoke-test.sh --name my-shell-test
+#
+# State, screenshots and logs stay under
+# ${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-<name>.
+
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+RUN_SHELL=$ROOT/extension/test/run-test-shell.sh
+PROBE=$ROOT/target/debug/ssd-decoration-proxy
+CLIENT=$ROOT/apps/ssd-decoration-proxy/test/test-client
+NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-smoke-$$}
+SIZE=1280x800
+EXT_UUID=ssd-frame@local
+HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
+HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
+STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
+PROBE_PID=
+STARTED=0
+CHECKS=0
+FAILURES=0
+
+usage() {
+    cat <<'EOF'
+Run the Shell frame headless smoke test.
+
+Usage:
+  extension/script/smoke-test.sh [--name NAME] [--size WxH]
+
+Options:
+  --name NAME   private shell name (default ssd-shell-smoke-<pid>)
+  --size WxH    virtual monitor size (default 1280x800)
+  -h, --help    show this help
+EOF
+}
+
+die() {
+    echo "!! $*" >&2
+    exit 2
+}
+
+check() {
+    local label=$1 ok=$2 detail=${3:-}
+    CHECKS=$((CHECKS + 1))
+    if [ "$ok" = 1 ]; then
+        printf '   ok   %s\n' "$label"
+    else
+        FAILURES=$((FAILURES + 1))
+        printf '   FAIL %s%s\n' "$label" "${detail:+ ($detail)}"
+    fi
+}
+
+info() {
+    gdbus call --session --dest org.gnome.Shell --object-path "$HOOK_PATH" \
+        --method "$HOOK.GetInfo" |
+        python3 -c 'import ast,sys; print(ast.literal_eval(sys.stdin.read().strip())[0])'
+}
+
+field() {
+    # field JSON_EXPR  (JSON_EXPR is a python expression over `d`)
+    info | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+print($1)
+"
+}
+
+call() {
+    gdbus call --session --dest org.gnome.Shell --object-path "$HOOK_PATH" \
+        --method "$1" "${@:2}" >/dev/null
+}
+
+stop_all() {
+    if [ -n "$PROBE_PID" ]; then
+        kill -- "-$PROBE_PID" 2>/dev/null || kill "$PROBE_PID" 2>/dev/null
+        PROBE_PID=
+    fi
+    if [ "$STARTED" = 1 ]; then
+        "$RUN_SHELL" --name "$NAME" --stop >/dev/null 2>&1
+        STARTED=0
+    fi
+}
+trap stop_all EXIT INT TERM HUP
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --name)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || die "--name needs a value"
+            NAME=$2
+            shift 2
+            ;;
+        --name=*)
+            NAME=${1#*=}
+            shift
+            ;;
+        --size)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || die "--size needs a value"
+            SIZE=$2
+            shift 2
+            ;;
+        --size=*)
+            SIZE=${1#*=}
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            die "unknown option: $1"
+            ;;
+    esac
+done
+
+case "$STATE" in
+    /*) ;;
+    *) STATE=$PWD/$STATE ;;
+esac
+LOG=$STATE/shell.log
+PROBE_LOG=$STATE/probe.log
+
+echo "== building =="
+CARGO=${CARGO:-cargo}
+"$CARGO" build -p ssd-decoration-proxy >/dev/null || die "could not build ssd-decoration-proxy"
+if [ ! -x "$CLIENT" ] || [ "$ROOT/apps/ssd-decoration-proxy/test/test-client.c" -nt "$CLIENT" ]; then
+    # shellcheck disable=SC2046
+    cc -O2 -o "$CLIENT" "$ROOT/apps/ssd-decoration-proxy/test/test-client.c" \
+        $(pkg-config --cflags --libs gtk4) || die "could not build the GTK client"
+fi
+
+echo "== starting the private shell =="
+SSD_FRAME_TEST_HOOK=1 \
+SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
+SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
+    "$RUN_SHELL" --name "$NAME" --size "$SIZE" >/dev/null || die "shell start failed"
+STARTED=1
+
+if ! grep -qF '[ssd-frame-shell] enabled' "$LOG"; then
+    echo "!! the Shell frame extension did not load" >&2
+    grep -aE 'ssd-frame-shell|JS ERROR|Extension' "$LOG" | tail -n 20 >&2
+    exit 1
+fi
+
+# shellcheck disable=SC1090
+. "$STATE/env.sh"
+export SSD_DECORATION_TEST_SINGLE=1
+export SSD_DECORATION_TEST_STAY=1
+setsid "$PROBE" -- "$CLIENT" >"$PROBE_LOG" 2>&1 &
+PROBE_PID=$!
+
+echo "== waiting for a tagged window =="
+WINDOWS=0
+for _ in $(seq 1 100); do
+    WINDOWS=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
+    [ "$WINDOWS" = 1 ] && break
+    sleep 0.1
+done
+check 'the client window appeared' "$([ "$WINDOWS" = 1 ] && echo 1 || echo 0)"
+
+TAG=$(field 'd["windows"][0].get("tag", "")' 2>/dev/null || true)
+check 'the proxy tagged the toplevel ssd-frame:ssd' \
+    "$([ "$TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${TAG:-none}"
+
+for _ in $(seq 1 50); do
+    grep -qF '[ssd-frame-shell] decorate' "$LOG" && break
+    sleep 0.1
+done
+check 'the Shell decorated the window' \
+    "$(grep -qF '[ssd-frame-shell] decorate' "$LOG" && echo 1 || echo 0)"
+
+# The frame reserves a titlebar strip: the client moves down by exactly the
+# titlebar height from Mutter's placement. The extension logs both values.
+RESERVE=$(sed -n 's/.*reserve [0-9]* y \([0-9]*\) -> \([0-9]*\).*/\1 \2/p' \
+    "$LOG" | tail -n 1)
+Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+W=$(field 'd["windows"][0]["frame_rect"]["width"]')
+
+call "$HOOK.Warmup"
+call "$HOOK.Key" 65307 # Escape leaves the overview.
+sleep 0.4
+
+TITLE_X=$((X + W / 2))
+TITLE_Y=$((Y - 19))
+call "$HOOK.PointerMove" "$TITLE_X" "$TITLE_Y"
+call "$HOOK.CaptureStage" "$STATE/p0-window.png"
+if [ -n "$RESERVE" ]; then
+    OLD_Y=${RESERVE% *}
+    GAP=$((Y - OLD_Y))
+    check 'the frame reserves a 37 px titlebar strip' \
+        "$([ "$GAP" = 37 ] && echo 1 || echo 0)" "gap=$GAP"
+else
+    check 'the frame reserves a 37 px titlebar strip' 0 'no reserve log'
+fi
+
+echo "== dragging the titlebar =="
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" $((TITLE_X + 80)) $((TITLE_Y + 40))
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+
+NEW_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+DX=$((NEW_X - X))
+DY=$((NEW_Y - Y))
+check 'the client moved horizontally with the titlebar drag' \
+    "$([ "$DX" -ge 70 ] && [ "$DX" -le 90 ] && echo 1 || echo 0)" "dx=$DX"
+check 'the client moved down with the titlebar drag' \
+    "$([ "$DY" -ge 30 ] && [ "$DY" -le 50 ] && echo 1 || echo 0)" "dy=$DY"
+
+echo "== maximizing and restoring =="
+X=$NEW_X
+Y=$NEW_Y
+call "$HOOK.PointerMove" "$((X + W / 2))" "$((Y - 19))"
+call "$HOOK.PointerClick" "$((X + W / 2))" "$((Y - 19))" 1
+call "$HOOK.PointerClick" "$((X + W / 2))" "$((Y - 19))" 1
+sleep 0.6
+MAX=$(field 'd["windows"][0]["maximized"]')
+check 'double-click maximizes the window' \
+    "$([ "$MAX" = True ] && echo 1 || echo 0)"
+check 'the frame hides when maximized' \
+    "$(grep -q 'visible=false.*max=true' "$LOG" && echo 1 || echo 0)"
+call "$HOOK.CaptureStage" "$STATE/p0-maximized.png"
+
+MARK=$(wc -l < "$LOG")
+call "$HOOK.SetMaximized" probe-default false
+sleep 0.6
+MAX=$(field 'd["windows"][0]["maximized"]')
+check 'the window restores' "$([ "$MAX" = False ] && echo 1 || echo 0)"
+check 'the frame returns after restore' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
+
+X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+call "$HOOK.CaptureStage" "$STATE/p0-restored.png"
+
+echo "== closing from the titlebar =="
+call "$HOOK.PointerClick" "$((X + W - 18))" "$((Y - 19))" 1
+CLOSED=0
+for _ in $(seq 1 30); do
+    [ "$(field 'len(d["windows"])')" = 0 ] && CLOSED=1 && break
+    sleep 0.1
+done
+check 'the close button closes the client' "$CLOSED"
+
+echo
+echo "== $CHECKS checks, $FAILURES failed =="
+echo "   state: $STATE"
+if [ "$FAILURES" -gt 0 ]; then
+    exit 1
+fi

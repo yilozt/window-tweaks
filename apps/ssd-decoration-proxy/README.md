@@ -1,0 +1,84 @@
+# ssd-decoration-proxy
+
+The Wayland decoration proxy of the Shell-frame backend.
+
+It sits between a client and Mutter and does three things:
+
+1. advertises the two decoration protocols Mutter does not implement:
+   `zxdg_decoration_manager_v1` and the legacy KDE
+   `org_kde_kwin_server_decoration_manager`;
+2. answers the decoration negotiation with server-side decoration (policy
+   below);
+3. tags each such toplevel with `xdg_toplevel_tag = ssd-frame:ssd`.
+
+Everything else is forwarded to Mutter unchanged. The proxy does not render,
+buffer frames, or own the client's surfaces: the client stays a normal Mutter
+window, and the `ssd-frame@local` GNOME Shell extension draws the chrome around
+it (see [`../../docs/shell-frame.md`](../../docs/shell-frame.md)).
+
+Because Mutter does not provide these two globals, a client can only ask for
+SSD through this proxy. A client that never binds them is not tagged and keeps
+whatever decorations it draws itself.
+
+## Usage
+
+```sh
+source /tmp/ssd-frame-test-$(id -u)-<name>/env.sh
+apps/ssd-decoration-proxy/run-test.sh gtk
+apps/ssd-decoration-proxy/run-test.sh --policy explicit gtk
+apps/ssd-decoration-proxy/run-test.sh -- gnome-calculator
+```
+
+`run-test.sh` builds the proxy, starts it on a private socket, points
+`WAYLAND_DISPLAY` at it and runs the client. The bundled GTK client opens one
+SSD window (`probe-default`) and quits after 12 seconds; set
+`SSD_DECORATION_TEST_STAY=1` to keep it open, or
+`SSD_DECORATION_TEST_SINGLE=1` for a single window.
+
+## Decoration policy
+
+`SSD_DECORATION_POLICY` selects what the synthetic globals advertise:
+
+| value | KDE `default_mode` | tagged SSD |
+| --- | --- | --- |
+| `gtk-default` (default) | `SERVER` | a GTK default-titlebar window that uses SSD without a per-surface request; explicit xdg/KDE server-side requests |
+| `explicit` | `CLIENT` | only an explicit request (KDE `create` / `request_mode=SERVER`, xdg `set_mode(SERVER_SIDE)`) |
+
+GTK3/GTK4 still negotiate decorations through the legacy KDE protocol;
+Qt, Chromium, SDL3 and others use `zxdg_decoration_manager_v1`.
+
+## Tags
+
+A toplevel has exactly one tag. The proxy sets:
+
+| tag | meaning |
+| --- | --- |
+| `ssd-frame:ssd` | the client asked for, or accepted, server-side decoration |
+| `ssd-frame:csd` | the client keeps client-side decoration |
+| `ssd-frame:none` | no decoration request or a frameless toplevel |
+
+The Shell extension decorates only `ssd-frame:ssd`; everything else stays a
+normal Mutter window. `SSD_DECORATION_NO_TAG=1` disables tagging for debugging.
+
+## Environment
+
+| variable | effect |
+| --- | --- |
+| `SSD_DECORATION_POLICY` | `gtk-default` or `explicit` |
+| `SSD_DECORATION_NO_TAG` | do not set `xdg_toplevel_tag` |
+| `SSD_DECORATION_DECISION_FILE` | append one JSON decision per toplevel to this path |
+| `SSD_DECORATION_CHILD_DEBUG` | keep the client's stdout/stderr attached |
+
+The `SSD_DECORATION_TEST_*` variables belong to the bundled test client
+(`test/test-client.c`).
+
+## Limits
+
+- X11/Xwayland clients are not tagged yet.
+- `gtk-default` tags a decorated GTK window that the app made frameless; hide
+  the bar per window once the Shell side has per-app rules.
+- Toplevels tagged after they map are picked up by the extension's poll, but
+  the proxy's decision is per toplevel at creation time.
+- The proxy does not check whether the Shell extension is installed yet; it
+  always advertises decorations. The readiness check (withhold the globals
+  when the extension is missing) is the next step.

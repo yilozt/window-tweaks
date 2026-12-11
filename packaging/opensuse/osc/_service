@@ -1,0 +1,26 @@
+<services>
+  <!--
+    Disabled on purpose. There is no public branch or release tarball for the
+    SSD Frame fork yet, so OBS must not fetch anything. The local staging
+    directory gets ssd-frame-<version>.tar.gz from
+    packaging/opensuse/make-obs-source.sh and `osc add`s that file.
+
+    Before enabling, set url/revision to a real public git branch that contains
+    apps/ssd-decoration-proxy, extension and this packaging, then run
+    `osc service run` locally and inspect the generated tarball.
+  -->
+  <service name="tar_scm" mode="disabled">
+    <param name="url">https://github.com/yilozt/gnome-ssd-proxy.git</param>
+    <param name="scm">git</param>
+    <param name="revision">main</param>
+    <param name="version">0.1.0</param>
+    <param name="filename">ssd-frame</param>
+  </service>
+  <service name="recompress" mode="disabled">
+    <param name="file">*.tar</param>
+    <param name="compression">gz</param>
+  </service>
+  <service name="set_version" mode="disabled">
+    <param name="basename">ssd-frame</param>
+  </service>
+</services>

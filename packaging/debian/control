@@ -1,0 +1,43 @@
+Source: ssd-frame
+Section: gnome
+Priority: optional
+Maintainer: SSD Frame Maintainers <packaging@ssd-frame.invalid>
+Build-Depends: debhelper-compat (= 13),
+ cargo,
+ rustc (>= 1.89),
+ pkgconf,
+ libgtk-4-dev (>= 4.14),
+ libadwaita-1-dev (>= 1.6),
+ libgbm-dev,
+ libdrm-dev,
+ libegl-dev,
+ libxkbcommon-dev,
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/yilozt/gnome-ssd-proxy
+
+Package: ssd-frame
+Architecture: any
+Depends: ${shlibs:Depends},
+ ${misc:Depends},
+ bash,
+ dconf-gsettings-backend,
+ libglib2.0-bin,
+ systemd,
+ libegl1
+Recommends: gnome-shell (>= 45)
+Provides: ssd-decoration-proxy
+Description: Wayland session router and nested Adw frame for SSD clients
+ SSD Frame routes selected Wayland clients through a per-user router and
+ renders their server-side-decorated windows in a libadwaita frame owned by
+ a nested compositor. It also ships a GNOME Shell extension that points
+ application launches from the Shell at the router while leaving gnome-shell,
+ portals and system services on Mutter.
+ .
+ The package also ships the shared GSettings appearance schema and the
+ extension/prefs.js app for frame mode, window controls and palette.
+ .
+ The router is a per-user session integration. The package installs systemd
+ user unit templates, a user preset, an XDG autostart setup entry and the
+ Shell extension; it does not install a system-manager unit and does not
+ enable or start anything at package-install time.

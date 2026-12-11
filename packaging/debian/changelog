@@ -1,0 +1,9 @@
+ssd-frame (0.1.0) unstable; urgency=medium
+
+  * Initial packaging of the SSD Frame router, nested frame, appearance
+    settings app and GNOME Shell launch integration. The package installs the
+    router/frame/settings binaries, the shared GSettings schema, the per-user
+    session helpers, systemd user unit templates, the user preset, the XDG
+    autostart setup entry, the Shell extension and documentation.
+
+ -- SSD Frame Maintainers <packaging@ssd-frame.invalid>  Mon, 26 Oct 2026 00:00:00 +0000

@@ -232,31 +232,49 @@ check 'the client moved down with the titlebar drag' \
 echo "== maximizing and restoring =="
 X=$NEW_X
 Y=$NEW_Y
+MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((X + W / 2))" "$((Y - 19))"
 call "$HOOK.PointerClick" "$((X + W / 2))" "$((Y - 19))" 1
 call "$HOOK.PointerClick" "$((X + W / 2))" "$((Y - 19))" 1
-sleep 0.6
+sleep 0.8
 MAX=$(field 'd["windows"][0]["maximized"]')
 check 'double-click maximizes the window' \
     "$([ "$MAX" = True ] && echo 1 || echo 0)"
 check 'the frame hides when maximized' \
-    "$(grep -q 'visible=false.*max=true' "$LOG" && echo 1 || echo 0)"
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 1 || echo 0)"
+check 'the panel title takes over when maximized' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'panel title [0-9]' && echo 1 || echo 0)"
 call "$HOOK.CaptureStage" "$STATE/p0-maximized.png"
 
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SetMaximized" probe-default false
-sleep 0.6
+sleep 0.8
 MAX=$(field 'd["windows"][0]["maximized"]')
 check 'the window restores' "$([ "$MAX" = False ] && echo 1 || echo 0)"
 check 'the frame returns after restore' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
+check 'the panel title clears after restore' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'panel title cleared' && echo 1 || echo 0)"
 
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 call "$HOOK.CaptureStage" "$STATE/p0-restored.png"
 
-echo "== closing from the titlebar =="
-call "$HOOK.PointerClick" "$((X + W - 18))" "$((Y - 19))" 1
+echo "== overlay mode at the work-area top =="
+MARK=$(wc -l < "$LOG")
+# Mutter's work area starts at the 32 px panel. A window there has no room
+# above it, so the frame must overlay the content instead of reserving.
+call "$HOOK.WindowMove" probe-default 0 32
+sleep 0.6
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'the client sits at the work-area top' \
+    "$([ "$NEW_Y" = 32 ] && echo 1 || echo 0)" "y=$NEW_Y"
+check 'the frame switches to overlay mode' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
+call "$HOOK.CaptureStage" "$STATE/p1-overlay.png"
+
+echo "== closing from the overlay titlebar =="
+call "$HOOK.PointerClick" "$((W - 18))" "$((NEW_Y + 19))" 1
 CLOSED=0
 for _ in $(seq 1 30); do
     [ "$(field 'len(d["windows"])')" = 0 ] && CLOSED=1 && break

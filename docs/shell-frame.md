@@ -1,6 +1,6 @@
 # Shell frame
 
-Status: **P0 implemented, P1–P5 open.** The nested Adw frame described in
+Status: **P0 implemented, P1 in progress.** The nested Adw frame described in
 [`nested-frame.md`](nested-frame.md) is the current interim backend and is
 removed when this path passes acceptance. It is **not** kept as a fallback:
 the Shell frame is the only target SSD backend. If the extension is
@@ -191,8 +191,11 @@ titlebar per window state:
   strip is required later, the controller moves the client after Mutter
   settles and re-applies on `size-changed`, accepting a visible correction.
 
-The P1 spike must decide the maximized and tiled policy with real Shell
-signals before any of the rest is built.
+P1 implements this policy: a maximized, focused tagged window on the primary
+monitor shows its title and controls in the top panel and the frame hides; a
+window with no room above it (tiled or at the work-area top) switches the
+frame to an overlay strip above the content. The overlay strip is inserted
+above the client actor, the reserved strip below it.
 
 ## 7. Stacking
 
@@ -205,14 +208,19 @@ The frame is an St actor, not a window:
 - if another window covers the client, it also covers the frame because the
   frame sits immediately below the client;
 - the frame has no window identity: no alt-tab, overview or focus entry;
-- hide it in overview/fullscreen/minimized/off-workspace states.
+- hide it in overview/fullscreen/minimized/off-workspace states;
+- in overlay mode (tiled windows and windows at the work-area top) insert it
+  directly above the client actor instead, so its strip paints over the
+  content and stays clickable.
 
-If a `global.window_group` actor cannot receive pointer events on the target
-Shell version, use a minimal input layer in `Main.uiGroup` for the titlebar
-and border only; the visual frame stays in the window group. The overlay
-handoff's note that window-group actors do not receive input was an
-implementation bug; verify with `reactive=true` and a real allocation before
-adding the extra layer.
+P0 proved that a window-group child below the client actor paints and receives
+pointer input; the earlier "window-group actors get no input" note was an
+implementation bug, and no extra input layer in `Main.uiGroup` is needed.
+
+Do not ask a closing `Meta.Window` for `showing_on_its_workspace()` or the
+window-based work area: Mutter asserts in `meta_window_get_workspaces()` once
+the workspace state is gone. The tracker uses the client actor's visibility,
+`win.get_monitor()` and `Meta.Workspace.get_work_area_for_monitor()`.
 
 ## 8. Decoration rendering
 
@@ -317,12 +325,14 @@ Acceptance:
   tag round-trip through Mutter work; the frame actor sits directly below the
   client actor, paints, takes input, reserves the titlebar strip, drags by
   pointer delta, maximizes on double-click, and closes from its button. The
-  headless smoke test passes 11/11.
-- **P1 — geometry.** Maximized/tiled policy (merged title in the panel or a
-  compact overlay strip), edge resize including the top edge, snap during a
-  manual drag, and the move/resize feedback loops. P0 showed that a Mutter
-  move grab cannot keep the pointer on chrome outside the client frame, so
-  drag is manual and needs its own snap handling.
+  headless smoke test passes 15/15.
+- **P1 — geometry.** Done: maximized windows show their title and controls in
+  the top panel (focused, primary monitor) with the frame hidden; a window
+  with no room above it (tiled or at the work-area top) switches the frame to
+  an overlay strip above the content; the client actor's visibility replaces
+  the teardown-unsafe `showing_on_its_workspace()`. Open: plans by focus for
+  maximized windows on other monitors, top-edge resize, snap during the manual
+  drag, and the move/resize feedback loops.
 - **P2 — visuals.** Shader rounded corners/shadow/outline, StyleResolver and
   gtk.css subset, focus/backdrop, high contrast/accent, fractional scale.
 - **P3 — controls.** Titlebar buttons, drag/double-click, edge resize,
@@ -360,6 +370,9 @@ Acceptance:
   the `ssd-frame:ssd` tag must be reliable; otherwise skip the frame.
 - Effects and scanout: disable in fullscreen; test on Intel/AMD/NVIDIA.
 - Multi-monitor, hotplug, fractional scale, RTL, high contrast.
+- Teardown ordering: a window's workspace state disappears before
+  `unmanaged`; avoid `Meta.Window` workspace getters in signal handlers,
+  polls and layout.
 - Licensing: Rounded Window Corners Native is GPL-3.0-or-later and this
   project is GPL-3.0; code reuse is compatible with attribution, or
   reimplement the documented algorithms.

@@ -16,6 +16,10 @@
     spacing: 6px;
 }
 
+.ssd-frame-overlay {
+    border-radius: 0;
+}
+
 .ssd-frame-focused {
     background-color: #ffffff;
     color: rgba(0, 0, 0, 0.9);
@@ -49,4 +53,28 @@
 .ssd-frame-close:hover {
     background-color: #e01b24;
     color: #ffffff;
+}
+
+/* Maximized window: title and controls in the top panel, no overlay. */
+.ssd-panel-title {
+    spacing: 6px;
+}
+
+.ssd-panel-label {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.ssd-panel-controls {
+    spacing: 2px;
+}
+
+.ssd-panel-button {
+    border-radius: 4px;
+    padding: 3px;
+    color: inherit;
+}
+
+.ssd-panel-button:hover {
+    background-color: rgba(255, 255, 255, 0.14);
 }

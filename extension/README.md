@@ -8,14 +8,24 @@ texture: content latency stays native.
 
 Current behaviour:
 
-- the titlebar reserves a 37 px strip: the client window is moved down once
-  when the tag appears;
+- normal windows: the titlebar reserves a 37 px strip, and the client is
+  moved down once when the tag appears;
+- windows with no room above them (tiled, or moved to the work-area top): the
+  frame switches to an overlay strip above the content instead of pushing it
+  under the panel;
+- maximized windows: the title and window controls move into the top panel
+  (focused window, primary monitor) and the frame hides;
 - icon, title, minimize/maximize/close (St actors), double-click maximize,
-  manual titlebar drag;
+  manual titlebar drag by pointer delta;
 - frame follows the window on move/resize, hides in the overview, when
-  minimized, maximized or fullscreen, and when the window is on another
-  workspace;
+  minimized, fullscreen, off the active workspace, and when the client actor
+  is hidden;
 - no decoration effect, no libadwaita colours, no rounded bottom corners yet.
+
+Tearing down a window must not call `Meta.Window` workspace methods: Mutter
+asserts in `meta_window_get_workspaces()` once the workspace state is gone.
+Use the client actor's visibility, `win.get_monitor()` and
+`Meta.Workspace.get_work_area_for_monitor()` instead.
 
 Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 
@@ -41,8 +51,10 @@ decoration proxy around the bundled GTK client and checks:
 - the proxy tags `ssd-frame:ssd` and the Shell decorates the window;
 - the client is moved down by the titlebar height;
 - dragging moves the window by the same delta as the pointer;
-- double-click maximizes and hides the frame, restoring brings it back;
-- the close button closes the client.
+- double-click maximizes, the panel title takes over and restore returns the
+  frame;
+- moving the window to the work-area top switches the frame to overlay mode;
+- the close button closes the client (from the overlay strip).
 
 Screenshots, the shell log and the proxy log stay in
 `${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-<name>/`. The test never touches the

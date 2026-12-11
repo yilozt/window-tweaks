@@ -36,6 +36,8 @@ export class Frame {
         this.reserved = false;
         this._lastPress = null;
         this._destroyed = false;
+        this._closing = false;
+        this._overlay = false;
 
         this.actor = new St.Widget({
             style_class: 'ssd-frame',
@@ -99,7 +101,12 @@ export class Frame {
             'notify::maximized-horizontally', () => this.sync(),
             'notify::maximized-vertically', () => this.sync(),
             'workspace-changed', () => this.sync(),
-            'unmanaged', () => this.destroy(),
+            'unmanaged', () => {
+                // Mutter tears the workspace state down before the actor;
+                // never ask a closing window about its workspace again.
+                this._closing = true;
+                this.destroy();
+            },
             this);
 
         global.window_group.add_child(this.actor);
@@ -113,7 +120,7 @@ export class Frame {
             `"${this._title()}" tag=${TAG_SSD}`);
     }
 
-    /** Put the frame directly below its client actor. */
+    /** Keep the frame below the client, or above it in overlay mode. */
     restack() {
         if (this._destroyed || !this.actor)
             return;
@@ -123,7 +130,10 @@ export class Frame {
         if (!actor || actor.get_parent() !== global.window_group)
             return;
         try {
-            global.window_group.set_child_below_sibling(this.actor, actor);
+            if (this._overlay)
+                global.window_group.set_child_above_sibling(this.actor, actor);
+            else
+                global.window_group.set_child_below_sibling(this.actor, actor);
         } catch (_e) {
             // Window actors move between groups during overview transitions.
         }
@@ -166,11 +176,28 @@ export class Frame {
         if (this.win.is_maximized() || this.win.is_fullscreen() ||
             this.win.minimized)
             return;
+        // A tiled or top-edge window has no room above it; keep the content
+        // where Mutter put it and draw the bar over the first strip instead.
+        if (this._overlayMode())
+            return;
         const r = this.win.get_frame_rect();
         this.win.move_frame(true, r.x, r.y + TITLEBAR_HEIGHT);
         this.reserved = true;
         console.log(`[ssd-frame-shell] reserve ${this.win.get_id()} ` +
             `y ${r.y} -> ${r.y + TITLEBAR_HEIGHT}`);
+    }
+
+    _overlayMode() {
+        if (this.win.is_maximized() || this.win.is_fullscreen())
+            return false;
+        const rect = this.win.get_frame_rect();
+        // Query the display, not the window: the window-based work area getter
+        // walks the window's workspace list, which Mutter has already torn
+        // down when a closing window emits its last state signals.
+        const workspace = global.workspace_manager.get_active_workspace();
+        const area = workspace.get_work_area_for_monitor(
+            this.win.get_monitor());
+        return rect.y - TITLEBAR_HEIGHT < area.y;
     }
 
     _layout() {
@@ -179,15 +206,37 @@ export class Frame {
         const r = this.win.get_frame_rect();
         const width = Math.max(1, r.width);
         const height = Math.max(1, r.height);
-        this.actor.set_position(r.x, r.y - TITLEBAR_HEIGHT);
-        this.actor.set_size(width, height + TITLEBAR_HEIGHT);
+
+        const overlay = this._overlayMode();
+        if (overlay !== this._overlay) {
+            this._overlay = overlay;
+            this.titlebar.remove_style_class_name('ssd-frame-overlay');
+            if (overlay)
+                this.titlebar.add_style_class_name('ssd-frame-overlay');
+            this.restack();
+            console.log(`[ssd-frame-shell] mode ${this.win.get_id()} ` +
+                `${overlay ? 'overlay' : 'reserved'}`);
+        }
+
+        if (overlay) {
+            // No room above the client: draw the bar over the content and put
+            // it above the window actor so it stays clickable.
+            this.actor.set_position(r.x, r.y);
+            this.actor.set_size(width, TITLEBAR_HEIGHT);
+        } else {
+            this.actor.set_position(r.x, r.y - TITLEBAR_HEIGHT);
+            this.actor.set_size(width, height + TITLEBAR_HEIGHT);
+        }
         this.titlebar.set_position(0, 0);
         this.titlebar.set_size(width, TITLEBAR_HEIGHT);
-        const key = `${r.x},${r.y},${width}x${height}`;
+
+        const key = `${overlay}:${r.x},${r.y},${width}x${height}`;
         if (this._lastLayout !== key) {
             this._lastLayout = key;
             console.log(`[ssd-frame-shell] layout ${this.win.get_id()} ` +
-                `${r.x},${r.y - TITLEBAR_HEIGHT} ${width}x${height + TITLEBAR_HEIGHT}`);
+                `${overlay ? 'overlay' : 'reserved'} ${r.x},` +
+                `${overlay ? r.y : r.y - TITLEBAR_HEIGHT} ` +
+                `${width}x${overlay ? TITLEBAR_HEIGHT : height + TITLEBAR_HEIGHT}`);
         }
     }
 
@@ -201,18 +250,22 @@ export class Frame {
     }
 
     sync() {
-        if (this._destroyed)
+        if (this._destroyed || this._closing)
             return;
         const win = this.win;
+        // Do not call showing_on_its_workspace(): Mutter asserts when the
+        // window is being unmanaged and its workspace list is already gone.
+        // The client actor is hidden for windows on other workspaces, which
+        // is the same signal without touching that state.
+        const onScreen = this.clientActor && this.clientActor.visible;
         const visible = !win.minimized && !win.is_fullscreen() &&
-            !win.is_maximized() && !Main.overview.visible &&
-            win.showing_on_its_workspace();
+            !win.is_maximized() && !Main.overview.visible && onScreen;
         if (this.actor.visible !== visible) {
             console.log(`[ssd-frame-shell] state ${this.win.get_id()} ` +
                 `visible=${visible} overview=${Main.overview.visible} ` +
-                `workspace=${this.win.showing_on_its_workspace()} ` +
-                `max=${this.win.is_maximized()} full=${this.win.is_fullscreen()} ` +
-                `min=${this.win.minimized}`);
+                `actor=${onScreen} ` +
+                `max=${win.is_maximized()} full=${win.is_fullscreen()} ` +
+                `min=${win.minimized}`);
         }
         this.actor.visible = visible;
         this.maximizeButton.child.icon_name = this._maximizeIcon();

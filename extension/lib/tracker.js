@@ -13,6 +13,7 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Frame, TAG_SSD} from './frame.js';
+import {PanelTitle} from './panelTitle.js';
 
 const POLL_MS = 150;
 const TAG_TIMEOUT_US = 5_000_000;
@@ -38,6 +39,9 @@ export class FrameTracker {
             })],
         ];
 
+        this._panelTitle = new PanelTitle();
+        this._panelTitle.enable();
+
         this._pollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, POLL_MS, () => {
             this._poll();
             return GLib.SOURCE_CONTINUE;
@@ -62,6 +66,9 @@ export class FrameTracker {
             }
         }
         this._signals = [];
+
+        this._panelTitle?.destroy();
+        this._panelTitle = null;
 
         for (const frame of this._frames.values())
             frame.destroy();
@@ -130,6 +137,7 @@ export class FrameTracker {
         const frame = new Frame(win, actor);
         this._frames.set(win, frame);
         frame.restack();
+        this._panelTitle?.sync();
     }
 
     _forget(win) {
@@ -170,6 +178,7 @@ export class FrameTracker {
             if (!Main.overview.visible)
                 frame.restack();
         }
+        this._panelTitle?.sync();
     }
 
     _restackAll() {

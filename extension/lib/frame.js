@@ -362,6 +362,7 @@ export class Frame {
             if (overlay)
                 this.titlebar.add_style_class_name('ssd-frame-overlay');
             this.restack();
+            this._applyFrameStyle();
             console.log(`[ssd-frame-shell] mode ${this.win.get_id()} ` +
                 `${overlay ? 'overlay' : 'reserved'}`);
         }
@@ -417,10 +418,13 @@ export class Frame {
             : (focused
                 ? this._shadow
                 : (this._backdropShadow ?? this._shadow));
+        // A tiled/edge-aligned window is not floating; libadwaita removes the
+        // large shadow there, so the overlay strip gets a flat edge instead.
         const cssRadii = this._radii.map(value => `${value}px`).join(' ');
         this.actor.set_style(`border-radius: ${cssRadii};` +
-            (shadow ? ` box-shadow: ${shadow};` : ''));
-        const source = focused ? 'focus' : 'backdrop';
+            (this._overlay ? ' box-shadow: none;'
+                : (shadow ? ` box-shadow: ${shadow};` : '')));
+        const source = this._overlay ? 'flat' : (focused ? 'focus' : 'backdrop');
         if (this._shadowSource !== source) {
             this._shadowSource = source;
             console.log(`[ssd-frame-shell] shadow ${this.win.get_id()} ${source}`);

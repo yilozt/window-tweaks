@@ -482,6 +482,8 @@ check 'the drag snaps to the left half' \
     "rect=$SX,$SY ${SW}x$SH"
 check 'the frame switches to overlay mode' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
+check 'the overlay window uses a flat shadow' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'shadow .* flat' && echo 1 || echo 0)"
 call "$HOOK.CaptureStage" "$STATE/p1-snapped.png"
 
 echo "== closing from the overlay titlebar =="

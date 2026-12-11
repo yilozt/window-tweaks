@@ -73,7 +73,7 @@ apps/ssd-decoration-proxy/script/install-session.sh --no-enable
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 56 checks
+extension/script/smoke-test.sh       # 57 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/latency-check.sh    # native vs the proxy route
 ```

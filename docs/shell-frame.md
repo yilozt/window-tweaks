@@ -269,8 +269,10 @@ Implemented for the SSD frame:
   square (the titlebar sits above them) and the bottom corners follow the
   resolved radius, antialiased with the actor's resource scale;
 - shadow and outline: St `box-shadow` on the frame actor behind/around the
-  window (one owner, so no double shadow), with per-theme colours; the frame
-  actor spans the decorated rect, which also makes overlay mode work;
+  window (one owner, so no double shadow), with focused, backdrop, high-
+  contrast and dialog variants from the installed libadwaita stylesheet; a
+  tiled/edge-aligned window uses a flat edge instead of the large shadow; the
+  frame actor spans the decorated rect, which also makes overlay mode work;
 - titlebar: St CSS with light, dark and high-contrast classes, a focused and
   a backdrop variant, and libadwaita headerbar colours;
 - `lib/userStyle.js` reads the window colours, accent, `--window-radius`, a
@@ -407,7 +409,7 @@ Acceptance:
   (`ssd-decoration-session --setup/--run`) and a per-user installer
   (`install-session.sh`, verified in a temporary home). The one-way session
   default switch and the nested deletion are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (56 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (57 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle and workspace switching), Qt client, two-monitor
   test, fullscreen/overview state checks, latency check.
@@ -415,7 +417,7 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 56 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 57 checks across
   the tag, reserved strip, drag, maximize/panel/restore, fullscreen,
   edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,
   dialog decoration and the no-extension readiness run.

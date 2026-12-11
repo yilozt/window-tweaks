@@ -606,6 +606,42 @@ sleep 0.9
 check 'the frame returns on the original workspace' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
 
+echo "== disabling and re-enabling the extension =="
+CURRENT_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+MARK=$(wc -l < "$LOG")
+gnome-extensions disable "$EXT_UUID"
+for _ in $(seq 1 50); do
+    tail -n +$((MARK + 1)) "$LOG" |
+        grep -qF '[ssd-frame-shell] disabled' && break
+    sleep 0.1
+done
+check 'the extension disables cleanly' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qF '[ssd-frame-shell] disabled' && echo 1 || echo 0)"
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'disabling the extension releases the reserved strip' \
+    "$([ "$NEW_Y" = $((CURRENT_Y - 37)) ] && echo 1 || echo 0)" \
+    "y=$NEW_Y expected=$((CURRENT_Y - 37))"
+check 'disabling logs no JS error' \
+    "$(! tail -n +$((MARK + 1)) "$LOG" | grep -qE 'JS ERROR|CRITICAL.*ssd-frame-shell' && echo 1 || echo 0)"
+
+MARK=$(wc -l < "$LOG")
+gnome-extensions enable "$EXT_UUID"
+for _ in $(seq 1 50); do
+    tail -n +$((MARK + 1)) "$LOG" |
+        grep -qF '[ssd-frame-shell] enabled' && break
+    sleep 0.1
+done
+FRAMES=$(tail -n +$((MARK + 1)) "$LOG" | grep -c 'decorate')
+check 'the extension can be enabled again' \
+    "$([ "$FRAMES" -ge 1 ] && echo 1 || echo 0)" "frames=$FRAMES"
+check 're-enabling decorates the window exactly once' \
+    "$([ "$FRAMES" = 1 ] && echo 1 || echo 0)" "frames=$FRAMES"
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 're-enabling reserves the strip without drift' \
+    "$([ "$NEW_Y" = "$CURRENT_Y" ] && echo 1 || echo 0)" \
+    "y=$NEW_Y expected=$CURRENT_Y"
+
 echo "== resizing from the edges =="
 call "$HOOK.Focus" probe-default
 sleep 0.4

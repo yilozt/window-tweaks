@@ -568,6 +568,8 @@ export class Frame {
             !this.win.is_fullscreen() && !this.win.minimized) {
             const r = this.win.get_frame_rect();
             this.win.move_frame(true, r.x, r.y - this.height);
+            console.log(`[ssd-frame-shell] release ${this.win.get_id()} ` +
+                `y ${r.y} -> ${r.y - this.height}`);
         }
         this.destroy();
     }

@@ -201,12 +201,12 @@ export class FrameTracker {
 
         this._themeSettings = St.Settings.get();
         this._themeIds = [
-            this._themeSettings.connect('notify::color-scheme',
-                () => this._syncTheme()),
-            this._themeSettings.connect('notify::high-contrast',
-                () => this._syncTheme()),
-            this._themeSettings.connect('notify::accent-color',
-                () => this._syncTheme()),
+            [this._themeSettings, this._themeSettings.connect(
+                'notify::color-scheme', () => this._syncTheme())],
+            [this._themeSettings, this._themeSettings.connect(
+                'notify::high-contrast', () => this._syncTheme())],
+            [this._themeSettings, this._themeSettings.connect(
+                'notify::accent-color', () => this._syncTheme())],
         ];
 
         // The decoration proxy only advertises SSD while this file is fresh.
@@ -250,6 +250,15 @@ export class FrameTracker {
     }
 
     destroy() {
+        // Windows outlive the extension: drop their handlers before the
+        // frames go, or a later signal would reach a half-torn-down tracker.
+        for (const win of this._watched) {
+            try {
+                win.disconnectObject(this);
+            } catch (_e) {
+                // already gone
+            }
+        }
         for (const [obj, id] of this._themeIds ?? [])
             obj.disconnect(id);
         this._themeIds = [];
@@ -284,12 +293,15 @@ export class FrameTracker {
         this._panelTitle?.destroy();
         this._panelTitle = null;
 
+        // A disabled extension must leave every client where Mutter had it.
+        // release() also destroys the frame, unlike a bare destroy().
         for (const frame of this._frames.values())
-            frame.destroy();
+            frame.release();
         this._frames.clear();
         this._watched.clear();
         this._seenAt.clear();
         this._skipped.clear();
+        console.log('[ssd-frame-shell] disabled');
     }
 
     _readyPath() {

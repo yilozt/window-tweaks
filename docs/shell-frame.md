@@ -414,6 +414,10 @@ Acceptance:
   is still decorated, and an existing connection is never migrated. The smoke
   test covers the late-enable case.
 - CSD: no tag/frame; normal Mutter window.
+- Disabling the extension releases every reserved titlebar strip before it
+  destroys the frames and drops its per-window signal handlers; re-enabling
+  decorates the open windows again once, without the client drifting down by
+  another strip.
 - X11/Xwayland: out of scope for the first version; tag via X11 decoration
   hints only if needed later.
 - Shell major upgrades: pin the extension to `shell-version`; the public
@@ -476,10 +480,11 @@ Acceptance:
   (`ssd-decoration-session --setup/--run`) and a per-user installer
   (`install-session.sh`, verified in a temporary home). The one-way session
   default switch and the nested deletion are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (158 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (164 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
-  high-contrast toggle, minimize and workspace switching, the session helper,
-  colour sampling of a live window and its per-app opt-out, the colour
+  high-contrast toggle, minimize and workspace switching, an extension
+  disable that releases the strip and a re-enable without drift, the session
+  helper, colour sampling of a live window and its per-app opt-out, the colour
   derivation checks, and the preferences window driven row by row), Qt client,
   two-monitor test,
   fractional-scale test, fullscreen/overview state checks, latency check,
@@ -505,12 +510,12 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 158 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 164 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, colour
   sampling of a live window, drag, maximize/panel/restore, fullscreen,
   edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,
-  dialog decoration, the no-extension readiness run and the preferences
-  window.
+  a disabled/re-enabled extension, dialog decoration, the no-extension
+  readiness run and the preferences window.
 - `extension/script/check-colors.gjs`: the pure content-colour palette —
   dark/light choice, titlebar background and foreground, border, luminance
   order, mix and hex clamping; the smoke test runs it and counts its checks.

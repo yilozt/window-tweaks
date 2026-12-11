@@ -99,7 +99,7 @@ gnome-extensions prefs ssd-frame@local
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 158 checks
+extension/script/smoke-test.sh       # 164 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
@@ -124,6 +124,9 @@ decoration proxy around the bundled GTK client and checks:
 - the colour derivation tests pin the palette, the light/dark boundary and
   the colour arithmetic;
 - dragging moves the window by the same delta as the pointer;
+- disabling the extension releases the reserved strip and logs no error;
+  re-enabling decorates the open window once more without moving it down by a
+  second strip;
 - double-click maximizes, the panel title takes over and restore returns the
   frame;
 - dragging to the left edge snaps to the left half, switches the frame to

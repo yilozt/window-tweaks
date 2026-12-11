@@ -85,3 +85,8 @@
     border: 2px solid rgba(53, 132, 228, 0.85);
     border-radius: 10px;
 }
+
+/* Invisible edge strips for native resize grabs. */
+.ssd-resize-handle {
+    background-color: transparent;
+}

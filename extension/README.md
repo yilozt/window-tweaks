@@ -19,6 +19,9 @@ Current behaviour:
   manual titlebar drag by pointer delta, and edge snapping: a drag near a
   monitor edge shows a preview and lands on the half or quarter, while the
   top edge maximizes;
+- invisible strips on all four edges and corners start a native resize grab;
+  the top strip sits on the titlebar's outer edge, so the whole decorated
+  window resizes like one surface;
 - frame follows the window on move/resize, hides in the overview, when
   minimized, fullscreen, off the active workspace, and when the client actor
   is hidden;
@@ -57,6 +60,7 @@ decoration proxy around the bundled GTK client and checks:
   frame;
 - dragging to the left edge snaps to the left half, switches the frame to
   overlay mode and shows the preview during the drag;
+- the right edge and the top edge resize the window;
 - the close button closes the client (from the overlay strip).
 
 Screenshots, the shell log and the proxy log stay in

@@ -264,6 +264,46 @@ X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 call "$HOOK.CaptureStage" "$STATE/p0-restored.png"
 
+echo "== resizing from the edges =="
+call "$HOOK.Focus" probe-default
+sleep 0.4
+read -r X Y W H <<<"$(info | python3 -c '
+import json, sys
+r = json.load(sys.stdin)["windows"][0]["frame_rect"]
+print(r["x"], r["y"], r["width"], r["height"])
+')"
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((X + W - 2))" "$((Y + H / 2))"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((X + W + 78))" "$((Y + H / 2))"
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+NEW_W=$(field 'd["windows"][0]["frame_rect"]["width"]')
+check 'the right edge resizes the window' \
+    "$([ "$NEW_W" -ge $((W + 70)) ] && [ "$NEW_W" -le $((W + 90)) ] && echo 1 || echo 0)" \
+    "width=$NEW_W"
+W=$NEW_W
+
+Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+H=$(field 'd["windows"][0]["frame_rect"]["height"]')
+TOP=$((Y - 37 + 2))
+call "$HOOK.PointerMove" "$((X + W / 2))" "$TOP"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((X + W / 2))" "$((TOP - 40))"
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+NEW_H=$(field 'd["windows"][0]["frame_rect"]["height"]')
+check 'the top edge grows the window upwards' \
+    "$([ "$NEW_Y" -le $((Y - 35)) ] && [ "$NEW_H" -ge $((H + 35)) ] && echo 1 || echo 0)" \
+    "y=$NEW_Y height=$NEW_H"
+Y=$NEW_Y
+H=$NEW_H
+
 echo "== snapping to the left half =="
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((X + W / 2))" "$((Y - 19))"

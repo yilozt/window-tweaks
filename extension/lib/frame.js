@@ -41,6 +41,8 @@ export class Frame {
         this._overlay = false;
         this._snap = null;
         this._preview = null;
+        this._resizeLayer = null;
+        this._resizeHandles = null;
 
         this.actor = new St.Widget({
             style_class: 'ssd-frame',
@@ -93,6 +95,7 @@ export class Frame {
 
         this.dragBox.connect('button-press-event',
             (_actor, event) => this._onPress(event));
+        this._buildResizeLayer();
 
         win.connectObject(
             'position-changed', () => this._layout(),
@@ -154,6 +157,9 @@ export class Frame {
         }
         this._preview?.destroy();
         this._preview = null;
+        this._resizeLayer?.destroy();
+        this._resizeLayer = null;
+        this._resizeHandles = null;
         this.actor?.destroy();
         this.actor = null;
         this.titlebar = null;
@@ -192,9 +198,18 @@ export class Frame {
             `y ${r.y} -> ${r.y + TITLEBAR_HEIGHT}`);
     }
 
+    _panelEligible() {
+        return this.win.is_maximized() &&
+            this.win.get_monitor() === Main.layoutManager.primaryIndex &&
+            this.win === global.display.focus_window &&
+            !Main.overview.visible;
+    }
+
     _overlayMode() {
-        if (this.win.is_maximized() || this.win.is_fullscreen())
+        if (this.win.is_fullscreen())
             return false;
+        if (this.win.is_maximized())
+            return !this._panelEligible();
         const rect = this.win.get_frame_rect();
         // Query the display, not the window: the window-based work area getter
         // walks the window's workspace list, which Mutter has already torn
@@ -234,6 +249,7 @@ export class Frame {
         }
         this.titlebar.set_position(0, 0);
         this.titlebar.set_size(width, TITLEBAR_HEIGHT);
+        this._layoutResizeLayer();
 
         const key = `${overlay}:${r.x},${r.y},${width}x${height}`;
         if (this._lastLayout !== key) {
@@ -254,6 +270,83 @@ export class Frame {
             this.titlebar.remove_style_class_name('ssd-frame-focused');
     }
 
+    _buildResizeLayer() {
+        const layer = new St.Widget({
+            reactive: false,
+            visible: false,
+            layout_manager: new Clutter.FixedLayout(),
+        });
+        const specs = [
+            ['nw', Meta.GrabOp.RESIZING_NW],
+            ['n', Meta.GrabOp.RESIZING_N],
+            ['ne', Meta.GrabOp.RESIZING_NE],
+            ['w', Meta.GrabOp.RESIZING_W],
+            ['e', Meta.GrabOp.RESIZING_E],
+            ['sw', Meta.GrabOp.RESIZING_SW],
+            ['s', Meta.GrabOp.RESIZING_S],
+            ['se', Meta.GrabOp.RESIZING_SE],
+        ];
+        this._resizeHandles = new Map();
+        for (const [kind, op] of specs) {
+            const handle = new St.Widget({
+                style_class: 'ssd-resize-handle',
+                reactive: true,
+            });
+            handle.connect('button-press-event', (_actor, event) => {
+                if (event.get_button() !== 1)
+                    return Clutter.EVENT_PROPAGATE;
+                this.win.activate(global.get_current_time());
+                this._beginResize(op, event);
+                return Clutter.EVENT_STOP;
+            });
+            layer.add_child(handle);
+            this._resizeHandles.set(kind, handle);
+        }
+        Main.uiGroup.add_child(layer);
+        this._resizeLayer = layer;
+    }
+
+    _beginResize(op, event) {
+        let sprite = null;
+        try {
+            const backend = global.stage.get_context().get_backend();
+            sprite = backend.get_sprite(global.stage, event);
+        } catch (_e) {
+            // null sprite
+        }
+        this.win.begin_grab_op(op, sprite, event.get_time(), null);
+    }
+
+    _layoutResizeLayer() {
+        if (!this._resizeLayer || this._destroyed)
+            return;
+        const r = this.win.get_frame_rect();
+        const top = this._overlay ? r.y : r.y - TITLEBAR_HEIGHT;
+        const height = this._overlay
+            ? r.height
+            : r.height + TITLEBAR_HEIGHT;
+        const width = Math.max(1, r.width);
+        const edge = 6;
+        const corner = 10;
+        this._resizeLayer.set_position(r.x, top);
+        this._resizeLayer.set_size(width, height);
+        const rects = {
+            nw: [0, 0, corner, corner],
+            n: [corner, 0, Math.max(1, width - 2 * corner), edge],
+            ne: [width - corner, 0, corner, corner],
+            w: [0, corner, edge, Math.max(1, height - 2 * corner)],
+            e: [width - edge, corner, edge, Math.max(1, height - 2 * corner)],
+            sw: [0, height - corner, corner, corner],
+            s: [corner, height - edge, Math.max(1, width - 2 * corner), edge],
+            se: [width - corner, height - corner, corner, corner],
+        };
+        for (const [kind, handle] of this._resizeHandles) {
+            const [x, y, w, h] = rects[kind];
+            handle.set_position(x, y);
+            handle.set_size(w, h);
+        }
+    }
+
     sync() {
         if (this._destroyed || this._closing)
             return;
@@ -263,8 +356,12 @@ export class Frame {
         // The client actor is hidden for windows on other workspaces, which
         // is the same signal without touching that state.
         const onScreen = this.clientActor && this.clientActor.visible;
-        const visible = !win.minimized && !win.is_fullscreen() &&
-            !win.is_maximized() && !Main.overview.visible && onScreen;
+        // A maximized window the panel cannot host (unfocused, or not on the
+        // primary monitor) keeps an overlay strip; only the focused primary
+        // maximized window gives up its frame to the panel.
+        const panel = this._panelEligible();
+        const visible = !win.minimized && !win.is_fullscreen() && !panel &&
+            !Main.overview.visible && onScreen;
         if (this.actor.visible !== visible) {
             console.log(`[ssd-frame-shell] state ${this.win.get_id()} ` +
                 `visible=${visible} overview=${Main.overview.visible} ` +
@@ -275,6 +372,13 @@ export class Frame {
         this.actor.visible = visible;
         this.maximizeButton.child.icon_name = this._maximizeIcon();
         this._layout();
+        if (this._resizeLayer) {
+            const resizeVisible = visible &&
+                win === global.display.focus_window &&
+                !win.is_maximized() && !win.is_fullscreen() &&
+                !Main.overview.visible;
+            this._resizeLayer.visible = resizeVisible;
+        }
     }
 
     _onPress(event) {

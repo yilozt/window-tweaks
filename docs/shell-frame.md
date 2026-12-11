@@ -197,6 +197,12 @@ window with no room above it (tiled or at the work-area top) switches the
 frame to an overlay strip above the content. The overlay strip is inserted
 above the client actor, the reserved strip below it.
 
+A manual drag shows a translucent preview near a monitor edge and, on release,
+applies the left/right half, a quarter, or maximize for the top edge. The
+target uses `move_resize_frame`, not Mutter's tile state, so the window can be
+dragged away again; the client is clamped so at least 120 px stay on the
+monitor.
+
 ## 7. Stacking
 
 The frame is an St actor, not a window:
@@ -268,8 +274,10 @@ libadwaita.
 - Titlebar drag → `Meta.Window.begin_grab_op(MOVE)` (or the Shell equivalent
   with a real `Clutter.Sprite`; the overlay branch documents the Shell 51
   `begin_grab_op` requirement).
-- Double-click titlebar → maximize/restore; buttons → close/minimize/maximize;
-  edges/corners → resize grab.
+- Double-click titlebar → maximize/restore; buttons → close/minimize/maximize.
+- Edges/corners are invisible St strips in `Main.uiGroup` above the window;
+  they start a native `begin_grab_op(RESIZING_*)`, including the top strip on
+  the titlebar's outer edge, so the decorated window resizes as one surface.
 - The titlebar is a normal St actor: focus, hover, keyboard focus ring, RTL
   and high contrast follow St CSS.
 - No IME, clipboard or DnD bridge is needed on this path.
@@ -325,14 +333,15 @@ Acceptance:
   tag round-trip through Mutter work; the frame actor sits directly below the
   client actor, paints, takes input, reserves the titlebar strip, drags by
   pointer delta, maximizes on double-click, and closes from its button. The
-  headless smoke test passes 15/15.
+  headless smoke test passes 17/17.
 - **P1 — geometry.** Done: maximized windows show their title and controls in
   the top panel (focused, primary monitor) with the frame hidden; a window
   with no room above it (tiled or at the work-area top) switches the frame to
   an overlay strip above the content; the client actor's visibility replaces
-  the teardown-unsafe `showing_on_its_workspace()`. Open: plans by focus for
-  maximized windows on other monitors, top-edge resize, snap during the manual
-  drag, and the move/resize feedback loops.
+  the teardown-unsafe `showing_on_its_workspace()`. Edge snapping with a
+  preview and all edge/corner resizes (including the top edge through the
+  titlebar's outer strip) are done. Open: the move/resize feedback loops and
+  real-session multi-monitor coverage.
 - **P2 — visuals.** Shader rounded corners/shadow/outline, StyleResolver and
   gtk.css subset, focus/backdrop, high contrast/accent, fractional scale.
 - **P3 — controls.** Titlebar buttons, drag/double-click, edge resize,

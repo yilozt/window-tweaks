@@ -14,6 +14,7 @@ const DEFINE = /@define-color\s+([\w-]+)\s+([^;]+);/g;
 const RADIUS = /--window-radius\s*:\s*(\d+(?:\.\d+)?)px/;
 const COMMENT = /\/\*[\s\S]*?\*\//g;
 const WINDOW_CSD = /window\.csd\s*\{([^}]*)\}/;
+const WINDOW_BACKDROP = /window\.csd:backdrop\s*\{([^}]*)\}/;
 const BOX_SHADOW = /box-shadow\s*:\s*([^;]+);/;
 const BORDER_RADIUS = /border-radius\s*:\s*([^;]+);/;
 
@@ -60,13 +61,18 @@ export function readUserStyle() {
     const rule = text.match(WINDOW_CSD)?.[1] ?? '';
     const radii = parseRadii(rule.match(BORDER_RADIUS)?.[1]);
     const shadowValue = rule.match(BOX_SHADOW)?.[1];
+    const backdropValue = text.match(WINDOW_BACKDROP)?.[1]?.match(BOX_SHADOW)?.[1];
     // A user shadow with var()/@/color-mix() references is left to the Shell
     // theme; only the plain colour syntax can be forwarded to St.
     const shadow = shadowValue && !/var\(|@|color-mix/.test(shadowValue)
         ? normalizeShadow(shadowValue)
         : null;
+    const backdropShadow = backdropValue &&
+        !/var\(|@|color-mix/.test(backdropValue)
+        ? normalizeShadow(backdropValue)
+        : null;
 
-    if (colors.size === 0 && !radius && !shadow && !radii)
+    if (colors.size === 0 && !radius && !shadow && !backdropShadow && !radii)
         return null;
 
     return {
@@ -81,5 +87,6 @@ export function readUserStyle() {
         radius: radius ? Number(radius[1]) : null,
         radii,
         shadow,
+        backdropShadow,
     };
 }

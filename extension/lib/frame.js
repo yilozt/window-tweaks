@@ -55,6 +55,9 @@ export class Frame {
             this._settingsRadius, this._settingsRadius];
         this._userStyle = null;
         this._systemStyle = options.systemStyle ?? null;
+        this._shadow = null;
+        this._backdropShadow = null;
+        this._shadowSource = null;
 
         this.actor = new St.Widget({
             style_class: 'ssd-frame',
@@ -159,10 +162,9 @@ export class Frame {
             this._radius, this._radius])
             .map(value => Math.min(Math.max(value, 0), 32));
 
-        const shadow = style?.shadow ?? this._systemStyle?.shadow ?? null;
-        const cssRadii = this._radii.map(value => `${value}px`).join(' ');
-        this.actor.set_style(`border-radius: ${cssRadii};` +
-            (shadow ? ` box-shadow: ${shadow};` : ''));
+        this._shadow = style?.shadow ?? this._systemStyle?.shadow ?? null;
+        this._backdropShadow = style?.backdropShadow ??
+            this._systemStyle?.backdropShadow ?? null;
         const bg = style?.headerbarBg;
         const fg = style?.headerbarFg;
         const titleStyle = `border-radius: ${this._radii[0]}px ${this._radii[1]}px 0 0;` +
@@ -172,6 +174,7 @@ export class Frame {
         for (const button of [this.minimizeButton, this.maximizeButton,
             this.closeButton])
             button.set_style(fg ? `color: ${fg};` : null);
+        this._applyFrameStyle();
         this._layout();
     }
 
@@ -382,6 +385,23 @@ export class Frame {
         }
     }
 
+    _applyFrameStyle() {
+        if (this._destroyed)
+            return;
+        const focused = Boolean(this.win.appears_focused);
+        const shadow = focused
+            ? this._shadow
+            : (this._backdropShadow ?? this._shadow);
+        const cssRadii = this._radii.map(value => `${value}px`).join(' ');
+        this.actor.set_style(`border-radius: ${cssRadii};` +
+            (shadow ? ` box-shadow: ${shadow};` : ''));
+        const source = focused ? 'focus' : 'backdrop';
+        if (this._shadowSource !== source) {
+            this._shadowSource = source;
+            console.log(`[ssd-frame-shell] shadow ${this.win.get_id()} ${source}`);
+        }
+    }
+
     _syncFocus() {
         if (this._destroyed)
             return;
@@ -399,6 +419,7 @@ export class Frame {
             console.log(`[ssd-frame-shell] focus ${this.win.get_id()} ` +
                 `${focused ? 'true' : 'false'}`);
         }
+        this._applyFrameStyle();
     }
 
     _buildResizeLayer() {

@@ -163,7 +163,8 @@ export class FrameTracker {
         console.log(`[ssd-frame-shell] style radius=${this._userStyle?.radius ?? 'default'} ` +
             `radii=${this._userStyle?.radii?.join(',') ?? 'uniform'} ` +
             `headerbar=${this._userStyle?.headerbarBg ?? 'theme'} ` +
-            `shadow=${this._userStyle?.shadow ? 'user' : (this._systemStyle?.shadow ? 'libadwaita' : 'css')}`);
+            `shadow=${this._userStyle?.shadow ? 'user' : (this._systemStyle?.shadow ? 'libadwaita' : 'css')} ` +
+            `backdrop-shadow=${this._userStyle?.backdropShadow ? 'user' : (this._systemStyle?.backdropShadow ? 'libadwaita' : 'none')}`);
 
         this._settingsId = this._settings?.connect('changed',
             () => this._onSettingsChanged());

@@ -11,6 +11,7 @@ import GLib from 'gi://GLib';
 const COMMENT = /\/\*[\s\S]*?\*\//g;
 const RADIUS = /--window-radius\s*:\s*([\d.]+)px/;
 const WINDOW_CSD = /window\.csd\s*\{([^}]*)\}/;
+const WINDOW_BACKDROP = /window\.csd:backdrop\s*\{([^}]*)\}/;
 const BOX_SHADOW = /box-shadow\s*:\s*([^;]+);/;
 
 function splitLayers(value) {
@@ -54,13 +55,17 @@ export function normalizeShadow(value) {
 export function parseLibadwaitaStyle(css) {
     const text = css.replace(COMMENT, '');
     const radius = text.match(RADIUS);
-    const rule = text.match(WINDOW_CSD);
-    const shadow = rule?.[1].match(BOX_SHADOW)?.[1];
-    if (!radius && !shadow)
+    const shadow = text.match(WINDOW_CSD)?.[1]?.match(BOX_SHADOW)?.[1];
+    const backdropShadow = text.match(WINDOW_BACKDROP)?.[1]
+        ?.match(BOX_SHADOW)?.[1];
+    if (!radius && !shadow && !backdropShadow)
         return null;
     return {
         radius: radius ? Number(radius[1]) : null,
         shadow: shadow ? normalizeShadow(shadow) : null,
+        backdropShadow: backdropShadow
+            ? normalizeShadow(backdropShadow)
+            : null,
         layers: shadow ? splitLayers(shadow).length : 0,
     };
 }

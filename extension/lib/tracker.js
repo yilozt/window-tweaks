@@ -15,16 +15,99 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {Frame, TAG_SSD} from './frame.js';
+import {Frame, TAG_SSD, TITLEBAR_HEIGHT} from './frame.js';
 import {PanelTitle} from './panelTitle.js';
+import {readUserStyle} from './userStyle.js';
 
 const POLL_MS = 150;
 const TAG_TIMEOUT_US = 5_000_000;
 const READY_NAME = 'ssd-frame-shell-ready';
 const READY_REFRESH_SECONDS = 30;
 
+function globToRegExp(glob) {
+    const escaped = String(glob)
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*/g, '.*')
+        .replace(/\?/g, '.');
+    return new RegExp(`^${escaped}$`, 'i');
+}
+
 export class FrameTracker {
+    constructor(settings) {
+        this._settings = settings;
+        this._config = {
+            height: TITLEBAR_HEIGHT,
+            radius: 12,
+            panelMerge: true,
+            showTitle: true,
+            rules: [],
+        };
+    }
+
+    _loadSettings() {
+        if (!this._settings)
+            return;
+        let rules = [];
+        try {
+            const parsed = JSON.parse(this._settings.get_string('app-rules'));
+            if (Array.isArray(parsed)) {
+                rules = parsed
+                    .filter(rule => rule && typeof rule.glob === 'string')
+                    .map(rule => ({
+                        glob: globToRegExp(rule.glob),
+                        chrome: rule.chrome === 'none' ? 'none' : 'full',
+                    }));
+            }
+        } catch (e) {
+            console.log(`[ssd-frame-shell] ignoring app-rules: ${e}`);
+        }
+        this._config = {
+            height: this._settings.get_int('titlebar-height'),
+            radius: this._settings.get_int('corner-radius'),
+            panelMerge: this._settings.get_boolean('panel-merge'),
+            showTitle: this._settings.get_boolean('show-title'),
+            rules,
+        };
+    }
+
+    _ruleFor(win) {
+        if (this._config.rules.length === 0)
+            return null;
+        const ids = [
+            win.get_wm_class?.(),
+            win.get_wm_class_instance?.(),
+            win.get_gtk_application_id?.(),
+            win.get_sandboxed_app_id?.(),
+        ].filter(Boolean);
+        for (const rule of this._config.rules) {
+            if (ids.some(id => rule.glob.test(id)))
+                return rule;
+        }
+        return null;
+    }
+
+    _onSettingsChanged() {
+        this._loadSettings();
+        this._panelTitle?.setEnabled(this._config.panelMerge);
+        for (const [win, frame] of [...this._frames]) {
+            if (this._ruleFor(win)?.chrome === 'none') {
+                this._frames.delete(win);
+                frame.release();
+                console.log(`[ssd-frame-shell] drop ${win.get_id()} rule`);
+                continue;
+            }
+            frame.setSettings(this._config);
+        }
+        // A rule that was removed or changed to "full" may decorate a window
+        // again; clear the skip marks and re-evaluate every watched window.
+        for (const win of this._watched) {
+            this._skipped.delete(win);
+            this._maybeDecorate(win);
+        }
+    }
+
     enable() {
+        this._loadSettings();
         this._frames = new Map();
         this._watched = new Set();
         this._seenAt = new Map();
@@ -46,6 +129,25 @@ export class FrameTracker {
 
         this._panelTitle = new PanelTitle();
         this._panelTitle.enable();
+        this._panelTitle.setEnabled(this._config.panelMerge);
+
+        this._userStyle = readUserStyle();
+        this._styleMonitor = null;
+        try {
+            const path = GLib.build_filenamev([
+                GLib.get_user_config_dir(), 'gtk-4.0', 'gtk.css',
+            ]);
+            this._styleMonitor = Gio.File.new_for_path(path)
+                .monitor_file(Gio.FileMonitorFlags.NONE, null);
+            this._styleMonitor.connect('changed', () => this._applyStyle());
+        } catch (_e) {
+            // no gtk.css; theme classes only
+        }
+        console.log(`[ssd-frame-shell] style radius=${this._userStyle?.radius ?? 'default'} ` +
+            `headerbar=${this._userStyle?.headerbarBg ?? 'theme'}`);
+
+        this._settingsId = this._settings?.connect('changed',
+            () => this._onSettingsChanged());
 
         this._themeSettings = St.Settings.get();
         this._themeIds = [
@@ -74,6 +176,14 @@ export class FrameTracker {
         console.log('[ssd-frame-shell] enabled');
     }
 
+    _applyStyle() {
+        this._userStyle = readUserStyle();
+        for (const frame of this._frames.values())
+            frame.applyUserStyle(this._userStyle);
+        console.log(`[ssd-frame-shell] style radius=${this._userStyle?.radius ?? 'default'} ` +
+            `headerbar=${this._userStyle?.headerbarBg ?? 'theme'}`);
+    }
+
     _syncTheme() {
         for (const frame of this._frames.values())
             frame.applyTheme();
@@ -83,6 +193,16 @@ export class FrameTracker {
         for (const [obj, id] of this._themeIds ?? [])
             obj.disconnect(id);
         this._themeIds = [];
+        if (this._settingsId) {
+            this._settings.disconnect(this._settingsId);
+            this._settingsId = 0;
+        }
+        try {
+            this._styleMonitor?.cancel();
+        } catch (_e) {
+            // already gone
+        }
+        this._styleMonitor = null;
         if (this._readyId) {
             GLib.source_remove(this._readyId);
             this._readyId = 0;
@@ -196,11 +316,19 @@ export class FrameTracker {
         if (!actor)
             return;
 
+        const rule = this._ruleFor(win);
+        if (rule?.chrome === 'none') {
+            this._skipped.add(win);
+            console.log(`[ssd-frame-shell] skip ${win.get_id()} by app rule`);
+            return;
+        }
+
         const rect = win.get_frame_rect();
         if (rect.width < 120 || rect.height < 80)
             return;
 
-        const frame = new Frame(win, actor);
+        const frame = new Frame(win, actor, this._config);
+        frame.applyUserStyle(this._userStyle);
         this._frames.set(win, frame);
         frame.restack();
         this._panelTitle?.sync();

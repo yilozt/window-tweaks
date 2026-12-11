@@ -38,6 +38,7 @@ STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
 NOEXT_STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}-noext
 PROBE_PID=
 PROBE2_PID=
+PROBE3_PID=
 STARTED=0
 STARTED_NOEXT=0
 CHECKS=0
@@ -102,6 +103,10 @@ stop_all() {
         kill -- "-$PROBE2_PID" 2>/dev/null || kill "$PROBE2_PID" 2>/dev/null
         PROBE2_PID=
     fi
+    if [ -n "$PROBE3_PID" ]; then
+        kill -- "-$PROBE3_PID" 2>/dev/null || kill "$PROBE3_PID" 2>/dev/null
+        PROBE3_PID=
+    fi
     if [ "$STARTED" = 1 ]; then
         "$RUN_SHELL" --name "$NAME" --stop >/dev/null 2>&1
         STARTED=0
@@ -159,6 +164,16 @@ if [ ! -x "$CLIENT" ] || [ "$ROOT/apps/ssd-decoration-proxy/test/test-client.c" 
         $(pkg-config --cflags --libs gtk4) || die "could not build the GTK client"
 fi
 
+echo "== user gtk.css =="
+mkdir -p "$STATE/config/gtk-4.0" || die "cannot create $STATE/config"
+cat > "$STATE/config/gtk-4.0/gtk.css" <<'CSS'
+@define-color window_bg_color #1b1b1b;
+@define-color window_fg_color #ffffff;
+@define-color headerbar_bg_color #7a1f1f;
+@define-color headerbar_fg_color #ffffff;
+:root { --window-radius: 20px; }
+CSS
+
 echo "== starting the private shell =="
 SSD_FRAME_TEST_HOOK=1 \
 SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
@@ -202,6 +217,8 @@ for _ in $(seq 1 50); do
 done
 check 'the Shell decorated the window' \
     "$(grep -qF '[ssd-frame-shell] decorate' "$LOG" && echo 1 || echo 0)"
+check 'the chrome reads gtk.css colours and radius' \
+    "$(grep -qF 'style radius=20 headerbar=#7a1f1f' "$LOG" && echo 1 || echo 0)"
 
 # The frame reserves a titlebar strip: the client moves down by exactly the
 # titlebar height from Mutter's placement. The extension logs both values.
@@ -227,6 +244,44 @@ if [ -n "$RESERVE" ]; then
 else
     check 'the frame reserves a 37 px titlebar strip' 0 'no reserve log'
 fi
+
+echo "== settings =="
+SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
+GSETTINGS=(gsettings --schemadir "$SCHEMA_DIR")
+BASE_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame titlebar-height 31
+sleep 0.5
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'the titlebar height setting moves the client' \
+    "$([ "$NEW_Y" = $((BASE_Y - 6)) ] && echo 1 || echo 0)" "y=$NEW_Y"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame titlebar-height 37
+sleep 0.5
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'restoring the titlebar height restores the client' \
+    "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
+
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules \
+    '[{"glob":"*SsdProbeTest*","chrome":"none"}]'
+sleep 0.6
+check 'an app rule can drop the chrome' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'drop .* rule' && echo 1 || echo 0)"
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'dropping the chrome releases the reserved strip' \
+    "$([ "$NEW_Y" = $((BASE_Y - 37)) ] && echo 1 || echo 0)" "y=$NEW_Y"
+
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules '[]'
+sleep 0.7
+check 'removing the rule decorates the window again' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 're-decorating reserves the strip again' \
+    "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
+
+X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+W=$(field 'd["windows"][0]["frame_rect"]["width"]')
 
 echo "== dragging the titlebar =="
 call "$HOOK.PointerButton" 1 true
@@ -275,6 +330,23 @@ check 'the panel title clears after restore' \
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 call "$HOOK.CaptureStage" "$STATE/p0-restored.png"
+
+echo "== fullscreen =="
+MARK=$(wc -l < "$LOG")
+call "$HOOK.SetFullscreen" probe-default true
+sleep 0.8
+FULL=$(field 'd["windows"][0]["fullscreen"]')
+check 'fullscreen hides the frame' \
+    "$([ "$FULL" = True ] && tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*full=true' && echo 1 || echo 0)"
+check 'fullscreen disables the content effect' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'effect .* off' && echo 1 || echo 0)"
+call "$HOOK.SetFullscreen" probe-default false
+sleep 0.8
+FULL=$(field 'd["windows"][0]["fullscreen"]')
+check 'leaving fullscreen restores the frame' \
+    "$([ "$FULL" = False ] && tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
+check 'leaving fullscreen restores the effect' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'effect .* on' && echo 1 || echo 0)"
 
 echo "== resizing from the edges =="
 call "$HOOK.Focus" probe-default
@@ -347,6 +419,49 @@ for _ in $(seq 1 30); do
     sleep 0.1
 done
 check 'the close button closes the client' "$CLOSED"
+
+echo "== Qt client =="
+QT_BIN=$ROOT/apps/ssd-decoration-proxy/test/test-client-qt
+if pkg-config --exists Qt6Widgets; then
+    if [ ! -x "$QT_BIN" ] ||
+        [ "$ROOT/apps/ssd-decoration-proxy/test/test-client-qt.cpp" -nt "$QT_BIN" ]; then
+        # shellcheck disable=SC2046
+        g++ -std=c++17 -fPIC -O2 -o "$QT_BIN" \
+            "$ROOT/apps/ssd-decoration-proxy/test/test-client-qt.cpp" \
+            $(pkg-config --cflags --libs Qt6Widgets) ||
+            die "could not build the Qt client"
+    fi
+    MARK=$(wc -l < "$LOG")
+    setsid "$PROBE" -- "$QT_BIN" >"$STATE/probe-qt.log" 2>&1 &
+    PROBE3_PID=$!
+    COUNT=0
+    for _ in $(seq 1 100); do
+        COUNT=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
+        [ "$COUNT" -ge 2 ] && break
+        sleep 0.1
+    done
+    QT_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["title"] == "qt-default"), "")' 2>/dev/null || true)
+    FRAME_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["title"] == "qt-frameless"), "")' 2>/dev/null || true)
+    check 'the Qt client windows appeared' \
+        "$([ "$COUNT" -ge 2 ] && echo 1 || echo 0)" "windows=$COUNT"
+    check 'the Qt default window is tagged SSD' \
+        "$([ "$QT_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${QT_TAG:-none}"
+    check 'the Qt frameless window is not tagged SSD' \
+        "$([ "$FRAME_TAG" != ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${FRAME_TAG:-none}"
+    check 'the Shell decorated the Qt window' \
+        "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate.*qt-default' && echo 1 || echo 0)"
+    call "$HOOK.Focus" qt-frameless
+    sleep 0.4
+    check 'losing focus marks the frame as a backdrop' \
+        "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'focus .* false' && echo 1 || echo 0)"
+    call "$HOOK.WindowClose" qt-default
+    call "$HOOK.WindowClose" qt-frameless
+    sleep 0.3
+    kill -- "-$PROBE3_PID" 2>/dev/null || true
+    PROBE3_PID=
+else
+    echo "   skip Qt: Qt6Widgets is not installed"
+fi
 
 echo "== without the extension: no SSD advertisement =="
 SSD_FRAME_TEST_HOOK=1 \

@@ -3,5 +3,6 @@
   "name": "SSD Frame",
   "description": "Draws server-side decorations around Wayland windows that a decoration proxy tags ssd-frame:ssd. The client stays a normal Mutter window; the Shell owns only the chrome.",
   "shell-version": ["51"],
+  "settings-schema": "org.gnome.shell.extensions.ssd-frame",
   "version": 1
 }

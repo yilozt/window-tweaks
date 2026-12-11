@@ -6,6 +6,22 @@
 
 .ssd-frame {
     background-color: transparent;
+    border-radius: 12px;
+}
+
+.ssd-frame-light {
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.10),
+        0 3px 12px 3px rgba(0, 0, 0, 0.22);
+}
+
+.ssd-frame-dark {
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07),
+        0 3px 14px 3px rgba(0, 0, 0, 0.45);
+}
+
+.ssd-frame-hc {
+    box-shadow: 0 0 0 1px #ffffff,
+        0 3px 14px 3px rgba(0, 0, 0, 0.6);
 }
 
 .ssd-frame-titlebar {
@@ -23,6 +39,11 @@
     color: rgba(0, 0, 0, 0.8);
 }
 
+.ssd-frame-light .ssd-frame-backdrop {
+    background-color: #f2f1f0;
+    color: rgba(0, 0, 0, 0.55);
+}
+
 .ssd-frame-light .ssd-frame-focused {
     background-color: #ffffff;
     color: rgba(0, 0, 0, 0.9);
@@ -31,6 +52,11 @@
 .ssd-frame-dark .ssd-frame-titlebar {
     background-color: #303030;
     color: rgba(255, 255, 255, 0.8);
+}
+
+.ssd-frame-dark .ssd-frame-backdrop {
+    background-color: #2b2b2b;
+    color: rgba(255, 255, 255, 0.55);
 }
 
 .ssd-frame-dark .ssd-frame-focused {
@@ -42,6 +68,11 @@
     background-color: #000000;
     color: #ffffff;
     border-bottom: 1px solid #ffffff;
+}
+
+.ssd-frame-hc .ssd-frame-backdrop {
+    background-color: #000000;
+    color: rgba(255, 255, 255, 0.7);
 }
 
 .ssd-frame-hc .ssd-frame-focused {

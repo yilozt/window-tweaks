@@ -1,7 +1,7 @@
 // The frame of one tagged window.
 //
 // Model A: the client keeps its content, and the frame reserves a titlebar
-// strip above it. The window is moved down once by TITLEBAR_HEIGHT and the
+// strip above it. The window is moved down once by the titlebar height and the
 // frame actor fills the strip plus the content rectangle (the content part is
 // hidden behind the client's own actor, which sits directly above the frame).
 
@@ -13,10 +13,13 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {RoundedContentEffect} from './decorationEffect.js';
+
 export const TAG_SSD = 'ssd-frame:ssd';
 export const TITLEBAR_HEIGHT = 37;
 
 const ICON_SIZE = 16;
+const CORNER_RADIUS = 12;
 const CLICK_DISTANCE = 12;
 const DOUBLE_CLICK_MS = 300;
 const SNAP_THRESHOLD = 16;
@@ -31,7 +34,7 @@ const SNAP_THRESHOLD = 16;
  * itself when the client actor is known.
  */
 export class Frame {
-    constructor(win, actor) {
+    constructor(win, actor, options = {}) {
         this.win = win;
         this.clientActor = actor;
         this.reserved = false;
@@ -43,12 +46,20 @@ export class Frame {
         this._preview = null;
         this._resizeLayer = null;
         this._resizeHandles = null;
+        this.height = options.height ?? TITLEBAR_HEIGHT;
+        this._settingsRadius = options.radius ?? CORNER_RADIUS;
+        this._showTitle = options.showTitle ?? true;
+        this._radius = this._settingsRadius;
+        this._userStyle = null;
 
         this.actor = new St.Widget({
             style_class: 'ssd-frame',
             reactive: false,
             layout_manager: new Clutter.FixedLayout(),
         });
+
+        this._effect = new RoundedContentEffect();
+        this.clientActor.add_effect(this._effect);
 
         this.titlebar = new St.BoxLayout({
             style_class: 'ssd-frame-titlebar',
@@ -76,6 +87,7 @@ export class Frame {
             y_align: Clutter.ActorAlign.CENTER,
         });
         this.title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this.title.visible = this._showTitle;
         this.dragBox.add_child(this.title);
 
         this.controls = new St.BoxLayout({
@@ -125,6 +137,58 @@ export class Frame {
 
         console.log(`[ssd-frame-shell] decorate ${win.get_id()} ` +
             `"${this._title()}" tag=${TAG_SSD}`);
+    }
+
+    /**
+     * Colours and radius from the user's gtk.css, when it has any. A user
+     * background also takes over the focused/backdrop variants for now.
+     */
+    applyUserStyle(style) {
+        if (this._destroyed)
+            return;
+        this._userStyle = style;
+        const radius = style?.radius;
+        this._radius = radius !== null && radius !== undefined
+            ? Math.min(Math.max(radius, 0), 32)
+            : this._settingsRadius;
+
+        this.actor.set_style(`border-radius: ${this._radius}px;`);
+        const bg = style?.headerbarBg;
+        const fg = style?.headerbarFg;
+        const titleStyle = `border-radius: ${this._radius}px ${this._radius}px 0 0;` +
+            (bg ? ` background-color: ${bg};` : '') +
+            (fg ? ` color: ${fg};` : '');
+        this.titlebar.set_style(titleStyle);
+        for (const button of [this.minimizeButton, this.maximizeButton,
+            this.closeButton])
+            button.set_style(fg ? `color: ${fg};` : null);
+        this._layout();
+    }
+
+    setSettings({height, radius, showTitle}) {
+        if (this._destroyed)
+            return;
+        if (radius !== undefined && radius !== this._settingsRadius) {
+            this._settingsRadius = radius;
+            this.applyUserStyle(this._userStyle);
+        }
+        if (showTitle !== undefined && showTitle !== this._showTitle) {
+            this._showTitle = showTitle;
+            this.title.visible = showTitle;
+        }
+        if (height !== undefined && height !== this.height) {
+            // Reserved mode moved the client down by the old height; move it
+            // by the difference so the strip stays exact.
+            if (this.reserved && !this._overlay &&
+                !this.win.is_maximized() && !this.win.is_fullscreen()) {
+                const r = this.win.get_frame_rect();
+                this.win.move_frame(true, r.x,
+                    r.y + (height - this.height));
+            }
+            this.height = height;
+            this._lastLayout = null;
+            this._layout();
+        }
     }
 
     /** Follow the Shell's colour scheme and high-contrast setting. */
@@ -179,6 +243,14 @@ export class Frame {
         this._resizeLayer?.destroy();
         this._resizeLayer = null;
         this._resizeHandles = null;
+        if (this._effect) {
+            try {
+                this.clientActor.remove_effect(this._effect);
+            } catch (_e) {
+                // the actor is already gone
+            }
+            this._effect = null;
+        }
         this.actor?.destroy();
         this.actor = null;
         this.titlebar = null;
@@ -195,7 +267,7 @@ export class Frame {
         if (this.reserved && !this.win.is_maximized() &&
             !this.win.is_fullscreen() && !this.win.minimized) {
             const r = this.win.get_frame_rect();
-            this.win.move_frame(true, r.x, r.y - TITLEBAR_HEIGHT);
+            this.win.move_frame(true, r.x, r.y - this.height);
         }
         this.destroy();
     }
@@ -211,10 +283,10 @@ export class Frame {
         if (this._overlayMode())
             return;
         const r = this.win.get_frame_rect();
-        this.win.move_frame(true, r.x, r.y + TITLEBAR_HEIGHT);
+        this.win.move_frame(true, r.x, r.y + this.height);
         this.reserved = true;
         console.log(`[ssd-frame-shell] reserve ${this.win.get_id()} ` +
-            `y ${r.y} -> ${r.y + TITLEBAR_HEIGHT}`);
+            `y ${r.y} -> ${r.y + this.height}`);
     }
 
     _panelEligible() {
@@ -236,7 +308,7 @@ export class Frame {
         const workspace = global.workspace_manager.get_active_workspace();
         const area = workspace.get_work_area_for_monitor(
             this.win.get_monitor());
-        return rect.y - TITLEBAR_HEIGHT < area.y;
+        return rect.y - this.height < area.y;
     }
 
     _layout() {
@@ -261,32 +333,55 @@ export class Frame {
             // No room above the client: draw the bar over the content and put
             // it above the window actor so it stays clickable.
             this.actor.set_position(r.x, r.y);
-            this.actor.set_size(width, TITLEBAR_HEIGHT);
+            this.actor.set_size(width, this.height);
         } else {
-            this.actor.set_position(r.x, r.y - TITLEBAR_HEIGHT);
-            this.actor.set_size(width, height + TITLEBAR_HEIGHT);
+            this.actor.set_position(r.x, r.y - this.height);
+            this.actor.set_size(width, height + this.height);
         }
         this.titlebar.set_position(0, 0);
-        this.titlebar.set_size(width, TITLEBAR_HEIGHT);
+        this.titlebar.set_size(width, this.height);
         this._layoutResizeLayer();
+
+        if (this._effect) {
+            const scale = this.clientActor.get_resource_scale() || 1;
+            this._effect.update(width, height,
+                Math.round(this._radius * scale), scale);
+            const effectEnabled = !this.win.is_maximized() &&
+                !this.win.is_fullscreen();
+            if (this._effect.enabled !== effectEnabled) {
+                this._effect.enabled = effectEnabled;
+                console.log(`[ssd-frame-shell] effect ${this.win.get_id()} ` +
+                    `${effectEnabled ? 'on' : 'off'}`);
+            }
+        }
 
         const key = `${overlay}:${r.x},${r.y},${width}x${height}`;
         if (this._lastLayout !== key) {
             this._lastLayout = key;
             console.log(`[ssd-frame-shell] layout ${this.win.get_id()} ` +
                 `${overlay ? 'overlay' : 'reserved'} ${r.x},` +
-                `${overlay ? r.y : r.y - TITLEBAR_HEIGHT} ` +
-                `${width}x${overlay ? TITLEBAR_HEIGHT : height + TITLEBAR_HEIGHT}`);
+                `${overlay ? r.y : r.y - this.height} ` +
+                `${width}x${overlay ? this.height : height + this.height}`);
         }
     }
 
     _syncFocus() {
         if (this._destroyed)
             return;
-        if (this.win.appears_focused)
+        const focused = Boolean(this.win.appears_focused);
+        if (focused)
             this.titlebar.add_style_class_name('ssd-frame-focused');
         else
             this.titlebar.remove_style_class_name('ssd-frame-focused');
+        if (focused)
+            this.titlebar.remove_style_class_name('ssd-frame-backdrop');
+        else
+            this.titlebar.add_style_class_name('ssd-frame-backdrop');
+        if (this._focused !== focused) {
+            this._focused = focused;
+            console.log(`[ssd-frame-shell] focus ${this.win.get_id()} ` +
+                `${focused ? 'true' : 'false'}`);
+        }
     }
 
     _buildResizeLayer() {
@@ -340,10 +435,10 @@ export class Frame {
         if (!this._resizeLayer || this._destroyed)
             return;
         const r = this.win.get_frame_rect();
-        const top = this._overlay ? r.y : r.y - TITLEBAR_HEIGHT;
+        const top = this._overlay ? r.y : r.y - this.height;
         const height = this._overlay
             ? r.height
-            : r.height + TITLEBAR_HEIGHT;
+            : r.height + this.height;
         const width = Math.max(1, r.width);
         const edge = 6;
         const corner = 10;
@@ -480,7 +575,7 @@ export class Frame {
         winX = Math.min(Math.max(winX, area.x - this._drag.winW + keepVisible),
             area.x + area.width - keepVisible);
         winY = Math.min(Math.max(winY, area.y),
-            area.y + area.height - TITLEBAR_HEIGHT * 2);
+            area.y + area.height - this.height * 2);
         this.win.move_frame(true, winX, winY);
 
         this._snap = this._snapTarget(x, y);

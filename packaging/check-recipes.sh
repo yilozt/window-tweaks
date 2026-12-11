@@ -190,8 +190,11 @@ check "PKGBUILD prepare falls back to the checkout" \
 
 PACKAGE_FN=$(awk '/^package\(\)/{f=1} f{print} f&&/^}/{exit}' "$PKGBUILD")
 check "PKGBUILD has a package() function" test -n "$PACKAGE_FN"
-check "PKGBUILD package() calls the session installer" \
-    package_has "$PACKAGE_FN" 'install-session.sh'
+check "PKGBUILD package() calls the Shell frame session installer" \
+    package_has "$PACKAGE_FN" 'apps/ssd-decoration-proxy/script/install-session.sh'
+check "PKGBUILD package() does not call the router installer" \
+    bash -c '! grep -Fq "apps/ssd-decoration-proxy/script/install-session.sh" <<<"$1"' \
+    _ "$PACKAGE_FN"
 check "PKGBUILD package() uses --system" \
     package_has "$PACKAGE_FN" '--system'
 check "PKGBUILD package() uses --prefix /usr" \
@@ -222,6 +225,8 @@ check "Arch .install describes per-user setup" \
     grep -Fq 'ssd-decoration-session --setup' "$ARCH_INSTALL"
 check "Arch .install names the user manager command" \
     grep -Fq 'systemctl --user enable --now ssd-decoration-proxy.socket' "$ARCH_INSTALL"
+check "Arch .install does not name the router socket" \
+    bash -c '! grep -Fq "ssd-decoration-proxy.socket" "$1"' _ "$ARCH_INSTALL"
 check "Arch .install does not enable a system unit" \
     bash -c '! grep -Eq "systemctl[[:space:]]+(enable|start)" "$1"' \
         _ "$ARCH_INSTALL"
@@ -305,8 +310,10 @@ check "Debian rules builds the settings app" \
     grep -Fq -- '--package extension/prefs.js' "$RULES"
 check "Debian rules fails without settings assets" \
     grep -Fq 'release build is missing' "$RULES"
-check "Debian rules calls the session installer" \
-    grep -Fq 'install-session.sh --system' "$RULES"
+check "Debian rules calls the Shell frame session installer" \
+    grep -Fq 'apps/ssd-decoration-proxy/script/install-session.sh --system' "$RULES"
+check "Debian rules does not call the router installer" \
+    bash -c '! grep -Fq "apps/ssd-decoration-proxy/script/install-session.sh" "$1"' _ "$RULES"
 check "Debian rules uses --prefix /usr" \
     grep -Fq -- '--prefix /usr' "$RULES"
 check "Debian rules uses --sysconfdir /etc" \
@@ -388,7 +395,7 @@ check "Debian install lists the proxy binary" \
         "$DEB_INSTALL"
 check "Debian install ships the licenses" \
     grep -Fq 'usr/share/doc/ssd-frame' "$DEB_INSTALL"
-check "Debian conffiles covers the autostart entry" \
+check "Debian conffiles covers the Shell frame autostart entry" \
     grep -Fqx '/etc/xdg/autostart/ssd-decoration-session-setup.desktop' \
         "$ROOT/packaging/debian/conffiles"
 
@@ -424,18 +431,27 @@ check "RPM spec ships the settings desktop entry" \
 check "RPM spec ships the settings icon" \
     grep -Fq '%{_datadir}/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg' \
         "$RPM_SPEC"
-check "RPM spec calls the session installer" \
-    grep -Fq 'install-session.sh' "$RPM_SPEC"
+check "RPM spec calls the Shell frame session installer" \
+    grep -Fq 'apps/ssd-decoration-proxy/script/install-session.sh' "$RPM_SPEC"
+check "RPM spec does not call the router installer" \
+    bash -c '! grep -Fq "apps/ssd-decoration-proxy/script/install-session.sh" "$1"' _ "$RPM_SPEC"
 check "RPM spec uses --system" grep -Fq -- '--system' "$RPM_SPEC"
 check "RPM spec uses --prefix" grep -Fq -- '--prefix %{_prefix}' "$RPM_SPEC"
 check "RPM spec uses --sysconfdir" grep -Fq -- '--sysconfdir %{_sysconfdir}' "$RPM_SPEC"
 check "RPM spec stages into buildroot" grep -Fq -- '--destdir %{buildroot}' "$RPM_SPEC"
 check "RPM spec ships user unit templates" \
     grep -Fq '%{_prefix}/lib/systemd/user/ssd-decoration-proxy.service' "$RPM_SPEC"
+check "RPM spec ships the socket template" \
+    grep -Fq '%{_prefix}/lib/systemd/user/ssd-decoration-proxy.socket' "$RPM_SPEC"
+check "RPM spec ships the user preset" \
+    grep -Fq '%{_prefix}/lib/systemd/user-preset/80-ssd-decoration-proxy.preset' "$RPM_SPEC"
+check "RPM spec ships the login setup entry" \
+    grep -Fq '%{_sysconfdir}/xdg/autostart/ssd-decoration-session-setup.desktop' "$RPM_SPEC"
 check "RPM spec ships no system-manager unit" \
     bash -c '! grep -Fq "/etc/systemd/system" "$1"' _ "$RPM_SPEC"
-check "RPM spec ships the Shell extension" \
-    grep -Fq '%{_datadir}/gnome-shell/extensions/window-tweaks@yilozt' "$RPM_SPEC"
+check "RPM spec ships no retired router extension" \
+    bash -c '! grep -Fq "%{_datadir}/gnome-shell/extensions/window-tweaks@yilozt" "$1"' \
+    _ "$RPM_SPEC"
 check "RPM spec ships the Shell frame extension" \
     grep -Fq '%{_datadir}/gnome-shell/extensions/ssd-frame@local' "$RPM_SPEC"
 check "RPM spec ships the Shell frame schema" \
@@ -509,8 +525,14 @@ check "openSUSE spec ships the Shell frame schema" \
     grep -Fq '%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml' "$OPENSUSE_SPEC"
 check "openSUSE spec ships the proxy binary" \
     grep -Fq '%{_bindir}/ssd-decoration-proxy' "$OPENSUSE_SPEC"
-check "openSUSE spec calls the session installer" \
-    grep -Fq 'install-session.sh' "$OPENSUSE_SPEC"
+check "openSUSE spec calls the Shell frame session installer" \
+    grep -Fq 'apps/ssd-decoration-proxy/script/install-session.sh' "$OPENSUSE_SPEC"
+check "openSUSE spec does not call the router installer" \
+    bash -c '! grep -Fq "apps/ssd-decoration-proxy/script/install-session.sh" "$1"' _ "$OPENSUSE_SPEC"
+check "openSUSE spec ships user unit templates" \
+    grep -Fq '%{_prefix}/lib/systemd/user/ssd-decoration-proxy.service' "$OPENSUSE_SPEC"
+check "openSUSE spec ships the login setup entry" \
+    grep -Fq '%{_sysconfdir}/xdg/autostart/ssd-decoration-session-setup.desktop' "$OPENSUSE_SPEC"
 check "openSUSE spec stages into buildroot" \
     grep -Fq -- '--destdir %{buildroot}' "$OPENSUSE_SPEC"
 check "openSUSE spec ships no system-manager unit" \
@@ -526,7 +548,11 @@ check "README names the user unit directory" \
 check "README names the autostart entry" \
     grep -Fq '/etc/xdg/autostart' "$README"
 check "README names the extension path" \
-    grep -Fq '/usr/share/gnome-shell/extensions/window-tweaks@yilozt' "$README"
+    grep -Fq '/usr/share/gnome-shell/extensions/ssd-frame@local' "$README"
+check "README names the Shell frame installer" \
+    grep -Fq 'apps/ssd-decoration-proxy/script/install-session.sh' "$README"
+check "README names the proxy helper" \
+    grep -Fq '/usr/bin/ssd-decoration-session' "$README"
 check "README names the appearance schema path" \
     grep -Fq '/usr/share/glib-2.0/schemas' "$README"
 check "README says removal keeps dconf values" \
@@ -548,7 +574,11 @@ echo
 echo "== staged installer arguments =="
 STAGE=$ART/stage
 STAGE_HOME=$ART/home
-mkdir -p "$STAGE_HOME"
+mkdir -p "$STAGE_HOME" "$STAGE/usr/bin"
+# The recipes install the freshly built proxy before calling the installer, so
+# the installer never has to look for a build tree.
+: > "$STAGE/usr/bin/ssd-decoration-proxy"
+chmod 755 "$STAGE/usr/bin/ssd-decoration-proxy"
 if ! env HOME="$STAGE_HOME" \
     XDG_CONFIG_HOME="$ART/config" \
     XDG_DATA_HOME="$ART/data" \
@@ -560,10 +590,10 @@ if ! env HOME="$STAGE_HOME" \
     cat "$ART/stage.out" "$ART/stage.err" >&2
     fail "staged session installer failed with the recipe arguments"
 fi
+check "staged install keeps the pre-installed proxy" \
+    test -x "$STAGE/usr/bin/ssd-decoration-proxy"
 check "staged install writes the session helper" \
     test -x "$STAGE/usr/bin/ssd-decoration-session"
-check "staged install writes the service wrapper" \
-    test -x "$STAGE/usr/bin/ssd-decoration-proxy"
 check "staged install writes the user service template" \
     test -f "$STAGE/usr/lib/systemd/user/ssd-decoration-proxy.service"
 check "staged install writes the user socket template" \
@@ -572,10 +602,12 @@ check "staged install writes the user preset" \
     test -f "$STAGE/usr/lib/systemd/user-preset/80-ssd-decoration-proxy.preset"
 check "staged install writes the autostart entry" \
     test -f "$STAGE/etc/xdg/autostart/ssd-decoration-session-setup.desktop"
-check "staged install writes the Shell extension" \
-    test -f "$STAGE/usr/share/gnome-shell/extensions/window-tweaks@yilozt/metadata.json"
+check "staged install writes no retired router units" \
+    test ! -e "$STAGE/usr/lib/systemd/user/ssd-decoration-proxy.socket"
 check "staged install writes the Shell frame extension" \
     test -f "$STAGE/usr/share/gnome-shell/extensions/ssd-frame@local/metadata.json"
+check "staged install writes no retired launch extension" \
+    test ! -e "$STAGE/usr/share/gnome-shell/extensions/window-tweaks@yilozt"
 check "staged install writes the Shell frame schema" \
     test -f "$STAGE/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml"
 check "staged install writes the appearance schema" \
@@ -590,24 +622,24 @@ else
     echo "skip appearance schema compile (glib-compile-schemas not installed)"
 fi
 check "staged install writes the documentation" \
-    test -f "$STAGE/usr/share/doc/ssd-frame/router.md"
+    test -f "$STAGE/usr/share/doc/ssd-frame/shell-frame.md"
 check "staged service uses logical /usr/bin path" \
-    grep -Fqx 'ExecStart=/usr/bin/ssd-decoration-proxy' \
+    grep -Fqx 'ExecStart=/usr/bin/ssd-decoration-proxy --listen wayland-ssd' \
         "$STAGE/usr/lib/systemd/user/ssd-decoration-proxy.service"
 check "staged service does not leak the staging root" \
     bash -c '! grep -Fq "$2" "$1"' _ \
         "$STAGE/usr/lib/systemd/user/ssd-decoration-proxy.service" "$STAGE"
 check "staged autostart uses the logical helper path" \
-    grep -Fqx 'Exec=/usr/bin/ssd-decoration-session --setup' \
+    grep -Fqx 'Exec=/usr/bin/ssd-decoration-session --setup --no-start' \
         "$STAGE/etc/xdg/autostart/ssd-decoration-session-setup.desktop"
 check "staged install writes no system-manager unit" \
     test ! -e "$STAGE/etc/systemd/system"
 
 # The unit's absolute ExecStart=/usr/bin/ssd-decoration-proxy does not exist on
 # the build host, so systemd-analyze cannot verify the staged copy in place.
-# packaging/check-recipes.sh verifies an installed user unit
-# where the helper exists; the checks above confirm the logical paths and that
-# no staging root leaked into the unit.
+# apps/ssd-decoration-proxy/script/check-install.sh verifies an installed user
+# unit where the helper exists; the checks above confirm the logical paths and
+# that no staging root leaked into the unit.
 
 echo
 if [ "$FAILURES" -ne 0 ]; then

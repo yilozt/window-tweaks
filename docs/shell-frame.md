@@ -1,7 +1,7 @@
 # Shell frame
 
-Status: **P0-P3 and P6 implemented; P4 switchover and the real-session P5
-checks are open.** The nested Adw
+Status: **P0-P3 and P6 implemented; the P4 nested-backend removal and the
+real-session P5 checks are open.** The nested Adw
 frame described in
 [`nested-frame.md`](nested-frame.md)
 is the current interim backend and is removed when this path passes
@@ -522,11 +522,11 @@ Acceptance:
   reported as listening. The installer's enabled path now switches the
   session default away from the old router (its units, login entry and launch
   extension are retired), while non-Shell launchers use
-  `ssd-decoration-session --run`. The nested host, its packaging and the
-  distribution recipes (which still stage the router session route through
-  `apps/ssd-decoration-proxy/script/install-session.sh`, while this installer can now
-  stage the Shell frame layout for a package) are the remaining switchover
-  work.
+  `ssd-decoration-session --run`. The nested host, its packaging and its
+  separate installer are the remaining switchover work: the distribution
+  recipes now call the Shell frame `--system` installer and stage the Shell
+  frame session route, and still build the frozen nested binaries until that
+  backend is removed.
 - **P5 — tests. Mostly done.** Headless Shell smoke test (199 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, an extension
@@ -637,10 +637,10 @@ Acceptance:
   mode (`--listen wayland-ssd`).
 - The Shell-frame installer's enabled path is the session default switch: it
   disables the old router units and launch extension and hides its login
-  setup entry, then owns `wayland-ssd`. The distribution recipes still ship
-  and set up the old router route, and the nested host/packaging is not
-  deleted; moving the recipes to the Shell-frame installer and removing the
-  nested backend are P4's remaining work.
+  setup entry, then owns `wayland-ssd`. The distribution recipes call its
+  `--system` path, so packages stage the Shell frame layout. The nested
+  host/packaging is not deleted yet; removing it and its separate installer is
+  P4's remaining work.
 - `ssd-frame` (the nested host) is frozen and kept as the interim/reference
   backend; its 8c numbers remain in [`latency.md`](latency.md).
 - There is no per-client fallback between the two backends: the proxy

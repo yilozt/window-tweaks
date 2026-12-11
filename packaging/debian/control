@@ -27,17 +27,18 @@ Depends: ${shlibs:Depends},
  libegl1
 Recommends: gnome-shell (>= 45)
 Provides: ssd-decoration-proxy
-Description: Wayland session router and nested Adw frame for SSD clients
- SSD Frame routes selected Wayland clients through a per-user router and
- renders their server-side-decorated windows in a libadwaita frame owned by
- a nested compositor. It also ships a GNOME Shell extension that points
- application launches from the Shell at the router while leaving gnome-shell,
- portals and system services on Mutter.
+Description: GNOME Shell frame for server-side Wayland decorations
+ SSD Frame tags server-side-decoration clients through a per-user decoration
+ proxy and draws their titlebar, controls, border and shadow in a GNOME Shell
+ extension. The client stays a normal Mutter window, so content, input, IME,
+ clipboard and drag-and-drop are native; windows that use client-side
+ decorations are left untouched.
  .
- The package also ships the shared GSettings appearance schema and the
- extension/prefs.js app for frame mode, window controls and palette.
+ The package installs systemd user unit templates, a user preset, an XDG
+ autostart setup entry and the Shell extension; it does not install a
+ system-manager unit and does not enable or start anything at package-install
+ time.
  .
- The router is a per-user session integration. The package installs systemd
- user unit templates, a user preset, an XDG autostart setup entry and the
- Shell extension; it does not install a system-manager unit and does not
- enable or start anything at package-install time.
+ The legacy router, nested frame and standalone settings app are still built
+ and installed by this transitional package until the nested backend is
+ removed; the session integration is the Shell frame route.

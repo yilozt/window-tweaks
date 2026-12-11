@@ -6,6 +6,12 @@ The default installer is per user:
 apps/ssd-decoration-proxy/script/install-session.sh
 ```
 
+> **Legacy route.** The distribution recipes in `packaging/` now stage the
+> Shell frame layout through
+> `apps/ssd-decoration-proxy/script/install-session.sh --system`; see
+> [`shell-frame.md`](shell-frame.md). This document describes the frozen
+> nested router installer that remains until that backend is removed.
+
 The opt-in `--system` path stages a distribution layout below an absolute
 prefix. Always stage it first:
 

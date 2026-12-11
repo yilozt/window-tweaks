@@ -2,10 +2,16 @@
 
 This directory contains in-tree recipes for Arch Linux and Debian/Ubuntu,
 plus Fedora and openSUSE RPM specs and a local openSUSE `osc` layout. All of
-them produce one `ssd-frame` package containing the router, frame and settings
-binaries plus the session integration, because `ssd-decoration-proxy` needs `ssd-frame`
-for its nested SSD backend and all three share the appearance schema and one
-session setup flow. They also provide the virtual name `ssd-decoration-proxy`.
+them produce one `ssd-frame` package that stages the Shell frame session
+route: the `ssd-decoration-proxy`, its per-user session helper, user unit
+templates, the login setup entry and the `ssd-frame@local` GNOME Shell
+extension with its settings schema.
+
+The frozen nested backend (router, frame and standalone settings app) is still
+built and installed by these recipes until that backend is removed, but it no
+longer owns the session: the recipes call
+`apps/ssd-decoration-proxy/script/install-session.sh --system`, not the old
+router installer. They also provide the virtual name `ssd-decoration-proxy`.
 
 The recipes use `https://github.com/yilozt/gnome-ssd-proxy` as the project
 URL. The shared schema identity is `org.gnome.shell.extensions.window-tweaks`; the settings
@@ -19,36 +25,34 @@ router/frame sources or the long-running session contract described in
 
 ## What the package installs
 
-The recipes build four binaries and then call the existing installer with
+The recipes build four binaries and then call the Shell frame installer with
 `--system --prefix /usr --sysconfdir /etc --destdir <package root>`:
 
 | Path | Purpose |
 | --- | --- |
-| `/usr/bin/ssd-decoration-proxy` | session Wayland router |
-| `/usr/bin/ssd-frame` | nested libadwaita frame / compositor |
-| `/usr/bin/extension/prefs.js` | standalone GTK 4 / libadwaita appearance settings app |
 | `/usr/bin/ssd-decoration-proxy` | Shell-frame decoration proxy (single program or `--listen`) |
-| `/usr/bin/ssd-decoration-session` | per-user setup, launch and status helper |
-| `/usr/bin/ssd-decoration-proxy` | `ExecStart` wrapper for the user service |
+| `/usr/bin/ssd-decoration-session` | per-user display setup and launch helper |
 | `/usr/lib/systemd/user/ssd-decoration-proxy.{socket,service}` | systemd **user** unit templates |
 | `/usr/lib/systemd/user-preset/80-ssd-decoration-proxy.preset` | enables the user socket when presets are applied |
-| `/etc/xdg/autostart/ssd-decoration-session-setup.desktop` | runs `ssd-decoration-session --setup` at GNOME login |
-| `/usr/share/gnome-shell/extensions/window-tweaks@yilozt/` | Shell launch integration |
-| `/usr/share/gnome-shell/extensions/ssd-frame@local/` | Shell frame backend (titlebar, panel title, rounded content, settings) |
-| `/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml` | shared appearance schema (26 keys) |
+| `/etc/xdg/autostart/ssd-decoration-session-setup.desktop` | records Mutter's display at GNOME login |
+| `/usr/share/gnome-shell/extensions/ssd-frame@local/` | Shell frame backend and preferences window |
 | `/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml` | Shell frame settings schema |
-| `/usr/share/applications/org.gnome.shell.extensions.window-tweaks.Settings.desktop` | settings app launcher |
-| `/usr/share/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg` | settings app icon |
-| `/usr/share/doc/ssd-frame/` | architecture, router, frame, session, menu and packaging docs, plus the env example |
+| `/usr/share/doc/ssd-frame/` | session, Shell frame, packaging and latency docs |
+| `/usr/bin/ssd-decoration-proxy` | legacy nested session router, until the backend is removed |
+| `/usr/bin/ssd-frame` | legacy nested compositor, until the backend is removed |
+| `/usr/bin/extension/prefs.js` | legacy standalone appearance app |
+| `/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml` | legacy shared appearance schema |
+| `/usr/share/applications/org.gnome.shell.extensions.window-tweaks.Settings.desktop` | legacy settings app launcher |
+| `/usr/share/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg` | legacy settings app icon |
 | `/usr/share/licenses/ssd-frame/` (Arch) or `/usr/share/doc/ssd-frame/` (Debian) | license files |
 
-The recipes fail the build when the settings binary, desktop entry or icon is
-missing, so a release package always carries the full appearance payload.
-`install-session.sh --system --destdir` stages the schema XML but deliberately
-does not write `gschemas.compiled`; the distribution's GLib schema trigger runs
-`glib-compile-schemas` on `/usr/share/glib-2.0/schemas` when the package is
-unpacked. Arch additionally runs it from `ssd-frame.install` for post-install
-and post-upgrade.
+The recipes fail the build when the legacy settings binary, desktop entry or
+icon is missing, so a release package still carries the complete nested
+payload while it exists. `install-session.sh --system --destdir` stages the
+schema XMLs but deliberately does not write `gschemas.compiled`; the
+distribution's GLib schema trigger runs `glib-compile-schemas` on
+`/usr/share/glib-2.0/schemas` when the package is unpacked. Arch additionally
+runs it from `ssd-frame.install` for post-install and post-upgrade.
 
 The installer never enables or starts a unit and never writes dconf. The
 GNU/Linux distribution package only places files. Removing the package never
@@ -135,11 +139,12 @@ dpkg-deb -c ../ssd-frame_0.1.0_amd64.deb | sort
 dpkg-deb -I ../ssd-frame_0.1.0_amd64.deb
 ```
 
-`debian/install` copies the freshly built binaries (router, frame and settings
-app) from `debian/cargo-target/release/`. `debian/rules` builds all three cargo
-packages, calls `apps/ssd-decoration-proxy/script/install-session.sh --system --prefix
-/usr --sysconfdir /etc --destdir $(CURDIR)/debian/ssd-frame`, and skips cargo
-tests because the router/frame tests need a live Wayland session. The package
+`debian/install` copies the freshly built binaries (proxy, plus the legacy
+router, frame and settings app) from `debian/cargo-target/release/`.
+`debian/rules` builds all four cargo packages, calls
+`apps/ssd-decoration-proxy/script/install-session.sh --system --prefix /usr
+--sysconfdir /etc --destdir $(CURDIR)/debian/ssd-frame`, and skips cargo
+tests because the session tests need a live Wayland session. The package
 Depends includes `libglib2.0-bin` (schema compiler) and
 `dconf-gsettings-backend`; Debian's GLib schema trigger compiles the installed
 XML on unpack, so no `gschemas.compiled` is shipped. See `debian/README.source`
@@ -192,8 +197,8 @@ The integration is per login session, so the package deliberately ships no
 system-manager unit (`/etc/systemd/system` is not used). The units in
 `/usr/lib/systemd/user` are templates instantiated by each user's
 `systemd --user`; the preset enables the socket when a login hook applies user
-presets; `/etc/xdg/autostart/ssd-decoration-session-setup.desktop` runs the setup once per
-user at GNOME login.
+presets; `/etc/xdg/autostart/ssd-decoration-session-setup.desktop` records
+Mutter's display once per user at GNOME login.
 
 Package installation does nothing on behalf of a user. After install each user
 either relies on the next login autostart entry or runs:
@@ -204,20 +209,18 @@ systemctl --user enable --now ssd-decoration-proxy.socket
 ```
 
 `ssd-decoration-session --setup` records that user's Mutter display in
-`$XDG_RUNTIME_DIR/ssd-decoration-session/env`, starts the user socket, and enables the
-extension with `gnome-extensions` when it is available. The service has
-`ConditionPathExists=%t/ssd-decoration-session/env`, so an enabled socket cannot start a
-router without a per-user upstream. A Shell reload or logout/login may be
-needed before the extension takes effect.
+`$XDG_RUNTIME_DIR/ssd-decoration-session/env` and starts the user socket. The
+service reads that file optionally; a missing file or an upstream that is the
+proxy's own socket falls back to the user manager's display instead of
+looping. A Shell reload or logout/login may be needed before the extension
+takes effect.
 
-The Shell extensions are installed at
-`/usr/share/gnome-shell/extensions/window-tweaks@yilozt` and
-`.../ssd-frame@local`; `/usr/share` is in the default `XDG_DATA_DIRS`. A
-custom prefix would require the packager to add `$PREFIX/share` to
-`XDG_DATA_DIRS`. Both are enabled per user; the package does not write dconf.
-The shipped session still starts the router (nested backend); the Shell frame
-extension and proxy are available for the opt-in route
-(`ssd-decoration-session --run`), not enabled by the package.
+The Shell extension is installed at
+`/usr/share/gnome-shell/extensions/ssd-frame@local`; `/usr/share` is in the
+default `XDG_DATA_DIRS`. A custom prefix would require the packager to add
+`$PREFIX/share` to `XDG_DATA_DIRS`. It is enabled per user; the package does
+not write dconf. The shipped session starts the Shell frame socket and the
+extension routes Shell launches at the proxy.
 
 The appearance schema is system-wide, but every value is per user. The
 `extension/prefs.js` app writes only through `gio::Settings` (dconf); the
@@ -243,12 +246,13 @@ rpmbuild -ba packaging/rpm/ssd-frame.spec
 ```
 
 The spec uses the same `--system --prefix /usr --sysconfdir /etc --destdir`
-installer path and installs systemd **user** unit templates, not a
-system-manager unit. It requires `glib2` and `dconf` and lists the schema,
-settings desktop entry and icon; `glib2`'s file trigger compiles the schema.
-The BuildRequires are listed in the spec for Fedora's `gtk4-devel`,
-`libadwaita-devel`, `mesa-libgbm-devel`, `wayland-devel` and
-`wayland-protocols-devel` names.
+Shell frame installer path and installs systemd **user** unit templates, not a
+system-manager unit. It requires `glib2` and `dconf` and lists the Shell frame
+schema, the legacy appearance schema, the settings desktop entry and icon;
+`glib2`'s file trigger compiles the schemas. The BuildRequires are listed in
+the spec for Fedora's `gtk4-devel`, `libadwaita-devel`, `mesa-libgbm-devel`,
+`wayland-devel` and `wayland-protocols-devel` names; they still cover the
+transitional nested payload.
 
 ## openSUSE and local osc
 
@@ -283,7 +287,7 @@ would fetch unrelated upstream sources; see `packaging/opensuse/osc/README.md`.
 Run these checks before shipping a recipe change:
 
 ```sh
-TMPDIR=${TMPDIR:-/tmp} packaging/check-recipes.sh
+TMPDIR=${TMPDIR:-/tmp} apps/ssd-decoration-proxy/script/check-install.sh
 packaging/check-recipes.sh
 packaging/check-vendor.sh             # slow offline cold build; after Cargo.lock changes
 ```
@@ -304,9 +308,11 @@ with `--locked --offline` and an empty `CARGO_HOME`, and reports the elapsed
 time and binary paths. Run it after changing `Cargo.lock`, the vendor helper or
 `debian/rules`.
 
-The existing `packaging/check-recipes.sh` remains the
-authoritative test of the installer's staged layout, permissions, uninstall
-behaviour and per-user no-touch contract.
+The existing `apps/ssd-decoration-proxy/script/check-install.sh` is the
+authoritative test of the Shell frame installer's staged layout, permissions,
+uninstall behaviour and per-user no-touch contract. The legacy
+`packaging/check-recipes.sh` still covers the frozen nested
+installer until that backend is removed.
 
 ## Remaining distro-specific gaps
 
@@ -334,18 +340,18 @@ was generated and nothing was uploaded.
   distro-specific dependency names.
 - The openSUSE osc layout is local. The `_service` is disabled until a public
   source branch/release exists; there is no OBS project and no signer.
-- The package does not run the router/frame or Shell extension tests at build
-  time; those need a private headless GNOME Shell (`apps/ssd-decoration-proxy/script`,
-  `extension/script`). Run them in distro CI separately.
+- The package does not run the session or Shell extension tests at build
+  time; those need a private headless GNOME Shell (`extension/script`,
+  `apps/ssd-decoration-proxy/script`). Run them in distro CI separately.
 - GNOME extension review and Shell version support must follow
-  `apps/ssd-decoration-proxy/extension/window-tweaks@yilozt/metadata.json`. Extensions are
-  enabled per user; root package scripts cannot do that.
+  `extension/metadata.json`. Extensions are enabled per user; root package
+  scripts cannot do that.
 - Version strings in `PKGBUILD`, `debian/changelog`, the RPM specs, the
   openSUSE `.changes` and the Cargo manifests are kept in sync manually.
   Update them together with a new release; `check-recipes.sh` catches the
   openSUSE copies and `Cargo.toml` mismatch, not every combination.
-- The recipes require `extension/`,
+- The recipes still require `extension/`,
   `data/org.gnome.shell.extensions.window-tweaks.Settings.desktop` and
-  `data/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg`.
-  A tree without them still installs the router/frame/schema locally, but each
-  release recipe fails before building.
+  `data/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg`
+  because the transitional package ships the nested payload. Remove those
+  requirements together with that backend.

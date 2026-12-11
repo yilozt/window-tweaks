@@ -45,7 +45,19 @@ starts the listening proxy as a user service. Clients must then use
 `dbus-update-activation-environment --systemd WAYLAND_DISPLAY` for the
 session. The proxy does not spawn or own a child in this mode.
 
-A session helper does the same without touching the global environment:
+A per-user installer sets the helper, the listening proxy and the extension up:
+
+```sh
+apps/ssd-decoration-proxy/script/install-session.sh --no-enable
+apps/ssd-decoration-proxy/script/install-session.sh --uninstall
+```
+
+`--no-enable` only writes the files (extension, proxy, helper and user unit);
+without it the user service is enabled and started. It does not change the
+global WAYLAND_DISPLAY.
+
+A session helper runs clients through the proxy without touching the global
+environment:
 
 ```sh
 apps/ssd-decoration-proxy/script/ssd-decoration-session --setup

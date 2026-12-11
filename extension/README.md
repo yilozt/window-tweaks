@@ -65,6 +65,9 @@ Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 extension/script/install.sh            # copies into ~/.local/share
 extension/script/install.sh --enable   # and enables the extension
 extension/script/install.sh --uninstall
+
+# extension + proxy + helper + systemd user unit:
+apps/ssd-decoration-proxy/script/install-session.sh --no-enable
 ```
 
 ## Test

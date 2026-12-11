@@ -402,9 +402,10 @@ Acceptance:
   latency check meets p50 ≤ native + 1 ms and p95 ≤ native + 2 ms with the
   decorated probe. The nested route and `ssd-frame` packaging still exist and
   the shipped session still starts the router; the proxy has a listening
-  session mode, a unit and a session helper (`ssd-decoration-session
-  --setup/--run`). The one-way session default switch and the nested deletion
-  are the remaining steps.
+  session mode, a unit, a session helper (`ssd-decoration-session
+  --setup/--run`) and a per-user installer
+  (`install-session.sh`, verified in a temporary home). The one-way session
+  default switch and the nested deletion are the remaining steps.
 - **P5 — tests. Mostly done.** Headless Shell smoke test (56 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle and workspace switching), Qt client, two-monitor

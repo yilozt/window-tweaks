@@ -1,6 +1,6 @@
 # SSD Frame — Shell extension
 
-**Status: P0 spike.** It draws a real titlebar for windows tagged
+**Status: P1 work in progress.** It draws a real titlebar for windows tagged
 `ssd-frame:ssd` by [`apps/ssd-decoration-proxy`](../apps/ssd-decoration-proxy)
 and leaves every other window a normal Mutter window. The client is not
 wrapped, resized by a nested compositor, or rendered through an offscreen
@@ -16,7 +16,9 @@ Current behaviour:
 - maximized windows: the title and window controls move into the top panel
   (focused window, primary monitor) and the frame hides;
 - icon, title, minimize/maximize/close (St actors), double-click maximize,
-  manual titlebar drag by pointer delta;
+  manual titlebar drag by pointer delta, and edge snapping: a drag near a
+  monitor edge shows a preview and lands on the half or quarter, while the
+  top edge maximizes;
 - frame follows the window on move/resize, hides in the overview, when
   minimized, fullscreen, off the active workspace, and when the client actor
   is hidden;
@@ -53,7 +55,8 @@ decoration proxy around the bundled GTK client and checks:
 - dragging moves the window by the same delta as the pointer;
 - double-click maximizes, the panel title takes over and restore returns the
   frame;
-- moving the window to the work-area top switches the frame to overlay mode;
+- dragging to the left edge snaps to the left half, switches the frame to
+  overlay mode and shows the preview during the drag;
 - the close button closes the client (from the overlay strip).
 
 Screenshots, the shell log and the proxy log stay in

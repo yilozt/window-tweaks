@@ -154,6 +154,10 @@ SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
     "$RUN_SHELL" --name "$NAME" --size "$SIZE" >/dev/null || die "shell start failed"
 STARTED=1
 
+for _ in $(seq 1 50); do
+    grep -qF '[ssd-frame-shell] enabled' "$LOG" && break
+    sleep 0.1
+done
 if ! grep -qF '[ssd-frame-shell] enabled' "$LOG"; then
     echo "!! the Shell frame extension did not load" >&2
     grep -aE 'ssd-frame-shell|JS ERROR|Extension' "$LOG" | tail -n 20 >&2
@@ -260,21 +264,31 @@ X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 call "$HOOK.CaptureStage" "$STATE/p0-restored.png"
 
-echo "== overlay mode at the work-area top =="
+echo "== snapping to the left half =="
 MARK=$(wc -l < "$LOG")
-# Mutter's work area starts at the 32 px panel. A window there has no room
-# above it, so the frame must overlay the content instead of reserving.
-call "$HOOK.WindowMove" probe-default 0 32
-sleep 0.6
-NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'the client sits at the work-area top' \
-    "$([ "$NEW_Y" = 32 ] && echo 1 || echo 0)" "y=$NEW_Y"
+call "$HOOK.PointerMove" "$((X + W / 2))" "$((Y - 19))"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" 6 300
+sleep 0.3
+call "$HOOK.CaptureStage" "$STATE/p1-snap-preview.png"
+call "$HOOK.PointerButton" 1 false
+sleep 0.8
+
+read -r SX SY SW SH <<<"$(info | python3 -c '
+import json, sys
+r = json.load(sys.stdin)["windows"][0]["frame_rect"]
+print(r["x"], r["y"], r["width"], r["height"])
+')"
+check 'the drag snaps to the left half' \
+    "$([ "$SX" = 0 ] && [ "$SY" = 32 ] && [ "$SW" = 640 ] && [ "$SH" = 768 ] && echo 1 || echo 0)" \
+    "rect=$SX,$SY ${SW}x$SH"
 check 'the frame switches to overlay mode' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
-call "$HOOK.CaptureStage" "$STATE/p1-overlay.png"
+call "$HOOK.CaptureStage" "$STATE/p1-snapped.png"
 
 echo "== closing from the overlay titlebar =="
-call "$HOOK.PointerClick" "$((W - 18))" "$((NEW_Y + 19))" 1
+call "$HOOK.PointerClick" "$((SW - 18))" "$((SY + 19))" 1
 CLOSED=0
 for _ in $(seq 1 30); do
     [ "$(field 'len(d["windows"])')" = 0 ] && CLOSED=1 && break

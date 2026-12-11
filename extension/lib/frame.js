@@ -19,6 +19,7 @@ export const TITLEBAR_HEIGHT = 37;
 const ICON_SIZE = 16;
 const CLICK_DISTANCE = 12;
 const DOUBLE_CLICK_MS = 300;
+const SNAP_THRESHOLD = 16;
 
 /**
  * A frame is created only once a window carries the SSD tag. It owns:
@@ -38,6 +39,8 @@ export class Frame {
         this._destroyed = false;
         this._closing = false;
         this._overlay = false;
+        this._snap = null;
+        this._preview = null;
 
         this.actor = new St.Widget({
             style_class: 'ssd-frame',
@@ -149,6 +152,8 @@ export class Frame {
         } catch (_e) {
             // already gone
         }
+        this._preview?.destroy();
+        this._preview = null;
         this.actor?.destroy();
         this.actor = null;
         this.titlebar = null;
@@ -303,7 +308,15 @@ export class Frame {
     _startDrag(event) {
         const [x, y] = event.get_coords();
         const rect = this.win.get_frame_rect();
-        this._drag = {x, y, winX: rect.x, winY: rect.y};
+        this._drag = {x, y, winX: rect.x, winY: rect.y, winW: rect.width};
+        if (!this._preview) {
+            this._preview = new St.Widget({
+                style_class: 'ssd-snap-preview',
+                reactive: false,
+                visible: false,
+            });
+            Main.uiGroup.add_child(this._preview);
+        }
         try {
             this._grab = global.stage.grab(this.dragBox);
         } catch (_e) {
@@ -332,13 +345,82 @@ export class Frame {
         if (!this._drag || this._destroyed)
             return Clutter.EVENT_PROPAGATE;
         const [x, y] = event.get_coords();
-        this.win.move_frame(true,
-            Math.round(this._drag.winX + x - this._drag.x),
-            Math.round(this._drag.winY + y - this._drag.y));
+        let winX = Math.round(this._drag.winX + x - this._drag.x);
+        let winY = Math.round(this._drag.winY + y - this._drag.y);
+
+        // Keep the grab area reachable: at least 120 px of the window and its
+        // top strip stay on the monitor under the pointer.
+        const monitor = this._monitorAt(x, y) ?? this.win.get_monitor();
+        const area = global.workspace_manager.get_active_workspace()
+            .get_work_area_for_monitor(monitor);
+        const keepVisible = Math.min(120, this._drag.winW);
+        winX = Math.min(Math.max(winX, area.x - this._drag.winW + keepVisible),
+            area.x + area.width - keepVisible);
+        winY = Math.min(Math.max(winY, area.y),
+            area.y + area.height - TITLEBAR_HEIGHT * 2);
+        this.win.move_frame(true, winX, winY);
+
+        this._snap = this._snapTarget(x, y);
+        if (this._snap) {
+            this._preview.set_position(this._snap.rect.x, this._snap.rect.y);
+            this._preview.set_size(this._snap.rect.width, this._snap.rect.height);
+            this._preview.visible = true;
+        } else {
+            this._preview.visible = false;
+        }
         return Clutter.EVENT_STOP;
     }
 
+    _snapTarget(x, y) {
+        const monitor = this._monitorAt(x, y);
+        if (monitor === null)
+            return null;
+        const workspace = global.workspace_manager.get_active_workspace();
+        const area = workspace.get_work_area_for_monitor(monitor);
+        const nearLeft = x <= area.x + SNAP_THRESHOLD;
+        const nearRight = x >= area.x + area.width - SNAP_THRESHOLD;
+        const nearTop = y <= area.y + SNAP_THRESHOLD;
+        if (!nearLeft && !nearRight && !nearTop)
+            return null;
+
+        const halfWidth = Math.round(area.width / 2);
+        const halfHeight = Math.round(area.height / 2);
+        if (nearTop && !nearLeft && !nearRight)
+            return {kind: 'maximize', rect: area};
+        if (nearTop && nearLeft)
+            return {kind: 'top-left', rect: {x: area.x, y: area.y, width: halfWidth, height: halfHeight}};
+        if (nearTop && nearRight)
+            return {kind: 'top-right', rect: {x: area.x + halfWidth, y: area.y, width: halfWidth, height: halfHeight}};
+        if (nearLeft)
+            return {kind: 'left', rect: {x: area.x, y: area.y, width: halfWidth, height: area.height}};
+        return {kind: 'right', rect: {x: area.x + halfWidth, y: area.y, width: halfWidth, height: area.height}};
+    }
+
+    _monitorAt(x, y) {
+        for (let i = 0; i < global.display.get_n_monitors(); i++) {
+            const g = global.display.get_monitor_geometry(i);
+            if (x >= g.x && x < g.x + g.width &&
+                y >= g.y && y < g.y + g.height)
+                return i;
+        }
+        return null;
+    }
+
     _endDrag() {
+        if (this._snap) {
+            const {kind, rect} = this._snap;
+            if (kind === 'maximize') {
+                this.win.maximize();
+            } else {
+                this.win.move_resize_frame(true,
+                    rect.x, rect.y, rect.width, rect.height);
+            }
+            console.log(`[ssd-frame-shell] snap ${kind} ` +
+                `${rect.x},${rect.y} ${rect.width}x${rect.height}`);
+            this._snap = null;
+        }
+        if (this._preview)
+            this._preview.visible = false;
         if (this._motionId) {
             this.dragBox?.disconnect(this._motionId);
             this._motionId = 0;

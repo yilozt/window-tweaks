@@ -116,6 +116,7 @@ export class Frame {
             this);
 
         global.window_group.add_child(this.actor);
+        this.applyTheme();
 
         this._reserve();
         this._layout();
@@ -124,6 +125,24 @@ export class Frame {
 
         console.log(`[ssd-frame-shell] decorate ${win.get_id()} ` +
             `"${this._title()}" tag=${TAG_SSD}`);
+    }
+
+    /** Follow the Shell's colour scheme and high-contrast setting. */
+    applyTheme() {
+        if (this._destroyed || !this.actor)
+            return;
+        const settings = St.Settings.get();
+        const scheme = St.SystemColorScheme;
+        const dark = scheme
+            ? settings.colorScheme === scheme.PREFER_DARK
+            : true;
+        const highContrast = Boolean(settings.highContrast);
+        for (const name of ['ssd-frame-light', 'ssd-frame-dark',
+            'ssd-frame-hc'])
+            this.actor.remove_style_class_name(name);
+        this.actor.add_style_class_name(highContrast
+            ? 'ssd-frame-hc'
+            : (dark ? 'ssd-frame-dark' : 'ssd-frame-light'));
     }
 
     /** Keep the frame below the client, or above it in overlay mode. */

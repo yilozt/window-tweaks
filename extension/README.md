@@ -25,7 +25,9 @@ Current behaviour:
 - frame follows the window on move/resize, hides in the overview, when
   minimized, fullscreen, off the active workspace, and when the client actor
   is hidden;
-- no decoration effect, no libadwaita colours, no rounded bottom corners yet.
+- chrome follows the Shell's colour scheme (light, dark, high contrast) with
+  libadwaita headerbar colours; there is still no decoration effect, no
+  `gtk.css` resolution and no rounded bottom corners.
 
 Tearing down a window must not call `Meta.Window` workspace methods: Mutter
 asserts in `meta_window_get_workspaces()` once the workspace state is gone.

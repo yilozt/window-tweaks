@@ -9,9 +9,7 @@
 }
 
 .ssd-frame-titlebar {
-    background-color: #f6f5f4;
     border-radius: 12px 12px 0 0;
-    color: rgba(0, 0, 0, 0.8);
     padding: 0 6px;
     spacing: 6px;
 }
@@ -20,9 +18,35 @@
     border-radius: 0;
 }
 
-.ssd-frame-focused {
+.ssd-frame-light .ssd-frame-titlebar {
+    background-color: #f6f5f4;
+    color: rgba(0, 0, 0, 0.8);
+}
+
+.ssd-frame-light .ssd-frame-focused {
     background-color: #ffffff;
     color: rgba(0, 0, 0, 0.9);
+}
+
+.ssd-frame-dark .ssd-frame-titlebar {
+    background-color: #303030;
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.ssd-frame-dark .ssd-frame-focused {
+    background-color: #363636;
+    color: #ffffff;
+}
+
+.ssd-frame-hc .ssd-frame-titlebar {
+    background-color: #000000;
+    color: #ffffff;
+    border-bottom: 1px solid #ffffff;
+}
+
+.ssd-frame-hc .ssd-frame-focused {
+    background-color: #000000;
+    color: #ffffff;
 }
 
 .ssd-frame-title {
@@ -42,12 +66,33 @@
 .ssd-frame-button {
     border-radius: 6px;
     padding: 5px;
+}
+
+.ssd-frame-light .ssd-frame-button {
     color: rgba(0, 0, 0, 0.72);
 }
 
-.ssd-frame-button:hover {
+.ssd-frame-light .ssd-frame-button:hover {
     background-color: rgba(0, 0, 0, 0.08);
     color: rgba(0, 0, 0, 0.9);
+}
+
+.ssd-frame-dark .ssd-frame-button {
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.ssd-frame-dark .ssd-frame-button:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+}
+
+.ssd-frame-hc .ssd-frame-button {
+    color: #ffffff;
+}
+
+.ssd-frame-hc .ssd-frame-button:hover {
+    background-color: #ffffff;
+    color: #000000;
 }
 
 .ssd-frame-close:hover {

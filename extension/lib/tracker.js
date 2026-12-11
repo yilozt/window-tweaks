@@ -11,6 +11,8 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 
+import St from 'gi://St';
+
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Frame, TAG_SSD} from './frame.js';
@@ -45,6 +47,14 @@ export class FrameTracker {
         this._panelTitle = new PanelTitle();
         this._panelTitle.enable();
 
+        this._themeSettings = St.Settings.get();
+        this._themeIds = [
+            this._themeSettings.connect('notify::color-scheme',
+                () => this._syncTheme()),
+            this._themeSettings.connect('notify::high-contrast',
+                () => this._syncTheme()),
+        ];
+
         // The decoration proxy only advertises SSD while this file is fresh.
         this._writeReady();
         this._readyId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
@@ -64,7 +74,15 @@ export class FrameTracker {
         console.log('[ssd-frame-shell] enabled');
     }
 
+    _syncTheme() {
+        for (const frame of this._frames.values())
+            frame.applyTheme();
+    }
+
     destroy() {
+        for (const [obj, id] of this._themeIds ?? [])
+            obj.disconnect(id);
+        this._themeIds = [];
         if (this._readyId) {
             GLib.source_remove(this._readyId);
             this._readyId = 0;

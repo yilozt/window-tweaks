@@ -256,9 +256,11 @@ Use the same split for the SSD frame:
 
 - content corners and shadow: an effect on the client `Meta.WindowActor`;
   top corners stay square where the titlebar meets the content, bottom
-  corners rounded;
+  corners rounded (open);
 - titlebar/border: St CSS (`background`, `border-radius`, `box-shadow`,
-  `color`) with the same resolved style tokens; no GTK window;
+  `color`) with the same resolved style tokens; P2 started with light, dark
+  and high-contrast classes and libadwaita headerbar colours; reading
+  `gtk.css` and the box-shadow shader are still open;
 - one owner for the shadow (effect or frame actor) to avoid double shadows;
 - do not apply the content effect in fullscreen; it would disable scanout.
 
@@ -345,8 +347,10 @@ where the proxy withholds SSD.
   preview and all edge/corner resizes (including the top edge through the
   titlebar's outer strip) are done. Open: the move/resize feedback loops and
   real-session multi-monitor coverage.
-- **P2 — visuals.** Shader rounded corners/shadow/outline, StyleResolver and
-  gtk.css subset, focus/backdrop, high contrast/accent, fractional scale.
+- **P2 — visuals.** Theme classes (light, dark, high contrast) and libadwaita
+  headerbar colours are in. Open: shader rounded bottom corners/shadow/
+  outline, StyleResolver and the gtk.css subset, backdrop, accent and
+  fractional scale.
 - **P3 — controls.** Titlebar buttons, drag/double-click, edge resize,
   per-app/toolkit rules and settings.
 - **P4 — latency + switchover.** Baseline comparison, fullscreen scanout,

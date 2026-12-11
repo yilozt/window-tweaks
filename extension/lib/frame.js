@@ -52,6 +52,7 @@ export class Frame {
         this._panelMerge = options.panelMerge ?? true;
         this._radius = this._settingsRadius;
         this._userStyle = null;
+        this._systemStyle = options.systemStyle ?? null;
 
         this.actor = new St.Widget({
             style_class: 'ssd-frame',
@@ -153,7 +154,9 @@ export class Frame {
             ? Math.min(Math.max(radius, 0), 32)
             : this._settingsRadius;
 
-        this.actor.set_style(`border-radius: ${this._radius}px;`);
+        const shadow = style?.shadow ?? this._systemStyle?.shadow ?? null;
+        this.actor.set_style(`border-radius: ${this._radius}px;` +
+            (shadow ? ` box-shadow: ${shadow};` : ''));
         const bg = style?.headerbarBg;
         const fg = style?.headerbarFg;
         const titleStyle = `border-radius: ${this._radius}px ${this._radius}px 0 0;` +

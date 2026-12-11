@@ -7,10 +7,14 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {normalizeShadow} from './adwaitaStyle.js';
+
 const COLOR = /^(#[0-9a-f]{3,8}|rgba?\([^)]*\))$/i;
 const DEFINE = /@define-color\s+([\w-]+)\s+([^;]+);/g;
 const RADIUS = /--window-radius\s*:\s*(\d+(?:\.\d+)?)px/;
 const COMMENT = /\/\*[\s\S]*?\*\//g;
+const WINDOW_CSD = /window\.csd\s*\{([^}]*)\}/;
+const BOX_SHADOW = /box-shadow\s*:\s*([^;]+);/;
 
 export function readUserStyle() {
     const path = GLib.build_filenamev([
@@ -34,8 +38,14 @@ export function readUserStyle() {
             colors.set(match[1], value);
     }
     const radius = text.match(RADIUS);
+    const shadowValue = text.match(WINDOW_CSD)?.[1]?.match(BOX_SHADOW)?.[1];
+    // A user shadow with var()/@/color-mix() references is left to the Shell
+    // theme; only the plain colour syntax can be forwarded to St.
+    const shadow = shadowValue && !/var\(|@|color-mix/.test(shadowValue)
+        ? normalizeShadow(shadowValue)
+        : null;
 
-    if (colors.size === 0 && !radius)
+    if (colors.size === 0 && !radius && !shadow)
         return null;
 
     return {
@@ -48,5 +58,6 @@ export function readUserStyle() {
         accent: colors.get('accent_bg_color') ??
             colors.get('accent_color') ?? null,
         radius: radius ? Number(radius[1]) : null,
+        shadow,
     };
 }

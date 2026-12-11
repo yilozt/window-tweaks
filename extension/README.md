@@ -27,10 +27,12 @@ Current behaviour:
   minimized, fullscreen, off the active workspace, and when the client actor
   is hidden;
 - chrome follows the Shell's colour scheme (light, dark, high contrast) with
-  libadwaita headerbar colours, and reads `window_bg_color`,
-  `window_fg_color`, `headerbar_bg_color`, `headerbar_fg_color`,
-  `accent_bg_color`/`accent_color` and `--window-radius` from
-  `~/.config/gtk-4.0/gtk.css`;
+  libadwaita headerbar colours; a short gjs probe reads the installed
+  libadwaita stylesheet for the default radius (15 px) and its three-layer
+  window shadow, and `~/.config/gtk-4.0/gtk.css` can override
+  `window_bg_color`, `window_fg_color`, `headerbar_bg_color`,
+  `headerbar_fg_color`, `accent_bg_color`/`accent_color`,
+  `--window-radius` and `window.csd { box-shadow }`;
 - bottom corners are clipped by a shader on the client actor, with a 1 px
   outline and a shadow from the frame actor (removed in fullscreen and when
   maximized, where a window is square);

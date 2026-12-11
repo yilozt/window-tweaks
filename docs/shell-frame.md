@@ -273,9 +273,14 @@ Implemented for the SSD frame:
   actor spans the decorated rect, which also makes overlay mode work;
 - titlebar: St CSS with light, dark and high-contrast classes, a focused and
   a backdrop variant, and libadwaita headerbar colours;
-- `lib/userStyle.js` reads the window colours, accent and `--window-radius`
-  from `~/.config/gtk-4.0/gtk.css` and watches the file; the schema fallback
-  is the corner radius setting;
+- `lib/userStyle.js` reads the window colours, accent, `--window-radius` and
+  a plain `window.csd` box-shadow from `~/.config/gtk-4.0/gtk.css` and
+  watches the file;
+- `lib/adwaitaStyle.js` runs `tools/adw-probe.js` once at enable to read the
+  installed libadwaita stylesheet: the default 15 px radius and the
+  three-layer `window.csd` shadow, converted from GTK's `RGB(r g b / a%)` to
+  `rgba()`. An explicit user gtk.css value wins, then an explicitly set
+  `corner-radius`, then libadwaita, then the schema default;
 - the content effect is disabled in fullscreen and for maximized windows
   (square corners, no effect), so fullscreen keeps the scanout path.
 
@@ -378,11 +383,12 @@ Acceptance:
   preview and all edge/corner resizes (including the top edge through the
   titlebar's outer strip) are done. Open: the move/resize feedback loops and
   real-session multi-monitor coverage.
-- **P2 — visuals. Done, with limits.** Rounded bottom corners, shadow,
-  outline, light/dark/high-contrast, focused/backdrop titlebar, gtk.css
-  colours/radius and effect-off in fullscreen/maximized are in. Open: the
-  full libadwaita stylesheet resolver, accent controls and fractional-scale
-  hardware verification.
+- **P2 — visuals. Done, with limits.** Rounded bottom corners, the
+  libadwaita radius and three-layer window shadow (with a gtk.css override),
+  outline, light/dark/high-contrast, focused/backdrop titlebar and
+  effect-off in fullscreen/maximized are in. Open: the remaining
+  libadwaita CSS (backdrop-specific shadows, per-corner radii), accent
+  controls and fractional-scale hardware verification.
 - **P3 — controls. Done.** Titlebar buttons, drag/double-click, all edge
   resizes, settings (`titlebar-height`, `corner-radius`, `panel-merge`,
   `show-title`, `app-rules`) with live updates, a per-app skip rule, and

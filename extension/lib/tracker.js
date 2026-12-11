@@ -18,6 +18,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Frame, TAG_SSD, TITLEBAR_HEIGHT} from './frame.js';
 import {PanelTitle} from './panelTitle.js';
 import {readUserStyle} from './userStyle.js';
+import {readLibadwaitaStyle} from './adwaitaStyle.js';
 
 const POLL_MS = 150;
 const TAG_TIMEOUT_US = 5_000_000;
@@ -33,8 +34,10 @@ function globToRegExp(glob) {
 }
 
 export class FrameTracker {
-    constructor(settings) {
+    constructor(settings, extensionPath) {
         this._settings = settings;
+        this._extensionPath = extensionPath;
+        this._systemStyle = null;
         this._config = {
             height: TITLEBAR_HEIGHT,
             radius: 12,
@@ -42,6 +45,16 @@ export class FrameTracker {
             showTitle: true,
             rules: [],
         };
+    }
+
+    _effectiveRadius() {
+        if (!this._settings)
+            return this._config.radius;
+        // An explicit user value wins; otherwise follow libadwaita.
+        if (this._settings.get_user_value('corner-radius') !== null)
+            return this._settings.get_int('corner-radius');
+        return this._systemStyle?.radius ??
+            this._settings.get_int('corner-radius');
     }
 
     _loadSettings() {
@@ -63,7 +76,7 @@ export class FrameTracker {
         }
         this._config = {
             height: this._settings.get_int('titlebar-height'),
-            radius: this._settings.get_int('corner-radius'),
+            radius: this._effectiveRadius(),
             panelMerge: this._settings.get_boolean('panel-merge'),
             showTitle: this._settings.get_boolean('show-title'),
             rules,
@@ -108,6 +121,10 @@ export class FrameTracker {
 
     enable() {
         this._loadSettings();
+        this._systemStyle = readLibadwaitaStyle(this._extensionPath);
+        this._config.radius = this._effectiveRadius();
+        console.log(`[ssd-frame-shell] libadwaita radius=${this._systemStyle?.radius ?? 'unknown'} ` +
+            `shadow=${this._systemStyle?.layers ?? 0} layers`);
         this._frames = new Map();
         this._watched = new Set();
         this._seenAt = new Map();
@@ -144,7 +161,8 @@ export class FrameTracker {
             // no gtk.css; theme classes only
         }
         console.log(`[ssd-frame-shell] style radius=${this._userStyle?.radius ?? 'default'} ` +
-            `headerbar=${this._userStyle?.headerbarBg ?? 'theme'}`);
+            `headerbar=${this._userStyle?.headerbarBg ?? 'theme'} ` +
+            `shadow=${this._userStyle?.shadow ? 'user' : (this._systemStyle?.shadow ? 'libadwaita' : 'css')}`);
 
         this._settingsId = this._settings?.connect('changed',
             () => this._onSettingsChanged());
@@ -181,7 +199,8 @@ export class FrameTracker {
         for (const frame of this._frames.values())
             frame.applyUserStyle(this._userStyle);
         console.log(`[ssd-frame-shell] style radius=${this._userStyle?.radius ?? 'default'} ` +
-            `headerbar=${this._userStyle?.headerbarBg ?? 'theme'}`);
+            `headerbar=${this._userStyle?.headerbarBg ?? 'theme'} ` +
+            `shadow=${this._userStyle?.shadow ? 'user' : (this._systemStyle?.shadow ? 'libadwaita' : 'css')}`);
     }
 
     _syncTheme() {
@@ -330,7 +349,10 @@ export class FrameTracker {
         if (rect.width < 120 || rect.height < 80)
             return;
 
-        const frame = new Frame(win, actor, this._config);
+        const frame = new Frame(win, actor, {
+            ...this._config,
+            systemStyle: this._systemStyle,
+        });
         frame.applyUserStyle(this._userStyle);
         this._frames.set(win, frame);
         frame.restack();

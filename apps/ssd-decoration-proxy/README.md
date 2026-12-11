@@ -74,12 +74,38 @@ apps/ssd-decoration-proxy/script/install-session.sh --uninstall
 ```
 
 `--no-enable` only writes the files (extension, proxy, helper and user
-units); without it the installer records the current display, enables the
-extension and starts the user socket. It does not change the global
-WAYLAND_DISPLAY. `script/check-install.sh` runs both the file-only and the
-enabled path under a temporary HOME and XDG tree with fake
+units); without it the installer records the current display, retires the old
+`ssd-decoration-proxy` route (stops and disables its user units, hides its login setup
+entry and disables its launch extension), enables the extension and starts
+the user socket. It does not change the global WAYLAND_DISPLAY. A user
+`ssd-decoration-proxy` setup entry and the launch extension's enabled state are saved
+and restored by `--uninstall`; a packaged entry below `/etc/xdg` only gets a
+hiding override that uninstall removes. `script/check-install.sh` runs the
+file-only and enabled paths, including both old-entry cases, under a
+temporary HOME and XDG tree with fake
 `systemctl`/`gnome-extensions`, so the installer is covered without touching
 the real session; the headless smoke test runs it too.
+
+A `--system` install stages the distribution layout instead of enabling
+anything:
+
+```sh
+apps/ssd-decoration-proxy/script/install-session.sh --system \
+    --prefix /usr --sysconfdir /etc --destdir /tmp/pkgroot
+```
+
+It writes the proxy and helper below `$PREFIX/bin`, the user unit templates
+and `80-ssd-decoration-proxy.preset` below `$PREFIX/lib`, the login entry
+below `$SYSCONFDIR/xdg/autostart` (omit it with `--no-autostart`), the
+extension below `$PREFIX/share/gnome-shell/extensions/ssd-frame@local` with
+its schema next to the appearance schema in `$PREFIX/share/glib-2.0/schemas`,
+and the settings desktop entry, icon and docs. The extension keeps no local
+`schemas/` copy, so `Extension.getSettings()` uses the default schema source;
+a staging root never gets `gschemas.compiled`, which the distribution's GLib
+trigger compiles. `--no-enable` omits the user preset. A system install never
+calls `systemctl`, `gnome-extensions` or dconf, never returns the user to the
+old route and never reads the caller's home, so it is safe for a package
+build; `check-install.sh` covers the staged layout and its uninstall.
 
 A session helper runs clients through the proxy without touching the global
 environment:

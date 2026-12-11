@@ -98,12 +98,21 @@ extension/script/install.sh            # copies into ~/.local/share
 extension/script/install.sh --enable   # and enables the extension
 extension/script/install.sh --uninstall
 
+# a package layout below /usr (no enabling, no compiled cache in a staging root):
+extension/script/install.sh --system --prefix /usr --destdir /tmp/pkgroot
+
 # extension + proxy + helper + user socket/service + login setup entry:
 apps/ssd-decoration-proxy/script/install-session.sh --no-enable
 
 # the settings window:
 gnome-extensions prefs ssd-frame@local
 ```
+
+`--system` puts the extension in `$PREFIX/share/gnome-shell/extensions` and
+the schema XML in `$PREFIX/share/glib-2.0/schemas` instead of a local
+`schemas/` copy; the default schema source finds it after the distribution's
+GLib trigger compiles the directory. The session installer passes the same
+prefix and staging root through when it stages the package layout.
 
 ## Test
 

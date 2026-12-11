@@ -1,6 +1,6 @@
 [Desktop Entry]
 # Installed by script/install-session.sh, which replaces @BIN_DIR@ with the
-# user's binary directory; keep the two in sync.
+# user's binary directory or the package prefix; keep the two in sync.
 Type=Application
 Name=SSD Frame Session Setup
 Comment=Record Mutter's display for the Shell frame decoration proxy

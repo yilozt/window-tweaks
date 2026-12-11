@@ -488,12 +488,30 @@ Acceptance:
   restarts, the service reads Mutter's display from
   `$XDG_RUNTIME_DIR/ssd-decoration-session/env` (written by `--setup` and
   repeated by the login autostart entry) and refuses an upstream that is its
-  own socket. `check-install.sh` exercises the installer in an
+  own socket. The installer also stages a package layout: `--system` with
+  `--prefix`, `--sysconfdir` and `--destdir` writes the helpers below the
+  prefix, the user unit templates and the `80-ssd-decoration-proxy.preset`
+  below `$PREFIX/lib`, the login entry below `$SYSCONFDIR/xdg/autostart`, the
+  extension below `$PREFIX/share/gnome-shell/extensions` with the extension
+  and appearance schemas in `$PREFIX/share/glib-2.0/schemas` (no local
+  `schemas/` copy, no compiled cache in a staging root), plus the settings
+  desktop entry, icon and docs. It never calls `systemctl`, `gnome-extensions`
+  or dconf there, and never inspects the caller's home. `check-install.sh`
+  exercises the installer in an
   isolated XDG tree: `--no-enable` writes the units, proxy, helper, login
   entry and compiled extension, the enabled path records the display and
   starts the socket through fake `systemctl`/`gnome-extensions`, and
-  `--uninstall` removes them. The extension has a
-  `route-launches` setting (default on): while the proxy answers
+  `--uninstall` removes them, and a staged `--system` install/`--uninstall`
+  checks the logical `/usr` paths, the schema split and the untouched user
+  state. An enabled install also retires the old
+  `ssd-decoration-proxy` route before the Shell frame socket claims `wayland-ssd`: it
+  stops and disables the old user socket and service, hides the old login
+  setup entry (both a user entry and a packaged `/etc/xdg` one), disables the
+  old launch extension, and saves the entry and the extension's enabled state
+  so `--uninstall` restores them; a router entry rewritten after the takeover
+  is kept, not overwritten. The isolated check covers the user and packaged
+  entry cases and the restore. The extension
+  has a `route-launches` setting (default on): while the proxy answers
   `ssd-decoration-proxy --check --display wayland-ssd`, it sets
   `WAYLAND_DISPLAY` in the Shell process so new application launches get SSD
   chrome; it restores the previous display when the socket disappears or
@@ -501,9 +519,14 @@ Acceptance:
   and D-Bus activated services stay on Mutter. The session helper
   uses the same probe for `--setup`, `--run` and `--print-env`, so a socket
   left behind by a crashed proxy falls back to Mutter instead of being
-  reported as listening. The one-way session default switch (non-Shell
-  launchers and the old router) and the nested deletion are the remaining
-  steps.
+  reported as listening. The installer's enabled path now switches the
+  session default away from the old router (its units, login entry and launch
+  extension are retired), while non-Shell launchers use
+  `ssd-decoration-session --run`. The nested host, its packaging and the
+  distribution recipes (which still stage the router session route through
+  `apps/ssd-decoration-proxy/script/install-session.sh`, while this installer can now
+  stage the Shell frame layout for a package) are the remaining switchover
+  work.
 - **P5 — tests. Mostly done.** Headless Shell smoke test (199 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, an extension
@@ -550,7 +573,11 @@ Acceptance:
 - `apps/ssd-decoration-proxy/script/check-install.sh`: isolated install/
   uninstall of the user socket, service, login setup entry, proxy, session
   helper and extension under a temporary HOME and XDG tree, with fake
-  `systemctl`/`gnome-extensions`; the smoke test runs it too.
+  `systemctl`/`gnome-extensions`; the smoke test runs it too. It also stages
+  the `--system` package layout twice (`--prefix /usr --destdir`), checks the
+  logical unit/desktop paths, the schema split without a compiled cache, the
+  untouched home, the user-preset and autostart switches and a clean
+  uninstall.
 - `extension/script/check-colors.gjs`: the pure content-colour palette —
   dark/light choice, titlebar background and foreground, border, luminance
   order, mix and hex clamping; the smoke test runs it and counts its checks.
@@ -608,9 +635,12 @@ Acceptance:
   decoration negotiation, tags each toplevel and forwards everything to
   Mutter. It has a single-program mode (`-- program`) and a listening session
   mode (`--listen wayland-ssd`).
-- `ssd-decoration-proxy` still owns the shipped session (the nested route). The Shell
-  route is not yet the session default; that switchover and the deletion of
-  the nested host/packaging are P4's remaining work.
+- The Shell-frame installer's enabled path is the session default switch: it
+  disables the old router units and launch extension and hides its login
+  setup entry, then owns `wayland-ssd`. The distribution recipes still ship
+  and set up the old router route, and the nested host/packaging is not
+  deleted; moving the recipes to the Shell-frame installer and removing the
+  nested backend are P4's remaining work.
 - `ssd-frame` (the nested host) is frozen and kept as the interim/reference
   backend; its 8c numbers remain in [`latency.md`](latency.md).
 - There is no per-client fallback between the two backends: the proxy

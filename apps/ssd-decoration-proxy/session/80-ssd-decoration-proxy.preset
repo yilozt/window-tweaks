@@ -1,0 +1,9 @@
+# Distribution/user preset for the Shell frame decoration socket.
+#
+# Applying user presets (for example `systemctl --user preset-all` from a
+# distro login hook) enables the socket for each user. The socket activates
+# ssd-decoration-proxy.service on the first connection; the service reads the
+# upstream display from $XDG_RUNTIME_DIR/ssd-decoration-session/env, which
+# `ssd-decoration-session --setup` writes per user. It is not a unit for the
+# system manager.
+enable ssd-decoration-proxy.socket

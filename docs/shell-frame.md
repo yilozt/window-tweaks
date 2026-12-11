@@ -72,7 +72,7 @@ Non-goals:
 client (SSD request)
   │  Wayland
   ▼
-ssd-decoration-proxy / ssd-probe            advertises xdg-decoration and KDE decoration,
+ssd-decoration-proxy / router     advertises xdg-decoration and KDE decoration,
   │                               forwards the stream to Mutter unchanged,
   │                               tags the toplevel ssd-frame:ssd
   ▼
@@ -92,9 +92,9 @@ rewrites the decoration negotiation and tags the toplevel; it does not render.
 
 ## 4. Decoration proxy
 
-The overlay prototype (`openchamber/ssd-frame-overlay`, `apps/ssd-decoration-proxy`)
-already implemented the contract; P0 revived it as
-`apps/ssd-decoration-proxy` (it used to be the overlay probe):
+The overlay prototype (`openchamber/ssd-frame-overlay`) already implemented
+the contract; P0 revived it as `apps/ssd-decoration-proxy` (it used to be the
+overlay probe):
 
 - Advertise `zxdg_decoration_manager_v1` and
   `org_kde_kwin_server_decoration_manager` with `default_mode=SERVER` (or the

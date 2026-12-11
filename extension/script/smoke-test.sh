@@ -410,6 +410,17 @@ sleep 0.9
 check 'leaving the overview restores the frame' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
 
+echo "== minimize =="
+MARK=$(wc -l < "$LOG")
+call "$HOOK.SetMinimized" probe-default true
+sleep 0.6
+check 'minimizing hides the frame' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*min=true' && echo 1 || echo 0)"
+call "$HOOK.SetMinimized" probe-default false
+sleep 0.7
+check 'restoring from minimize shows the frame' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
+
 echo "== workspaces =="
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SwitchWorkspace" 1 true
@@ -572,6 +583,41 @@ call "$HOOK.WindowClose" probe-csd-main
 sleep 0.3
 kill -- "-$PROBE4_PID" 2>/dev/null || true
 PROBE4_PID=
+
+echo "== session helper =="
+MARK=$(wc -l < "$LOG")
+SSD_DECORATION_BIN=$PROBE apps/ssd-decoration-proxy/script/ssd-decoration-session \
+    --setup >"$STATE/session-setup.log" 2>&1
+for _ in $(seq 1 50); do
+    [ -S "$XDG_RUNTIME_DIR/wayland-ssd" ] && break
+    sleep 0.1
+done
+check 'the session helper starts the listening proxy' \
+    "$([ -S "$XDG_RUNTIME_DIR/wayland-ssd" ] && echo 1 || echo 0)"
+SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
+    setsid apps/ssd-decoration-proxy/script/ssd-decoration-session \
+    --run -- "$CLIENT" >"$STATE/session-client.log" 2>&1 &
+SESSION_CLIENT_PID=$!
+WINDOWS=0
+for _ in $(seq 1 100); do
+    WINDOWS=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
+    [ "$WINDOWS" -ge 1 ] && break
+    sleep 0.1
+done
+SESSION_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["tag"] == "ssd-frame:ssd"), "")' 2>/dev/null || true)
+check 'a client launched through the helper is tagged' \
+    "$([ "$SESSION_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${SESSION_TAG:-none}"
+for _ in $(seq 1 30); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && break
+    sleep 0.1
+done
+check 'the helper client is decorated' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+call "$HOOK.WindowClose" probe-default
+kill "$SESSION_CLIENT_PID" 2>/dev/null || true
+apps/ssd-decoration-proxy/script/ssd-decoration-session --stop \
+    >/dev/null 2>&1 || true
+sleep 0.3
 
 echo "== without the extension: no SSD advertisement =="
 SSD_FRAME_TEST_HOOK=1 \

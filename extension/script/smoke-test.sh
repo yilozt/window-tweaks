@@ -410,6 +410,17 @@ sleep 0.9
 check 'leaving the overview restores the frame' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
 
+echo "== workspaces =="
+MARK=$(wc -l < "$LOG")
+call "$HOOK.SwitchWorkspace" 1 true
+sleep 0.9
+check 'the frame hides on another workspace' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false' && echo 1 || echo 0)"
+call "$HOOK.SwitchWorkspace" 0 false
+sleep 0.9
+check 'the frame returns on the original workspace' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
+
 echo "== resizing from the edges =="
 call "$HOOK.Focus" probe-default
 sleep 0.4

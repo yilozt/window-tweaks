@@ -405,15 +405,15 @@ Acceptance:
   session mode, a unit and a session helper (`ssd-decoration-session
   --setup/--run`). The one-way session default switch and the nested deletion
   are the remaining steps.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (54 checks, including
-  a dialog child in a CSD app, a proxy started before the extension and a
-  high-contrast toggle), Qt client, two-monitor test, fullscreen/overview
-  state checks, latency check.
+- **P5 — tests. Mostly done.** Headless Shell smoke test (56 checks, including
+  a dialog child in a CSD app, a proxy started before the extension, a
+  high-contrast toggle and workspace switching), Qt client, two-monitor
+  test, fullscreen/overview state checks, latency check.
   Open: real-session scanout and hardware fractional-scale/RTL checks.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 54 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 56 checks across
   the tag, reserved strip, drag, maximize/panel/restore, fullscreen,
   edge resizes, snap preview, settings, app rule, close, Qt client, backdrop,
   dialog decoration and the no-extension readiness run.

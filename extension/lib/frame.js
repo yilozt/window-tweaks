@@ -6,6 +6,7 @@
 // hidden behind the client's own actor, which sits directly above the frame).
 
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
@@ -153,6 +154,20 @@ export class Frame {
         console.log(`[ssd-frame-shell] decorate ${win.get_id()} ` +
             `"${this._title()}" tag=${TAG_SSD} dialog=${this._isDialog} ` +
             `scale=${this._scale} bar=${this.height}`);
+
+        // The titlebar mirrors with Clutter's text direction. Log the
+        // allocated sides once, so a test can check that the controls moved
+        // to the left in RTL.
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+            if (this._destroyed || !this.titlebar || !this.controls)
+                return GLib.SOURCE_REMOVE;
+            const rtl = this.titlebar.get_text_direction() ===
+                Clutter.TextDirection.RTL;
+            console.log(`[ssd-frame-shell] direction ${win.get_id()} ` +
+                `${rtl ? 'rtl' : 'ltr'} controls-x=${Math.round(this.controls.x)} ` +
+                `drag-x=${Math.round(this.dragBox.x)} width=${this.titlebar.width}`);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     /**

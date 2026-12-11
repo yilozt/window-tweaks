@@ -415,7 +415,8 @@ Acceptance:
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, and the session
   helper), Qt client, two-monitor test, fractional-scale test,
-  fullscreen/overview state checks, latency check.
+  fullscreen/overview state checks, latency check, plus separate
+  fractional-scale and RTL scripts.
   Open: real-session scanout and hardware fractional-scale/RTL checks.
 
 ## 13. Tests
@@ -431,6 +432,9 @@ Acceptance:
   1.25 through Mutter's DisplayConfig; the titlebar and reserved strip become
   round(37 * scale) stage pixels, and moving a window between the monitors
   updates both and back (8 checks).
+- `extension/script/smoke-rtl.sh`: forces Clutter's text direction to RTL
+  (no RTL locale needed); the controls move to the left and the title/icon to
+  the right (3 checks).
 - `extension/script/latency-check.sh`: native vs the decoration-proxy route
   with the raw presentation probe, 180 frames, pass/fail on the acceptance
   budget.
@@ -452,8 +456,9 @@ Acceptance:
   the `ssd-frame:ssd` tag must be reliable; otherwise skip the frame.
 - Effects and scanout: disabled in fullscreen and maximized; real hardware
   scanout is not verified (headless only).
-- Multi-monitor works in the two-monitor test; hotplug, fractional scale,
-  RTL and hardware high contrast remain untested.
+- Multi-monitor, fractional scale and RTL are tested on the virtual shell
+  (two monitors at 1/1.25, forced RTL direction); hotplug and real-hardware
+  scale/contrast remain untested.
 - Teardown ordering: a window's workspace state disappears before
   `unmanaged`; avoid `Meta.Window` workspace getters in signal handlers,
   polls and layout.

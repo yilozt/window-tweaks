@@ -121,6 +121,11 @@ Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 - fullscreen scanout is only checked as "effect off, frame hidden" in the
   headless shell, not on real hardware.
 
+Rounded Window Corners Native adds its own shader effect and shadow to normal
+windows. If it is enabled next to this extension, both effects apply to a
+decorated window; blacklist the SSD applications in that extension's settings
+or disable it while the Shell frame is in use.
+
 ## Install
 
 ```sh
@@ -154,7 +159,7 @@ prefix and staging root through when it stages the package layout.
 ```sh
 extension/script/smoke-test.sh       # 327 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
-extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 18 checks
+extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 19 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 8 checks
 extension/script/latency-check.sh    # native vs the proxy route

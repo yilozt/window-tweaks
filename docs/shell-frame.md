@@ -1,6 +1,8 @@
 # Shell frame
 
-Status: **P0-P4, P6 and P7 implemented; the real-session P5 checks are open.**
+Status: **P0-P4, P6, P7 and the automated part of P5 are implemented. The
+remaining checks need real hardware: fullscreen scanout, a hardware
+fractional-scale/RTL pass and a real monitor hotplug.**
 The Shell frame is the only SSD backend: the client stays a normal Mutter
 window and the Shell draws its chrome. If the extension is unavailable, the
 proxy does not advertise server-side decorations and the client stays a normal
@@ -530,12 +532,14 @@ Acceptance:
   an overlay strip above the content; the client actor's visibility replaces
   the teardown-unsafe `showing_on_its_workspace()`. Edge snapping with a
   preview and all edge/corner resizes (including the top edge through the
-  titlebar's outer strip) are done. Open: the move/resize feedback loops and
+  titlebar's outer strip) are done. Open: the remaining move/resize edge cases and
   real-session multi-monitor coverage. A monitor unplugged or re-plugged on
   the headless two-monitor shell no longer reaches Mutter's scale and
   work-area getters with the window's stale monitor number, and the frame
   follows the window onto the remaining monitor and back without a Mutter
-  assertion.
+  assertion. A titlebar drag that crosses a scale boundary keeps its grab
+  point on the bar: the strip move updates the drag baseline, and a reentrant
+  position-changed from the strip move is folded into one more layout pass.
 - **P2 — visuals. Done, with limits.** Rounded bottom corners, the
   libadwaita radius and three-layer window shadow (focused and backdrop,
   with gtk.css radius and per-corner radius overrides), outline,
@@ -723,9 +727,10 @@ Acceptance:
   1.25 through Mutter's DisplayConfig, then a live change to the closest
   supported scale above 1.6 (1.6667); the titlebar and reserved strip become
   round(37 * scale) stage pixels, moving a window between the monitors and
-  changing the scale under it updates both and back, and the compact border
-  stays one logical CSS pixel while the frame grows by the scaled width per
-  side and the compact hover cluster (18 checks).
+  changing the scale under it updates both and back, a titlebar drag across
+  the scale boundary keeps its grab point, and the compact border stays one
+  logical CSS pixel while the frame grows by the scaled width per side and
+  the compact hover cluster (19 checks).
 - `extension/script/smoke-hotplug.sh`: unplugs the second virtual monitor
   through DisplayConfig while a decorated window sits on it, then plugs it
   back; the frame follows onto the remaining monitor and back, the window and
@@ -771,6 +776,10 @@ Acceptance:
 - Licensing: Rounded Window Corners Native is GPL-3.0-or-later and this
   project is GPL-3.0; code reuse is compatible with attribution, or
   reimplement the documented algorithms.
+- Both Rounded Window Corners Native and this extension add a shader effect
+  and a shadow to a window actor. With both enabled, a decorated window gets
+  two effects; blacklist the SSD applications in that extension's settings or
+  disable it for the Shell frame session.
 - Shell 51+ only; an older Shell means no SSD chrome, never a nested
   fallback.
 

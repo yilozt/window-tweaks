@@ -252,6 +252,32 @@ call "$HOOK.WindowMove" probe-default 200 200
 sleep 0.7
 check 'the bar returns to 37 px' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'scale .* -> 1 bar=37' && echo 1 || echo 0)"
+
+echo "== dragging across the scale boundary =="
+DX=$(field 'd["windows"][0]["frame_rect"]["x"]')
+DY=$(field 'd["windows"][0]["frame_rect"]["y"]')
+DW=$(field 'd["windows"][0]["frame_rect"]["width"]')
+# The titlebar sits one bar above the client; grab it 18 px below its top.
+call "$HOOK.PointerMove" "$((DX + DW / 2))" "$((DY - 37 + 18))"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" 1400 300
+sleep 0.3
+# A second motion after the monitor scale changed: the frame must have moved
+# its drag baseline with the taller strip, or the bar jumps under the pointer.
+# Stay above the drag clamp so the check measures the grab point, not the
+# screen edge.
+call "$HOOK.PointerMove" 1450 280
+sleep 0.3
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+DRAG_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+# The drag crosses onto the monitor whose scale was just raised to the
+# closest supported value above 1.6.
+EXPECTED_DRAG_Y=$((280 - 18 + $(python3 -c "print(round(37 * $SCALE3))")))
+check 'the dragged bar keeps its grab point across the scale change' \
+    "$([ "$DRAG_Y" = "$EXPECTED_DRAG_Y" ] && echo 1 || echo 0)" \
+    "y=$DRAG_Y expected=$EXPECTED_DRAG_Y"
 call "$HOOK.WindowClose" probe-default
 sleep 0.3
 

@@ -97,6 +97,8 @@ export class Frame {
         this._sampleId = 0;
         this._sampling = false;
         this._resamplePending = false;
+        this._inLayout = false;
+        this._layoutPending = false;
         this._isDialog = win.get_window_type() !== Meta.WindowType.NORMAL ||
             Boolean(win.get_transient_for?.());
 
@@ -428,6 +430,13 @@ export class Frame {
             flush ? 0 : this._radii[3]];
     }
 
+    /** The titlebar is drawn above the client and can change height. */
+    _barAbove() {
+        return !this._compactMode() && !this._overlay &&
+            !this.win.is_maximized() && !this.win.is_fullscreen() &&
+            !this.win.minimized;
+    }
+
     _sliding() {
         return this._chromeMode === 'sliding';
     }
@@ -561,13 +570,16 @@ export class Frame {
             // by the difference so the strip stays exact.
             const newHeight = Math.round(height * this._scale);
             const delta = newHeight - this.height;
-            if (this.reserved && !this._overlay &&
-                !this.win.is_maximized() && !this.win.is_fullscreen()) {
-                const r = this.win.get_frame_rect();
-                this.win.move_frame(true, r.x, r.y + delta);
-            }
             this._baseHeight = height;
             this.height = newHeight;
+            if (this._barAbove()) {
+                const r = this.win.get_frame_rect();
+                // A drag keeps its grab point on the bar, so its baseline
+                // moves with the strip as well.
+                if (this._drag)
+                    this._drag.winY += delta;
+                this.win.move_frame(true, r.x, r.y + delta);
+            }
             this._lastLayout = null;
             this._layout();
         }
@@ -868,6 +880,28 @@ export class Frame {
     _layout() {
         if (this._destroyed)
             return;
+        // Moving the client emits position-changed synchronously; without
+        // this guard the nested layout would finish with the pre-move rect
+        // and overwrite the corrected one.
+        if (this._inLayout) {
+            this._layoutPending = true;
+            return;
+        }
+        this._inLayout = true;
+        try {
+            this._layoutOnce();
+        } finally {
+            this._inLayout = false;
+        }
+        if (this._layoutPending) {
+            this._layoutPending = false;
+            this._layout();
+        }
+    }
+
+    _layoutOnce() {
+        if (this._destroyed)
+            return;
         const r = this.win.get_frame_rect();
         const width = Math.max(1, r.width);
         const height = Math.max(1, r.height);
@@ -880,16 +914,18 @@ export class Frame {
             const oldScale = this._scale;
             this._scale = scale;
             const newHeight = Math.round(this._baseHeight * scale);
-            if (this.reserved && !this._overlay &&
-                !this.win.is_maximized() && !this.win.is_fullscreen() &&
-                !this.win.minimized) {
-                const current = this.win.get_frame_rect();
-                this.win.move_frame(true, current.x,
-                    current.y + (newHeight - this.height));
-            }
+            const delta = newHeight - this.height;
             this.height = newHeight;
             console.log(`[ssd-frame-shell] scale ${this.win.get_id()} ` +
                 `${oldScale} -> ${scale} bar=${this.height}`);
+            if (this._barAbove()) {
+                const current = this.win.get_frame_rect();
+                // A drag across monitors keeps the grabbed point on the bar;
+                // without this the next motion would undo the strip move.
+                if (this._drag)
+                    this._drag.winY += delta;
+                this.win.move_frame(true, current.x, current.y + delta);
+            }
         }
 
         const overlay = this._overlayMode();

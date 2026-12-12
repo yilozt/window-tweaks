@@ -116,16 +116,19 @@ if [ -s "$WINDOWS" ]; then
 import json, sys
 try:
     data = json.load(open(sys.argv[1]))
+    if not isinstance(data, list):
+        raise ValueError('not a list')
     entries = [entry for entry in data if isinstance(entry, dict)]
 except Exception:
-    entries = []
+    print(-1, -1)
+    raise SystemExit(0)
 print(len(entries), sum(1 for entry in entries if entry.get('decorated')))
 PY
 )"
 fi
 check 'the extension publishes its window list' \
-    "$([ "${TOTAL:-0}" -ge 0 ] && [ -s "$WINDOWS" ] && echo 1 || echo 0)" \
-    "windows=${TOTAL:-0}"
+    "$([ "${TOTAL:--1}" -ge 0 ] && [ -s "$WINDOWS" ] && echo 1 || echo 0)" \
+    "windows=${TOTAL:-none}"
 if [ "${DECORATED:-0}" -gt 0 ]; then
     check 'at least one open window carries the Shell frame' 1 \
         "decorated=$DECORATED of ${TOTAL:-0}"

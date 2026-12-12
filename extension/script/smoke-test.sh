@@ -1656,6 +1656,8 @@ done
 check 'gnome-extensions prefs opens the installed window' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -qF '[ssd-frame-prefs] window filled' && echo 1 || echo 0)"
+sleep 0.3
+call "$HOOK.CaptureStage" "$STATE/prefs-window.png"
 # The prefs window lives in the session's extension-prefs service; stop that
 # one process (it belongs to this private bus) so the shell can shut down.
 PREFS_OWNER=$(gdbus call --session --dest org.freedesktop.DBus \

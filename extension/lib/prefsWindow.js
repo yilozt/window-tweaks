@@ -98,6 +98,10 @@ function setColour(cr, colour) {
     cr.setSourceRGBA(colour[0], colour[1], colour[2], colour[3]);
 }
 
+function clamp(value, low, high) {
+    return Math.min(Math.max(value, low), high);
+}
+
 function drawPointer(cr, x, y, palette) {
     cr.save();
     setColour(cr, palette.pointerFill);
@@ -119,16 +123,20 @@ function drawPointer(cr, x, y, palette) {
 /**
  * Draw one chrome mode into a cairo context. Pure so the preferences test can
  * render every mode offscreen and compare the result. The mode is a
- * `CHROME_MODES` entry, `dark` picks the palette.
+ * `CHROME_MODES` entry, `dark` picks the palette and `metrics` carries the
+ * titlebar height and corner radius the drawing should follow.
  */
-export function drawChromePreview(cr, width, height, mode, dark = false) {
+export function drawChromePreview(cr, width, height, mode, dark = false,
+    metrics = {}) {
     const palette = PREVIEW_PALETTES[dark ? 'dark' : 'light'];
     const winWidth = Math.round(Math.max(120, Math.min(width - 48, 430)));
     const winHeight = Math.round(Math.max(90, Math.min(height - 30, 150)));
     const x = Math.round((width - winWidth) / 2);
     const y = Math.round((height - winHeight) / 2) + 3;
-    const radius = 14;
-    const barHeight = Math.min(27, Math.round(winHeight * 0.3));
+    const radius = clamp(Math.round((metrics.radius ?? 15) * 0.9), 0, 24);
+    const barHeight = clamp(Math.round((metrics.titlebarHeight ?? 37) * 0.72),
+        16, 38);
+    const pillHeight = Math.max(14, barHeight - 2);
 
     cr.save();
     // A soft drop shadow under the mock window.
@@ -184,14 +192,13 @@ export function drawChromePreview(cr, width, height, mode, dark = false) {
         setColour(cr, palette.outline);
         cr.setLineWidth(1.4);
         roundedPath(cr, x + 0.7, y + 0.7, winWidth - 1.4, winHeight - 1.4,
-            bodyRadii.map(value => value - 1));
+            bodyRadii.map(value => Math.max(0, value - 1)));
         cr.stroke();
 
         if (mode === 'capsule') {
             const pillWidth = Math.round(Math.min(winWidth * 0.66, 210));
             const pillX = Math.round(x + (winWidth - pillWidth) / 2);
             const pillY = y + 9;
-            const pillHeight = Math.min(barHeight - 2, 24);
             cr.save();
             setColour(cr, palette.shadow);
             roundedPath(cr, pillX + 1, pillY + 3, pillWidth, pillHeight,
@@ -215,7 +222,6 @@ export function drawChromePreview(cr, width, height, mode, dark = false) {
             // The compact border keeps a small controls cluster at the top
             // right while the pointer is at the top edge.
             const pillWidth = Math.round(Math.min(winWidth * 0.42, 116));
-            const pillHeight = Math.min(barHeight - 2, 24);
             const pillX = x + winWidth - pillWidth - 9;
             const pillY = y + 9;
             const mid = pillY + pillHeight / 2;
@@ -264,7 +270,7 @@ export function drawChromePreview(cr, width, height, mode, dark = false) {
  */
 export const ChromeModePreview = GObject.registerClass(
 class ChromeModePreview extends Gtk.DrawingArea {
-    constructor(mode = 'always', dark = false) {
+    constructor(mode = 'always', dark = false, metrics = {}) {
         super({
             height_request: 132,
             hexpand: true,
@@ -273,8 +279,13 @@ class ChromeModePreview extends Gtk.DrawingArea {
         this.set_name('ssd-prefs-preview');
         this._mode = mode;
         this._dark = dark;
+        this._metrics = {
+            titlebarHeight: clamp(metrics.titlebarHeight ?? 37, 0, 64),
+            radius: clamp(metrics.radius ?? 15, 0, 32),
+        };
         this.set_draw_func((_area, cr, width, height) => {
-            drawChromePreview(cr, width, height, this._mode, this._dark);
+            drawChromePreview(cr, width, height, this._mode, this._dark,
+                this._metrics);
         });
     }
 
@@ -294,6 +305,22 @@ class ChromeModePreview extends Gtk.DrawingArea {
             return;
         this._dark = dark;
         this.queue_draw();
+    }
+
+    setMetrics(metrics = {}) {
+        const next = {
+            titlebarHeight: clamp(metrics.titlebarHeight ?? 37, 0, 64),
+            radius: clamp(metrics.radius ?? 15, 0, 32),
+        };
+        if (next.titlebarHeight === this._metrics.titlebarHeight &&
+            next.radius === this._metrics.radius)
+            return;
+        this._metrics = next;
+        this.queue_draw();
+    }
+
+    getMetrics() {
+        return {...this._metrics};
     }
 });
 
@@ -555,12 +582,23 @@ export function buildPreferencesWindow(window, settings) {
     const initialMode = Math.max(0,
         CHROME_MODES.indexOf(settings.get_string('chrome-mode')));
     const preview = new ChromeModePreview(CHROME_MODES[initialMode] ??
-        'always');
+        'always', false, {
+        titlebarHeight: settings.get_int('titlebar-height'),
+        radius: settings.get_int('corner-radius'),
+    });
     // Follow the system light/dark choice while the window is open.
     const styleManager = Adw.StyleManager.get_default();
     preview.setDark(styleManager.get_dark());
     let darkId = styleManager.connect('notify::dark',
         () => preview.setDark(styleManager.get_dark()));
+    const metricsSignal = () => preview.setMetrics({
+        titlebarHeight: settings.get_int('titlebar-height'),
+        radius: settings.get_int('corner-radius'),
+    });
+    const heightId = settings.connect('changed::titlebar-height',
+        metricsSignal);
+    const radiusId = settings.connect('changed::corner-radius',
+        metricsSignal);
 
     const modeRow = new Adw.ComboRow({
         title: 'Chrome mode',
@@ -600,6 +638,8 @@ export function buildPreferencesWindow(window, settings) {
         if (darkId)
             styleManager.disconnect(darkId);
         darkId = 0;
+        settings.disconnect(heightId);
+        settings.disconnect(radiusId);
     });
 
     const heightRow = buildSpinRow('ssd-prefs-titlebar-height',

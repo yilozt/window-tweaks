@@ -93,7 +93,8 @@ Current behaviour:
   `full`/`none` or one of the four modes, and `colors: false` keeps the theme
   colours for that app) update the live chrome; the extension's preferences
   window (`prefs.js`, built by `lib/prefsWindow.js`) edits all of them, shows
-  a short mode picker with a live drawing of the selected chrome, keeps the
+  a short mode picker with a live drawing of the selected chrome (it
+  follows the height, radius and light/dark choice), keeps the
   per-app rules as an add/remove list with a mode and a Sampled/Theme colour
   choice and a picker for the applications that are open now, can refresh the
   sampled colours, can drop the corner-radius override
@@ -124,7 +125,10 @@ extension is disabled.
 Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 
 - fullscreen scanout is only checked as "effect off, frame hidden" in the
-  headless shell, not on real hardware.
+  headless shell, not on real hardware;
+- monitor hotplug and the direct-scanout path still need the real session. A
+  devkit shell in the live session checked the chrome at scale 1.3333 on the
+  host GPU.
 
 Rounded Window Corners Native adds its own shader effect and shadow to normal
 windows. If it is enabled next to this extension, both effects apply to a
@@ -162,7 +166,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 360 checks
+extension/script/smoke-test.sh       # 365 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 19 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks

@@ -70,6 +70,9 @@ const chromeGroup = find(window, 'ssd-prefs-chrome-group');
 check('the window has the chrome settings group', chromeGroup !== null);
 const preview = find(window, 'ssd-prefs-preview');
 check('the window has a chrome mode preview', preview !== null);
+check('the preview starts with the current metrics',
+    preview?.getMetrics?.().titlebarHeight === 37 &&
+    preview?.getMetrics?.().radius === 15);
 check('the preview starts on the default mode',
     preview?.getMode?.() === 'always');
 chromeMode.selected = 1;
@@ -89,18 +92,21 @@ check('the capsule description mentions the hover pill',
     chromeGroup?.description?.includes('pill') === true);
 
 // The mode preview must draw every mode, and differently: render each one to
-// an offscreen surface and compare the pixels.
-function renderPreview(mode) {
+// an offscreen surface and compare the pixels. The optional metrics have to
+// change the drawing too, so the preview follows the height and radius rows.
+let previewSequence = 0;
+
+function renderPreview(mode, dark = false, metrics = {}) {
     const width = 320;
     const height = 160;
     const surface = new cairo.ImageSurface(cairo.Format.ARGB32, width,
         height);
     const cr = new cairo.Context(surface);
-    drawChromePreview(cr, width, height, mode, false);
+    drawChromePreview(cr, width, height, mode, dark, metrics);
     cr.$dispose?.();
     surface.flush();
     const path = GLib.build_filenamev([GLib.get_tmp_dir(),
-        `ssd-prefs-preview-${mode}.png`]);
+        `ssd-prefs-preview-${mode}-${previewSequence++}.png`]);
     surface.writeToPNG(path);
     surface.finish();
     const pixbuf = GdkPixbuf.Pixbuf.new_from_file(path);
@@ -156,6 +162,12 @@ check('the always preview draws a titlebar strip', alwaysShot && borderShot
 check('the border preview draws the hover cluster', borderShot
     ? pixelAt(borderShot, 273, 39).r < 120
     : false);
+const lowMetrics = renderPreview('always', false,
+    {titlebarHeight: 24, radius: 2});
+const highMetrics = renderPreview('always', false,
+    {titlebarHeight: 64, radius: 28});
+check('the preview drawing follows the height and radius',
+    checksum(lowMetrics) !== checksum(highMetrics));
 
 const height = find(window, 'ssd-prefs-titlebar-height');
 check('the window has a titlebar height row', height !== null);
@@ -163,6 +175,8 @@ check('the titlebar height shows the schema default', height?.value === 37);
 height.value = 44;
 check('changing the titlebar height writes the setting',
     settings.get_int('titlebar-height') === 44);
+check('the preview follows the titlebar height',
+    preview?.getMetrics?.().titlebarHeight === 44);
 
 const radius = find(window, 'ssd-prefs-corner-radius');
 check('the window has a corner radius row', radius !== null);
@@ -170,12 +184,16 @@ check('the corner radius shows the schema default', radius?.value === 15);
 radius.value = 4;
 check('changing the corner radius sets a user value',
     settings.get_int('corner-radius') === 4);
+check('the preview follows the corner radius',
+    preview?.getMetrics?.().radius === 4);
 
 const resetRadius = find(window, 'ssd-prefs-reset-radius');
 check('the window offers a system radius reset', resetRadius !== null);
 resetRadius.emit('clicked');
 check('the reset drops the corner radius override',
     settings.get_user_value('corner-radius') === null);
+check('the preview returns to the system radius',
+    preview?.getMetrics?.().radius === 15);
 
 const showTitle = find(window, 'ssd-prefs-show-title');
 check('the title switch mirrors the setting', showTitle?.active === true);

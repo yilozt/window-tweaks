@@ -515,7 +515,8 @@ Acceptance:
   colours for that app (`"colors": false`). The schema keys are
   edited in the extension's preferences window (`prefs.js` → `lib/prefsWindow.js`):
   a status row that reads the readiness marker, a short mode picker with a
-  live drawing of the selected chrome, spin rows for the
+  live drawing of the selected chrome that follows the height and radius,
+  spin rows for the
   height and radius, switches for the title,
   panel merge and colour sampling, a refresh action that increases
   `resample-colors`, a reset that drops the radius override so
@@ -616,7 +617,7 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (360 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (365 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   sampled frame rims, a proxy started before the extension, a
@@ -670,7 +671,8 @@ Acceptance:
   drop their maximize button, as libadwaita hides them. The preferences mode
   picker uses short labels (the selected value no longer ellipsizes) with the
   mode explanation in the group description and a live drawing of the chosen
-  chrome that follows the system light/dark choice; the per-app rule dropdowns
+  chrome that follows the system light/dark choice, the titlebar height and
+  the radius; the per-app rule dropdowns
   use short labels too, and a picker expands the applications that are open
   now so a rule starts from a real window. Maximized, fullscreen and natively
   tiled frames and top-edge overlay titlebars lose their rounded corners; the
@@ -686,7 +688,7 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 360 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 365 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, colour sampling of a live
   window and the sampled frame rim, the libadwaita rim and its high-contrast
@@ -730,7 +732,8 @@ Acceptance:
 - `extension/script/check-prefs.gjs`: builds the preferences window under
   the private shell's Wayland display, drives each row and compares the
   GSettings values, including the readiness status row, the mode picker with
-  its live preview description, the colour sampling switch, the per-app rule
+  its live preview description and its height and radius metrics, the
+  colour sampling switch, the per-app rule
   editor with its per-rule mode choice and its open-window picker, renders
   all four chrome previews offscreen and compares their pixels; the smoke test
   runs it and then opens the installed window through
@@ -765,7 +768,10 @@ Acceptance:
   budget.
 - `extension/script/install.sh`: user install/uninstall of the extension.
 - Real session: fullscreen 4K playback and scanout on hardware are still an
-  opt-in manual check.
+  opt-in manual check. A devkit Shell inside the live session at scale 1.3333
+  (host GPU) rendered the reserved titlebar, its controls and corners and all
+  four chrome modes; it is still a nested Shell, so direct scanout and a real
+  monitor hotplug remain open.
 
 ## 14. Risks and open questions
 

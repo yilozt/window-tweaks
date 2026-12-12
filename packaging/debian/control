@@ -6,12 +6,6 @@ Build-Depends: debhelper-compat (= 13),
  cargo,
  rustc (>= 1.89),
  pkgconf,
- libgtk-4-dev (>= 4.14),
- libadwaita-1-dev (>= 1.6),
- libgbm-dev,
- libdrm-dev,
- libegl-dev,
- libxkbcommon-dev,
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 Homepage: https://github.com/yilozt/gnome-ssd-proxy
@@ -23,8 +17,7 @@ Depends: ${shlibs:Depends},
  bash,
  dconf-gsettings-backend,
  libglib2.0-bin,
- systemd,
- libegl1
+ systemd
 Recommends: gnome-shell (>= 45)
 Provides: ssd-decoration-proxy
 Description: GNOME Shell frame for server-side Wayland decorations
@@ -37,8 +30,7 @@ Description: GNOME Shell frame for server-side Wayland decorations
  The package installs systemd user unit templates, a user preset, an XDG
  autostart setup entry and the Shell extension; it does not install a
  system-manager unit and does not enable or start anything at package-install
- time.
- .
- The legacy router, nested frame and standalone settings app are still built
- and installed by this transitional package until the nested backend is
- removed; the session integration is the Shell frame route.
+ time. The extension's preferences window (opened from the GNOME Extensions
+ app or with `gnome-extensions prefs ssd-frame@local`) edits the chrome
+ settings. The frozen nested router/frame backend is not part of this
+ package.

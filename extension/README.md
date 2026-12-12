@@ -1,7 +1,7 @@
 # SSD Frame — Shell extension
 
-**Status: P1-P3 and P6 implemented; P4 switchover and real-session scanout
-are open.** It draws a real titlebar for windows
+**Status: P0-P3 and P6 implemented; the P4 nested-source deletion and the
+real-session scanout check are open.** It draws a real titlebar for windows
 tagged
 `ssd-frame:ssd` by [`apps/ssd-decoration-proxy`](../apps/ssd-decoration-proxy)
 and leaves every other window a normal Mutter window. The client is not
@@ -84,10 +84,10 @@ or older than 90 s, so a client keeps its CSD instead of losing its chrome.
 
 Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 
-- the one-way session switchover: the Shell route has a socket-activated user
-  service and a login setup entry, but the shipped session still starts the
-  router/nested backend, so non-Shell launchers, D-Bus activated apps and the
-  old router are not moved;
+- the frozen nested backend's sources are still in the tree; no package ships
+  them and the session route no longer starts them, but deleting
+  `apps/ssd-decoration-proxy`, `extension`, `extension` and their
+  docs/checks is the remaining P4 work;
 - fullscreen scanout is only checked as "effect off, frame hidden" in the
   headless shell, not on real hardware.
 

@@ -475,12 +475,11 @@ Acceptance:
   modal toplevels, and the extension's preferences window (Adw pages for the
   chrome keys and an add/remove per-app rule editor). `panel-merge=false`
   keeps a maximized window on the overlay strip instead of the panel.
-- **P4 — latency + switchover. Latency verified; session login integration
-  done, switchover open.** The
+- **P4 — latency + switchover. Latency verified; the package and session
+  switchover is done, the nested-source deletion is open.** The
   latency check meets p50 ≤ native + 1 ms and p95 ≤ native + 2 ms with the
-  decorated probe. The recipes now build and install the proxy and the Shell
-  extension (plus its schema); the nested route and `ssd-frame` packaging
-  still exist, and the shipped session still starts the router. The proxy has
+  decorated probe. The recipes build only the proxy and stage the Shell frame
+  session route; no package ships the nested host. The proxy has
   a listening session mode, a systemd user socket that activates the service
   on the first client, a session helper
   (`ssd-decoration-session --setup/--run`) and a per-user installer
@@ -492,17 +491,16 @@ Acceptance:
   `--prefix`, `--sysconfdir` and `--destdir` writes the helpers below the
   prefix, the user unit templates and the `80-ssd-decoration-proxy.preset`
   below `$PREFIX/lib`, the login entry below `$SYSCONFDIR/xdg/autostart`, the
-  extension below `$PREFIX/share/gnome-shell/extensions` with the extension
-  and appearance schemas in `$PREFIX/share/glib-2.0/schemas` (no local
-  `schemas/` copy, no compiled cache in a staging root), plus the settings
-  desktop entry, icon and docs. It never calls `systemctl`, `gnome-extensions`
-  or dconf there, and never inspects the caller's home. `check-install.sh`
-  exercises the installer in an
-  isolated XDG tree: `--no-enable` writes the units, proxy, helper, login
-  entry and compiled extension, the enabled path records the display and
-  starts the socket through fake `systemctl`/`gnome-extensions`, and
-  `--uninstall` removes them, and a staged `--system` install/`--uninstall`
-  checks the logical `/usr` paths, the schema split and the untouched user
+  extension below `$PREFIX/share/gnome-shell/extensions` with its schema in
+  `$PREFIX/share/glib-2.0/schemas` (no local `schemas/` copy, no compiled
+  cache in a staging root), plus the docs. It never calls `systemctl`,
+  `gnome-extensions` or dconf there, and never inspects the caller's home.
+  `check-install.sh` exercises the installer in an isolated XDG tree:
+  `--no-enable` writes the units, proxy, helper, login entry and compiled
+  extension, the enabled path records the display and starts the socket
+  through fake `systemctl`/`gnome-extensions`, and `--uninstall` removes them,
+  and a staged `--system` install/`--uninstall` checks the logical `/usr`
+  paths, the schema split, the absent nested payload and the untouched user
   state. An enabled install also retires the old
   `ssd-decoration-proxy` route before the Shell frame socket claims `wayland-ssd`: it
   stops and disables the old user socket and service, hides the old login
@@ -522,11 +520,13 @@ Acceptance:
   reported as listening. The installer's enabled path now switches the
   session default away from the old router (its units, login entry and launch
   extension are retired), while non-Shell launchers use
-  `ssd-decoration-session --run`. The nested host, its packaging and its
-  separate installer are the remaining switchover work: the distribution
-  recipes now call the Shell frame `--system` installer and stage the Shell
-  frame session route, and still build the frozen nested binaries until that
-  backend is removed.
+  `ssd-decoration-session --run`. The distribution recipes now build only the
+  proxy and call the Shell frame `--system` installer, so packages ship the
+  proxy, helper, units, login entry, extension and its schema instead of the
+  nested router/frame/settings payload; `--uninstall` still removes the
+  appearance schema, settings launcher and icon a transitional install left.
+  Deleting the frozen nested sources (and their remaining docs and checks) is
+  the switchover work that is still open.
 - **P5 — tests. Mostly done.** Headless Shell smoke test (199 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, an extension
@@ -638,9 +638,10 @@ Acceptance:
 - The Shell-frame installer's enabled path is the session default switch: it
   disables the old router units and launch extension and hides its login
   setup entry, then owns `wayland-ssd`. The distribution recipes call its
-  `--system` path, so packages stage the Shell frame layout. The nested
-  host/packaging is not deleted yet; removing it and its separate installer is
-  P4's remaining work.
+  `--system` path and build only `ssd-decoration-proxy`, so packages stage the
+  Shell frame layout and no nested payload. The frozen nested sources are not
+  deleted yet; removing them and their separate installer is P4's remaining
+  work.
 - `ssd-frame` (the nested host) is frozen and kept as the interim/reference
   backend; its 8c numbers remain in [`latency.md`](latency.md).
 - There is no per-client fallback between the two backends: the proxy

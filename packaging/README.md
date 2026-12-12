@@ -7,26 +7,28 @@ route: the `ssd-decoration-proxy`, its per-user session helper, user unit
 templates, the login setup entry and the `ssd-frame@local` GNOME Shell
 extension with its settings schema.
 
-The frozen nested backend (router, frame and standalone settings app) is still
-built and installed by these recipes until that backend is removed, but it no
-longer owns the session: the recipes call
+The frozen nested backend (router, frame and standalone settings app) is not
+built or shipped by these recipes: they call
 `apps/ssd-decoration-proxy/script/install-session.sh --system`, not the old
-router installer. They also provide the virtual name `ssd-decoration-proxy`.
+router installer, and the package payload is the Shell frame route only. The
+recipes still provide the virtual name `ssd-decoration-proxy` for packages that depend
+on the retired name.
 
 The recipes use `https://github.com/yilozt/gnome-ssd-proxy` as the project
-URL. The shared schema identity is `org.gnome.shell.extensions.window-tweaks`; the settings
-app identity is `org.gnome.shell.extensions.window-tweaks.Settings`. If the project gets a
-different public origin, update all recipes together; `check-recipes.sh` fails
-if they diverge.
+URL. The packaged settings schema is
+`org.gnome.shell.extensions.ssd-frame`. If the project gets a different public
+origin, update all recipes together; `check-recipes.sh` fails if they
+diverge.
 
-The recipes are packaging only. They do not modify the installer, the
-router/frame sources or the long-running session contract described in
-`docs/system-packaging.md`.
+The recipes are packaging only. They do not modify the installer or the
+long-running session contract described in `docs/system-packaging.md`. The
+nested sources remain in the tree as a frozen reference; no recipe builds
+them.
 
 ## What the package installs
 
-The recipes build four binaries and then call the Shell frame installer with
-`--system --prefix /usr --sysconfdir /etc --destdir <package root>`:
+The recipes build the decoration proxy and call the Shell frame installer
+with `--system --prefix /usr --sysconfdir /etc --destdir <package root>`:
 
 | Path | Purpose |
 | --- | --- |
@@ -38,18 +40,15 @@ The recipes build four binaries and then call the Shell frame installer with
 | `/usr/share/gnome-shell/extensions/ssd-frame@local/` | Shell frame backend and preferences window |
 | `/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml` | Shell frame settings schema |
 | `/usr/share/doc/ssd-frame/` | session, Shell frame, packaging and latency docs |
-| `/usr/bin/ssd-decoration-proxy` | legacy nested session router, until the backend is removed |
-| `/usr/bin/ssd-frame` | legacy nested compositor, until the backend is removed |
-| `/usr/bin/extension/prefs.js` | legacy standalone appearance app |
-| `/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml` | legacy shared appearance schema |
-| `/usr/share/applications/org.gnome.shell.extensions.window-tweaks.Settings.desktop` | legacy settings app launcher |
-| `/usr/share/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg` | legacy settings app icon |
 | `/usr/share/licenses/ssd-frame/` (Arch) or `/usr/share/doc/ssd-frame/` (Debian) | license files |
 
-The recipes fail the build when the legacy settings binary, desktop entry or
-icon is missing, so a release package still carries the complete nested
-payload while it exists. `install-session.sh --system --destdir` stages the
-schema XMLs but deliberately does not write `gschemas.compiled`; the
+The settings window is the extension's preferences page: open it from the
+GNOME Extensions app or with `gnome-extensions prefs ssd-frame@local`. The
+package ships no standalone settings binary, launcher or appearance schema;
+`install-session.sh --uninstall` still removes those files when a previous
+transitional package left them behind.
+`install-session.sh --system --destdir` stages the extension schema XML but
+deliberately does not write `gschemas.compiled`; the
 distribution's GLib schema trigger runs `glib-compile-schemas` on
 `/usr/share/glib-2.0/schemas` when the package is unpacked. Arch additionally
 runs it from `ssd-frame.install` for post-install and post-upgrade.
@@ -60,27 +59,24 @@ deletes the user's dconf values.
 
 ## Build and runtime dependencies
 
-These are the actual pkg-config/system libraries used by the workspace. The
-GTK 4 and libadwaita versions are the crate feature floors (`gtk4` 4.14 and
-libadwaita 1.6).
+The packaged proxy is a pure Rust Wayland client: it links only libc and
+libgcc, so the package needs no GTK, libadwaita, DRM, GBM, EGL or xkbcommon
+development or runtime libraries. The remaining dependencies are the helper
+shell, the user manager, the schema compiler and the GSettings backend; the
+chrome itself runs inside the running GNOME Shell.
 
 | Needed for | Arch | Debian/Ubuntu |
 | --- | --- | --- |
 | Rust workspace, edition 2024 / MSRV 1.89 | `rust` (provides `cargo`, `rustc`) | `cargo`, `rustc (>= 1.89)` |
-| pkg-config probes in `-sys` crates | `pkgconf` | `pkgconf` |
-| frame UI | `gtk4`, `libadwaita` | `libgtk-4-dev (>= 4.14)`, `libadwaita-1-dev (>= 1.6)` |
-| appearance schema, `glib-compile-schemas` and dconf backend | `glib2`, `dconf` | `libglib2.0-bin`, `dconf-gsettings-backend` |
-| nested renderer (GBM/DRM) | `mesa` (owns `libgbm`), `libdrm` | `libgbm-dev`, `libdrm-dev` |
-| EGL runtime used by Smithay | `mesa` (with `libglvnd`) | `libegl-dev`, `libegl1` |
-| keyboard handling | `libxkbcommon` | `libxkbcommon-dev` |
-| Wayland session | `wayland` | pulled by GTK/libwayland |
+| build tooling alongside the C toolchain | `pkgconf` | `pkgconf` |
+| extension schema, `glib-compile-schemas` and dconf backend | `glib2`, `dconf` | `libglib2.0-bin`, `dconf-gsettings-backend` |
 | helpers and user manager | `bash`, `systemd` | `bash`, `systemd` |
 | Shell integration (optional at runtime) | `gnome-shell` (optdepend) | `gnome-shell` (Recommends) |
 
-There is no separate Arch `gbm` package: `mesa` owns `libgbm.so`. Do not add a
-`gbm` dependency on Arch. Xwayland, libinput, libseat, Vulkan and the X11
-Smithay backends are not enabled by `extension/Cargo.toml`, so their
-development packages are not build dependencies.
+The nested host's GTK/libadwaita/GBM/Smithay dependencies are not part of a
+package build. Xwayland, libinput, libseat, Vulkan and the X11 backends were
+only enabled by the frozen `extension/Cargo.toml` and stay out of the
+recipes.
 
 ## Arch Linux
 
@@ -139,9 +135,9 @@ dpkg-deb -c ../ssd-frame_0.1.0_amd64.deb | sort
 dpkg-deb -I ../ssd-frame_0.1.0_amd64.deb
 ```
 
-`debian/install` copies the freshly built binaries (proxy, plus the legacy
-router, frame and settings app) from `debian/cargo-target/release/`.
-`debian/rules` builds all four cargo packages, calls
+`debian/install` copies the freshly built proxy from
+`debian/cargo-target/release/`. `debian/rules` builds only
+`ssd-decoration-proxy`, calls
 `apps/ssd-decoration-proxy/script/install-session.sh --system --prefix /usr
 --sysconfdir /etc --destdir $(CURDIR)/debian/ssd-frame`, and skips cargo
 tests because the session tests need a live Wayland session. The package
@@ -222,11 +218,12 @@ default `XDG_DATA_DIRS`. A custom prefix would require the packager to add
 not write dconf. The shipped session starts the Shell frame socket and the
 extension routes Shell launches at the proxy.
 
-The appearance schema is system-wide, but every value is per user. The
-`extension/prefs.js` app writes only through `gio::Settings` (dconf); the
+The extension schema is system-wide, but every value is per user. The
+extension's preferences window writes only through GSettings (dconf); the
 package does not seed values, and `pacman -R`, `apt remove` or `rpm -e` only
 remove the schema file. Existing dconf values are kept and apply again if the
-package is reinstalled.
+package is reinstalled. A missing schema disables the extension's settings,
+not its chrome: `Extension.getSettings()` fails and the extension logs it.
 
 Distributions that prefer their own login hook can pass `--no-autostart` to
 the installer and drop the `/etc/xdg/autostart` entry. `--no-enable` omits the
@@ -248,11 +245,9 @@ rpmbuild -ba packaging/rpm/ssd-frame.spec
 The spec uses the same `--system --prefix /usr --sysconfdir /etc --destdir`
 Shell frame installer path and installs systemd **user** unit templates, not a
 system-manager unit. It requires `glib2` and `dconf` and lists the Shell frame
-schema, the legacy appearance schema, the settings desktop entry and icon;
-`glib2`'s file trigger compiles the schemas. The BuildRequires are listed in
-the spec for Fedora's `gtk4-devel`, `libadwaita-devel`, `mesa-libgbm-devel`,
-`wayland-devel` and `wayland-protocols-devel` names; they still cover the
-transitional nested payload.
+extension and its schema; `glib2`'s file trigger compiles the schema. The
+spec builds only `ssd-decoration-proxy`, so it needs no GTK, libadwaita, DRM,
+GBM, EGL or xkbcommon development packages.
 
 ## openSUSE and local osc
 
@@ -312,7 +307,7 @@ The existing `apps/ssd-decoration-proxy/script/check-install.sh` is the
 authoritative test of the Shell frame installer's staged layout, permissions,
 uninstall behaviour and per-user no-touch contract. The legacy
 `packaging/check-recipes.sh` still covers the frozen nested
-installer until that backend is removed.
+installer source until it is deleted.
 
 ## Remaining distro-specific gaps
 
@@ -350,8 +345,8 @@ was generated and nothing was uploaded.
   openSUSE `.changes` and the Cargo manifests are kept in sync manually.
   Update them together with a new release; `check-recipes.sh` catches the
   openSUSE copies and `Cargo.toml` mismatch, not every combination.
-- The recipes still require `extension/`,
-  `data/org.gnome.shell.extensions.window-tweaks.Settings.desktop` and
-  `data/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg`
-  because the transitional package ships the nested payload. Remove those
-  requirements together with that backend.
+- The frozen nested sources (`apps/ssd-decoration-proxy`, `extension`,
+  `extension`, `extension/lib`, the appearance schema
+  and its desktop/icon) are no longer packaged but still in the tree. Delete
+  them together with their remaining docs and checks once the Shell frame
+  route has passed a real-session acceptance run.

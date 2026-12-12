@@ -2,19 +2,22 @@
 
 `packaging/opensuse/ssd-frame.spec` is the openSUSE variant. It uses
 openSUSE package names and ships the same per-user layout as the Fedora RPM
-spec. The dependency mapping from the Fedora spec is:
+spec: the `ssd-decoration-proxy` binary, the session helper, systemd **user**
+unit templates, the login setup entry and the `ssd-frame@local` GNOME Shell
+extension with its schema. The dependency mapping from the Fedora spec is:
 
-| Fedora BuildRequires | openSUSE equivalent |
+| Fedora | openSUSE |
 | --- | --- |
-| `gtk4-devel` | `gtk4-devel` |
-| `libadwaita-devel` | `libadwaita-devel` |
-| `libdrm-devel` | `libdrm-devel` |
-| `mesa-libgbm-devel` | `Mesa-libgbm-devel` |
-| `libxkbcommon-devel` | `libxkbcommon-devel` |
-| `wayland-devel` | `wayland-devel` |
-| `wayland-protocols-devel` | `wayland-protocols-devel` |
-| `systemd-rpm-macros` | `systemd-rpm-macros` |
+| `cargo`, `rust` | `cargo`, `rust` |
 | `pkgconfig` | `pkgconf-pkg-config` |
+| `systemd-rpm-macros` | `systemd-rpm-macros` |
+| `glib2` | `glib2` |
+| `dconf` | `dconf` |
+
+The proxy is a pure Rust Wayland client; it links no GTK, libadwaita, DRM,
+GBM, EGL or xkbcommon library, so the recipe does not pull those development
+packages. `gnome-shell` is a runtime recommendation, not a build dependency:
+the chrome is drawn by the extension inside the running Shell.
 
 ## Local osc project and staging
 

@@ -1,11 +1,10 @@
 #!/usr/bin/make -f
 
 # Cargo is not one of debhelper's built-in build systems, so build, install
-# and clean are explicit. The binaries are listed in debian/install; the
-# session installer stages the integration files (proxy helper, user unit
-# templates, preset, autostart entry, Shell extension and docs). The legacy
-# router/frame/settings binaries stay in the package until the nested backend
-# is removed.
+# and clean are explicit. The binary is listed in debian/install; the session
+# installer stages the integration files (proxy helper, user unit templates,
+# preset, autostart entry, Shell extension, extension schema and docs). The
+# frozen nested host (router/frame/settings) is not built or shipped.
 #
 # When packaging/debian/vendor exists (created by packaging/debian/vendor.sh,
 # and copied to debian/vendor by `cp -a packaging/debian .`), the build uses
@@ -34,27 +33,17 @@ override_dh_auto_configure:
 	fi
 
 override_dh_auto_build:
-	@# A release build must include the settings app and its data files.
-	@missing=0; for asset in \
-		extension/Cargo.toml \
-		data/org.gnome.shell.extensions.window-tweaks.Settings.desktop \
-		data/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg; do \
-		if [ ! -e "$$asset" ]; then \
-			echo "error: release build is missing $$asset" >&2; \
-			missing=1; \
-		fi; \
-	done; \
-	[ "$$missing" -eq 0 ] || exit 1
 	cargo build --release --locked $(CARGO_OFFLINE) $(CARGO_VENDOR_CONFIG) \
-		--package ssd-decoration-proxy --package ssd-frame --package extension/prefs.js --package ssd-decoration-proxy
+		--package ssd-decoration-proxy
 
 override_dh_auto_test:
-	@# The router tests need a live Wayland session; the headless session
+	@# The session tests need a live Wayland session; the headless session
 	@# tests are run separately (see packaging/README.md).
 
 override_dh_auto_install:
-	@# The installer stages the schema XMLs but not gschemas.compiled; dh and
-	@# the GLib package trigger compile /usr/share/glib-2.0/schemas on unpack.
+	@# The installer stages the extension schema but not gschemas.compiled; dh
+	@# and the GLib package trigger compile /usr/share/glib-2.0/schemas on
+	@# unpack.
 	apps/ssd-decoration-proxy/script/install-session.sh --system \
 		--prefix /usr \
 		--sysconfdir /etc \

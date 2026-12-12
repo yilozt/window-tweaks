@@ -1,7 +1,4 @@
 debian/cargo-target/release/ssd-decoration-proxy usr/bin
-debian/cargo-target/release/ssd-frame usr/bin
-debian/cargo-target/release/extension/prefs.js usr/bin
-debian/cargo-target/release/ssd-decoration-proxy usr/bin
 LICENSE usr/share/doc/ssd-frame
 wl-proxy/LICENSE-MIT usr/share/doc/ssd-frame
 wl-proxy/LICENSE-APACHE usr/share/doc/ssd-frame

@@ -2,5 +2,5 @@
 Mon Oct 26 04:00:00 UTC 2026 - packaging@ssd-frame.invalid
 
 - Initial openSUSE package for ssd-frame 0.1.0.
-- Ship the shared appearance schema, extension/prefs.js app, desktop entry and
-  icon.
+- Ship the Shell frame route: decoration proxy, session helper, user unit
+  templates, login setup entry and the GNOME Shell extension with its schema.

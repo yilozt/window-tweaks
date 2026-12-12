@@ -14,8 +14,8 @@
 # absolute prefix (default /usr), systemd *user* unit templates below
 # $PREFIX/lib/systemd/user (not units for the system manager), a user preset,
 # an /etc/xdg/autostart entry, the extension below
-# $PREFIX/share/gnome-shell/extensions and the extension plus appearance
-# schemas below $PREFIX/share/glib-2.0/schemas. --destdir prepends a package
+# $PREFIX/share/gnome-shell/extensions and its schema below
+# $PREFIX/share/glib-2.0/schemas. --destdir prepends a package
 # staging root and leaves the compiled schema cache to the distribution's GLib
 # trigger; --sysconfdir overrides where the autostart entry goes. A system
 # install never talks to a user manager, dconf or gnome-extensions and never
@@ -54,9 +54,6 @@ UUID=ssd-frame@local
 PRESET_NAME=80-ssd-decoration-proxy.preset
 SCHEMA_ID=org.gnome.shell.extensions.window-tweaks
 SETTINGS_ID=org.gnome.shell.extensions.window-tweaks.Settings
-SCHEMA_FILE=$ROOT/data/$SCHEMA_ID.gschema.xml
-SETTINGS_DESKTOP=$ROOT/data/$SETTINGS_ID.desktop
-SETTINGS_ICON=$ROOT/data/icons/hicolor/scalable/apps/$SETTINGS_ID.svg
 SYSTEM=0
 PREFIX=
 SYSCONFDIR=
@@ -288,6 +285,8 @@ if [ "$UNINSTALL" = 1 ]; then
         rm -f "$(stage "$PRESET_DIR")/$PRESET_NAME"
     fi
     if [ -n "$SCHEMA_DIR" ]; then
+        # The appearance schema and the settings launcher/icon came from the
+        # transitional nested payload; remove them from older installs.
         rm -f "$(stage "$SCHEMA_DIR")/$SCHEMA_ID.gschema.xml" \
             "$(stage "$SCHEMA_DIR")/org.gnome.shell.extensions.ssd-frame.gschema.xml" \
             "$(stage "$APPLICATIONS_DIR")/$SETTINGS_ID.desktop" \
@@ -364,35 +363,17 @@ if [ "$SYSTEM" = 1 ]; then
     [ -n "$DESTDIR" ] && EXT_ARGS+=(--destdir "$DESTDIR")
     "$ROOT/extension/script/install.sh" "${EXT_ARGS[@]}"
 
-    # The appearance schema and the settings app belong to the same user-facing
-    # surface as the Shell chrome; a package needs both to show the settings
-    # window. They stay out of the user route, which the app installs itself.
-    mkdir -p "$(stage "$SCHEMA_DIR")" "$(stage "$DOC_DIR")"
-    install -m644 "$SCHEMA_FILE" "$(stage "$SCHEMA_DIR")/$SCHEMA_ID.gschema.xml"
-    if [ -f "$SETTINGS_DESKTOP" ]; then
-        install -d -m755 "$(stage "$APPLICATIONS_DIR")"
-        install -m644 "$SETTINGS_DESKTOP" \
-            "$(stage "$APPLICATIONS_DIR")/$SETTINGS_ID.desktop"
-    fi
-    if [ -f "$SETTINGS_ICON" ]; then
-        install -d -m755 "$(stage "$ICONS_DIR")"
-        install -m644 "$SETTINGS_ICON" \
-            "$(stage "$ICONS_DIR")/$SETTINGS_ID.svg"
-    fi
+    # Only the Shell frame payload is staged. The nested host's appearance
+    # schema, settings app launcher and icon belong to the frozen nested
+    # backend, which no package ships; --uninstall still removes files left by
+    # an older transitional package.
+    mkdir -p "$(stage "$DOC_DIR")"
 
     for doc in architecture.md session.md appmenu.md client-identity.md \
         system-packaging.md appearance.md appearance.en.md shell-frame.md \
         latency.md; do
         install -m644 "$ROOT/docs/$doc" "$(stage "$DOC_DIR")/$doc"
     done
-
-    if [ -n "$DESTDIR" ]; then
-        echo "note: staged $SCHEMA_DIR/$SCHEMA_ID.gschema.xml; glib-compile-schemas is left to the package's GLib trigger"
-    elif command -v glib-compile-schemas >/dev/null 2>&1; then
-        glib-compile-schemas "$SCHEMA_DIR"
-    else
-        echo "warning: glib-compile-schemas not found; run it on $SCHEMA_DIR" >&2
-    fi
 
     echo
     echo "staged the Shell frame session layout (prefix $PREFIX):"

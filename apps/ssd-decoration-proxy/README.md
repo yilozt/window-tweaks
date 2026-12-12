@@ -98,14 +98,16 @@ It writes the proxy and helper below `$PREFIX/bin`, the user unit templates
 and `80-ssd-decoration-proxy.preset` below `$PREFIX/lib`, the login entry
 below `$SYSCONFDIR/xdg/autostart` (omit it with `--no-autostart`), the
 extension below `$PREFIX/share/gnome-shell/extensions/ssd-frame@local` with
-its schema next to the appearance schema in `$PREFIX/share/glib-2.0/schemas`,
-and the settings desktop entry, icon and docs. The extension keeps no local
-`schemas/` copy, so `Extension.getSettings()` uses the default schema source;
-a staging root never gets `gschemas.compiled`, which the distribution's GLib
-trigger compiles. `--no-enable` omits the user preset. A system install never
-calls `systemctl`, `gnome-extensions` or dconf, never returns the user to the
-old route and never reads the caller's home, so it is safe for a package
-build; `check-install.sh` covers the staged layout and its uninstall.
+its schema in `$PREFIX/share/glib-2.0/schemas`, and the docs. The extension
+keeps no local `schemas/` copy, so `Extension.getSettings()` uses the default
+schema source; a staging root never gets `gschemas.compiled`, which the
+distribution's GLib trigger compiles. `--no-enable` omits the user preset. A
+system install never calls `systemctl`, `gnome-extensions` or dconf, never
+returns the user to the old route and never reads the caller's home, so it is
+safe for a package build; `check-install.sh` covers the staged layout and its
+uninstall, including the removal of nested-payload files left by a
+transitional package. The settings window is the extension's preferences
+page (`gnome-extensions prefs ssd-frame@local`), not a separate app.
 
 A session helper runs clients through the proxy without touching the global
 environment:

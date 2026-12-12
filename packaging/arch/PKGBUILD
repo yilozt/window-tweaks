@@ -24,19 +24,15 @@ depends=(
     'bash'
     'dconf'
     'glib2'
-    'gtk4'
-    'libadwaita'
-    'libdrm'
-    'libxkbcommon'
-    'mesa'
     'systemd'
-    'wayland'
 )
 makedepends=(
     'rust'
     'pkgconf'
 )
 optdepends=('gnome-shell: the Shell frame extension (ssd-frame@local)')
+# Compatibility name for installs that still depend on the retired router
+# package; this package no longer ships an ssd-decoration-proxy binary.
 provides=('ssd-decoration-proxy')
 install="$pkgname.install"
 backup=('etc/xdg/autostart/ssd-decoration-session-setup.desktop')
@@ -76,37 +72,17 @@ prepare() {
 build() {
     cd "$srcdir/source"
 
-    # A release package must ship the settings app and its data files. Fail
-    # here instead of producing a package with a schema but no way to edit it.
-    local asset
-    for asset in extension/Cargo.toml \
-        data/org.gnome.shell.extensions.window-tweaks.Settings.desktop \
-        data/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg; do
-        if [[ ! -e $asset ]]; then
-            echo "error: release build is missing $asset" >&2
-            echo "error: build extension/prefs.js and its desktop/icon first" >&2
-            return 1
-        fi
-    done
-
     export CARGO_TARGET_DIR="$srcdir/target"
-    cargo build --release --locked --package ssd-decoration-proxy --package ssd-frame --package extension/prefs.js --package ssd-decoration-proxy
+    cargo build --release --locked --package ssd-decoration-proxy
 }
 
 package() {
     cd "$srcdir/source"
 
-    # The session installer deliberately does not own the legacy router/frame
-    # binaries, so install the freshly built ones first. It then stages the
-    # Shell frame proxy, helper, user unit templates, preset, autostart entry,
-    # Shell extension, schemas and documentation below $pkgdir. The nested
-    # binaries stay in the package until that backend is removed.
-    install -Dm755 "$srcdir/target/release/ssd-decoration-proxy" \
-        "$pkgdir/usr/bin/ssd-decoration-proxy"
-    install -Dm755 "$srcdir/target/release/ssd-frame" \
-        "$pkgdir/usr/bin/ssd-frame"
-    install -Dm755 "$srcdir/target/release/extension/prefs.js" \
-        "$pkgdir/usr/bin/extension/prefs.js"
+    # The recipe owns the proxy binary; the session installer stages the
+    # helper, user unit templates, preset, autostart entry, Shell extension,
+    # extension schema and documentation below $pkgdir. The frozen nested
+    # host (router/frame/settings) is not part of the payload.
     install -Dm755 "$srcdir/target/release/ssd-decoration-proxy" \
         "$pkgdir/usr/bin/ssd-decoration-proxy"
 

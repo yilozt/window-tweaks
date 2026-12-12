@@ -391,8 +391,8 @@ check "system install keeps no local extension schema copy" \
     test ! -e "$SYS_EXTENSION/schemas"
 check "system install writes the extension schema" \
     test -f "$SYS_SCHEMAS/org.gnome.shell.extensions.ssd-frame.gschema.xml"
-check "system install writes the appearance schema" \
-    test -f "$SYS_SCHEMAS/org.gnome.shell.extensions.window-tweaks.gschema.xml"
+check "system install writes no nested appearance schema" \
+    test ! -e "$SYS_SCHEMAS/org.gnome.shell.extensions.window-tweaks.gschema.xml"
 check "system install ships no compiled schema cache" \
     test ! -e "$SYS_SCHEMAS/gschemas.compiled"
 if command -v glib-compile-schemas >/dev/null 2>&1; then
@@ -401,10 +401,10 @@ if command -v glib-compile-schemas >/dev/null 2>&1; then
 else
     echo "skip staged schema compile (glib-compile-schemas not installed)"
 fi
-check "system install writes the settings desktop entry" \
-    test -f "$SYS_STAGE/usr/share/applications/org.gnome.shell.extensions.window-tweaks.Settings.desktop"
-check "system install writes the settings icon" \
-    test -f "$SYS_STAGE/usr/share/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg"
+check "system install ships no nested settings launcher" \
+    test ! -e "$SYS_STAGE/usr/share/applications/org.gnome.shell.extensions.window-tweaks.Settings.desktop"
+check "system install ships no nested settings icon" \
+    test ! -e "$SYS_STAGE/usr/share/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg"
 check "system install writes the documentation" \
     test -f "$SYS_STAGE/usr/share/doc/ssd-frame/shell-frame.md"
 check "system install writes no system-manager unit" \
@@ -416,11 +416,25 @@ check "system install does not call gnome-extensions" \
 check "system install does not call systemctl" \
     bash -c '! test -s "$1"' _ "$SSD_DECORATION_FAKE_SYSTEMCTL_LOG"
 
+# A package upgrade from the transitional nested payload leaves these files
+# behind (the new package no longer owns them); --uninstall removes them.
+mkdir -p "$SYS_STAGE/usr/share/applications" \
+    "$SYS_STAGE/usr/share/icons/hicolor/scalable/apps"
+: > "$SYS_SCHEMAS/org.gnome.shell.extensions.window-tweaks.gschema.xml"
+: > "$SYS_STAGE/usr/share/applications/org.gnome.shell.extensions.window-tweaks.Settings.desktop"
+: > "$SYS_STAGE/usr/share/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg"
+
 if ! "$HERE/install-session.sh" --system --prefix /usr --sysconfdir /etc \
     --destdir "$SYS_STAGE" --uninstall >"$ART/uninstall-system.out" 2>&1; then
     fail "system uninstaller failed"
 fi
 cat "$ART/uninstall-system.out"
+check "system uninstall removes the nested appearance schema" \
+    test ! -e "$SYS_SCHEMAS/org.gnome.shell.extensions.window-tweaks.gschema.xml"
+check "system uninstall removes the nested settings launcher" \
+    test ! -e "$SYS_STAGE/usr/share/applications/org.gnome.shell.extensions.window-tweaks.Settings.desktop"
+check "system uninstall removes the nested settings icon" \
+    test ! -e "$SYS_STAGE/usr/share/icons/hicolor/scalable/apps/org.gnome.shell.extensions.window-tweaks.Settings.svg"
 check "system uninstall removes every staged file" \
     bash -c '! find "$1" -type f | grep -q .' _ "$SYS_STAGE"
 check "system uninstall leaves the caller's home alone" \

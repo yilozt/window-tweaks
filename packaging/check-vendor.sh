@@ -1,5 +1,5 @@
 #!/bin/bash
-# Prove that a vendored, network-free build of the router and frame works.
+# Prove that a vendored, network-free build of the decoration proxy works.
 #
 #   packaging/check-vendor.sh
 #
@@ -9,7 +9,7 @@
 #
 #   CARGO_HOME=<empty scratch dir>
 #   CARGO_NET_OFFLINE=true
-#   cargo build --release --locked --offline -p ssd-decoration-proxy -p ssd-frame -p extension/prefs.js
+#   cargo build --release --locked --offline -p ssd-decoration-proxy
 #
 # An empty CARGO_HOME is intentional: it proves the build cannot read the
 # caller's registry cache. The vendor step itself still needs the cache or the
@@ -23,7 +23,7 @@
 #   SSD_VENDOR_CHECK_KEEP  1 to keep the scratch tree and target directory
 #   TMPDIR                 parent for the default scratch directory
 #
-# Exit status: 0 only if the offline build succeeds and both binaries exist.
+# Exit status: 0 only if the offline build succeeds and the proxy exists.
 
 set -euo pipefail
 
@@ -105,7 +105,7 @@ echo "   vendor mode: $VENDOR_MODE ($CRATES crates)"
 echo "   empty CARGO_HOME: $ART/cargo-home"
 echo "   target: $ART/target"
 echo
-echo "== cargo build --release --locked --offline -p ssd-decoration-proxy -p ssd-frame -p extension/prefs.js =="
+echo "== cargo build --release --locked --offline -p ssd-decoration-proxy =="
 
 START=$SECONDS
 if ! (
@@ -115,7 +115,7 @@ if ! (
         CARGO_NET_OFFLINE=true \
         CARGO_TARGET_DIR="$ART/target" \
         CARGO_TERM_COLOR=never \
-        cargo build --release --locked --offline -p ssd-decoration-proxy -p ssd-frame -p extension/prefs.js
+        cargo build --release --locked --offline -p ssd-decoration-proxy
 ) 2>&1 | tee "$LOG"; then
     echo "FAIL: offline vendored build failed; log: $LOG" >&2
     tail -n 30 "$LOG" >&2 || true
@@ -124,7 +124,7 @@ if ! (
 fi
 ELAPSED=$((SECONDS - START))
 
-for binary in ssd-decoration-proxy ssd-frame extension/prefs.js; do
+for binary in ssd-decoration-proxy; do
     if [ ! -x "$ART/target/release/$binary" ]; then
         echo "FAIL: $ART/target/release/$binary is missing" >&2
         KEEP=1
@@ -134,8 +134,7 @@ done
 
 echo
 echo "PASS: offline vendored build in ${ELAPSED}s"
-ls -lh "$ART/target/release/ssd-decoration-proxy" "$ART/target/release/ssd-frame" \
-    "$ART/target/release/extension/prefs.js"
+ls -lh "$ART/target/release/ssd-decoration-proxy"
 echo "vendor crates: $CRATES"
 echo "scratch size: $(du -sh "$ART" | cut -f1)"
 if [ "$KEEP" = 1 ]; then

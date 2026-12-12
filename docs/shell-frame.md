@@ -1,14 +1,10 @@
 # Shell frame
 
-Status: **P0-P3 and P6 implemented; the P4 nested-backend removal and the
-real-session P5 checks are open.** The nested Adw
-frame described in
-[`nested-frame.md`](nested-frame.md)
-is the current interim backend and is removed when this path passes
-acceptance. It is **not** kept as a fallback:
-the Shell frame is the only target SSD backend. If the extension is
-unavailable, the proxy does not advertise server-side decorations and the
-client stays a normal Mutter window with its own CSD.
+Status: **P0-P4 and P6 implemented; the real-session P5 checks are open.**
+The Shell frame is the only SSD backend: the client stays a normal Mutter
+window and the Shell draws its chrome. If the extension is unavailable, the
+proxy does not advertise server-side decorations and the client stays a normal
+Mutter window with its own CSD. There is no fallback to another backend.
 
 The P0 spike is in `apps/ssd-decoration-proxy` (decoration shim + toplevel
 tag) and `extension/` (tag tracker, reserved titlebar, buttons, drag,
@@ -22,10 +18,10 @@ rectangle.
 
 ## 1. Why
 
-The nested frame adds a composition stage. Its content path can be made fast
-for single-surface dmabuf clients (8c), but every non-direct path still pays
-the GTK frame, and the nested compositor owns input, IME, popups, DnD and
-menus.
+The earlier nested frame added a composition stage. Its content path could be
+made fast for single-surface dmabuf clients (8c), but every non-direct path
+still paid the GTK frame, and the nested compositor owned input, IME, popups,
+DnD and menus.
 
 A Shell frame leaves the client as a normal Mutter window:
 
@@ -58,7 +54,7 @@ Goals:
   client buffer directly.
 - If the extension is unavailable, the proxy withholds server-side
   decorations before the client's first commit; the client keeps its own CSD.
-  There is no fallback to the nested frame.
+  There is no fallback to a nested frame.
 
 Non-goals:
 
@@ -383,12 +379,9 @@ existing window composition. Effects are disabled in fullscreen so the
 client can scan out.
 
 Measure with `extension/script/latency-check.sh` (private headless Shell,
-same probe twice) and, for the nested route, the historical baseline:
+same probe twice):
 
 - native Wayland (probe)
-- Xwayland (Present probe)
-- nested Adw + 8c (interim backend, recorded for comparison only; it is
-  removed at switchover)
 - Shell frame (same probe through the decoration proxy)
 
 Measured on the P1/P2 build (`extension/script/latency-check.sh`, 180 frames,
@@ -413,8 +406,8 @@ Acceptance:
 - Extension missing, disabled or older than the Shell: the proxy withholds
   `zxdg_decoration_manager_v1` and the KDE decoration manager and applies no
   tag before the client's first commit. A client that can use CSD does so; a
-  client that cannot stays an undecorated normal window. The nested host is
-  not started and the session does not silently drop to the slower path.
+  client that cannot stays an undecorated normal window. No other backend is
+  started and the session does not silently drop to a slower path.
 - Readiness is checked when each client connects: the extension writes
   `$XDG_RUNTIME_DIR/ssd-frame-shell-ready` and refreshes it every 30 s; the
   proxy withholds both decoration globals (and the tag manager) when the file
@@ -431,8 +424,8 @@ Acceptance:
   hints only if needed later.
 - Shell major upgrades: pin the extension to `shell-version`; the public
   `Meta.WindowActor`, St and settings APIs used by the reference are the
-  supported surface. An unsupported Shell means no SSD chrome, not the
-  nested frame.
+  supported surface. An unsupported Shell means no SSD chrome, not a nested
+  fallback.
 - Settings: the Shell extension has its own schema
   (`org.gnome.shell.extensions.ssd-frame`): `chrome-mode`
   (`always`|`border`|`sliding`|`capsule`), `titlebar-height`,
@@ -447,7 +440,7 @@ Acceptance:
   `resample-colors`, a reset that drops the radius override so
   libadwaita applies, and an add/remove rule editor that writes the JSON list,
   including a per-rule Sampled/Theme colour choice.
-  The nested backend's chrome keys do not apply to this path.
+  The retired nested backend's chrome keys do not apply to this path.
 
 ## 12. Milestones
 
@@ -480,11 +473,11 @@ Acceptance:
   modal toplevels, and the extension's preferences window (Adw pages for the
   chrome keys and an add/remove per-app rule editor). `panel-merge=false`
   keeps a maximized window on the overlay strip instead of the panel.
-- **P4 — latency + switchover. Latency verified; the package and session
-  switchover is done, the nested-source deletion is open.** The
+- **P4 — latency + switchover. Done.** The package and session switchover is
+  complete and the nested sources are deleted. The
   latency check meets p50 ≤ native + 1 ms and p95 ≤ native + 2 ms with the
   decorated probe. The recipes build only the proxy and stage the Shell frame
-  session route; no package ships the nested host. The proxy has
+  session route; no package ships a nested host. The proxy has
   a listening session mode, a systemd user socket that activates the service
   on the first client, a session helper
   (`ssd-decoration-session --setup/--run`) and a per-user installer
@@ -530,17 +523,17 @@ Acceptance:
   proxy, helper, units, login entry, extension and its schema instead of the
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
-  Deleting the frozen nested sources (and their remaining docs and checks) is
-  the switchover work that is still open.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (199 checks, including
+  The retired nested sources, their docs and their checks are deleted.
+- **P5 — tests. Mostly done.** Headless Shell smoke test (203 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, an extension
   disable that releases the strip and a re-enable without drift, the session
   helper, the isolated installer layout, the proxy connectivity check, launch
   routing through the Shell environment and its restore, colour sampling of a
   live window and its per-app opt-out, the colour derivation checks, a drag
-  out of the top-edge overlay and back, and the
-  preferences window driven row by row), Qt client,
+  out of the top-edge overlay and back, a chrome release that leaves a tiled
+  overlay window in place, and the preferences window driven row by row),
+  Qt client,
   two-monitor test,
   fractional-scale test, fullscreen/overview state checks, latency check,
   plus separate fractional-scale and RTL scripts.
@@ -565,10 +558,11 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 199 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 203 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, colour
   sampling of a live window, drag, maximize/panel/restore, fullscreen,
-  edge resizes, snap preview, a drag out of the overlay and back, settings,
+  edge resizes, snap preview, a drag out of the overlay and back, a chrome
+  release on a tiled overlay window, settings,
   app rule, close, Qt client, backdrop,
   a disabled/re-enabled extension, dialog decoration, the session installer,
   the proxy connectivity check, the upstream override and its self-socket
@@ -631,8 +625,8 @@ Acceptance:
 - Licensing: Rounded Window Corners Native is GPL-3.0-or-later and this
   project is GPL-3.0; code reuse is compatible with attribution, or
   reimplement the documented algorithms.
-- Shell 51+ only; an older Shell means no SSD chrome, never the nested
-  frame.
+- Shell 51+ only; an older Shell means no SSD chrome, never a nested
+  fallback.
 
 ## 15. Relationship to the current implementation
 
@@ -641,17 +635,13 @@ Acceptance:
   Mutter. It has a single-program mode (`-- program`) and a listening session
   mode (`--listen wayland-ssd`).
 - The Shell-frame installer's enabled path is the session default switch: it
-  disables the old router units and launch extension and hides its login
-  setup entry, then owns `wayland-ssd`. The distribution recipes call its
+  retires the old router units, login entry and launch extension when they are
+  present, then owns `wayland-ssd`. The distribution recipes call its
   `--system` path and build only `ssd-decoration-proxy`, so packages stage the
-  Shell frame layout and no nested payload. The frozen nested sources are not
-  deleted yet; removing them and their separate installer is P4's remaining
-  work.
-- `ssd-frame` (the nested host) is frozen and kept as the interim/reference
-  backend; its 8c numbers remain in [`latency.md`](latency.md).
-- There is no per-client fallback between the two backends: the proxy
-  withholds SSD when the extension is missing, and the nested host is never
-  started by the Shell route.
-- CSD clients are unaffected in both phases.
-- `docs/latency.md` documents the nested measurements and the Shell-frame
-  route check.
+  Shell frame layout only. The nested sources and their separate installer are
+  deleted; only the takeover/cleanup paths for a previous install remain.
+- The proxy withholds SSD when the extension is missing. There is no fallback
+  to a nested host, because none ships.
+- CSD clients are unaffected.
+- `docs/latency.md` documents the Shell-frame route check and the native
+  floor.

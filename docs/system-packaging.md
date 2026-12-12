@@ -18,9 +18,9 @@ apps/ssd-decoration-proxy/script/install-session.sh --system \
 sudo apps/ssd-decoration-proxy/script/install-session.sh --system
 ```
 
-The retired router installer (`apps/ssd-decoration-proxy/script/install-session.sh`)
-belongs to the frozen nested backend. No recipe calls it, and this document no
-longer describes it.
+The retired router and nested frame sources have been removed. No recipe or
+installer references them; `--uninstall` still removes the appearance schema,
+settings launcher and icon a transitional package left behind.
 
 ## What `--system` installs
 
@@ -36,7 +36,7 @@ With the default `--prefix /usr` and `--sysconfdir /etc`:
 | `/etc/xdg/autostart/ssd-decoration-session-setup.desktop` | records Mutter's display at GNOME login |
 | `/usr/share/gnome-shell/extensions/ssd-frame@local/` | Shell frame chrome and preferences window |
 | `/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml` | Shell frame settings schema |
-| `/usr/share/doc/ssd-frame/*.md` | session, Shell frame, packaging and latency docs |
+| `/usr/share/doc/ssd-frame/*.md` | Shell frame, packaging and latency docs |
 
 The recipe installs the proxy binary and its license files itself before
 calling the installer. With `--destdir` the installer reuses that
@@ -159,10 +159,10 @@ do exactly that:
 - `packaging/check-recipes.sh` (fast static checks) and
   `packaging/check-vendor.sh` (cold offline build).
 
-The frozen nested sources (`apps/ssd-decoration-proxy`, `extension`,
+The retired nested sources (`apps/ssd-decoration-proxy`, `extension`,
 `extension`, `extension/lib`, the appearance schema and
-its desktop/icon) are still in the tree as a reference, but no recipe builds
-or installs them.
+its desktop/icon) have been deleted together with their docs and checks. No
+recipe builds or installs them.
 
 Packager notes:
 
@@ -279,5 +279,5 @@ syntax, project URL consistency, metadata, vendor/offline flags, osc copies and
   `metadata.json`.
 - Per-user enablement cannot be done by a root package script; it happens at
   login or with an explicit `systemctl --user enable`.
-- The frozen nested sources are no longer packaged but still need deletion
-  from the tree together with their docs and checks.
+- The retired nested sources have been deleted from the tree together with
+  their docs and checks.

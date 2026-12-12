@@ -787,6 +787,32 @@ check 'moving back to the top edge returns to the overlay strip' \
     "$([ "$RESTORED_Y" = "$SY" ] && tail -n +$((MARK + 1)) "$LOG" |
         grep -q 'mode .* overlay' && echo 1 || echo 0)" "y=$RESTORED_Y"
 
+# The window is tiled at the top edge now. It may still remember a reserved
+# strip from an earlier state, but an overlay window keeps Mutter's rect; a
+# rule that drops the chrome must not shift it up by the titlebar height.
+echo "== releasing an overlay window =="
+OVERLAY_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules \
+    '[{"glob":"*SsdProbeTest*","chrome":"none"}]'
+sleep 0.7
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'dropping the chrome keeps an overlay window in place' \
+    "$([ "$NEW_Y" = "$OVERLAY_Y" ] && echo 1 || echo 0)" \
+    "y=$NEW_Y expected=$OVERLAY_Y"
+check 'the overlay window drops its chrome' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'drop .* rule' && echo 1 || echo 0)"
+
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules '[]'
+sleep 0.7
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 're-decorating the overlay window leaves it in place' \
+    "$([ "$NEW_Y" = "$OVERLAY_Y" ] && echo 1 || echo 0)" \
+    "y=$NEW_Y expected=$OVERLAY_Y"
+check 'the overlay window regains its chrome' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+
 echo "== closing from the overlay titlebar =="
 call "$HOOK.PointerClick" "$((SW - 18))" "$((SY + 19))" 1
 CLOSED=0

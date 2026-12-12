@@ -7,12 +7,11 @@ route: the `ssd-decoration-proxy`, its per-user session helper, user unit
 templates, the login setup entry and the `ssd-frame@local` GNOME Shell
 extension with its settings schema.
 
-The frozen nested backend (router, frame and standalone settings app) is not
-built or shipped by these recipes: they call
-`apps/ssd-decoration-proxy/script/install-session.sh --system`, not the old
-router installer, and the package payload is the Shell frame route only. The
-recipes still provide the virtual name `ssd-decoration-proxy` for packages that depend
-on the retired name.
+The retired nested backend (router, frame and standalone settings app) is no
+longer in the tree; these recipes call
+`apps/ssd-decoration-proxy/script/install-session.sh --system` and the package
+payload is the Shell frame route only. The recipes still provide the virtual
+name `ssd-decoration-proxy` for packages that depend on the retired name.
 
 The recipes use `https://github.com/yilozt/gnome-ssd-proxy` as the project
 URL. The packaged settings schema is
@@ -21,9 +20,7 @@ origin, update all recipes together; `check-recipes.sh` fails if they
 diverge.
 
 The recipes are packaging only. They do not modify the installer or the
-long-running session contract described in `docs/system-packaging.md`. The
-nested sources remain in the tree as a frozen reference; no recipe builds
-them.
+long-running session contract described in `docs/system-packaging.md`.
 
 ## What the package installs
 
@@ -73,10 +70,8 @@ chrome itself runs inside the running GNOME Shell.
 | helpers and user manager | `bash`, `systemd` | `bash`, `systemd` |
 | Shell integration (optional at runtime) | `gnome-shell` (optdepend) | `gnome-shell` (Recommends) |
 
-The nested host's GTK/libadwaita/GBM/Smithay dependencies are not part of a
-package build. Xwayland, libinput, libseat, Vulkan and the X11 backends were
-only enabled by the frozen `extension/Cargo.toml` and stay out of the
-recipes.
+The proxy's dependencies are part of a package build. GTK, libadwaita, GBM,
+Smithay, Xwayland, libinput, libseat, Vulkan and the X11 backends are not.
 
 ## Arch Linux
 
@@ -265,11 +260,11 @@ packaging/opensuse/make-obs-source.sh
 #                             ssd-frame-0.1.0.tar.gz}
 ```
 
-The script reads the version from `extension/Cargo.toml`, copies the
-canonical spec/changes, creates the tarball with
-`packaging/arch/make-source.sh` (git `HEAD`, no network), prints the sha256 and
-the eventual `osc addremove` / `osc commit` commands. It does not run `osc`,
-contact an OBS server or sign anything.
+The script reads the version from
+`apps/ssd-decoration-proxy/Cargo.toml`, copies the canonical spec/changes,
+creates the tarball with `packaging/arch/make-source.sh` (git `HEAD`, no
+network), prints the sha256 and the eventual `osc addremove` / `osc commit`
+commands. It does not run `osc`, contact an OBS server or sign anything.
 
 **Not done here:** there is no remote OBS/osc project, no OBS account, no
 package upload and no GPG signing key. `rpmbuild`/`osc build` is not available
@@ -305,9 +300,7 @@ time and binary paths. Run it after changing `Cargo.lock`, the vendor helper or
 
 The existing `apps/ssd-decoration-proxy/script/check-install.sh` is the
 authoritative test of the Shell frame installer's staged layout, permissions,
-uninstall behaviour and per-user no-touch contract. The legacy
-`packaging/check-recipes.sh` still covers the frozen nested
-installer source until it is deleted.
+uninstall behaviour and per-user no-touch contract.
 
 ## Remaining distro-specific gaps
 
@@ -345,8 +338,3 @@ was generated and nothing was uploaded.
   openSUSE `.changes` and the Cargo manifests are kept in sync manually.
   Update them together with a new release; `check-recipes.sh` catches the
   openSUSE copies and `Cargo.toml` mismatch, not every combination.
-- The frozen nested sources (`apps/ssd-decoration-proxy`, `extension`,
-  `extension`, `extension/lib`, the appearance schema
-  and its desktop/icon) are no longer packaged but still in the tree. Delete
-  them together with their remaining docs and checks once the Shell frame
-  route has passed a real-session acceptance run.

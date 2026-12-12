@@ -13,7 +13,7 @@ This directory is an `osc`-style project layout:
 The spec and changes are **single-source with `packaging/opensuse/`**: the
 top-level files are canonical, the copies here are refreshed by
 `make-obs-source.sh`, and `packaging/check-recipes.sh` fails if they differ or
-if the versions disagree with `extension/Cargo.toml`.
+if the versions disagree with `apps/ssd-decoration-proxy/Cargo.toml`.
 
 ## Staging locally (verified)
 

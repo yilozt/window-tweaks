@@ -81,7 +81,7 @@ package() {
 
     # The recipe owns the proxy binary; the session installer stages the
     # helper, user unit templates, preset, autostart entry, Shell extension,
-    # extension schema and documentation below $pkgdir. The frozen nested
+    # extension schema and documentation below $pkgdir. The retired nested
     # host (router/frame/settings) is not part of the payload.
     install -Dm755 "$srcdir/target/release/ssd-decoration-proxy" \
         "$pkgdir/usr/bin/ssd-decoration-proxy"

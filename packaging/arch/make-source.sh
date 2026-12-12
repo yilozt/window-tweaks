@@ -20,10 +20,10 @@ VERSION=$(awk '
         exit
     }
     package && /^\[/ { exit }
-' "$ROOT/extension/Cargo.toml")
+' "$ROOT/apps/ssd-decoration-proxy/Cargo.toml")
 
 if [ -z "$VERSION" ]; then
-    echo "make-source: could not read the ssd-frame version" >&2
+    echo "make-source: could not read the ssd-decoration-proxy version" >&2
     exit 1
 fi
 

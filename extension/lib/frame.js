@@ -564,7 +564,10 @@ export class Frame {
     release() {
         if (this._destroyed)
             return;
-        if (this.reserved && !this.win.is_maximized() &&
+        // An overlay window (tiled or at the work-area top) keeps the rect
+        // Mutter gave it, even when an earlier reserved state set the flag:
+        // only a client we moved down ourselves may be moved back up.
+        if (this.reserved && !this._overlay && !this.win.is_maximized() &&
             !this.win.is_fullscreen() && !this.win.minimized) {
             const r = this.win.get_frame_rect();
             this.win.move_frame(true, r.x, r.y - this.height);

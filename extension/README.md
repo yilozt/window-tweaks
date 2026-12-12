@@ -1,8 +1,7 @@
 # SSD Frame — Shell extension
 
-**Status: P0-P3 and P6 implemented; the P4 nested-source deletion and the
-real-session scanout check are open.** It draws a real titlebar for windows
-tagged
+**Status: P0-P4 and P6 implemented; the real-session scanout check is open.**
+It draws a real titlebar for windows tagged
 `ssd-frame:ssd` by [`apps/ssd-decoration-proxy`](../apps/ssd-decoration-proxy)
 and leaves every other window a normal Mutter window. The client is not
 wrapped, resized by a nested compositor, or rendered through an offscreen
@@ -84,10 +83,6 @@ or older than 90 s, so a client keeps its CSD instead of losing its chrome.
 
 Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 
-- the frozen nested backend's sources are still in the tree; no package ships
-  them and the session route no longer starts them, but deleting
-  `apps/ssd-decoration-proxy`, `extension`, `extension` and their
-  docs/checks is the remaining P4 work;
 - fullscreen scanout is only checked as "effect off, frame hidden" in the
   headless shell, not on real hardware.
 
@@ -117,7 +112,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 199 checks
+extension/script/smoke-test.sh       # 203 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks

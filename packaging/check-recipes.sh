@@ -108,9 +108,9 @@ CARGO_VERSION=$(awk '
         exit
     }
     package && /^\[/ { exit }
-' "$ROOT/extension/Cargo.toml")
+' "$ROOT/apps/ssd-decoration-proxy/Cargo.toml")
 if [ -z "$CARGO_VERSION" ]; then
-    fail "could not read the ssd-frame Cargo.toml version"
+    fail "could not read the ssd-decoration-proxy Cargo.toml version"
 fi
 
 PKGBUILD=$ROOT/packaging/arch/PKGBUILD

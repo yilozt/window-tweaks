@@ -363,15 +363,12 @@ if [ "$SYSTEM" = 1 ]; then
     [ -n "$DESTDIR" ] && EXT_ARGS+=(--destdir "$DESTDIR")
     "$ROOT/extension/script/install.sh" "${EXT_ARGS[@]}"
 
-    # Only the Shell frame payload is staged. The nested host's appearance
-    # schema, settings app launcher and icon belong to the frozen nested
-    # backend, which no package ships; --uninstall still removes files left by
-    # an older transitional package.
+    # Only the Shell frame payload is staged. The retired nested host's
+    # appearance schema, settings app launcher and icon are not shipped;
+    # --uninstall still removes files left by an older transitional package.
     mkdir -p "$(stage "$DOC_DIR")"
 
-    for doc in architecture.md session.md appmenu.md client-identity.md \
-        system-packaging.md appearance.md appearance.en.md shell-frame.md \
-        latency.md; do
+    for doc in shell-frame.md system-packaging.md latency.md; do
         install -m644 "$ROOT/docs/$doc" "$(stage "$DOC_DIR")/$doc"
     done
 

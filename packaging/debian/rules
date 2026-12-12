@@ -4,7 +4,7 @@
 # and clean are explicit. The binary is listed in debian/install; the session
 # installer stages the integration files (proxy helper, user unit templates,
 # preset, autostart entry, Shell extension, extension schema and docs). The
-# frozen nested host (router/frame/settings) is not built or shipped.
+# retired nested host (router/frame/settings) is not built or shipped.
 #
 # When packaging/debian/vendor exists (created by packaging/debian/vendor.sh,
 # and copied to debian/vendor by `cp -a packaging/debian .`), the build uses

@@ -5,7 +5,7 @@
 #
 # The default output is packaging/opensuse/osc, the local osc project layout.
 # The script:
-#   1. reads the version from extension/Cargo.toml;
+#   1. reads the version from apps/ssd-decoration-proxy/Cargo.toml;
 #   2. refreshes packaging/opensuse/osc/{ssd-frame.spec,ssd-frame.changes}
 #      from the canonical ../ssd-frame.* files;
 #   3. creates ssd-frame-<version>.tar.gz from git HEAD with
@@ -34,9 +34,9 @@ VERSION=$(awk '
         exit
     }
     package && /^\[/ { exit }
-' "$ROOT/extension/Cargo.toml")
+' "$ROOT/apps/ssd-decoration-proxy/Cargo.toml")
 if [ -z "$VERSION" ]; then
-    echo "make-obs-source: could not read the ssd-frame version" >&2
+    echo "make-obs-source: could not read the ssd-decoration-proxy version" >&2
     exit 1
 fi
 

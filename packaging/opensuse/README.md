@@ -41,7 +41,7 @@ committed as `mode="disabled"`: there is no public source branch/release for
 the SSD Frame fork yet, so OBS must not fetch the upstream `wl-proxy` tree by
 mistake. The staged tarball is what would be uploaded. Before enabling the
 service, point `url` and `revision` at a real public branch that contains
-`apps/ssd-decoration-proxy`, `extension` and this packaging.
+`apps/ssd-decoration-proxy`, `extension/` and this packaging.
 
 ## Not created here
 

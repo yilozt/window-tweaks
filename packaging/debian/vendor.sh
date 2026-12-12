@@ -118,7 +118,7 @@ echo "wrote $CONFIG (directory = $VENDOR_REF)"
 echo
 echo "Offline build:"
 echo "  CARGO_NET_OFFLINE=true cargo build --release --locked --offline \\"
-echo "      -p ssd-decoration-proxy -p ssd-frame"
+echo "      -p ssd-decoration-proxy"
 echo
 echo "End-to-end verification (copies the tree and uses an empty CARGO_HOME):"
 echo "  packaging/check-vendor.sh"

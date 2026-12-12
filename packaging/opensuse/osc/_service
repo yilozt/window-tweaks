@@ -6,7 +6,7 @@
     packaging/opensuse/make-obs-source.sh and `osc add`s that file.
 
     Before enabling, set url/revision to a real public git branch that contains
-    apps/ssd-decoration-proxy, extension and this packaging, then run
+    apps/ssd-decoration-proxy, extension/ and this packaging, then run
     `osc service run` locally and inspect the generated tarball.
   -->
   <service name="tar_scm" mode="disabled">

@@ -32,5 +32,5 @@ Description: GNOME Shell frame for server-side Wayland decorations
  system-manager unit and does not enable or start anything at package-install
  time. The extension's preferences window (opened from the GNOME Extensions
  app or with `gnome-extensions prefs ssd-frame@local`) edits the chrome
- settings. The frozen nested router/frame backend is not part of this
+ settings. The retired nested router/frame backend is not part of this
  package.

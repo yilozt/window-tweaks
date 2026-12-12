@@ -29,7 +29,7 @@ setup entry and the GNOME Shell extension under /usr/share/gnome-shell. It
 intentionally does not enable a system-manager unit; each user runs
 `ssd-decoration-session --setup` from their session. The extension's
 preferences window (GNOME Extensions app, or `gnome-extensions prefs
-ssd-frame@local`) edits the chrome settings. The frozen nested router/frame
+ssd-frame@local`) edits the chrome settings. The retired nested router/frame
 backend is not part of this package.
 
 %prep

@@ -18,13 +18,13 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Frame, TAG_SSD, TITLEBAR_HEIGHT} from './frame.js';
 import {LaunchRoute} from './launchRoute.js';
 import {PanelTitle} from './panelTitle.js';
+import {READY_NAME} from './sessionStatus.js';
 import {readUserStyle} from './userStyle.js';
 import {readLibadwaitaStyle} from './adwaitaStyle.js';
 import {systemAccent} from './accent.js';
 
 const POLL_MS = 150;
 const TAG_TIMEOUT_US = 5_000_000;
-const READY_NAME = 'ssd-frame-shell-ready';
 const READY_REFRESH_SECONDS = 30;
 const RULE_CHROME_MODES = new Set(['always', 'border', 'sliding', 'capsule']);
 

@@ -122,6 +122,7 @@ extension.js                 enable/disable
 prefs.js                     ExtensionPreferences entry for the settings window
 lib/prefsWindow.js           the preferences window (Adw), testable without
                              the Shell prefs runtime
+lib/sessionStatus.js         the readiness marker read by the prefs status row
 lib/tracker.js               tag/poll ↔ Frame lifecycle, stacking, settings,
                              readiness marker, theme and gtk.css reload
 lib/frame.js                 titlebar, buttons, reserved/overlay strip, drag,
@@ -455,7 +456,8 @@ Acceptance:
   (`"chrome": "border"`; `"full"` follows the global mode) or keep the theme
   colours for that app (`"colors": false`). The schema keys are
   edited in the extension's preferences window (`prefs.js` → `lib/prefsWindow.js`):
-  a mode row, spin rows for the height and radius, switches for the title,
+  a status row that reads the readiness marker, a mode row, spin rows for the
+  height and radius, switches for the title,
   panel merge and colour sampling, a refresh action that increases
   `resample-colors`, a reset that drops the radius override so
   libadwaita applies, and an add/remove rule editor that writes the JSON list,
@@ -550,7 +552,7 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (255 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (258 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, an extension
   disable that releases the strip and a re-enable without drift, the session
@@ -588,7 +590,7 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 255 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 258 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, colour sampling of a live
   window, the headerbar shade and control contrast, drag,
@@ -621,9 +623,10 @@ Acceptance:
   conversion; the smoke test runs it and counts its checks.
 - `extension/script/check-prefs.gjs`: builds the preferences window under
   the private shell's Wayland display, drives each row and compares the
-  GSettings values, including the colour sampling switch and the per-app rule
-  editor with its per-rule mode choice; the smoke test runs it and then opens
-  the installed window through `gnome-extensions prefs`.
+  GSettings values, including the readiness status row, the colour sampling
+  switch and the per-app rule editor with its per-rule mode choice; the smoke
+  test runs it and then opens the installed window through
+  `gnome-extensions prefs`.
 - `extension/script/smoke-monitors.sh`: two virtual monitors; the frame
   follows to the second monitor, maximizes as an overlay strip and does not
   use the primary panel title (9 checks).

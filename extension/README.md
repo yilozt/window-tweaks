@@ -13,7 +13,8 @@ Current behaviour:
   moved down once when the tag appears;
 - `chrome-mode=border`: no strip and no titlebar; a 1 px frame follows the
   client rect, all four content corners are rounded and the frame has no
-  shadow;
+  shadow; move such a window with Super+drag (the edge strips still resize
+  it);
 - `chrome-mode=sliding`: the same compact outline, with a hidden titlebar that
   slides down over the content when the pointer reaches the top edge and
   retracts when the pointer leaves the bar; the revealed bar drags, maximizes
@@ -73,8 +74,9 @@ Current behaviour:
   colours for that app) update the live chrome; the extension's preferences
   window (`prefs.js`, built by `lib/prefsWindow.js`) edits all of them, keeps
   the per-app rules as an add/remove list with a mode and a Sampled/Theme
-  colour choice, can refresh the sampled colours and can drop the
-  corner-radius override to follow libadwaita again;
+  colour choice, can refresh the sampled colours, can drop the
+  corner-radius override to follow libadwaita again, and shows whether the
+  readiness marker says the Shell frame is answering;
 - `route-launches` (default on): while the listening decoration proxy answers
   `ssd-decoration-proxy --check --display wayland-ssd`, the extension sets
   `WAYLAND_DISPLAY` in the Shell process, so new application launches get the
@@ -124,7 +126,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 255 checks
+extension/script/smoke-test.sh       # 258 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 11 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks

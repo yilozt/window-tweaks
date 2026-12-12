@@ -8,9 +8,11 @@
 
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
 import {buildPreferencesWindow, parseAppRules, SCHEMA_ID} from '../lib/prefsWindow.js';
+import {shellReadyAt} from '../lib/sessionStatus.js';
 
 Gtk.init();
 Adw.init();
@@ -47,6 +49,15 @@ const readRules = () => parseAppRules(settings.get_string('app-rules'));
 
 const window = new Adw.PreferencesWindow();
 buildPreferencesWindow(window, settings);
+
+const status = find(window, 'ssd-prefs-shell-status');
+check('the status row reports the running shell frame',
+    status?.subtitle?.includes('Answering') === true);
+check('a missing runtime directory is not ready',
+    shellReadyAt('/nonexistent') === false);
+check('a marker older than the proxy budget is not ready',
+    shellReadyAt(GLib.get_user_runtime_dir(),
+        GLib.get_real_time() / 1_000_000 + 91) === false);
 
 const chromeMode = find(window, 'ssd-prefs-chrome-mode');
 check('the window has a chrome mode row', chromeMode !== null);

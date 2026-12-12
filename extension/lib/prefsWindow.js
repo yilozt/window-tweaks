@@ -6,7 +6,10 @@
 
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
+
+import {shellReadyAt} from './sessionStatus.js';
 
 export const RULES_KEY = 'app-rules';
 export const SCHEMA_ID = 'org.gnome.shell.extensions.ssd-frame';
@@ -175,6 +178,32 @@ export function buildPreferencesWindow(window, settings) {
         icon_name: 'applications-graphics-symbolic',
     });
 
+    const statusGroup = new Adw.PreferencesGroup({
+        title: 'Status',
+    });
+    const statusRow = new Adw.ActionRow({
+        title: 'Shell frame',
+    });
+    statusRow.set_name('ssd-prefs-shell-status');
+    const checkButton = new Gtk.Button({
+        label: 'Check',
+        valign: Gtk.Align.CENTER,
+        tooltip_text: 'Read the readiness marker again',
+    });
+    checkButton.set_name('ssd-prefs-check-status');
+    const updateStatus = () => {
+        const ready = shellReadyAt(GLib.get_user_runtime_dir());
+        statusRow.subtitle = ready
+            ? 'Answering: new application windows get the shell frame.'
+            : 'Not answering: new windows keep their own decorations. ' +
+                'Enable the extension and open the application again.';
+    };
+    checkButton.connect('clicked', updateStatus);
+    statusRow.add_suffix(checkButton);
+    statusGroup.add(statusRow);
+    updateStatus();
+    appearancePage.add(statusGroup);
+
     const chromeGroup = new Adw.PreferencesGroup({
         title: 'Window chrome',
         description: 'Changes apply to open windows immediately.',
@@ -183,10 +212,11 @@ export function buildPreferencesWindow(window, settings) {
     const modeRow = new Adw.ComboRow({
         title: 'Chrome mode',
         subtitle: 'Always keeps a titlebar above the content; the compact ' +
-            'border draws only a thin frame and reserves no space; the ' +
-            'sliding titlebar stays hidden until the pointer reaches the ' +
-            'top edge; the hover capsule floats a pill over the content and ' +
-            'fades it in at the top edge.',
+            'border draws only a thin frame and reserves no space (move ' +
+            'such a window with Super+drag); the sliding titlebar stays ' +
+            'hidden until the pointer reaches the top edge; the hover ' +
+            'capsule floats a pill over the content and fades it in at the ' +
+            'top edge.',
         model: Gtk.StringList.new(CHROME_MODE_LABELS),
         selected: Math.max(0,
             CHROME_MODES.indexOf(settings.get_string('chrome-mode'))),

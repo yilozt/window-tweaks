@@ -40,8 +40,8 @@
 }
 
 .ssd-frame-light .ssd-frame-backdrop {
-    background-color: #f2f1f0;
-    color: rgba(0, 0, 0, 0.55);
+    background-color: #fafafb;
+    color: rgba(0, 0, 0, 0.8);
 }
 
 .ssd-frame-light .ssd-frame-focused {
@@ -55,8 +55,8 @@
 }
 
 .ssd-frame-dark .ssd-frame-backdrop {
-    background-color: #2b2b2b;
-    color: rgba(255, 255, 255, 0.55);
+    background-color: #222226;
+    color: rgba(255, 255, 255, 0.8);
 }
 
 .ssd-frame-dark .ssd-frame-focused {
@@ -72,7 +72,7 @@
 
 .ssd-frame-hc .ssd-frame-backdrop {
     background-color: #000000;
-    color: rgba(255, 255, 255, 0.7);
+    color: #ffffff;
 }
 
 .ssd-frame-hc .ssd-frame-focused {

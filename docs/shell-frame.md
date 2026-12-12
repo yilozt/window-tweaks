@@ -328,7 +328,11 @@ Implemented for the SSD frame:
   tiled/edge-aligned window uses a flat edge instead of the large shadow; the
   frame actor spans the decorated rect, which also makes overlay mode work;
 - titlebar: St CSS with light, dark and high-contrast classes, a focused and
-  a backdrop variant, and libadwaita headerbar colours;
+  a backdrop variant, and the headerbar background, foreground and backdrop
+  colour read from the installed libadwaita stylesheet (the backdrop uses
+  `headerbar_backdrop_color`, which libadwaita points at the window
+  background, and fades the icon, title and controls to 50 % like the
+  libadwaita window handle);
 - titlebar states: the bar draws libadwaita's 1 px `headerbar_shade_color`
   separator (`inset 0 -1px`, light and dark palette read by the probe), and
   the window controls draw the libadwaita control circle in the headerbar
@@ -337,8 +341,11 @@ Implemented for the SSD frame:
   controls; a close button is the same neutral circle, not a red hover, and
   high contrast keeps its own ring and border;
 - `lib/userStyle.js` reads the window colours, accent, `--window-radius`, a
-  per-corner `window.csd { border-radius }` and a plain `window.csd`
-  box-shadow from `~/.config/gtk-4.0/gtk.css` and watches the file;
+  per-corner `window.csd { border-radius }`, the headerbar and its backdrop
+  colour, and a plain `window.csd` box-shadow from
+  `~/.config/gtk-4.0/gtk.css`, resolves `@name` references inside that file
+  and watches it; a value the file does not define (or a `color-mix()` /
+  `oklab()` expression) stays with the Shell theme;
 - `lib/adwaitaStyle.js` runs `tools/adw-probe.js` once at enable to read the
   installed libadwaita stylesheet: the default 15 px radius, the
   three-layer `window.csd` shadow (focused, backdrop, high contrast), the
@@ -373,7 +380,9 @@ libadwaita.
 - Titlebar drag → a stage grab plus `move_frame` by pointer delta (a Mutter
   move grab anchors the pointer inside the client frame, which is below the
   titlebar; P0 found the content jumps on the first motion).
-- Double-click titlebar → maximize/restore; buttons → close/minimize/maximize.
+- Double-click titlebar → maximize/restore; buttons → close/minimize/maximize,
+  with Minimize/Maximize/Restore/Close accessible names; the panel entry's
+  controls carry the same names.
 - Edges/corners are invisible St strips in `Main.uiGroup` above the window;
   they start a native `begin_grab_op(RESIZING_*)`, including the top strip on
   the titlebar's outer edge, so the decorated window resizes as one surface.
@@ -539,7 +548,7 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (235 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (250 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, an extension
   disable that releases the strip and a re-enable without drift, the session
@@ -576,7 +585,7 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 235 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 250 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, colour
   sampling of a live window, the headerbar shade and control contrast, drag,
   maximize/panel/restore, fullscreen,
@@ -602,9 +611,10 @@ Acceptance:
   contrast choice; the smoke test runs it and counts its checks.
 - `extension/script/check-style.gjs`: the libadwaita style parser over a
   fixture stylesheet — radius, the three shadow layers and their backdrop,
-  contrast and dialog variants, the light and dark headerbar shade, and the
-  GTK `RGB(r g b / a%)` conversion; the smoke test runs it and counts its
-  checks.
+  contrast and dialog variants, the light and dark headerbar background,
+  foreground, backdrop and shade, the `@name` reference resolution, a user
+  gtk.css subset with its own references, and the GTK `RGB(r g b / a%)`
+  conversion; the smoke test runs it and counts its checks.
 - `extension/script/check-prefs.gjs`: builds the preferences window under
   the private shell's Wayland display, drives each row and compares the
   GSettings values, including the colour sampling switch and the per-app rule

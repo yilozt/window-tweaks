@@ -275,6 +275,10 @@ for _ in $(seq 1 50); do
 done
 check 'the Shell decorated the window' \
     "$(grep -qF '[ssd-frame-shell] decorate' "$LOG" && echo 1 || echo 0)"
+BUTTONS=$(field '"|".join(next((f["buttons"] for f in d.get("frames", []) if f["title"] == "probe-default"), []))')
+check 'the titlebar buttons expose accessible names' \
+    "$([ "$BUTTONS" = 'Minimize|Maximize|Close' ] && echo 1 || echo 0)" \
+    "buttons=${BUTTONS:-none}"
 check 'the chrome reads gtk.css colours, radius and shadow' \
     "$(grep -qF 'style radius=20 radii=4,6,16,20 headerbar=#7a1f1f accent=#123456 shadow=user backdrop-shadow=user' "$LOG" && echo 1 || echo 0)"
 check 'libadwaita supplies the default radius and shadow' \
@@ -881,6 +885,12 @@ PROBE4_PID=$!
         "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'focus .* false' && echo 1 || echo 0)"
     check 'the backdrop shadow replaces the focused shadow' \
         "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'shadow .* backdrop' && echo 1 || echo 0)"
+    check 'the backdrop titlebar takes the gtk.css window colour' \
+        "$(tail -n +$((MARK + 1)) "$LOG" |
+            grep -q 'titlebar .* bg=#1b1b1b ' && echo 1 || echo 0)"
+    check 'the backdrop fades the titlebar contents to half' \
+        "$(tail -n +$((MARK + 1)) "$LOG" |
+            grep -q 'focus .* false handle=128' && echo 1 || echo 0)"
     call "$HOOK.WindowClose" qt-default
     call "$HOOK.WindowClose" qt-frameless
     sleep 0.3

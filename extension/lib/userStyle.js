@@ -18,6 +18,24 @@ const WINDOW_BACKDROP = /window\.csd:backdrop\s*\{([^}]*)\}/;
 const BOX_SHADOW = /box-shadow\s*:\s*([^;]+);/;
 const BORDER_RADIUS = /border-radius\s*:\s*([^;]+);/;
 
+/**
+ * Follow `@name` references inside the user file. A name that is not defined
+ * there (for example `@theme_bg_color`) stays unresolved and the Shell theme
+ * keeps ownership of that colour.
+ */
+function lookup(colors, name) {
+    let value = colors.get(name);
+    const seen = new Set();
+    while (typeof value === 'string' && value.startsWith('@')) {
+        const reference = value.slice(1).trim();
+        if (seen.has(reference))
+            return null;
+        seen.add(reference);
+        value = colors.get(reference);
+    }
+    return value ?? null;
+}
+
 function parseRadii(value) {
     if (!value || /var\(|@|color-mix/.test(value))
         return null;
@@ -36,27 +54,16 @@ function parseRadii(value) {
     return n;
 }
 
-export function readUserStyle() {
-    const path = GLib.build_filenamev([
-        GLib.get_user_config_dir(), 'gtk-4.0', 'gtk.css',
-    ]);
-    let text;
-    try {
-        const file = Gio.File.new_for_path(path);
-        const [, bytes] = file.load_contents(null);
-        text = new TextDecoder().decode(bytes);
-    } catch (_e) {
-        return null;
-    }
-
+export function parseUserStyle(text) {
     const colors = new Map();
-    for (const match of text.replace(COMMENT, '').matchAll(DEFINE)) {
-        const value = match[2].trim();
-        // Named references (@theme_bg_color) and other expressions are left
-        // to the Shell theme.
-        if (COLOR.test(value))
-            colors.set(match[1], value);
-    }
+    for (const match of text.replace(COMMENT, '').matchAll(DEFINE))
+        colors.set(match[1], match[2].trim());
+    // A named reference is resolved inside the file; a function call such as
+    // color-mix() or oklab() is left to the Shell theme.
+    const color = name => {
+        const value = lookup(colors, name);
+        return value && COLOR.test(value) ? value : null;
+    };
     const radius = text.match(RADIUS);
     const rule = text.match(WINDOW_CSD)?.[1] ?? '';
     const radii = parseRadii(rule.match(BORDER_RADIUS)?.[1]);
@@ -76,17 +83,29 @@ export function readUserStyle() {
         return null;
 
     return {
-        windowBg: colors.get('window_bg_color') ?? null,
-        windowFg: colors.get('window_fg_color') ?? null,
-        headerbarBg: colors.get('headerbar_bg_color') ??
-            colors.get('window_bg_color') ?? null,
-        headerbarFg: colors.get('headerbar_fg_color') ??
-            colors.get('window_fg_color') ?? null,
-        accent: colors.get('accent_bg_color') ??
-            colors.get('accent_color') ?? null,
+        windowBg: color('window_bg_color'),
+        windowFg: color('window_fg_color'),
+        headerbarBg: color('headerbar_bg_color') ?? color('window_bg_color'),
+        headerbarFg: color('headerbar_fg_color') ?? color('window_fg_color'),
+        headerbarBackdrop: color('headerbar_backdrop_color') ??
+            color('window_bg_color'),
+        accent: color('accent_bg_color') ?? color('accent_color'),
         radius: radius ? Number(radius[1]) : null,
         radii,
         shadow,
         backdropShadow,
     };
+}
+
+export function readUserStyle() {
+    const path = GLib.build_filenamev([
+        GLib.get_user_config_dir(), 'gtk-4.0', 'gtk.css',
+    ]);
+    try {
+        const file = Gio.File.new_for_path(path);
+        const [, bytes] = file.load_contents(null);
+        return parseUserStyle(new TextDecoder().decode(bytes));
+    } catch (_e) {
+        return null;
+    }
 }

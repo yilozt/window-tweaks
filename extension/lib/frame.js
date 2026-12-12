@@ -142,11 +142,12 @@ export class Frame {
             y_align: Clutter.ActorAlign.CENTER,
         });
         this.minimizeButton = this._button('window-minimize-symbolic',
-            'ssd-frame-minimize', () => this.win.minimize());
+            'ssd-frame-minimize', () => this.win.minimize(), 'Minimize');
         this.maximizeButton = this._button(this._maximizeIcon(),
-            'ssd-frame-maximize', () => this._toggleMaximize());
+            'ssd-frame-maximize', () => this._toggleMaximize(), 'Maximize');
         this.closeButton = this._button('window-close-symbolic',
-            'ssd-frame-close', () => this.win.delete(global.get_current_time()));
+            'ssd-frame-close', () => this.win.delete(global.get_current_time()),
+            'Close');
         this.controls.add_child(this.minimizeButton);
         this.controls.add_child(this.maximizeButton);
         this.controls.add_child(this.closeButton);
@@ -236,6 +237,18 @@ export class Frame {
     }
 
     /**
+     * The headerbar palette of the installed libadwaita stylesheet. High
+     * contrast has its own chrome classes and must not take the normal
+     * palette, so the caller gets null there.
+     */
+    _libadwaitaPalette() {
+        if (this._themeMode === 'hc' || !this._systemStyle?.palette)
+            return null;
+        return this._systemStyle.palette[
+            this._themeMode === 'dark' ? 'dark' : 'light'];
+    }
+
+    /**
      * Headerbar colours, radius and the libadwaita separator. The capsule
      * floats over the content, so it always uses a full pill radius and keeps
      * its own CSS shadow instead of the headerbar shade.
@@ -247,8 +260,17 @@ export class Frame {
         // Sampled content colours are an explicit choice, so they win over
         // the gtk.css headerbar colours. High contrast keeps its own palette.
         const sampled = this._themeMode === 'hc' ? null : this._contentColors;
-        const bg = sampled?.titlebarBg ?? style?.headerbarBg;
-        const fg = sampled?.titlebarFg ?? style?.headerbarFg;
+        // A backdrop window uses libadwaita's headerbar backdrop colour,
+        // which is the window background rather than the headerbar colour.
+        const focused = Boolean(this.win.appears_focused);
+        const userBg = focused ? style?.headerbarBg
+            : (style?.headerbarBackdrop ?? style?.headerbarBg);
+        const system = this._libadwaitaPalette();
+        const systemBg = focused ? system?.headerbarBg
+            : (system?.headerbarBackdrop ?? system?.headerbarBg);
+        const bg = sampled?.titlebarBg ?? userBg ?? systemBg;
+        const fg = sampled?.titlebarFg ?? style?.headerbarFg ??
+            system?.headerbarFg;
         const radius = this._capsuleMode()
             ? `border-radius: ${Math.round(this.height / 2)}px;`
             : `border-radius: ${this._radii[0]}px ${this._radii[1]}px 0 0;`;
@@ -272,7 +294,8 @@ export class Frame {
                 this.closeButton])
                 button.set_style(buttonStyle);
         }
-        const info = `shade=${shade ?? 'none'} controls=${contrast ?? 'theme'}`;
+        const info = `bg=${bg ?? 'theme'} fg=${fg ?? 'theme'} ` +
+            `shade=${shade ?? 'none'} controls=${contrast ?? 'theme'}`;
         if (this._titlebarInfo !== info) {
             this._titlebarInfo = info;
             console.log(`[ssd-frame-shell] titlebar ${this.win.get_id()} ` +
@@ -884,11 +907,21 @@ export class Frame {
             this.titlebar.remove_style_class_name('ssd-frame-backdrop');
         else
             this.titlebar.add_style_class_name('ssd-frame-backdrop');
+        // libadwaita fades the headerbar's contents to 50 % in the backdrop,
+        // while the background keeps the backdrop colour. Dim the handle and
+        // the controls, not the titlebar itself.
+        const opacity = focused ? 255 : 128;
+        if (this.dragBox)
+            this.dragBox.opacity = opacity;
+        if (this.controls)
+            this.controls.opacity = opacity;
         if (this._focused !== focused) {
             this._focused = focused;
             console.log(`[ssd-frame-shell] focus ${this.win.get_id()} ` +
-                `${focused ? 'true' : 'false'}`);
+                `${focused ? 'true' : 'false'} handle=${opacity}`);
         }
+        // The headerbar background follows focused/backdrop as well.
+        this._applyTitlebarStyle();
         this._applyFrameStyle();
     }
 
@@ -1175,6 +1208,8 @@ export class Frame {
         }
         this.actor.visible = visible;
         this.maximizeButton.child.icon_name = this._maximizeIcon();
+        this.maximizeButton.accessible_name =
+            win.is_maximized() ? 'Restore' : 'Maximize';
         this._layout();
         if (this._resizeLayer) {
             const resizeVisible = visible &&
@@ -1395,12 +1430,13 @@ export class Frame {
             : 'window-maximize-symbolic';
     }
 
-    _button(iconName, styleClass, callback) {
+    _button(iconName, styleClass, callback, accessibleName) {
         const button = new St.Button({
             style_class: `ssd-frame-button ${styleClass}`,
             reactive: true,
             track_hover: true,
             can_focus: false,
+            accessible_name: accessibleName,
             child: new St.Icon({icon_name: iconName, icon_size: 14}),
         });
         button.connect('clicked', callback);

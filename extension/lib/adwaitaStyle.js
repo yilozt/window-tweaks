@@ -1,11 +1,11 @@
-// Radius, window shadow and headerbar shade from the installed libadwaita
-// stylesheet.
+// Radius, window shadow, headerbar palette and headerbar shade from the
+// installed libadwaita stylesheet.
 //
 // libadwaita draws its window shadow in CSS (`window.csd { box-shadow: ... }`),
-// its radius in `--window-radius` and the line under its headerbar as
-// `headerbar_shade_color`. The Shell must not load that stylesheet into its
-// own theme, so a short gjs process prints it and this module extracts the
-// values the chrome needs.
+// its radius in `--window-radius`, its headerbar colours in `@define-color`
+// and the line under its headerbar as `headerbar_shade_color`. The Shell must
+// not load that stylesheet into its own theme, so a short gjs process prints
+// it and this module extracts the values the chrome needs.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -24,7 +24,8 @@ const DIALOG = /window\.csd\.dialog\.message,\s*window\.csd\.messagedialog\s*\{(
 // rules, so the first match is the light value and the one inside that block
 // is the dark value.
 const SHADE = /@define-color\s+headerbar_shade_color\s+([^;]+);/;
-const DARK_DEFINES = /@media \(prefers-color-scheme: dark\)\s*\{([^{}]*)\}/;
+const DEFINE = /@define-color\s+([\w-]+)\s+([^;]+);/g;
+const DARK_DEFINES = /@media \(prefers-color-scheme: dark\)\s*\{([^{}]*)\}/g;
 
 function splitLayers(value) {
     const layers = [];
@@ -64,8 +65,66 @@ export function normalizeShadow(value) {
         .join(', ');
 }
 
+/**
+ * The named colours of one colour scheme. GTK defines them with
+ * `@define-color`; a value that starts with `@` refers to another name in the
+ * same map, and libadwaita uses that for `headerbar_backdrop_color`
+ * (`@window_bg_color`), so a single pass is not enough.
+ */
+function collectDefines(text) {
+    const defines = new Map();
+    for (const match of text.matchAll(DEFINE))
+        defines.set(match[1], match[2].trim());
+    return defines;
+}
+
+function resolveDefine(defines, name) {
+    let value = defines.get(name);
+    const seen = new Set();
+    while (typeof value === 'string' && value.startsWith('@')) {
+        const reference = value.slice(1).trim();
+        if (seen.has(reference))
+            return null;
+        seen.add(reference);
+        value = defines.get(reference);
+    }
+    return value ?? null;
+}
+
+function schemePalette(defines) {
+    const color = name => {
+        const value = resolveDefine(defines, name);
+        return value ? normalizeColor(value) : null;
+    };
+    const windowBg = color('window_bg_color');
+    return {
+        windowBg,
+        windowFg: color('window_fg_color'),
+        headerbarBg: color('headerbar_bg_color'),
+        headerbarFg: color('headerbar_fg_color'),
+        // libadwaita keeps the light reference and points it at the dark
+        // window colour inside the dark block.
+        headerbarBackdrop: color('headerbar_backdrop_color') ?? windowBg,
+    };
+}
+
+function parsePalette(text, darkBlocks) {
+    const light = collectDefines(text.replace(DARK_DEFINES, ''));
+    const darkDefines = new Map(light);
+    for (const block of darkBlocks) {
+        for (const [name, value] of collectDefines(block))
+            darkDefines.set(name, value);
+    }
+    return {
+        light: schemePalette(light),
+        dark: schemePalette(darkDefines),
+    };
+}
+
 export function parseLibadwaitaStyle(css) {
     const text = css.replace(COMMENT, '');
+    const darkBlocks = [...text.matchAll(DARK_DEFINES)].map(match => match[1]);
+    const palette = parsePalette(text, darkBlocks);
     const radius = text.match(RADIUS);
     const shadow = text.match(WINDOW_CSD)?.[1]?.match(BOX_SHADOW)?.[1];
     const backdropShadow = text.match(WINDOW_BACKDROP)?.[1]
@@ -75,7 +134,9 @@ export function parseLibadwaitaStyle(css) {
         ?.match(BOX_SHADOW)?.[1];
     const dialogShadow = text.match(DIALOG)?.[1]?.match(BOX_SHADOW)?.[1];
     const shade = text.match(SHADE)?.[1];
-    const shadeDark = text.match(DARK_DEFINES)?.[1]?.match(SHADE)?.[1];
+    const shadeDark = darkBlocks
+        .map(block => block.match(SHADE)?.[1])
+        .find(Boolean);
     if (!radius && !shadow && !backdropShadow && !contrastShadow && !shade)
         return null;
     return {
@@ -93,6 +154,7 @@ export function parseLibadwaitaStyle(css) {
         dialogShadow: dialogShadow ? normalizeShadow(dialogShadow) : null,
         headerbarShade: shade ? normalizeShadow(shade) : null,
         headerbarShadeDark: shadeDark ? normalizeShadow(shadeDark) : null,
+        palette,
         layers: shadow ? splitLayers(shadow).length : 0,
     };
 }

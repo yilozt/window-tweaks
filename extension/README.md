@@ -33,7 +33,8 @@ Current behaviour:
   reserves the strip in the same motion, so the bar stays under the pointer;
 - maximized windows: the title and window controls move into the top panel
   (focused window, primary monitor) and the frame hides;
-- icon, title, minimize/maximize/close (St actors), double-click maximize,
+- icon, title, minimize/maximize/close (St actors) with
+  Minimize/Maximize/Restore/Close accessible names, double-click maximize,
   manual titlebar drag by pointer delta, and edge snapping: a drag near a
   monitor edge shows a preview and lands on the half or quarter, while the
   top edge maximizes;
@@ -46,17 +47,22 @@ Current behaviour:
   window's old monitor number before it reaches Mutter's scale and work-area
   getters;
 - chrome follows the Shell's colour scheme (light, dark, high contrast) with
-  libadwaita headerbar colours and its 1 px headerbar separator; the window
+  libadwaita headerbar colours and its 1 px headerbar separator; a focused
+  window uses the headerbar colour and a backdrop window
+  `headerbar_backdrop_color` (the window background) with its title, icon and
+  controls faded to 50 %, as libadwaita fades the window handle; the window
   controls draw libadwaita's control circle in the headerbar text colour
   (10 %, 15 % on hover, 30 % while pressed) with a high-contrast ring, so a
   close button is not red; a short gjs probe reads the installed
   libadwaita stylesheet for the default radius (15 px), its three-layer
-  window shadow and the light and dark separator colour, and
-  `~/.config/gtk-4.0/gtk.css` can override
+  window shadow, the light and dark headerbar palette and separator colour,
+  and `~/.config/gtk-4.0/gtk.css` can override
   `window_bg_color`, `window_fg_color`, `headerbar_bg_color`,
-  `headerbar_fg_color`, `accent_bg_color`/`accent_color`,
-  `--window-radius`, a per-corner `window.csd { border-radius }` and
-  `window.csd { box-shadow }`;
+  `headerbar_fg_color`, `headerbar_backdrop_color`,
+  `accent_bg_color`/`accent_color`, `--window-radius`, a per-corner
+  `window.csd { border-radius }` and `window.csd { box-shadow }`; `@name`
+  references resolve inside the user file, while an expression such as
+  `color-mix()` stays with the Shell theme;
 - bottom corners are clipped by a shader on the client actor, with a 1 px
   outline and a shadow from the frame actor (removed in fullscreen and when
   maximized, where a window is square);
@@ -118,7 +124,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 235 checks
+extension/script/smoke-test.sh       # 250 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks

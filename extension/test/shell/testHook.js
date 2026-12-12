@@ -187,6 +187,15 @@ function firstLabelText(actor) {
     return '';
 }
 
+function styleClasses(actor) {
+    const classes = actor?.get_style_class_name?.();
+    return typeof classes === 'string' ? classes.split(/\s+/) : [];
+}
+
+function hasStyleClass(actor, name) {
+    return styleClasses(actor).includes(name);
+}
+
 function popupItems(menu) {
     if (!menu)
         return [];
@@ -340,7 +349,36 @@ export class TestHook {
             } : null,
             pointer: {x: px, y: py},
             windows,
+            frames: this._frames(),
         };
+    }
+
+    /**
+     * The Shell frame is a plain window-group actor, so its title, the
+     * controls' opacity and the button labels are the only handle the test
+     * has on the chrome; find them through the extension's style classes.
+     */
+    _frames() {
+        const frames = [];
+        for (const top of global.window_group.get_children()) {
+            if (!hasStyleClass(top, 'ssd-frame'))
+                continue;
+            const frame = {title: '', handle_opacity: -1, buttons: []};
+            const visit = actor => {
+                if (actor instanceof St.Label &&
+                    hasStyleClass(actor, 'ssd-frame-title'))
+                    frame.title = actor.text ?? '';
+                if (hasStyleClass(actor, 'ssd-frame-controls'))
+                    frame.handle_opacity = actor.opacity;
+                if (hasStyleClass(actor, 'ssd-frame-button'))
+                    frame.buttons.push(actor.accessible_name ?? '');
+                for (const child of actor.get_children())
+                    visit(child);
+            };
+            visit(top);
+            frames.push(frame);
+        }
+        return frames;
     }
 
     _appId(win) {

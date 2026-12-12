@@ -131,14 +131,23 @@ lib/panelTitle.js            maximized title and controls in the top panel
 lib/decorationEffect.js      rounded-bottom-corner shader on the client actor
 lib/contentColors.js         chrome palette from the sampled content colour
 lib/windowColors.js          average window colour through a pixbuf sample
-lib/userStyle.js             window colours/radius subset of gtk.css
+lib/userStyle.js             window colours/radius/headerbar subset of gtk.css
+lib/adwaitaStyle.js          installed libadwaita radius, shadow and palette
+lib/accent.js                desktop accent for the chrome
 lib/launchRoute.js           route new Shell launches at the proxy socket
 stylesheet.css               theme classes, shadow, backdrop, snap preview
 schemas/                     extension GSettings schema
+tools/adw-probe.js           print the installed libadwaita stylesheet
 script/smoke-test.sh         private headless Shell; state and input checks
 script/smoke-monitors.sh     two-monitor checks
+script/smoke-scale.sh        live fractional-scale checks
 script/smoke-hotplug.sh      monitor unplug and re-plug checks
+script/smoke-rtl.sh          forced RTL titlebar check
 script/set-monitor-layout.gjs  keep a subset of the test monitors
+script/set-monitor-scale.gjs   apply DisplayConfig scales to the test monitors
+script/check-colors.gjs      content-palette checks
+script/check-style.gjs       libadwaita and gtk.css parser checks
+script/check-prefs.gjs       preferences window checks
 script/latency-check.sh      native vs the proxy route
 script/install.sh            user install/uninstall
 test/run-test-shell.sh       private headless/devkit Shell for the tests

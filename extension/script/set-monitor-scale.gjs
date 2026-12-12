@@ -27,9 +27,13 @@ const logical = state[1].map((monitor, index) => {
     const preferred = modes.find(mode => mode[6]['is-preferred']) ?? modes[0];
     const supported = preferred[5];
     const wanted = requested[index] ?? requested[0] ?? 1;
-    const scale = supported.includes(wanted)
-        ? wanted
-        : (supported.find(value => value > 1) ?? 1);
+    // Not every fractional scale is available on the mode; take the closest
+    // one instead of falling back to 1.25 regardless of the request.
+    const scale = supported.length === 0
+        ? 1
+        : supported.reduce((best, value) =>
+            Math.abs(value - wanted) < Math.abs(best - wanted) ? value : best,
+        supported[0]);
     const width = Math.round(preferred[1] / scale);
     const entry = [x, 0, scale, 0, index === 0,
         [[connector, preferred[0], {}]], {}];

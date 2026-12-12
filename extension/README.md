@@ -126,7 +126,7 @@ prefix and staging root through when it stages the package layout.
 ```sh
 extension/script/smoke-test.sh       # 250 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
-extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
+extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 11 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
 extension/script/latency-check.sh    # native vs the proxy route

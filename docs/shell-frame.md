@@ -488,8 +488,8 @@ Acceptance:
   headerbar separator and window-control circles, and
   effect-off in fullscreen/maximized are in. The titlebar, reserved strip,
   resize edges and snap threshold follow the monitor scale, including a move
-  between monitors at 1 and 1.25. Open: the remaining libadwaita CSS (accent
-  states and the parser beyond the window.csd/headerbar rules) and
+  between monitors at 1, 1.25 and 1.6667. Open: the remaining libadwaita CSS
+  (accent states and the parser beyond the window.csd/headerbar rules) and
   real-hardware fractional-scale verification.
 - **P3 — controls. Done.** Titlebar buttons, drag/double-click, all edge
   resizes, settings (`titlebar-height`, `corner-radius`, `panel-merge`,
@@ -624,9 +624,10 @@ Acceptance:
   follows to the second monitor, maximizes as an overlay strip and does not
   use the primary panel title (9 checks).
 - `extension/script/smoke-scale.sh`: two virtual monitors at scales 1 and
-  1.25 through Mutter's DisplayConfig; the titlebar and reserved strip become
+  1.25 through Mutter's DisplayConfig, then a live change to the closest
+  supported scale above 1.6 (1.6667); the titlebar and reserved strip become
   round(37 * scale) stage pixels, and moving a window between the monitors
-  updates both and back (8 checks).
+  and changing the scale under it updates both and back (11 checks).
 - `extension/script/smoke-hotplug.sh`: unplugs the second virtual monitor
   through DisplayConfig while a decorated window sits on it, then plugs it
   back; the frame follows onto the remaining monitor and back, the window and
@@ -658,8 +659,8 @@ Acceptance:
 - Effects and scanout: disabled in fullscreen and maximized; real hardware
   scanout is not verified (headless only).
 - Multi-monitor, fractional scale and RTL are tested on the virtual shell
-  (two monitors at 1/1.25, forced RTL direction, unplug/re-plug); real-hardware
-  scale/contrast and hotplug remain untested.
+  (two monitors at 1/1.25/1.6667, forced RTL direction, unplug/re-plug);
+  real-hardware scale/contrast and hotplug remain untested.
 - Teardown ordering: a window's workspace state disappears before
   `unmanaged`; avoid `Meta.Window` workspace getters in signal handlers,
   polls and layout.

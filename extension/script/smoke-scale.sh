@@ -1,7 +1,8 @@
 #!/bin/bash
 # Fractional-scale smoke test for the Shell frame backend.
 #
-# Applies a fractional scale to the headless shell's virtual monitor, then
+# Applies a fractional scale to the headless shell's virtual monitor, moves a
+# decorated window onto it, then changes the scale under the window, and
 # checks that the titlebar and the reserved strip are scaled by the monitor
 # scale (a 37 logical-px bar becomes round(37 * scale) stage pixels).
 #
@@ -168,6 +169,32 @@ call "$HOOK.Warmup"
 call "$HOOK.Key" 65307
 sleep 0.3
 call "$HOOK.CaptureStage" "$STATE/scale.png"
+
+echo "== changing the scale on the same monitor =="
+MARK=$(wc -l < "$LOG")
+# 1.6 is not an advertised scale; the helper picks the closest supported one
+# (1.6667), so this is a real change from 1.25.
+SCALES=$(gjs -m "$SET_SCALE" 1,1.6 2>/dev/null | tail -n 1)
+[ -n "$SCALES" ] || die "could not apply the second fractional scale"
+SCALE3=${SCALES#*,}
+sleep 0.8
+BAR=$(sed -n 's/.*scale [0-9]* [0-9.]* -> [0-9.]* bar=\([0-9]*\).*/\1/p' "$LOG" | tail -n 1)
+EXPECTED3=$(python3 -c "print(round(37 * $SCALE3))")
+check 'the bar follows a live scale change' \
+    "$([ "$BAR" = "$EXPECTED3" ] && echo 1 || echo 0)" \
+    "bar=${BAR:-none} expected=$EXPECTED3 scale=$SCALE3"
+# A smaller logical work area makes Mutter constrain the window, so check the
+# invariant (the client sits exactly one scaled bar below the frame) instead
+# of the absolute position it had before the scale change.
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+TOP=$(sed -n 's/.*layout [0-9]* always [0-9-]*,\([0-9-]*\) [0-9]*x[0-9]*/\1/p' \
+    "$LOG" | tail -n 1)
+check 'the reserved strip follows the live scale change' \
+    "$([ -n "$TOP" ] && [ $((NEW_Y - TOP)) = "$EXPECTED3" ] &&
+       echo 1 || echo 0)" "y=$NEW_Y top=${TOP:-none} bar=$EXPECTED3"
+check 'the live scale change is logged' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q "scale .* -> $SCALE3 bar=" && echo 1 || echo 0)"
 
 echo "== moving back to the unscaled monitor =="
 MARK=$(wc -l < "$LOG")

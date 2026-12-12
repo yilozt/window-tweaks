@@ -26,6 +26,7 @@ const POLL_MS = 150;
 const TAG_TIMEOUT_US = 5_000_000;
 const READY_NAME = 'ssd-frame-shell-ready';
 const READY_REFRESH_SECONDS = 30;
+const RULE_CHROME_MODES = new Set(['always', 'border', 'sliding', 'capsule']);
 
 function globToRegExp(glob) {
     const escaped = String(glob)
@@ -73,7 +74,10 @@ export class FrameTracker {
                     .filter(rule => rule && typeof rule.glob === 'string')
                     .map(rule => ({
                         glob: globToRegExp(rule.glob),
-                        chrome: rule.chrome === 'none' ? 'none' : 'full',
+                        chrome: rule.chrome === 'none' ||
+                            RULE_CHROME_MODES.has(rule.chrome)
+                            ? rule.chrome
+                            : 'full',
                         colors: rule.colors !== false,
                     }));
             }
@@ -117,6 +121,12 @@ export class FrameTracker {
         return this._ruleFor(win)?.colors !== false;
     }
 
+    /** A rule can give one application its own chrome mode. */
+    _chromeModeFor(win) {
+        const chrome = this._ruleFor(win)?.chrome;
+        return RULE_CHROME_MODES.has(chrome) ? chrome : this._config.chromeMode;
+    }
+
     _onSettingsChanged() {
         const token = this._settings?.get_int('resample-colors') ?? 0;
         const resample = token !== this._colorToken;
@@ -133,6 +143,7 @@ export class FrameTracker {
             }
             frame.setSettings({
                 ...this._config,
+                chromeMode: this._chromeModeFor(win),
                 autoColors: this._autoColorsFor(win),
             });
             if (resample)
@@ -418,6 +429,7 @@ export class FrameTracker {
 
         const frame = new Frame(win, actor, {
             ...this._config,
+            chromeMode: this._chromeModeFor(win),
             autoColors: this._config.autoColors && rule?.colors !== false,
             systemStyle: this._systemStyle,
             accent: this._accent,

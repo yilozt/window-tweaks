@@ -11,8 +11,10 @@ import Gtk from 'gi://Gtk';
 export const RULES_KEY = 'app-rules';
 export const SCHEMA_ID = 'org.gnome.shell.extensions.ssd-frame';
 
-const CHROME_VALUES = ['full', 'none'];
-const CHROME_LABELS = ['Decorated', 'No chrome'];
+const RULE_CHROME_VALUES = ['full', 'none', 'always', 'border', 'sliding',
+    'capsule'];
+const RULE_CHROME_LABELS = ['Use the default mode', 'No chrome', 'Always',
+    'Compact border', 'Sliding titlebar', 'Hover capsule'];
 const COLOR_LABELS = ['Sampled', 'Theme'];
 
 export const CHROME_MODES = ['always', 'border', 'sliding', 'capsule'];
@@ -28,7 +30,9 @@ export function parseAppRules(text) {
             .filter(rule => rule && typeof rule.glob === 'string')
             .map(rule => ({
                 glob: rule.glob,
-                chrome: rule.chrome === 'none' ? 'none' : 'full',
+                chrome: RULE_CHROME_VALUES.includes(rule.chrome)
+                    ? rule.chrome
+                    : 'full',
                 colors: rule.colors !== false,
             }));
     } catch (_e) {
@@ -82,17 +86,20 @@ class RuleEditor {
             row.set_name('ssd-prefs-rule');
 
             const chrome = new Gtk.DropDown({
-                model: Gtk.StringList.new(CHROME_LABELS),
-                selected: Math.max(0, CHROME_VALUES.indexOf(rule.chrome)),
+                model: Gtk.StringList.new(RULE_CHROME_LABELS),
+                selected: Math.max(0,
+                    RULE_CHROME_VALUES.indexOf(rule.chrome)),
                 valign: Gtk.Align.CENTER,
-                tooltip_text: 'Keep the chrome or leave the window untouched',
+                tooltip_text: 'Use the default mode, drop the chrome, or give ' +
+                    'this application its own mode',
             });
             chrome.set_name('ssd-prefs-rule-chrome');
             chrome.connect('notify::selected', () => {
                 const rules = this._read();
                 if (!rules[index])
                     return;
-                rules[index].chrome = CHROME_VALUES[chrome.selected] ?? 'full';
+                rules[index].chrome =
+                    RULE_CHROME_VALUES[chrome.selected] ?? 'full';
                 this._write(rules);
             });
             row.add_suffix(chrome);
@@ -299,8 +306,10 @@ export function buildPreferencesWindow(window, settings) {
         title: 'Per-application rules',
         description: 'A rule matches the window class, instance or application ' +
             'id (for example firefox or org.gnome.Nautilus). * and ? are ' +
-            'wildcards; the first match wins. The colour choice can keep the ' +
-            'theme colours when window sampling is on.',
+            'wildcards; the first match wins. A rule can keep the default ' +
+            'mode, drop the chrome, or give the application its own mode; ' +
+            'the colour choice can keep the theme colours when window ' +
+            'sampling is on.',
     });
     new RuleEditor(rulesGroup, settings);
     rulesPage.add(rulesGroup);

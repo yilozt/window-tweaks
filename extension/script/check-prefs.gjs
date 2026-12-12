@@ -127,6 +127,12 @@ let rows = findAll(window, 'ssd-prefs-rule');
 check('a saved rule appears in the editor', rows.length === 1);
 let chrome = findAll(window, 'ssd-prefs-rule-chrome');
 check('the saved rule keeps its chrome choice', chrome[0]?.selected === 1);
+chrome[0].selected = 3;
+check('a rule can choose the compact border',
+    readRules()[0]?.chrome === 'border');
+chrome[0].selected = 5;
+check('a rule can choose the hover capsule',
+    readRules()[0]?.chrome === 'capsule');
 chrome[0].selected = 0;
 check('changing the chrome updates the stored rule',
     readRules()[0]?.chrome === 'full');

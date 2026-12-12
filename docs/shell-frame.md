@@ -451,8 +451,9 @@ Acceptance:
   `corner-radius`, `panel-merge`, `show-title`, `auto-colors`,
   `resample-colors` and a JSON `app-rules` list
   matched against wm_class/instance/application ids, where an entry can drop
-  the chrome (`"chrome": "none"`) or keep the theme colours for that app
-  (`"colors": false`). The schema keys are
+  the chrome (`"chrome": "none"`), give the application its own mode
+  (`"chrome": "border"`; `"full"` follows the global mode) or keep the theme
+  colours for that app (`"colors": false`). The schema keys are
   edited in the extension's preferences window (`prefs.js` → `lib/prefsWindow.js`):
   a mode row, spin rows for the height and radius, switches for the title,
   panel merge and colour sampling, a refresh action that increases
@@ -493,10 +494,11 @@ Acceptance:
   real-hardware fractional-scale verification.
 - **P3 — controls. Done.** Titlebar buttons, drag/double-click, all edge
   resizes, settings (`titlebar-height`, `corner-radius`, `panel-merge`,
-  `show-title`, `app-rules`) with live updates, a per-app skip rule, dialog/
-  modal toplevels, and the extension's preferences window (Adw pages for the
-  chrome keys and an add/remove per-app rule editor). `panel-merge=false`
-  keeps a maximized window on the overlay strip instead of the panel.
+  `show-title`, `app-rules`) with live updates, a per-app skip rule and a
+  per-app chrome mode, dialog/modal toplevels, and the extension's
+  preferences window (Adw pages for the chrome keys and an add/remove per-app
+  rule editor). `panel-merge=false` keeps a maximized window on the overlay
+  strip instead of the panel.
 - **P4 — latency + switchover. Done.** The package and session switchover is
   complete and the nested sources are deleted. The
   latency check meets p50 ≤ native + 1 ms and p95 ≤ native + 2 ms with the
@@ -548,7 +550,7 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (250 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (255 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, an extension
   disable that releases the strip and a re-enable without drift, the session
@@ -571,7 +573,8 @@ Acceptance:
   shadow), `sliding` (the same compact outline, with a titlebar that slides
   out over the content when the pointer reaches the top edge and retracts when
   it leaves) or `capsule` (the same compact outline with a centred titlebar
-  pill that floats over the content and fades in on hover). The preferences
+  pill that floats over the content and fades in on hover). An app rule can
+  select one of those modes for that application alone. The preferences
   window has the mode row, and the smoke test
   switches all four ways, checks the strip, the re-reservation, the
   sliding open/close and the capsule open/close. `auto-colors` samples the
@@ -585,9 +588,10 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 250 checks across
-  the tag, reserved strip, compact border, sliding and capsule switches, colour
-  sampling of a live window, the headerbar shade and control contrast, drag,
+- `extension/script/smoke-test.sh`: private headless Shell; 255 checks across
+  the tag, reserved strip, compact border, sliding and capsule switches, a
+  per-app rule that selects one of the modes, colour sampling of a live
+  window, the headerbar shade and control contrast, drag,
   maximize/panel/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, a chrome
   release on a tiled overlay window, settings,
@@ -618,8 +622,8 @@ Acceptance:
 - `extension/script/check-prefs.gjs`: builds the preferences window under
   the private shell's Wayland display, drives each row and compares the
   GSettings values, including the colour sampling switch and the per-app rule
-  editor; the smoke test runs it and then opens the installed window through
-  `gnome-extensions prefs`.
+  editor with its per-rule mode choice; the smoke test runs it and then opens
+  the installed window through `gnome-extensions prefs`.
 - `extension/script/smoke-monitors.sh`: two virtual monitors; the frame
   follows to the second monitor, maximizes as an overlay strip and does not
   use the primary panel title (9 checks).

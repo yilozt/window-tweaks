@@ -378,6 +378,26 @@ NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 're-decorating reserves the strip again' \
     "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
 
+echo "== per-app chrome mode =="
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules \
+    '[{"glob":"*SsdProbeTest*","chrome":"border"}]'
+sleep 0.7
+check 'an app rule can switch the chrome mode' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* border' &&
+        echo 1 || echo 0)"
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'the per-app border releases the reserved strip' \
+    "$([ "$NEW_Y" = "$OLD_Y" ] && echo 1 || echo 0)" \
+    "y=$NEW_Y expected=$OLD_Y"
+
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules '[]'
+sleep 0.7
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'removing the per-app mode reserves the strip again' \
+    "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
+
 echo "== compact border mode =="
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame chrome-mode border

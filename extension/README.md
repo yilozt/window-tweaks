@@ -68,13 +68,13 @@ Current behaviour:
   maximized, where a window is square);
 - settings: chrome mode, titlebar height, corner radius, panel merge, show
   title, content colour sampling, launch routing and a JSON per-app rule list
-  (`{"glob": "*app*", "chrome": "none", "colors": false}`; `colors: false`
-  keeps the theme colours for that app)
-  update the live chrome; the extension's preferences window (`prefs.js`,
-  built by `lib/prefsWindow.js`) edits all of them, keeps the per-app rules as
-  an add/remove list with a Sampled/Theme colour choice, can refresh the
-  sampled colours and can drop the corner-radius override to follow
-  libadwaita again;
+  (`{"glob": "*app*", "chrome": "border", "colors": false}`; `chrome` can be
+  `full`/`none` or one of the four modes, and `colors: false` keeps the theme
+  colours for that app) update the live chrome; the extension's preferences
+  window (`prefs.js`, built by `lib/prefsWindow.js`) edits all of them, keeps
+  the per-app rules as an add/remove list with a mode and a Sampled/Theme
+  colour choice, can refresh the sampled colours and can drop the
+  corner-radius override to follow libadwaita again;
 - `route-launches` (default on): while the listening decoration proxy answers
   `ssd-decoration-proxy --check --display wayland-ssd`, the extension sets
   `WAYLAND_DISPLAY` in the Shell process, so new application launches get the
@@ -124,7 +124,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 250 checks
+extension/script/smoke-test.sh       # 255 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 11 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks

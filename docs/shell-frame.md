@@ -45,8 +45,8 @@ a GNOME Shell extension.
 Goals:
 
 - Content latency equal to native Wayland: p50 ≤ native + 1 ms and p95 ≤
-  native + 2 ms, measured with `extension/script/latency-check.sh` on
-  the same session.
+  native + 2 ms, measured with `extension/script/latency-check.sh` on the
+  same session.
 - SSD chrome for every tagged toplevel: titlebar, app icon/title, window
   controls, border, shadow, per-corner rounded content, Adwaita-like colours
   and states.
@@ -142,6 +142,11 @@ script/smoke-test.sh         private headless Shell; state and input checks
 script/smoke-monitors.sh     two-monitor checks
 script/latency-check.sh      native vs the proxy route
 script/install.sh            user install/uninstall
+test/run-test-shell.sh       private headless/devkit Shell for the tests
+test/shell/                  input/screenshot test extension and hook
+test/build-probe.sh          deterministic Wayland latency probe
+test/client-probe.c          raw Wayland client used by the probe
+test/latency-report.py       p50/p95/p99 from the JSONL traces
 README.md                    behaviour, settings, limits, tests
 ```
 

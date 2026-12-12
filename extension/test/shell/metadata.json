@@ -1,0 +1,7 @@
+{
+  "uuid": "ssd-frame-test@local",
+  "name": "SSD Frame test shell",
+  "description": "Private-shell helper for the ssd-frame end-to-end tests. It draws no UI; it only loads the opt-in D-Bus input and screenshot hook.",
+  "shell-version": ["51"],
+  "version": 1
+}

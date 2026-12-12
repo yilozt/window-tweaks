@@ -18,7 +18,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 RUN_SHELL=$ROOT/extension/test/run-test-shell.sh
-BUILD_PROBE=$ROOT/extension/script/build-probe.sh
+BUILD_PROBE=$ROOT/extension/test/build-probe.sh
 REPORT=$ROOT/extension/test/latency-report.py
 PROXY=$ROOT/target/debug/ssd-decoration-proxy
 PROBE=$ROOT/target/probe/client-probe

@@ -424,6 +424,22 @@ check 'restoring gtk.css updates the chrome again' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -qE 'headerbar=#(7a1f1f|202020)' && echo 1 || echo 0)"
 
+# An imported palette is watched like the file that imports it.
+PALETTE_CSS=$STATE/config/gtk-4.0/palette.css
+cp "$PALETTE_CSS" "$PALETTE_CSS.orig"
+MARK=$(wc -l < "$LOG")
+printf '\n@define-color accent_bg_color #654321;\n' >> "$PALETTE_CSS"
+sleep 0.6
+check 'editing an imported gtk.css file updates the chrome' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qF 'accent=#654321' && echo 1 || echo 0)"
+MARK=$(wc -l < "$LOG")
+mv "$PALETTE_CSS.orig" "$PALETTE_CSS"
+sleep 0.6
+check 'restoring the imported file updates the chrome again' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qF 'accent=#123456' && echo 1 || echo 0)"
+
 # The frame reserves a titlebar strip: the client moves down by exactly the
 # titlebar height from Mutter's placement. The extension logs both values.
 RESERVE=$(sed -n 's/.*reserve [0-9]* y \([0-9]*\) -> \([0-9]*\).*/\1 \2/p' \
@@ -464,6 +480,10 @@ HIGH_TITLEBAR=$(tail -n +$((MARK + 1)) "$LOG" |
 check 'high contrast drops the headerbar shade for its border' \
     "$(printf '%s\n' "$HIGH_TITLEBAR" | grep -qF 'shade=none' &&
         echo 1 || echo 0)" "${HIGH_TITLEBAR##*] }"
+check 'high contrast keeps its own titlebar palette' \
+    "$(printf '%s\n' "$HIGH_TITLEBAR" |
+        grep -qF 'bg=theme fg=theme' && echo 1 || echo 0)" \
+    "${HIGH_TITLEBAR##*] }"
 MARK=$(wc -l < "$LOG")
 gsettings set org.gnome.desktop.a11y.interface high-contrast false
 sleep 0.4

@@ -36,12 +36,12 @@ python3 extension/test/latency-report.py /tmp/ssd-trace.jsonl
 
 ## Measured result
 
-One run on the P1/P2 build in the private Shell (1080p, 60 Hz, 180 frames):
+One run on the current build in the private Shell (1080p, 60 Hz, 180 frames):
 
 | route | p50 | p95 | p99 |
 | --- | --- | --- | --- |
-| native Wayland | 16.60 ms | 16.69 ms | 17.89 ms |
-| Shell frame via proxy | 16.52 ms | 16.61 ms | 16.74 ms |
+| native Wayland | 16.63 ms | 16.69 ms | 18.25 ms |
+| Shell frame via proxy | 16.61 ms | 16.66 ms | 16.87 ms |
 
 The proxy only rewrites the decoration negotiation and tags the toplevel; it
 does not render or forward buffers. The frame actor, titlebar and effects are

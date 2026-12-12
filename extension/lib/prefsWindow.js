@@ -15,6 +15,18 @@ import {readyFile, readWindowList, shellReadyAt, windowListFile}
 
 export const RULES_KEY = 'app-rules';
 export const SCHEMA_ID = 'org.gnome.shell.extensions.ssd-frame';
+export const ROUNDED_CORNERS_UUID = 'rounded-window-corners@ztrahmet.github.io';
+
+/**
+ * Known extensions that add their own corners or shadow to the same window
+ * actors. The prefs window warns when one is loaded, because the chrome would
+ * be drawn twice; the pure list keeps the decision testable.
+ */
+export function conflictingExtensions(uuids) {
+    return Array.isArray(uuids) && uuids.includes(ROUNDED_CORNERS_UUID)
+        ? [ROUNDED_CORNERS_UUID]
+        : [];
+}
 
 const RULE_CHROME_VALUES = ['full', 'none', 'always', 'border', 'sliding',
     'capsule'];
@@ -572,6 +584,77 @@ export function buildPreferencesWindow(window, settings) {
     statusGroup.add(statusRow);
     updateStatus();
     appearancePage.add(statusGroup);
+
+    // A loaded Rounded Window Corners adds a second corner and shadow pass to
+    // the same windows. It is a common setup, so name the conflict instead of
+    // leaving the double decoration as a surprise.
+    const compatibilityGroup = new Adw.PreferencesGroup({
+        title: 'Compatibility',
+    });
+    compatibilityGroup.set_name('ssd-prefs-compat-group');
+    compatibilityGroup.visible = false;
+    appearancePage.add(compatibilityGroup);
+    let closed = false;
+    window.connect('close-request', () => {
+        closed = true;
+    });
+    try {
+        Gio.DBus.session.call(
+            'org.gnome.Shell.Extensions',
+            '/org/gnome/Shell/Extensions',
+            'org.gnome.Shell.Extensions',
+            'ListExtensions',
+            null, null, Gio.DBusCallFlags.NONE, -1, null,
+            (connection, result) => {
+                if (closed)
+                    return;
+                try {
+                    const [extensions] =
+                        connection.call_finish(result).deep_unpack();
+                    const enabled = Object.entries(extensions ?? {})
+                        .filter(([, info]) => info?.state === 1)
+                        .map(([uuid]) => uuid);
+                    const conflicts = conflictingExtensions(enabled);
+                    if (conflicts.length === 0)
+                        return;
+                    const row = new Adw.ActionRow({
+                        title: 'Rounded Window Corners is enabled',
+                        subtitle: 'It adds its own corners and shadow to the ' +
+                            'same windows. Turn it off, or add the SSD ' +
+                            'applications to its blacklist.',
+                    });
+                    row.set_name('ssd-prefs-rounded-corners-warning');
+                    row.add_prefix(new Gtk.Image({
+                        icon_name: 'dialog-warning-symbolic',
+                    }));
+                    const openButton = new Gtk.Button({
+                        label: 'Open',
+                        valign: Gtk.Align.CENTER,
+                        tooltip_text: 'Open the Rounded Window Corners ' +
+                            'preferences',
+                    });
+                    openButton.set_name('ssd-prefs-open-rounded-corners');
+                    openButton.connect('clicked', () => {
+                        try {
+                            Gio.Subprocess.new([
+                                'gnome-extensions', 'prefs',
+                                ROUNDED_CORNERS_UUID,
+                            ], Gio.SubprocessFlags.NONE);
+                        } catch (_e) {
+                            // the CLI is missing; the user can open the
+                            // Extensions app instead
+                        }
+                    });
+                    row.add_suffix(openButton);
+                    compatibilityGroup.add(row);
+                    compatibilityGroup.visible = true;
+                } catch (_e) {
+                    // no Shell on this bus; nothing to warn about
+                }
+            });
+    } catch (_e) {
+        // no session bus (for example in a plain test process)
+    }
 
     const chromeGroup = new Adw.PreferencesGroup({
         title: 'Window chrome',

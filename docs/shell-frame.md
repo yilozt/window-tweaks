@@ -392,7 +392,7 @@ Implemented for the SSD frame:
   high-contrast media blocks are selected from the Shell's scheme, and a
   scheme switch re-reads the file. A value the file does not define, or a
   relative colour expression such as `oklab(from ...)`, stays with the Shell
-  theme;
+  theme, and high contrast keeps its own palette;
 - `lib/adwaitaStyle.js` runs `tools/adw-probe.js` once at enable to read the
   installed libadwaita stylesheet: the default 15 px radius, the
   three-layer `window.csd` shadow (focused, backdrop, high contrast), the
@@ -461,8 +461,8 @@ frames, Shell 51.2, private headless 1280x800, decorated probe tagged
 
 | route | p50 | p95 | p99 |
 | --- | --- | --- | --- |
-| native Wayland | 16.24 ms | 16.45 ms | 16.55 ms |
-| Shell frame via proxy | 16.48 ms | 17.37 ms | 18.46 ms |
+| native Wayland | 16.63 ms | 16.69 ms | 18.25 ms |
+| Shell frame via proxy | 16.61 ms | 16.66 ms | 16.87 ms |
 
 The numbers move by a few tenths between runs; the acceptance budget below is
 the check that matters.
@@ -515,13 +515,15 @@ Acceptance:
   colours for that app (`"colors": false`). The schema keys are
   edited in the extension's preferences window (`prefs.js` → `lib/prefsWindow.js`):
   a status row that reads the readiness marker, a short mode picker with a
-  live drawing of the selected chrome that follows the height and radius,
-  spin rows for the
-  height and radius, switches for the title,
-  panel merge and colour sampling, a refresh action that increases
-  `resample-colors`, a reset that drops the radius override so
-  libadwaita applies, and an add/remove rule editor that writes the JSON list,
-  including a per-rule Sampled/Theme colour choice. The rule editor also
+  live drawing of the selected chrome that follows the mode, the titlebar
+  height, the radius and the light/dark choice, spin rows for the height and
+  the radius, switches for the title, panel merge and colour sampling, a
+  refresh action that increases `resample-colors`, a reset that drops the
+  radius override so libadwaita applies, and an add/remove rule editor that
+  writes the JSON list, including a per-rule Sampled/Theme colour choice. The
+  window also warns when Rounded Window Corners is loaded, because both
+  extensions would add corners and a shadow to the same windows. The rule
+  editor also
   expands a picker of the applications that are open now: the Shell publishes
   them as `ssd-frame-windows.json` next to the readiness marker, so a rule
   starts from a real window instead of a class name the user has to look up.
@@ -617,7 +619,7 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (365 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (371 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   sampled frame rims, a proxy started before the extension, a
@@ -688,7 +690,7 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 365 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 371 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, colour sampling of a live
   window and the sampled frame rim, the libadwaita rim and its high-contrast
@@ -696,7 +698,8 @@ Acceptance:
   the published window list for the rules picker, a half-maximized (natively
   tiled) window that turns square and gets its radius back, the headerbar
   shade and control contrast, the light/dark scheme switch and its gtk.css
-  re-read, a live gtk.css edit, drag,
+  re-read, the high-contrast titlebar palette, a live edit of gtk.css and of an
+  imported palette file, drag,
   maximize/panel/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, a chrome
   release on a tiled overlay window, the compact border's hover cluster and
@@ -733,7 +736,7 @@ Acceptance:
   the private shell's Wayland display, drives each row and compares the
   GSettings values, including the readiness status row, the mode picker with
   its live preview description and its height and radius metrics, the
-  colour sampling switch, the per-app rule
+  compatibility conflict check, the colour sampling switch, the per-app rule
   editor with its per-rule mode choice and its open-window picker, renders
   all four chrome previews offscreen and compares their pixels; the smoke test
   runs it and then opens the installed window through

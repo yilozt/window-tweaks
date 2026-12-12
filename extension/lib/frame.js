@@ -285,7 +285,9 @@ export class Frame {
     _applyTitlebarStyle() {
         if (this._destroyed || !this.titlebar)
             return;
-        const style = this._userStyle;
+        // High contrast owns the titlebar palette; a user gtk.css must not
+        // override the accessible colours.
+        const style = this._themeMode === 'hc' ? null : this._userStyle;
         // Sampled content colours are an explicit choice, so they win over
         // the gtk.css headerbar colours. High contrast keeps its own palette.
         const sampled = this._themeMode === 'hc' ? null : this._contentColors;

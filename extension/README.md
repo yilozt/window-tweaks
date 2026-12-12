@@ -79,7 +79,8 @@ Current behaviour:
   `color-mix(in srgb, ...)` are resolved. The light, dark or high-contrast
   media block is selected from the Shell's scheme and the file is read again
   on a scheme switch; a value the file does not define, or a relative colour
-  such as `oklab(from ...)`, stays with the Shell theme;
+  such as `oklab(from ...)`, stays with the Shell theme, and high contrast
+  keeps its own palette;
 - bottom corners are clipped by a shader on the client actor, with a 1 px
   outline and a shadow from the frame actor (removed in fullscreen and when
   maximized, where a window is square); each libadwaita shadow layer is drawn
@@ -98,8 +99,9 @@ Current behaviour:
   per-app rules as an add/remove list with a mode and a Sampled/Theme colour
   choice and a picker for the applications that are open now, can refresh the
   sampled colours, can drop the corner-radius override
-  to follow libadwaita again, and shows whether the readiness marker says the
-  Shell frame is answering;
+  to follow libadwaita again, shows whether the readiness marker says the
+  Shell frame is answering, and warns when Rounded Window Corners is loaded
+  (the two extensions would draw the corners and shadow twice);
 - `route-launches` (default on): while the listening decoration proxy answers
   `ssd-decoration-proxy --check --display wayland-ssd`, the extension sets
   `WAYLAND_DISPLAY` in the Shell process, so new application launches get the
@@ -166,7 +168,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 365 checks
+extension/script/smoke-test.sh       # 371 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 19 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
@@ -204,7 +206,9 @@ decoration proxy around the bundled GTK client and checks:
   headerbar text colour drives the control circles; high contrast drops the
   separator for its border and restores it afterwards; switching the Shell
   colour scheme re-reads the theme file and selects its light or dark palette
-  (including an imported palette and a `var()` shadow);
+  (including an imported palette and a `var()` shadow), high contrast keeps
+  its own palette, and an edit to gtk.css or an imported file is applied
+  live;
 - the same frame sits directly below its client, the revealed sliding bar and
   the compact cluster above it, and the frame returns under the client when
   the cluster closes;

@@ -13,8 +13,9 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
-import {buildPreferencesWindow, drawChromePreview, parseAppRules,
-    SCHEMA_ID} from '../lib/prefsWindow.js';
+import {buildPreferencesWindow, conflictingExtensions,
+    drawChromePreview, parseAppRules, ROUNDED_CORNERS_UUID, SCHEMA_ID}
+    from '../lib/prefsWindow.js';
 import {readyFile, readWindowList, shellReadyAt, windowListFile}
     from '../lib/sessionStatus.js';
 
@@ -62,6 +63,12 @@ check('a missing runtime directory is not ready',
 check('a marker older than the proxy budget is not ready',
     shellReadyAt(readyFile(),
         GLib.get_real_time() / 1_000_000 + 91) === false);
+check('a loaded Rounded Window Corners is reported',
+    conflictingExtensions(['a', ROUNDED_CORNERS_UUID]).length === 1);
+check('other extensions are not reported',
+    conflictingExtensions(['a', 'b']).length === 0);
+check('the compatibility group exists',
+    find(window, 'ssd-prefs-compat-group') !== null);
 
 const chromeMode = find(window, 'ssd-prefs-chrome-mode');
 check('the window has a chrome mode row', chromeMode !== null);

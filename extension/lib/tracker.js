@@ -158,11 +158,18 @@ export class FrameTracker {
         this._seenAt = new Map();
         this._skipped = new Set();
 
+        const monitorManager = global.backend.get_monitor_manager();
         this._signals = [
             [global.display, global.display.connect('window-created',
                 (_display, win) => this._watch(win))],
             [global.display, global.display.connect('restacked',
                 () => this._restackAll())],
+            // A monitor plugged in or removed changes the scale, the work
+            // area and possibly the window's monitor without a size change;
+            // re-lay the frames even when no window signal follows. The
+            // signal lives on the monitor manager, not on the display.
+            [monitorManager, monitorManager.connect('monitors-changed',
+                () => this._syncAll())],
             [Main.overview, Main.overview.connect('showing', () => {
                 this._overviewVisible = true;
                 this._syncAll();

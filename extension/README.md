@@ -42,7 +42,9 @@ Current behaviour:
   window resizes like one surface;
 - frame follows the window on move/resize, hides in the overview, when
   minimized, fullscreen, off the active workspace, and when the client actor
-  is hidden;
+  is hidden; a monitor unplug or re-plug re-lays the frames and clamps the
+  window's old monitor number before it reaches Mutter's scale and work-area
+  getters;
 - chrome follows the Shell's colour scheme (light, dark, high contrast) with
   libadwaita headerbar colours and its 1 px headerbar separator; the window
   controls draw libadwaita's control circle in the headerbar text colour
@@ -119,6 +121,7 @@ prefix and staging root through when it stages the package layout.
 extension/script/smoke-test.sh       # 235 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
+extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
 extension/script/latency-check.sh    # native vs the proxy route
 ```

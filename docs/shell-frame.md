@@ -136,6 +136,8 @@ stylesheet.css               theme classes, shadow, backdrop, snap preview
 schemas/                     extension GSettings schema
 script/smoke-test.sh         private headless Shell; state and input checks
 script/smoke-monitors.sh     two-monitor checks
+script/smoke-hotplug.sh      monitor unplug and re-plug checks
+script/set-monitor-layout.gjs  keep a subset of the test monitors
 script/latency-check.sh      native vs the proxy route
 script/install.sh            user install/uninstall
 test/run-test-shell.sh       private headless/devkit Shell for the tests
@@ -465,7 +467,11 @@ Acceptance:
   the teardown-unsafe `showing_on_its_workspace()`. Edge snapping with a
   preview and all edge/corner resizes (including the top edge through the
   titlebar's outer strip) are done. Open: the move/resize feedback loops and
-  real-session multi-monitor coverage.
+  real-session multi-monitor coverage. A monitor unplugged or re-plugged on
+  the headless two-monitor shell no longer reaches Mutter's scale and
+  work-area getters with the window's stale monitor number, and the frame
+  follows the window onto the remaining monitor and back without a Mutter
+  assertion.
 - **P2 — visuals. Done, with limits.** Rounded bottom corners, the
   libadwaita radius and three-layer window shadow (focused and backdrop,
   with gtk.css radius and per-corner radius overrides), outline,
@@ -546,7 +552,8 @@ Acceptance:
   overlay window in place, and the preferences window driven row by row),
   Qt client,
   two-monitor test,
-  fractional-scale test, fullscreen/overview state checks, latency check,
+  fractional-scale test, monitor unplug/re-plug test, fullscreen/overview
+  state checks, latency check,
   plus separate fractional-scale and RTL scripts.
   Open: real-session scanout and hardware fractional-scale/RTL checks.
 - **P6 — chrome modes and window colours. Done.** `chrome-mode`
@@ -610,6 +617,11 @@ Acceptance:
   1.25 through Mutter's DisplayConfig; the titlebar and reserved strip become
   round(37 * scale) stage pixels, and moving a window between the monitors
   updates both and back (8 checks).
+- `extension/script/smoke-hotplug.sh`: unplugs the second virtual monitor
+  through DisplayConfig while a decorated window sits on it, then plugs it
+  back; the frame follows onto the remaining monitor and back, the window and
+  its reserved strip stay aligned, and neither step logs a Mutter assertion
+  (13 checks). `set-monitor-layout.gjs` applies the kept monitor subset.
 - `extension/script/smoke-rtl.sh`: forces Clutter's text direction to RTL
   (no RTL locale needed); the controls move to the left and the title/icon to
   the right (3 checks).
@@ -627,7 +639,8 @@ Acceptance:
   risk is real multi-monitor edge cases.
 - Overview/workspace animations: the frame follows the client actor and
   hides with the overview; the stacking re-insert runs on `restacked` and the
-  poll. Hotplug and monitor removal are untested on hardware.
+  poll. Monitor unplug and re-plug are covered on the virtual shell;
+  real-hardware hotplug remains untested.
 - Input on window-group actors works when the actors are reactive and
   allocated; no `Main.uiGroup` input layer is used.
 - Double decoration with libadwaita/GTK CSD clients: toolkit detection and
@@ -635,8 +648,8 @@ Acceptance:
 - Effects and scanout: disabled in fullscreen and maximized; real hardware
   scanout is not verified (headless only).
 - Multi-monitor, fractional scale and RTL are tested on the virtual shell
-  (two monitors at 1/1.25, forced RTL direction); hotplug and real-hardware
-  scale/contrast remain untested.
+  (two monitors at 1/1.25, forced RTL direction, unplug/re-plug); real-hardware
+  scale/contrast and hotplug remain untested.
 - Teardown ordering: a window's workspace state disappears before
   `unmanaged`; avoid `Meta.Window` workspace getters in signal handlers,
   polls and layout.

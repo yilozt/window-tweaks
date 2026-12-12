@@ -644,15 +644,43 @@ export class Frame {
     _panelEligible() {
         return this._panelMerge &&
             this.win.is_maximized() &&
-            this.win.get_monitor() === Main.layoutManager.primaryIndex &&
+            this._monitor() === Main.layoutManager.primaryIndex &&
             this.win === global.display.focus_window &&
             !Main.overview.visible;
     }
 
+    // A window keeps its old monitor number for a moment when a monitor is
+    // unplugged, until Mutter moves it onto one that is left. Asking Mutter
+    // for the scale or the work area of that stale index trips its own
+    // assertions, so clamp it to a monitor that exists.
+    _monitor() {
+        const count = global.display.get_n_monitors();
+        if (count <= 0)
+            return -1;
+        const monitor = this.win.get_monitor();
+        if (monitor >= 0 && monitor < count)
+            return monitor;
+        return Math.min(Math.max(monitor, 0), count - 1);
+    }
+
+    _workArea(monitor = this._monitor()) {
+        const count = global.display.get_n_monitors();
+        if (monitor < 0 || count <= 0)
+            return null;
+        // Query the display, not the window: the window-based work area getter
+        // walks the window's workspace list, which Mutter has already torn
+        // down when a closing window emits its last state signals.
+        const index = Math.min(monitor, count - 1);
+        const workspace = global.workspace_manager.get_active_workspace();
+        return workspace.get_work_area_for_monitor(index);
+    }
+
     _monitorScale() {
+        const monitor = this._monitor();
+        if (monitor < 0)
+            return 1;
         try {
-            return Math.max(1,
-                global.display.get_monitor_scale(this.win.get_monitor()));
+            return Math.max(1, global.display.get_monitor_scale(monitor));
         } catch (_e) {
             return 1;
         }
@@ -673,12 +701,9 @@ export class Frame {
         if (this.win.is_maximized())
             return !this._panelEligible();
         const rect = this.win.get_frame_rect();
-        // Query the display, not the window: the window-based work area getter
-        // walks the window's workspace list, which Mutter has already torn
-        // down when a closing window emits its last state signals.
-        const workspace = global.workspace_manager.get_active_workspace();
-        const area = workspace.get_work_area_for_monitor(
-            this.win.get_monitor());
+        const area = this._workArea();
+        if (!area)
+            return false;
         return rect.y - this.height < area.y;
     }
 
@@ -1248,9 +1273,10 @@ export class Frame {
 
         // Keep the grab area reachable: at least 120 px of the window and its
         // top strip stay on the monitor under the pointer.
-        const monitor = this._monitorAt(x, y) ?? this.win.get_monitor();
-        const area = global.workspace_manager.get_active_workspace()
-            .get_work_area_for_monitor(monitor);
+        const monitor = this._monitorAt(x, y) ?? this._monitor();
+        const area = this._workArea(monitor);
+        if (!area)
+            return Clutter.EVENT_PROPAGATE;
         const keepVisible = Math.min(120, this._drag.winW);
         winX = Math.min(Math.max(winX, area.x - this._drag.winW + keepVisible),
             area.x + area.width - keepVisible);
@@ -1295,8 +1321,9 @@ export class Frame {
         const monitor = this._monitorAt(x, y);
         if (monitor === null)
             return null;
-        const workspace = global.workspace_manager.get_active_workspace();
-        const area = workspace.get_work_area_for_monitor(monitor);
+        const area = this._workArea(monitor);
+        if (!area)
+            return null;
         const threshold = Math.round(SNAP_THRESHOLD * this._scale);
         const nearLeft = x <= area.x + threshold;
         const nearRight = x >= area.x + area.width - threshold;

@@ -22,9 +22,11 @@ Current behaviour:
   retracts when the pointer leaves the bar; the frame clips the bar to the
   window while it retracts, so the hidden part is never painted outside the
   window; the revealed bar drags, maximizes and closes like the reserved one;
+  with the Shell's animations off it appears and retracts at once;
 - `chrome-mode=capsule`: the same compact outline, with the titlebar drawn as a
   centred pill floating over the top of the content; it fades in when the
-  pointer reaches the top edge or the pill and fades out when it leaves both;
+  pointer reaches the top edge or the pill and fades out when it leaves both
+  (at once with the Shell's animations off);
 - `auto-colors`: the titlebar and the compact border take a tint from the
   window content, sampled once when the frame appears (the window actor is
   painted to a small pixbuf and averaged); the preferences window refreshes
@@ -145,12 +147,13 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 313 checks
+extension/script/smoke-test.sh       # 321 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 18 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 8 checks
 extension/script/latency-check.sh    # native vs the proxy route
+extension/script/check-session.sh    # live session: extension, marker, route
 ```
 
 It starts a private headless GNOME Shell (own D-Bus session, runtime dir and
@@ -181,6 +184,12 @@ decoration proxy around the bundled GTK client and checks:
 - the titlebar carries the libadwaita headerbar separator and the gtk.css
   headerbar text colour drives the control circles; high contrast drops the
   separator for its border and restores it afterwards;
+- the same frame sits directly below its client, the revealed sliding bar and
+  the compact cluster above it, and the frame returns under the client when
+  the cluster closes;
+- the real-session check accepts the private shell (version, enabled
+  extension, fresh marker, decorated window) and leaves the proxy route for a
+  session whose socket exists;
 - a normal window keeps minimize, maximize and close, while a modal dialog
   carries only the close control;
 - dragging moves the window by the same delta as the pointer;

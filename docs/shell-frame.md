@@ -151,6 +151,7 @@ script/check-colors.gjs      content-palette checks
 script/check-style.gjs       libadwaita and gtk.css parser checks
 script/check-prefs.gjs       preferences window checks
 script/latency-check.sh      native vs the proxy route
+script/check-session.sh      live session: Shell, extension, marker, route
 script/install.sh            user install/uninstall
 test/run-test-shell.sh       private headless/devkit Shell for the tests
 test/shell/                  input/screenshot test extension and hook
@@ -252,7 +253,9 @@ mode stays usable with a mouse; Super+drag still works too.
 titlebar stays hidden until the pointer reaches the top edge of the content:
 the frame polls the pointer every 50 ms, re-inserts itself above the client
 and slides the bar down over the top strip (a 140 ms ease-out), then retracts
-it (120 ms) when the pointer leaves the bar. The frame clips its children to
+it (120 ms) when the pointer leaves the bar. With the Shell's animations
+disabled (the reduced-motion setting) the bar appears and retracts at once.
+The frame clips its children to
 the window allocation, so the part of the bar that is still above the window
 is not painted. The revealed bar drags, maximizes and closes like the reserved
 one; the window keeps its rect while the bar is out. Overview, minimize and
@@ -262,7 +265,8 @@ fullscreen close the bar.
 a centred pill that floats over the top of the content, capped at 460 logical
 pixels and inset from the outline. The pill is hidden until the pointer
 reaches the window's top edge or the pill itself; it fades in (120 ms) and
-fades out once the pointer leaves both. The frame actor sits above the client
+fades out once the pointer leaves both, or appears at once when the Shell's
+animations are disabled. The frame actor sits above the client
 in this mode so the pill stays clickable, while its outline stays a 1 px
 border and the content keeps the exact rect Mutter gave it. A maximized window
 still merges its title into the panel when it is focused on the primary
@@ -594,7 +598,7 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (313 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (321 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   sampled frame rims, a proxy started before the extension, a
@@ -614,7 +618,10 @@ Acceptance:
   fractional-scale test, monitor unplug/re-plug test, fullscreen/overview
   state checks, latency check,
   plus separate fractional-scale and RTL scripts.
-  Open: real-session scanout and hardware fractional-scale/RTL checks.
+  A live-session check (`check-session.sh`) covers the installed extension,
+  the readiness marker, the published window list and the proxy route; the
+  remaining real-session items are visual hardware checks (scanout,
+  fractional scale, RTL and hotplug).
 - **P6 — chrome modes and window colours. Done.** `chrome-mode`
   selects `always` (the reserved titlebar), `border` (a 1 px frame around the
   content with no reserved strip, all four content corners rounded, no shadow
@@ -657,7 +664,7 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 313 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 321 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, colour sampling of a live
   window and the sampled frame rim, the libadwaita rim and its high-contrast
@@ -720,6 +727,12 @@ Acceptance:
 - `extension/script/smoke-rtl.sh`: forces Clutter's text direction to RTL
   (no RTL locale needed); the controls move to the left and the title/icon to
   the right; the compact cluster opens on the left (8 checks).
+- `extension/script/check-session.sh`: the live-session acceptance check —
+  GNOME Shell 51+, the installed and enabled extension, a fresh readiness
+  marker, the published window list with a decorated window, the session
+  proxy round trip when its socket exists and the session helper status. It
+  prints the visual checks only a human can make. The smoke test runs it in
+  the private shell.
 - `extension/script/latency-check.sh`: native vs the decoration-proxy route
   with the raw presentation probe, 180 frames, pass/fail on the acceptance
   budget.

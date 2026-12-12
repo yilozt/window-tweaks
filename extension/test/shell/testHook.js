@@ -400,7 +400,23 @@ export class TestHook {
                 shadow_layers: top.get_children()
                     .filter(child => hasStyleClass(child, 'ssd-frame-shadow') &&
                         child.visible).length,
+                below: null,
+                above: null,
             };
+            // Which window actor sits directly below and above the frame, so a
+            // test can check the stacking the extension promises.
+            const siblings = top.get_parent()?.get_children() ?? [];
+            const index = siblings.indexOf(top);
+            const windowTitle = sibling => {
+                const win = sibling?.meta_window;
+                if (!win || typeof win.get_title !== 'function')
+                    return null;
+                return win.get_title() ?? '';
+            };
+            if (index > 0)
+                frame.below = windowTitle(siblings[index - 1]);
+            if (index >= 0 && index + 1 < siblings.length)
+                frame.above = windowTitle(siblings[index + 1]);
             // The x property of a layout child stays 0: St allocates the
             // children instead of setting a fixed position. Sum the allocation
             // origins up to the frame to get a stage position a mirroring

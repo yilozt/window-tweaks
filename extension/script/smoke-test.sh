@@ -275,6 +275,9 @@ for _ in $(seq 1 50); do
 done
 check 'the Shell decorated the window' \
     "$(grep -qF '[ssd-frame-shell] decorate' "$LOG" && echo 1 || echo 0)"
+ABOVE=$(field 'next((f.get("above") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
+check 'the frame sits directly below its client' \
+    "$([ "$ABOVE" = probe-default ] && echo 1 || echo 0)" "above=${ABOVE:-none}"
 BUTTONS=$(field '"|".join(next((f["buttons"] for f in d.get("frames", []) if f["title"] == "probe-default"), []))')
 check 'the titlebar buttons expose accessible names' \
     "$([ "$BUTTONS" = 'Minimize|Maximize|Close' ] && echo 1 || echo 0)" \
@@ -319,6 +322,19 @@ done
 check 'the published list marks the decorated window' \
     "$([ "$PUBLISHED_DECORATED" = yes ] && echo 1 || echo 0)" \
     "decorated=${PUBLISHED_DECORATED:-unknown}"
+
+echo "== real-session check =="
+SESSION_LOG=$STATE/check-session.log
+if "$ROOT/extension/script/check-session.sh" >"$SESSION_LOG" 2>&1; then
+    SESSION_OK=1
+else
+    SESSION_OK=0
+fi
+check 'the real-session check accepts the private shell' "$SESSION_OK" \
+    "$(tail -n 1 "$SESSION_LOG" 2>/dev/null)"
+check 'the real-session check sees a decorated window' \
+    "$(grep -q 'at least one open window carries the Shell frame' \
+        "$SESSION_LOG" && echo 1 || echo 0)"
 check 'the chrome reads gtk.css colours, radius and shadow' \
     "$(grep -qF 'style radius=20 radii=4,6,16,20 headerbar=#7a1f1f accent=#123456 shadow=user backdrop-shadow=user' "$LOG" && echo 1 || echo 0)"
 check 'libadwaita supplies the default radius and shadow' \
@@ -473,6 +489,10 @@ BC_W=$(field 'next((f.get("titlebar_width") for f in d.get("frames", [])), 0)')
 check 'the opened cluster is visible' \
     "$([ "$BORDER_BAR" = True ] && [ "$BC_W" -gt 0 ] && echo 1 || echo 0)" \
     "visible=$BORDER_BAR width=$BC_W"
+CLUSTER_BELOW=$(field 'next((f.get("below") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
+check 'the open cluster is stacked above its client' \
+    "$([ "$CLUSTER_BELOW" = probe-default ] && echo 1 || echo 0)" \
+    "below=${CLUSTER_BELOW:-none}"
 check 'the cluster is small and sits at the right of the window' \
     "$([ "$BC_W" -lt $((BW / 2)) ] && [ $((BC_X - BX)) -gt $((BW / 2)) ] &&
        echo 1 || echo 0)" \
@@ -497,6 +517,10 @@ call "$HOOK.PointerMove" "$((MOVED_X + BW / 2))" "$((BY + 200))"
 sleep 0.6
 check 'leaving the cluster closes it' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'cluster .* close' && echo 1 || echo 0)"
+CLUSTER_ABOVE=$(field 'next((f.get("above") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
+check 'the closed frame returns under its client' \
+    "$([ "$CLUSTER_ABOVE" = probe-default ] && echo 1 || echo 0)" \
+    "above=${CLUSTER_ABOVE:-none}"
 
 echo "== sliding titlebar mode =="
 MARK=$(wc -l < "$LOG")
@@ -525,6 +549,10 @@ check 'hovering the top edge slides the titlebar out' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'slide .* open' && echo 1 || echo 0)"
 check 'the sliding bar floats over the content' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
+SLIDE_BELOW=$(field 'next((f.get("below") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
+check 'the sliding bar is stacked above its client' \
+    "$([ "$SLIDE_BELOW" = probe-default ] && echo 1 || echo 0)" \
+    "below=${SLIDE_BELOW:-none}"
 call "$HOOK.CaptureStage" "$STATE/chrome-sliding.png"
 
 MARK=$(wc -l < "$LOG")
@@ -548,6 +576,23 @@ call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 200))"
 sleep 0.6
 check 'leaving the bar slides it away' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'slide .* close' && echo 1 || echo 0)"
+
+echo "== reduced motion =="
+MARK=$(wc -l < "$LOG")
+gsettings set org.gnome.desktop.interface enable-animations false
+sleep 0.3
+call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 2))"
+sleep 0.3
+check 'reduced motion opens the sliding bar at once' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'slide .* open instant' && echo 1 || echo 0)"
+call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 200))"
+sleep 0.3
+check 'reduced motion retracts the bar at once' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'slide .* close instant' && echo 1 || echo 0)"
+gsettings set org.gnome.desktop.interface enable-animations true
+sleep 0.3
 
 echo "== hover capsule mode =="
 MARK=$(wc -l < "$LOG")

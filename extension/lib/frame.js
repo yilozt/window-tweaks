@@ -430,6 +430,18 @@ export class Frame {
         return this._sliding() || this._capsuleMode() || this._borderMode();
     }
 
+    /**
+     * The Shell's reduced-motion switch. With animations off the sliding bar
+     * and the floating pill change state at once instead of easing.
+     */
+    _animationsEnabled() {
+        try {
+            return St.Settings.get().enable_animations !== false;
+        } catch (_e) {
+            return true;
+        }
+    }
+
     _borderWidth() {
         return Math.max(1, Math.round(BORDER_WIDTH * this._scale));
     }
@@ -650,19 +662,33 @@ export class Frame {
     restack() {
         if (this._destroyed || !this.actor)
             return;
-        if (this.actor.get_parent() !== global.window_group)
+        const parent = this.actor.get_parent();
+        if (parent !== global.window_group)
             return;
         const actor = this.win.get_compositor_private();
-        if (!actor || actor.get_parent() !== global.window_group)
+        if (!actor || actor.get_parent() !== parent)
+            return;
+        // The capsule floats over the content while it is out, so the whole
+        // frame (outline included) stays above the client there; the compact
+        // border does the same while its hover cluster is out.
+        const above = this._overlay || this._capsuleMode() ||
+            this._borderRevealed();
+        // The poll calls this every 150 ms; reordering an already correct
+        // stack would still move the actor and queue a relayout, so check the
+        // neighbours first.
+        const children = parent.get_children();
+        const frameIndex = children.indexOf(this.actor);
+        const clientIndex = children.indexOf(actor);
+        if (frameIndex < 0 || clientIndex < 0)
+            return;
+        if (above ? frameIndex === clientIndex + 1
+            : frameIndex === clientIndex - 1)
             return;
         try {
-            // The capsule floats over the content while it is out, so the
-            // whole frame (outline included) stays above the client there; the
-            // compact border does the same while its hover cluster is out.
-            if (this._overlay || this._capsuleMode() || this._borderRevealed())
-                global.window_group.set_child_above_sibling(this.actor, actor);
+            if (above)
+                parent.set_child_above_sibling(this.actor, actor);
             else
-                global.window_group.set_child_below_sibling(this.actor, actor);
+                parent.set_child_below_sibling(this.actor, actor);
         } catch (_e) {
             // Window actors move between groups during overview transitions.
         }
@@ -1190,13 +1216,17 @@ export class Frame {
         this._slidingOpen = true;
         this._lastLayout = null;
         this._layout();
-        this.titlebar.translation_y = -this.height;
-        this.titlebar.ease({
-            translation_y: 0,
-            duration: 140,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-        });
-        console.log(`[ssd-frame-shell] slide ${this.win.get_id()} open ` +
+        const animated = this._animationsEnabled();
+        this.titlebar.translation_y = animated ? -this.height : 0;
+        if (animated) {
+            this.titlebar.ease({
+                translation_y: 0,
+                duration: 140,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        }
+        console.log(`[ssd-frame-shell] slide ${this.win.get_id()} open` +
+            `${animated ? '' : ' instant'} ` +
             `y=${r.y} bar=${Math.max(1, r.width)}x${this.height}`);
     }
 
@@ -1208,11 +1238,15 @@ export class Frame {
         if (this._destroyed || (!this._slidingOpen && !this._slideClosing))
             return;
         this._slidingOpen = false;
-        if (immediate) {
+        if (immediate || !this._animationsEnabled()) {
             this._slideClosing = false;
             this.titlebar.translation_y = 0;
             this._lastLayout = null;
             this._layout();
+            if (!immediate) {
+                console.log(`[ssd-frame-shell] slide ` +
+                    `${this.win.get_id()} close instant`);
+            }
             return;
         }
         this._slideClosing = true;
@@ -1270,14 +1304,17 @@ export class Frame {
         // cluster is hidden; raise it so the pill is clickable.
         this.restack();
         this.titlebar.remove_transition('opacity');
-        this.titlebar.opacity = 0;
-        this.titlebar.ease({
-            opacity: 255,
-            duration: 120,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-        });
+        const animated = this._animationsEnabled();
+        this.titlebar.opacity = animated ? 0 : 255;
+        if (animated) {
+            this.titlebar.ease({
+                opacity: 255,
+                duration: 120,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        }
         console.log(`[ssd-frame-shell] ${this._pillName()} ` +
-            `${this.win.get_id()} open ` +
+            `${this.win.get_id()} open${animated ? '' : ' instant'} ` +
             `y=${r.y} width=${this._capsuleGeometry?.width ?? 0}`);
     }
 
@@ -1286,7 +1323,7 @@ export class Frame {
             return;
         this._capsuleOpen = false;
         this.titlebar?.remove_transition('opacity');
-        if (immediate) {
+        if (immediate || !this._animationsEnabled()) {
             this._capsuleClosing = false;
             if (this.titlebar) {
                 this.titlebar.opacity = 255;
@@ -1295,6 +1332,10 @@ export class Frame {
             this._lastLayout = null;
             this._layout();
             this.restack();
+            if (!immediate) {
+                console.log(`[ssd-frame-shell] ${this._pillName()} ` +
+                    `${this.win.get_id()} close instant`);
+            }
             return;
         }
         this._capsuleClosing = true;

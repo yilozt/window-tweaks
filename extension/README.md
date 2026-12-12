@@ -17,8 +17,9 @@ Current behaviour:
   it);
 - `chrome-mode=sliding`: the same compact outline, with a hidden titlebar that
   slides down over the content when the pointer reaches the top edge and
-  retracts when the pointer leaves the bar; the revealed bar drags, maximizes
-  and closes like the reserved one;
+  retracts when the pointer leaves the bar; the frame clips the bar to the
+  window while it retracts, so the hidden part is never painted outside the
+  window; the revealed bar drags, maximizes and closes like the reserved one;
 - `chrome-mode=capsule`: the same compact outline, with the titlebar drawn as a
   centred pill floating over the top of the content; it fades in when the
   pointer reaches the top edge or the pill and fades out when it leaves both;
@@ -126,7 +127,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 258 checks
+extension/script/smoke-test.sh       # 260 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 11 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks

@@ -363,13 +363,24 @@ export class TestHook {
         for (const top of global.window_group.get_children()) {
             if (!hasStyleClass(top, 'ssd-frame'))
                 continue;
-            const frame = {title: '', handle_opacity: -1, buttons: []};
+            const frame = {
+                title: '',
+                handle_opacity: -1,
+                buttons: [],
+                clip: Boolean(top.clip_to_allocation),
+                titlebar_y: 0,
+                titlebar_visible: false,
+            };
             const visit = actor => {
                 if (actor instanceof St.Label &&
                     hasStyleClass(actor, 'ssd-frame-title'))
                     frame.title = actor.text ?? '';
                 if (hasStyleClass(actor, 'ssd-frame-controls'))
                     frame.handle_opacity = actor.opacity;
+                if (hasStyleClass(actor, 'ssd-frame-titlebar')) {
+                    frame.titlebar_y = actor.translation_y;
+                    frame.titlebar_visible = actor.visible;
+                }
                 if (hasStyleClass(actor, 'ssd-frame-button'))
                     frame.buttons.push(actor.accessible_name ?? '');
                 for (const child of actor.get_children())

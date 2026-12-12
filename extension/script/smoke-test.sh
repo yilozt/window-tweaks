@@ -422,6 +422,12 @@ check 'the sliding chrome drops the reserved strip' \
     "y=$NEW_Y expected=${OLD_Y:-unknown}"
 check 'the frame switches to the sliding chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* sliding' && echo 1 || echo 0)"
+SLIDING_CLIP=$(field 'next((f.get("clip") for f in d.get("frames", [])), None)')
+check 'the sliding frame clips the retracted titlebar' \
+    "$([ "$SLIDING_CLIP" = True ] && echo 1 || echo 0)" "clip=$SLIDING_CLIP"
+SLIDING_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", [])), None)')
+check 'the retracted sliding titlebar is hidden' \
+    "$([ "$SLIDING_BAR" = False ] && echo 1 || echo 0)" "visible=$SLIDING_BAR"
 
 SX=$(field 'd["windows"][0]["frame_rect"]["x"]')
 SY=$(field 'd["windows"][0]["frame_rect"]["y"]')

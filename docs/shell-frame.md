@@ -248,9 +248,11 @@ Super+drag gesture rather than the frame drag.
 titlebar stays hidden until the pointer reaches the top edge of the content:
 the frame polls the pointer every 50 ms, re-inserts itself above the client
 and slides the bar down over the top strip (a 140 ms ease-out), then retracts
-it (120 ms) when the pointer leaves the bar. The revealed bar drags, maximizes
-and closes like the reserved one; the window keeps its rect while the bar is
-out. Overview, minimize and fullscreen close the bar.
+it (120 ms) when the pointer leaves the bar. The frame clips its children to
+the window allocation, so the part of the bar that is still above the window
+is not painted. The revealed bar drags, maximizes and closes like the reserved
+one; the window keeps its rect while the bar is out. Overview, minimize and
+fullscreen close the bar.
 
 `chrome-mode=capsule` keeps the compact outline too but draws the titlebar as
 a centred pill that floats over the top of the content, capped at 460 logical
@@ -562,7 +564,7 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (258 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (260 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, an extension
   disable that releases the strip and a re-enable without drift, the session
@@ -600,7 +602,7 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 258 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 260 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, colour sampling of a live
   window, the headerbar shade and control contrast, drag,

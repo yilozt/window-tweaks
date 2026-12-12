@@ -101,6 +101,9 @@ export class Frame {
         });
         if (this._compactMode())
             this.actor.add_style_class_name('ssd-frame-border');
+        // The sliding bar retracts above the content; without a clip the
+        // hidden part is painted outside the window during the animation.
+        this.actor.clip_to_allocation = this._sliding();
 
         this._effect = new RoundedContentEffect();
         this.clientActor.add_effect(this._effect);
@@ -382,6 +385,7 @@ export class Frame {
         this._closeSlide(true);
         this._closeCapsule(true);
         this._chromeMode = next;
+        this.actor.clip_to_allocation = this._sliding();
         if (this._capsuleMode())
             this.titlebar.add_style_class_name('ssd-frame-capsule');
         else

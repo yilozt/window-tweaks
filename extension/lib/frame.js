@@ -394,6 +394,40 @@ export class Frame {
             Boolean(win.maximized_vertically);
     }
 
+    /**
+     * A window flush with the work-area bottom sits on the screen edge like a
+     * tiled one, so its bottom corners are square even when the frame snapped
+     * it there with move_resize_frame instead of Mutter's tile state.
+     */
+    _flushBottom() {
+        const area = this._workArea();
+        if (!area)
+            return false;
+        const rect = this.win.get_frame_rect();
+        return rect.y + rect.height >= area.y + area.height - 1;
+    }
+
+    /** Corner radii of the frame actor and its shadow layers, in logical px. */
+    _frameRadii() {
+        if (this._square)
+            return [0, 0, 0, 0];
+        if (this._flushBottom())
+            return [this._radii[0], this._radii[1], 0, 0];
+        return this._radii;
+    }
+
+    /** Corner radii of the client content effect, in logical px. */
+    _effectRadii() {
+        if (this._square)
+            return [0, 0, 0, 0];
+        const flush = this._flushBottom();
+        if (this._compactMode())
+            return [this._radii[0], this._radii[1],
+                flush ? 0 : this._radii[2], flush ? 0 : this._radii[3]];
+        return [0, 0, flush ? 0 : this._radii[2],
+            flush ? 0 : this._radii[3]];
+    }
+
     _sliding() {
         return this._chromeMode === 'sliding';
     }
@@ -937,12 +971,10 @@ export class Frame {
             const texelScale = this.clientActor.get_resource_scale() || 1;
             // The titlebar hides the top corners; clip only the bottom ones.
             // Compact modes have no fixed titlebar above the content, so all
-            // four corners are rounded.
-            const radii = this._compactMode()
-                ? this._radii.map(value => Math.round(value * scale))
-                : [0, 0,
-                    Math.round(this._radii[2] * scale),
-                    Math.round(this._radii[3] * scale)];
+            // four corners are rounded; a window on the work-area bottom keeps
+            // a square bottom edge.
+            const radii = this._effectRadii()
+                .map(value => Math.round(value * scale));
             this._effect.update(width, height, radii, texelScale);
             const effectEnabled = !this._square;
             if (this._effectAttached !== effectEnabled) {
@@ -1005,10 +1037,9 @@ export class Frame {
         // the border and radii here stay logical; the actor geometry uses the
         // device-pixel width.
         // A maximized or fullscreen window is square, like libadwaita's
-        // `window.csd.maximized`; the content effect is off for it too.
-        const radii = this._square
-            ? [0, 0, 0, 0]
-            : this._radii;
+        // `window.csd.maximized`; the content effect is off for it too. A
+        // window on the work-area bottom gets a square bottom edge.
+        const radii = this._frameRadii();
         const border = this._compactMode() ? BORDER_WIDTH : 0;
         const cssRadii = radii.map(value => `${value + border}px`).join(' ');
         let style = `border-radius: ${cssRadii};`;

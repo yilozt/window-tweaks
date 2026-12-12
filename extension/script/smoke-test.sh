@@ -1018,6 +1018,10 @@ check 'the frame switches to overlay mode' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
 check 'the overlay window uses a flat shadow' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'shadow .* flat' && echo 1 || echo 0)"
+RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
+check 'the snapped window squares its bottom corners' \
+    "$([ "$RADII" = "0 0 0 0" ] && echo 1 || echo 0)" \
+    "radii=${RADII:-none}"
 call "$HOOK.CaptureStage" "$STATE/p1-snapped.png"
 
 echo "== dragging away from the top edge =="

@@ -362,8 +362,10 @@ Implemented for the SSD frame:
   frame radius, like libadwaita's `window.csd.maximized` and `.tiled-*`
   (its content effect is off too; Mutter reports edge tiling through the
   half-maximized flags), and a titlebar that sits at the work-area top is
-  flush with the panel edge; a capsule pill stays round, and the sliding bar
-  keeps its rounded corners over the content;
+  flush with the panel edge; a window the frame snapped to the work-area
+  bottom keeps square bottom corners even though Mutter has no tile state for
+  it; a capsule pill stays round, and the sliding bar keeps its rounded
+  corners over the content;
 - titlebar: St CSS with light, dark and high-contrast classes, a focused and
   a backdrop variant, and the headerbar background, foreground and backdrop
   colour read from the installed libadwaita stylesheet (the backdrop uses
@@ -443,13 +445,17 @@ same probe twice):
 - native Wayland (probe)
 - Shell frame (same probe through the decoration proxy)
 
-Measured on the P1/P2 build (`extension/script/latency-check.sh`, 180 frames,
-decorated probe tagged `ssd-frame:ssd`):
+Measured on the current build (`extension/script/latency-check.sh`, 180
+frames, Shell 51.2, private headless 1280x800, decorated probe tagged
+`ssd-frame:ssd`):
 
 | route | p50 | p95 | p99 |
 | --- | --- | --- | --- |
-| native Wayland | 16.60 ms | 16.69 ms | 17.89 ms |
-| Shell frame via proxy | 16.52 ms | 16.61 ms | 16.74 ms |
+| native Wayland | 16.24 ms | 16.45 ms | 16.55 ms |
+| Shell frame via proxy | 16.48 ms | 17.37 ms | 18.46 ms |
+
+The numbers move by a few tenths between runs; the acceptance budget below is
+the check that matters.
 
 Acceptance:
 
@@ -598,7 +604,7 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (326 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (327 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   sampled frame rims, a proxy started before the extension, a
@@ -664,7 +670,7 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 326 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 327 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, colour sampling of a live
   window and the sampled frame rim, the libadwaita rim and its high-contrast
@@ -675,7 +681,8 @@ Acceptance:
   maximize/panel/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, a chrome
   release on a tiled overlay window, the compact border's hover cluster and
-  its drag, the panel title following the panel-merge switch, settings,
+  its drag, the square bottom corners of a snapped window, the panel title
+  following the panel-merge switch, settings,
   app rule, dialog controls, close, Qt client, backdrop,
   a disabled/re-enabled extension, dialog decoration, the session installer,
   the proxy connectivity check, the upstream override and its self-socket

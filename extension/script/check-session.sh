@@ -92,7 +92,30 @@ if command -v gnome-extensions >/dev/null 2>&1; then
         STATE=$(printf '%s\n' "$INFO" | sed -n 's/.*State: *//p' | head -n 1)
         check "the $UUID extension is enabled" 0 "state=${STATE:-unknown}"
     else
-        check "the $UUID extension is enabled" 0 "not installed"
+        # A Shell started before the extension was installed never scans the
+        # new directory; the extension is present and enabled but not loaded
+        # until the next login. Say so instead of "not installed".
+        FOUND=0
+        DIRS=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
+        for dir in "${XDG_DATA_HOME:-$HOME/.local/share}" \
+            ${DIRS//:/ }; do
+            [ -d "$dir/gnome-shell/extensions/$UUID" ] && FOUND=1
+        done
+        ENABLED=0
+        if command -v gsettings >/dev/null 2>&1 &&
+            gsettings get org.gnome.shell enabled-extensions 2>/dev/null |
+                grep -q "$UUID"; then
+            ENABLED=1
+        fi
+        if [ "$FOUND" = 1 ] && [ "$ENABLED" = 1 ]; then
+            check "the $UUID extension is enabled" 0 \
+                'installed and enabled; log out and back in so the Shell loads it'
+        elif [ "$FOUND" = 1 ]; then
+            check "the $UUID extension is enabled" 0 \
+                'installed but not enabled; run gnome-extensions enable'
+        else
+            check "the $UUID extension is enabled" 0 'not installed'
+        fi
     fi
 else
     check 'gnome-extensions is available' 0 "install gnome-shell"

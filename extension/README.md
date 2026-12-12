@@ -128,6 +128,11 @@ extension/script/install.sh            # copies into ~/.local/share
 extension/script/install.sh --enable   # and enables the extension
 extension/script/install.sh --uninstall
 
+# A Shell that was started before the extension was installed does not pick up
+# the new directory. Log out and back in once after the first install; then
+# `extension/script/check-session.sh` should report the enabled extension and
+# a fresh readiness marker.
+
 # a package layout below /usr (no enabling, no compiled cache in a staging root):
 extension/script/install.sh --system --prefix /usr --destdir /tmp/pkgroot
 
@@ -147,7 +152,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 326 checks
+extension/script/smoke-test.sh       # 327 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 18 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks

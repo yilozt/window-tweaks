@@ -696,6 +696,32 @@ X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 call "$HOOK.CaptureStage" "$STATE/p0-restored.png"
 
+echo "== half-maximized (edge tiled) window =="
+MARK=$(wc -l < "$LOG")
+call "$HOOK.SetMaximizeFlags" probe-default true false
+sleep 0.8
+HALF=$(field 'd["windows"][0]["maximized"]')
+check 'a half-maximized window stays unmaximized' \
+    "$([ "$HALF" = False ] && echo 1 || echo 0)"
+HALF_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+check 'a half-maximized window draws a square frame' \
+    "$(printf '%s\n' "$HALF_STYLE" |
+        grep -qF 'border-radius: 0px 0px 0px 0px' && echo 1 || echo 0)" \
+    "$HALF_STYLE"
+check 'a half-maximized window drops the content effect' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'effect .* off' &&
+        echo 1 || echo 0)"
+MARK=$(wc -l < "$LOG")
+call "$HOOK.SetMaximizeFlags" probe-default false false
+sleep 0.8
+RESTORED_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+check 'leaving the half-maximized state restores the frame radius' \
+    "$(printf '%s\n' "$RESTORED_STYLE" |
+        grep -qF '16px 20px' && echo 1 || echo 0)" "$RESTORED_STYLE"
+check 'leaving the half-maximized state restores the content effect' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'effect .* on' &&
+        echo 1 || echo 0)"
+
 echo "== fullscreen =="
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SetFullscreen" probe-default true

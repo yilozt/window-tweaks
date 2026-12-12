@@ -351,11 +351,12 @@ Implemented for the SSD frame:
   decorated rect, because St has no outline property. With `auto-colors` the
   rim takes a 55 % sampled content border instead, so the whole frame edge,
   not only the compact stroke, follows the window colour;
-- square states: a maximized or fullscreen window drops every frame radius,
-  like libadwaita's `window.csd.maximized` (its content effect is off too), and
-  a titlebar that sits at the work-area top is flush with the panel edge; a
-  capsule pill stays round, and the sliding bar keeps its rounded corners over
-  the content;
+- square states: a maximized, fullscreen or natively tiled window drops every
+  frame radius, like libadwaita's `window.csd.maximized` and `.tiled-*`
+  (its content effect is off too; Mutter reports edge tiling through the
+  half-maximized flags), and a titlebar that sits at the work-area top is
+  flush with the panel edge; a capsule pill stays round, and the sliding bar
+  keeps its rounded corners over the content;
 - titlebar: St CSS with light, dark and high-contrast classes, a focused and
   a backdrop variant, and the headerbar background, foreground and backdrop
   colour read from the installed libadwaita stylesheet (the backdrop uses
@@ -590,7 +591,7 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (294 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (299 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   sampled frame rims, a proxy started before the extension, a
@@ -641,22 +642,24 @@ Acceptance:
   mode explanation in the group description and a live drawing of the chosen
   chrome that follows the system light/dark choice; the per-app rule dropdowns
   use short labels too, and a picker expands the applications that are open
-  now so a rule starts from a real window. Maximized and fullscreen frames and
-  top-edge overlay titlebars lose their rounded corners, and a semantically
-  invisible fix keeps the compact border at one logical CSS pixel on scaled
-  monitors. The dialog controls, the theme and sampled rims, the split shadow
+  now so a rule starts from a real window. Maximized, fullscreen and natively
+  tiled frames and top-edge overlay titlebars lose their rounded corners; the
+  compact border draws one logical CSS pixel on scaled monitors (the frame
+  geometry uses the device-pixel width). The dialog controls, the theme and
+  sampled rims, the split shadow
   layers, the square states, the published window list and its removal, and
   the preview drawing are covered by the smoke and preferences checks.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 294 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 299 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, colour sampling of a live
   window and the sampled frame rim, the libadwaita rim and its high-contrast
   colour, one actor per shadow layer and the absence of St shadow warnings,
-  the published window list for the rules picker, the headerbar shade and
-  control contrast, drag,
+  the published window list for the rules picker, a half-maximized (natively
+  tiled) window that turns square and gets its radius back, the headerbar
+  shade and control contrast, drag,
   maximize/panel/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, a chrome
   release on a tiled overlay window, settings,

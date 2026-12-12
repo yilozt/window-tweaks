@@ -83,7 +83,7 @@ export class Frame {
         this._contrastBackdropShadow = null;
         this._shadowSource = null;
         this._themeMode = null;
-        this._square = win.is_maximized() || win.is_fullscreen();
+        this._square = this._squareState();
         this._titlebarStyle = null;
         this._titlebarContrast = null;
         this._titlebarInfo = null;
@@ -374,6 +374,18 @@ export class Frame {
         if (this._capsuleMode())
             return false;
         return this._square || (this._overlay && !this._sliding());
+    }
+
+    /**
+     * A maximized, fullscreen or natively tiled window is square in
+     * libadwaita: `window.csd.maximized` and the `.tiled-*` classes drop the
+     * radius. Mutter reports edge tiling through the half-maximized flags.
+     */
+    _squareState() {
+        const win = this.win;
+        return win.is_maximized() || win.is_fullscreen() ||
+            Boolean(win.maximized_horizontally) ||
+            Boolean(win.maximized_vertically);
     }
 
     _sliding() {
@@ -866,8 +878,7 @@ export class Frame {
                     Math.round(this._radii[2] * scale),
                     Math.round(this._radii[3] * scale)];
             this._effect.update(width, height, radii, texelScale);
-            const effectEnabled = !this.win.is_maximized() &&
-                !this.win.is_fullscreen();
+            const effectEnabled = !this._square;
             if (this._effect.enabled !== effectEnabled) {
                 this._effect.enabled = effectEnabled;
                 console.log(`[ssd-frame-shell] effect ${this.win.get_id()} ` +
@@ -1359,9 +1370,9 @@ export class Frame {
             this.maximizeButton.accessible_name =
                 win.is_maximized() ? 'Restore' : 'Maximize';
         }
-        // Maximized and fullscreen windows are square, like libadwaita's
-        // maximized window. The frame style follows the state change.
-        const square = win.is_maximized() || win.is_fullscreen();
+        // Maximized, fullscreen and natively tiled windows are square, like
+        // libadwaita's maximized window. The frame style follows the change.
+        const square = this._squareState();
         const squareChanged = square !== this._square;
         this._square = square;
         this._layout();

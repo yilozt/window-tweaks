@@ -37,7 +37,8 @@ Current behaviour:
 - maximized windows: the title and window controls move into the top panel
   (focused window, primary monitor) and the frame hides; a frame that stays
   on a maximized window (unfocused, another monitor, or panel merging off) is
-  square, and a titlebar at the work-area top is flush with the panel edge;
+  square, a natively tiled window is square too, and a titlebar at the
+  work-area top is flush with the panel edge;
 - icon, title, minimize/maximize/close (St actors) with
   Minimize/Maximize/Restore/Close accessible names, double-click maximize,
   manual titlebar drag by pointer delta, and edge snapping: a drag near a
@@ -142,7 +143,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 294 checks
+extension/script/smoke-test.sh       # 299 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 14 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
@@ -171,6 +172,8 @@ decoration proxy around the bundled GTK client and checks:
   shadows, window outline, headerbar shade and the control contrast choice;
 - each libadwaita shadow layer has its own actor and the shell logs no St
   "excess values in shadow definition" warning;
+- a half-maximized (natively tiled) window draws a square frame and restores
+  its radius when the flags clear;
 - the titlebar carries the libadwaita headerbar separator and the gtk.css
   headerbar text colour drives the control circles; high contrast drops the
   separator for its border and restores it afterwards;

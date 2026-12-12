@@ -104,6 +104,12 @@ const IFACE_XML = `<node>
       <arg type="b" direction="in"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="SetMaximizeFlags">
+      <arg type="s" direction="in"/>
+      <arg type="b" direction="in"/>
+      <arg type="b" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
     <method name="WindowClose">
       <arg type="s" direction="in"/>
       <arg type="b" direction="out"/>
@@ -605,6 +611,37 @@ export class TestHook {
             return true;
         } catch (e) {
             console.log(`[ssd-frame] test hook: SetMaximized failed: ${e}`);
+            return false;
+        }
+    }
+
+    /**
+     * Half-maximize in one or both directions, which is how Mutter reports an
+     * edge-tiled window (`maximized_horizontally`/`maximized_vertically`).
+     * Both false unmaximizes.
+     */
+    SetMaximizeFlags(match, horizontal, vertical) {
+        if (!this._enabled)
+            return false;
+        const win = this._findWindow(match);
+        if (!win) {
+            console.log(`[ssd-frame] test hook: SetMaximizeFlags: ` +
+                `no window matches "${match}"`);
+            return false;
+        }
+        try {
+            let flags = Meta.MaximizeFlags.NONE;
+            if (horizontal)
+                flags |= Meta.MaximizeFlags.HORIZONTAL;
+            if (vertical)
+                flags |= Meta.MaximizeFlags.VERTICAL;
+            if (flags === Meta.MaximizeFlags.NONE)
+                win.unmaximize();
+            else
+                win.set_maximize_flags(flags);
+            return true;
+        } catch (e) {
+            console.log(`[ssd-frame] test hook: SetMaximizeFlags failed: ${e}`);
             return false;
         }
     }

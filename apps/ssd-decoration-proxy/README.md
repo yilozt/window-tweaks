@@ -166,6 +166,7 @@ normal Mutter window. `SSD_DECORATION_NO_TAG=1` disables tagging for debugging.
 | `SSD_DECORATION_UPSTREAM` | Mutter's display for `--listen`; defaults to `WAYLAND_DISPLAY` |
 | `SSD_DECORATION_POLICY` | `gtk-default` or `explicit` |
 | `SSD_DECORATION_REQUIRE_SHELL` | `0` skips the extension readiness check |
+| `SSD_FRAME_READY_PATH` | use this readiness marker path instead of `$XDG_RUNTIME_DIR/ssd-frame-shell-ready` (a devkit test shell points it at its own state) |
 | `SSD_DECORATION_NO_TAG` | do not set `xdg_toplevel_tag` |
 | `SSD_DECORATION_DECISION_FILE` | append one JSON decision per toplevel to this path |
 | `SSD_DECORATION_CHILD_DEBUG` | keep the client's stdout/stderr attached |

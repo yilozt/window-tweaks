@@ -18,7 +18,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Frame, TAG_SSD, TITLEBAR_HEIGHT} from './frame.js';
 import {LaunchRoute} from './launchRoute.js';
 import {PanelTitle} from './panelTitle.js';
-import {READY_NAME} from './sessionStatus.js';
+import {readyFile} from './sessionStatus.js';
 import {readUserStyle} from './userStyle.js';
 import {readLibadwaitaStyle} from './adwaitaStyle.js';
 import {systemAccent} from './accent.js';
@@ -330,10 +330,7 @@ export class FrameTracker {
     }
 
     _readyPath() {
-        const dir = GLib.get_user_runtime_dir();
-        if (!dir)
-            return null;
-        return GLib.build_filenamev([dir, READY_NAME]);
+        return readyFile();
     }
 
     _writeReady() {

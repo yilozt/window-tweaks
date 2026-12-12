@@ -12,7 +12,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
 import {buildPreferencesWindow, parseAppRules, SCHEMA_ID} from '../lib/prefsWindow.js';
-import {shellReadyAt} from '../lib/sessionStatus.js';
+import {readyFile, shellReadyAt} from '../lib/sessionStatus.js';
 
 Gtk.init();
 Adw.init();
@@ -54,9 +54,9 @@ const status = find(window, 'ssd-prefs-shell-status');
 check('the status row reports the running shell frame',
     status?.subtitle?.includes('Answering') === true);
 check('a missing runtime directory is not ready',
-    shellReadyAt('/nonexistent') === false);
+    shellReadyAt('/nonexistent/ssd-frame-shell-ready') === false);
 check('a marker older than the proxy budget is not ready',
-    shellReadyAt(GLib.get_user_runtime_dir(),
+    shellReadyAt(readyFile(),
         GLib.get_real_time() / 1_000_000 + 91) === false);
 
 const chromeMode = find(window, 'ssd-prefs-chrome-mode');

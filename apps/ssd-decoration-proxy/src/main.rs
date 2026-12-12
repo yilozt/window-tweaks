@@ -46,7 +46,7 @@ use std::{
         fd::{FromRawFd, OwnedFd},
         unix::net::UnixStream,
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::exit,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
@@ -276,15 +276,27 @@ fn log_win(win: &Rc<RefCell<WinInfo>>) {
 const READY_NAME: &str = "ssd-frame-shell-ready";
 const READY_MAX_AGE: Duration = Duration::from_secs(90);
 
+/// The readiness marker. A test shell can point it elsewhere so a devkit
+/// Shell that shares the login runtime does not make the real session proxy
+/// believe the real extension loaded.
+fn ready_path() -> Option<PathBuf> {
+    if let Some(path) = env::var_os("SSD_FRAME_READY_PATH")
+        .filter(|path| !path.is_empty())
+    {
+        return Some(PathBuf::from(path));
+    }
+    let dir = env::var_os("XDG_RUNTIME_DIR")?;
+    Some(Path::new(&dir).join(READY_NAME))
+}
+
 fn shell_ready() -> bool {
     match env::var_os("SSD_DECORATION_REQUIRE_SHELL") {
         Some(value) if value == "0" => return true,
         _ => {}
     }
-    let Some(dir) = env::var_os("XDG_RUNTIME_DIR") else {
+    let Some(path) = ready_path() else {
         return false;
     };
-    let path = Path::new(&dir).join(READY_NAME);
     let Ok(modified) = fs::metadata(&path).and_then(|meta| meta.modified()) else {
         return false;
     };

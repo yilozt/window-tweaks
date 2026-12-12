@@ -59,6 +59,8 @@ Options:
 Environment (read by the extension):
   SSD_FRAME_TEST_HOOK=1        opt-in D-Bus input/screenshot test hook
   SSD_FRAME_TEST_STATE=DIR     override the per-name state directory
+  SSD_FRAME_READY_PATH=FILE    set by this script; keeps a devkit shell's
+                               readiness marker out of the login runtime
 
 The script prints the env.sh to source for clients. It only stops shells that
 carry its own SSD_FRAME_TEST_ID, never another agent's shell.
@@ -396,6 +398,10 @@ START_ENV=(
     XDG_DATA_HOME="$DATA"
     XDG_CONFIG_HOME="$CONFIG"
     XDG_CACHE_HOME="$CACHE"
+    # A devkit Shell shares the login runtime; keep its readiness marker out
+    # of the real session's path so the real proxy cannot mistake it for the
+    # installed extension. Headless uses the same override for symmetry.
+    SSD_FRAME_READY_PATH="$STATE/ssd-frame-shell-ready"
 )
 if [ "$MODE" = devkit ]; then
     START_ENV+=(WAYLAND_DISPLAY="$SHELL_WAYLAND")
@@ -508,6 +514,7 @@ XAUTH=$(find "$SHELL_RUNTIME" -maxdepth 1 -name '.mutter-Xwaylandauth.*' \
     fi
     printf 'export SSD_FRAME_TEST_ID=%q\n' "$NAME"
     printf 'export SSD_FRAME_TEST_HOOK=%q\n' "${SSD_FRAME_TEST_HOOK:-0}"
+    printf 'export SSD_FRAME_READY_PATH=%q\n' "$STATE/ssd-frame-shell-ready"
     [ -n "$XDISP" ] && printf 'export DISPLAY=%q\n' "$XDISP"
     [ -n "$XAUTH" ] && printf 'export XAUTHORITY=%q\n' "$XAUTH"
 } > "$ENV_FILE"

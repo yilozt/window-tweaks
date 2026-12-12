@@ -9,7 +9,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
-import {shellReadyAt} from './sessionStatus.js';
+import {readyFile, shellReadyAt} from './sessionStatus.js';
 
 export const RULES_KEY = 'app-rules';
 export const SCHEMA_ID = 'org.gnome.shell.extensions.ssd-frame';
@@ -192,7 +192,7 @@ export function buildPreferencesWindow(window, settings) {
     });
     checkButton.set_name('ssd-prefs-check-status');
     const updateStatus = () => {
-        const ready = shellReadyAt(GLib.get_user_runtime_dir());
+        const ready = shellReadyAt(readyFile());
         statusRow.subtitle = ready
             ? 'Answering: new application windows get the shell frame.'
             : 'Not answering: new windows keep their own decorations. ' +

@@ -383,10 +383,16 @@ Implemented for the SSD frame:
   high contrast keeps its own ring and border;
 - `lib/userStyle.js` reads the window colours, accent, `--window-radius`, a
   per-corner `window.csd { border-radius }`, the headerbar and its backdrop
-  colour, and a plain `window.csd` box-shadow from
-  `~/.config/gtk-4.0/gtk.css`, resolves `@name` references inside that file
-  and watches it; a value the file does not define (or a `color-mix()` /
-  `oklab()` expression) stays with the Shell theme;
+  colour, and a `window.csd` box-shadow from
+  `~/.config/gtk-4.0/gtk.css`, following the `@import` chain and watching
+  every file it read; it resolves `@define-color` and the `--window-*` /
+  `--headerbar-*` custom properties, named colours and GTK's
+  `rgb(r g b / a)`, and evaluates `mix()`, `alpha()`, `shade()`,
+  `lighter()`/`darker()` and `color-mix(in srgb, ...)`; the light, dark and
+  high-contrast media blocks are selected from the Shell's scheme, and a
+  scheme switch re-reads the file. A value the file does not define, or a
+  relative colour expression such as `oklab(from ...)`, stays with the Shell
+  theme;
 - `lib/adwaitaStyle.js` runs `tools/adw-probe.js` once at enable to read the
   installed libadwaita stylesheet: the default 15 px radius, the
   three-layer `window.csd` shadow (focused, backdrop, high contrast), the
@@ -404,9 +410,11 @@ Implemented for the SSD frame:
 - the content effect is disabled in fullscreen and for maximized windows
   (square corners, no effect), so fullscreen keeps the scanout path.
 
-Open: a full libadwaita stylesheet resolver (the reference's `cssParse.js`),
-accent-coloured widget states and fractional-scale verification on real
-hardware.
+Open: accent-coloured widget states and fractional-scale verification on real
+hardware. The user gtk.css reader covers the window-relevant subset (the
+`@import` chain, custom properties, the colour functions themes use and the
+scheme media blocks), not a general CSS3 engine; a relative colour expression
+it cannot evaluate stays with the Shell theme.
 
 A full CSS3 engine is unnecessary: the reference's targeted window-CSS parser
 plus St's own CSS covers the chrome. GTK CSS is not CSS3 and St is a different
@@ -608,7 +616,7 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (327 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (360 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   sampled frame rims, a proxy started before the extension, a
@@ -670,18 +678,23 @@ Acceptance:
   geometry uses the device-pixel width). The dialog controls, the theme and
   sampled rims, the split shadow
   layers, the square states, the published window list and its removal, and
-  the preview drawing are covered by the smoke and preferences checks.
+  the preview drawing are covered by the smoke and preferences checks. The
+  gtk.css reader follows `@import`, variables and the colour functions themes
+  use, selects the media block for the current light, dark or high-contrast
+  scheme, re-reads on a scheme switch and watches the imported files; the
+  smoke test switches the scheme and the style check pins the parsing.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 327 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 360 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, colour sampling of a live
   window and the sampled frame rim, the libadwaita rim and its high-contrast
   colour, one actor per shadow layer and the absence of St shadow warnings,
   the published window list for the rules picker, a half-maximized (natively
   tiled) window that turns square and gets its radius back, the headerbar
-  shade and control contrast, drag,
+  shade and control contrast, the light/dark scheme switch and its gtk.css
+  re-read, a live gtk.css edit, drag,
   maximize/panel/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, a chrome
   release on a tiled overlay window, the compact border's hover cluster and
@@ -709,9 +722,11 @@ Acceptance:
   fixture stylesheet — radius, the three shadow layers and their backdrop,
   contrast and dialog variants, the outline and its high-contrast colour, the
   shadow layer split, the light and dark headerbar background, foreground,
-  backdrop and shade, the `@name` reference resolution, a user gtk.css subset
-  with its own references, and the GTK `RGB(r g b / a%)` conversion; the
-  smoke test runs it and counts its checks.
+  backdrop and shade, the `@name` reference resolution, a user gtk.css with
+  its `@import` chain, custom-property and `@name` references, named and
+  space-separated colours, `mix()`/`alpha()`/`shade()`/`color-mix()`, the
+  light/dark/contrast media selection, variable radii and shadows, and the GTK
+  `RGB(r g b / a%)` conversion; the smoke test runs it and counts its checks.
 - `extension/script/check-prefs.gjs`: builds the preferences window under
   the private shell's Wayland display, drives each row and compares the
   GSettings values, including the readiness status row, the mode picker with

@@ -7,12 +7,14 @@
 // headerbar shade in both colour schemes. It prints one "ok"/"fail" line per
 // check and exits non-zero on a failure.
 
+import GLib from 'gi://GLib';
+
 import {
     normalizeShadow,
     parseLibadwaitaStyle,
     shadowLayers,
 } from '../lib/adwaitaStyle.js';
-import {parseUserStyle} from '../lib/userStyle.js';
+import {parseUserStyle, readUserStyle} from '../lib/userStyle.js';
 
 let failures = 0;
 
@@ -99,9 +101,10 @@ window.csd { box-shadow: 0 0 0 1px RGB(0 0 6/3%); }
 same('a nested dark block does not supply a shade',
     nested.headerbarShadeDark, null);
 
-// ~/.config/gtk-4.0/gtk.css: named references resolve inside the user file,
-// a headerbar colour falls back to the window colour, and an expression such
-// as color-mix() stays with the Shell theme.
+// ~/.config/gtk-4.0/gtk.css: named references resolve inside the user file
+// and a headerbar colour falls back to the window colour. The colour
+// functions themes use are evaluated, while an expression this reader cannot
+// read (such as a relative oklab()) stays with the Shell theme.
 const user = parseUserStyle(`
 @define-color window_bg_color #101010;
 @define-color window_fg_color #eeeeee;
@@ -116,10 +119,113 @@ same('a user named foreground reference is resolved',
     user.headerbarFg, '#eeeeee');
 same('a user backdrop reference is resolved',
     user.headerbarBackdrop, '#101010');
-same('a user color-mix accent is left to the Shell theme',
-    user.accent, null);
+same('a user color-mix accent is resolved', user.accent, '#86b5ef');
 same('the user radius is read', user.radius, 11);
 same('an empty user stylesheet is rejected', parseUserStyle(''), null);
+
+// Higher-level gtk.css themes use named colours, GTK's space-separated
+// colour syntax and its mix()/alpha()/shade() helpers.
+const syntax = parseUserStyle(`
+@define-color window_fg_color RGB(0 0 6 / 80%);
+@define-color headerbar_fg_color white;
+@define-color accent_bg_color #3a7;
+`);
+same('GTK rgb() with a percentage alpha is read', syntax.windowFg,
+    'rgba(0, 0, 6, 0.8)');
+same('a named white foreground is read', syntax.headerbarFg, '#ffffff');
+same('a short hex colour is expanded', syntax.accent, '#33aa77');
+
+const functions = parseUserStyle(`
+@define-color window_bg_color mix(#000000, #ffffff, 0.88);
+@define-color headerbar_bg_color alpha(#363636, 0.08);
+@define-color accent_bg_color shade(#ffffff, 0.5);
+@define-color headerbar_backdrop_color color-mix(in srgb,
+    rgb(0 0 0 / 50%) 50%, transparent);
+`);
+same('GTK mix() is evaluated', functions.windowBg, '#e0e0e0');
+same('GTK alpha() is evaluated', functions.headerbarBg,
+    'rgba(54, 54, 54, 0.08)');
+same('GTK shade() is evaluated', functions.accent, '#808080');
+same('color-mix() keeps its premultiplied alpha',
+    functions.headerbarBackdrop, 'rgba(0, 0, 0, 0.25)');
+same('a relative oklab() colour stays with the theme',
+    parseUserStyle('@define-color accent_bg_color ' +
+        'oklab(from #3584e4 max(l, 0.85) a b);').accent, null);
+
+// The colour scheme selects the matching palette; a theme that defines a
+// dark block last must not tint a light session dark.
+const schemes = `
+@define-color window_bg_color #ffffff;
+@define-color window_fg_color black;
+@media (prefers-color-scheme: dark) {
+    @define-color window_bg_color #111111;
+    @define-color window_fg_color white;
+}
+`;
+same('the light palette is selected', parseUserStyle(schemes, 'light')
+    .windowBg, '#ffffff');
+same('the light foreground is selected', parseUserStyle(schemes, 'light')
+    .windowFg, '#000000');
+same('the dark palette is selected', parseUserStyle(schemes, 'dark')
+    .windowBg, '#111111');
+same('the dark foreground is selected', parseUserStyle(schemes, 'dark')
+    .windowFg, '#ffffff');
+same('high contrast follows the dark palette', parseUserStyle(schemes, 'hc')
+    .windowBg, '#111111');
+
+const contrastCss = `
+@define-color window_bg_color #ffffff;
+@media (prefers-contrast: more) { @define-color window_bg_color #000000; }
+`;
+same('a contrast block is skipped in the normal scheme',
+    parseUserStyle(contrastCss, 'light').windowBg, '#ffffff');
+same('a contrast block is used in high contrast',
+    parseUserStyle(contrastCss, 'hc').windowBg, '#000000');
+
+// A theme file may keep its palette in CSS custom properties instead of
+// @define-color, and may build the radius and the shadow from variables.
+const vars = parseUserStyle(`
+:root {
+    --corner: 9px;
+    --window-radius: var(--corner);
+    --rim: rgba(0, 0, 0, 0.2);
+    --window-bg-color: #202020;
+}
+window.csd { border-radius: var(--corner); box-shadow: 0 0 0 1px var(--rim); }
+`);
+same('a variable-defined window colour is read', vars.windowBg, '#202020');
+same('a variable radius is resolved', vars.radius, 9);
+same('a variable per-corner radius is resolved', vars.radii?.[0], 9);
+same('a variable shadow colour is resolved', vars.shadow,
+    '0 0 0 1px rgba(0, 0, 0, 0.2)');
+
+// An @import is followed relative to the importing file, and the imported
+// file is reported so the extension can watch it too.
+const dir = GLib.dir_make_tmp('ssd-user-style-XXXXXX');
+const palettePath = GLib.build_filenamev([dir, 'palette.css']);
+const mainPath = GLib.build_filenamev([dir, 'gtk.css']);
+GLib.file_set_contents(palettePath, '@define-color window_bg_color #101010;');
+GLib.file_set_contents(mainPath, `
+@import "palette.css";
+@import "missing.css";
+@import "palette.css";
+:root { --window-radius: 12px; }
+window.csd { box-shadow: 0 0 0 1px RGB(0 0 0 / 20%); }
+`);
+const imported = readUserStyle({path: mainPath, scheme: 'light'});
+same('an @import is read', imported?.windowBg, '#101010');
+same('the imported radius is read', imported?.radius, 12);
+same('the imported shadow is read', imported?.shadow,
+    '0 0 0 1px rgba(0, 0, 0, 0.2)');
+check('the imported file is reported for watching',
+    imported?.files?.includes(palettePath));
+check('the main file is reported for watching',
+    imported?.files?.includes(mainPath));
+same('a missing @import does not break the style',
+    imported?.headerbarBg, '#101010');
+GLib.unlink(mainPath);
+GLib.unlink(palettePath);
+GLib.rmdir(dir);
 
 same('a multi-layer shadow keeps each GTK colour',
     normalizeShadow('0 0 0 1px RGB(0 0 6/3%), 0 1px 3px 1px RGB(0 0 6/7%)'),

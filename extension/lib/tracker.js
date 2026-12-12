@@ -45,6 +45,7 @@ export class FrameTracker {
         this._systemStyle = null;
         this._colorToken = 0;
         this._windowsId = 0;
+        this._destroyed = false;
         this._config = {
             chromeMode: 'always',
             height: TITLEBAR_HEIGHT,
@@ -197,27 +198,11 @@ export class FrameTracker {
         this._panelTitle.enable();
         this._panelTitle.setEnabled(this._config.panelMerge);
 
-        this._userStyle = readUserStyle();
+        this._userStyle = this._readUserStyle();
         this._accent = this._userStyle?.accent ?? systemAccent();
-        this._styleMonitor = null;
-        try {
-            const path = GLib.build_filenamev([
-                GLib.get_user_config_dir(), 'gtk-4.0', 'gtk.css',
-            ]);
-            this._styleMonitor = Gio.File.new_for_path(path)
-                .monitor_file(Gio.FileMonitorFlags.NONE, null);
-            this._styleMonitor.connect('changed', () => this._applyStyle());
-        } catch (_e) {
-            // no gtk.css; theme classes only
-        }
-        console.log(`[ssd-frame-shell] style radius=${this._userStyle?.radius ?? 'default'} ` +
-            `radii=${this._userStyle?.radii?.join(',') ?? 'uniform'} ` +
-            `headerbar=${this._userStyle?.headerbarBg ?? 'theme'} ` +
-            `accent=${this._accent} ` +
-            `shadow=${this._userStyle?.shadow ? 'user' : (this._systemStyle?.shadow ? 'libadwaita' : 'css')} ` +
-            `backdrop-shadow=${this._userStyle?.backdropShadow ? 'user' : (this._systemStyle?.backdropShadow ? 'libadwaita' : 'none')} ` +
-            `contrast-shadow=${this._systemStyle?.contrastShadow ? 'yes' : 'no'} ` +
-            `dialog-shadow=${this._systemStyle?.dialogShadow ? 'yes' : 'no'}`);
+        this._styleMonitors = new Map();
+        this._watchStyleFiles();
+        this._logStyle();
 
         this._settingsId = this._settings?.connect('changed',
             () => this._onSettingsChanged());
@@ -257,28 +242,91 @@ export class FrameTracker {
         console.log('[ssd-frame-shell] enabled');
     }
 
+    /** The Shell colour scheme the user style and the chrome follow. */
+    _scheme() {
+        const settings = St.Settings.get();
+        const scheme = St.SystemColorScheme;
+        const dark = scheme
+            ? settings.colorScheme === scheme.PREFER_DARK
+            : true;
+        return settings.highContrast ? 'hc' : (dark ? 'dark' : 'light');
+    }
+
+    /**
+     * Read gtk.css with the media block of the current scheme. The returned
+     * style lists its imported files, so a change in any of them is seen.
+     */
+    _readUserStyle() {
+        return readUserStyle({scheme: this._scheme()});
+    }
+
+    /**
+     * Watch every file the style was read from. A new import adds a monitor;
+     * monitors are kept until the extension is disabled, so an editor that
+     * rewrites gtk.css (including its import list) is always noticed.
+     */
+    _watchStyleFiles() {
+        if (this._destroyed)
+            return;
+        if (!this._styleMonitors)
+            this._styleMonitors = new Map();
+        const files = this._userStyle?.files ?? [GLib.build_filenamev([
+            GLib.get_user_config_dir(), 'gtk-4.0', 'gtk.css',
+        ])];
+        for (const path of files) {
+            if (this._styleMonitors.has(path))
+                continue;
+            try {
+                const monitor = Gio.File.new_for_path(path)
+                    .monitor_file(Gio.FileMonitorFlags.NONE, null);
+                monitor.connect('changed', () => this._applyStyle());
+                this._styleMonitors.set(path, monitor);
+            } catch (_e) {
+                // no such file; the theme classes remain
+            }
+        }
+    }
+
+    /**
+     * One style line in the log, shared by enable and every reload, so the
+     * smoke test can see which palette and files are in use.
+     */
+    _logStyle() {
+        console.log(`[ssd-frame-shell] style radius=${this._userStyle?.radius ?? 'default'} ` +
+            `radii=${this._userStyle?.radii?.join(',') ?? 'uniform'} ` +
+            `headerbar=${this._userStyle?.headerbarBg ?? 'theme'} ` +
+            `accent=${this._accent} ` +
+            `shadow=${this._userStyle?.shadow ? 'user' : (this._systemStyle?.shadow ? 'libadwaita' : 'css')} ` +
+            `backdrop-shadow=${this._userStyle?.backdropShadow ? 'user' : (this._systemStyle?.backdropShadow ? 'libadwaita' : 'none')} ` +
+            `contrast-shadow=${this._systemStyle?.contrastShadow ? 'yes' : 'no'} ` +
+            `dialog-shadow=${this._systemStyle?.dialogShadow ? 'yes' : 'no'}`);
+    }
+
     _applyStyle() {
-        this._userStyle = readUserStyle();
+        if (this._destroyed)
+            return;
+        this._userStyle = this._readUserStyle();
         this._accent = this._userStyle?.accent ?? systemAccent();
+        this._watchStyleFiles();
         for (const frame of this._frames.values()) {
             frame.applyUserStyle(this._userStyle);
             frame.setAccent(this._accent);
         }
-        console.log(`[ssd-frame-shell] style radius=${this._userStyle?.radius ?? 'default'} ` +
-            `radii=${this._userStyle?.radii?.join(',') ?? 'uniform'} ` +
-            `headerbar=${this._userStyle?.headerbarBg ?? 'theme'} ` +
-            `shadow=${this._userStyle?.shadow ? 'user' : (this._systemStyle?.shadow ? 'libadwaita' : 'css')}`);
+        this._logStyle();
     }
 
     _syncTheme() {
-        this._accent = this._userStyle?.accent ?? systemAccent();
-        for (const frame of this._frames.values()) {
+        if (this._destroyed)
+            return;
+        // The user stylesheet can carry its own light and dark palettes, so a
+        // scheme switch has to read it again, not only reapply its classes.
+        this._applyStyle();
+        for (const frame of this._frames.values())
             frame.applyTheme();
-            frame.setAccent(this._accent);
-        }
     }
 
     destroy() {
+        this._destroyed = true;
         // Windows outlive the extension: drop their handlers before the
         // frames go, or a later signal would reach a half-torn-down tracker.
         for (const win of this._watched) {
@@ -296,11 +344,12 @@ export class FrameTracker {
             this._settingsId = 0;
         }
         try {
-            this._styleMonitor?.cancel();
+            for (const monitor of this._styleMonitors?.values() ?? [])
+                monitor.cancel();
         } catch (_e) {
             // already gone
         }
-        this._styleMonitor = null;
+        this._styleMonitors?.clear();
         this._launchRoute?.destroy();
         this._launchRoute = null;
         if (this._readyId) {

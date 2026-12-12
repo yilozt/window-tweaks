@@ -219,14 +219,27 @@ fi
 
 echo "== user gtk.css =="
 mkdir -p "$STATE/config/gtk-4.0" || die "cannot create $STATE/config"
-cat > "$STATE/config/gtk-4.0/gtk.css" <<'CSS'
+cat > "$STATE/config/gtk-4.0/palette.css" <<'CSS'
 @define-color window_bg_color #1b1b1b;
-@define-color window_fg_color #ffffff;
-@define-color headerbar_bg_color #7a1f1f;
-@define-color headerbar_fg_color #ffffff;
 @define-color accent_bg_color #123456;
-:root { --window-radius: 20px; }
-window.csd { border-radius: 4px 6px 16px 20px; box-shadow: 0 0 0 2px #00ff00; }
+CSS
+# The fixture exercises the parts of a theme file a user can have: an
+# imported palette, named and variable colours, a shadow built from a
+# variable, and a dark block that must not tint a light session.
+cat > "$STATE/config/gtk-4.0/gtk.css" <<'CSS'
+@import "palette.css";
+@define-color window_fg_color white;
+@define-color headerbar_bg_color #7a1f1f;
+@define-color headerbar_fg_color white;
+@media (prefers-color-scheme: dark) {
+    @define-color headerbar_bg_color #202020;
+}
+:root {
+    --ssd-radius: 20px;
+    --window-radius: var(--ssd-radius);
+    --ssd-shadow: 0 0 0 2px #00ff00;
+}
+window.csd { border-radius: 4px 6px 16px 20px; box-shadow: var(--ssd-shadow); }
 window.csd:backdrop { box-shadow: 0 0 0 3px #0000ff; }
 CSS
 
@@ -336,7 +349,7 @@ check 'the real-session check sees a decorated window' \
     "$(grep -q 'at least one open window carries the Shell frame' \
         "$SESSION_LOG" && echo 1 || echo 0)"
 check 'the chrome reads gtk.css colours, radius and shadow' \
-    "$(grep -qF 'style radius=20 radii=4,6,16,20 headerbar=#7a1f1f accent=#123456 shadow=user backdrop-shadow=user' "$LOG" && echo 1 || echo 0)"
+    "$(grep -qE 'style radius=20 radii=4,6,16,20 headerbar=#(7a1f1f|202020) accent=#123456 shadow=user backdrop-shadow=user' "$LOG" && echo 1 || echo 0)"
 check 'libadwaita supplies the default radius and shadow' \
     "$(grep -qF 'libadwaita radius=15 shadow=3 layers' "$LOG" && echo 1 || echo 0)"
 check 'libadwaita supplies a high-contrast shadow' \
@@ -354,6 +367,62 @@ check 'the titlebar draws the libadwaita headerbar shade' \
 check 'the controls circle in the gtk.css headerbar text colour' \
     "$(printf '%s\n' "$TITLEBAR_LINE" | grep -qF 'controls=on-dark' &&
         echo 1 || echo 0)" "${TITLEBAR_LINE##*] }"
+
+# A theme file can carry a dark block; switching the Shell scheme has to
+# select it and re-read the file instead of keeping the other palette. Force
+# the opposite scheme first so both changes are real on every host theme.
+echo "== colour scheme =="
+gsettings set org.gnome.desktop.interface color-scheme prefer-dark
+sleep 0.6
+MARK=$(wc -l < "$LOG")
+gsettings set org.gnome.desktop.interface color-scheme prefer-light
+sleep 0.6
+check 'the light scheme reaches the frame' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'theme .* light' && echo 1 || echo 0)"
+check 'the light gtk.css palette is read' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qF 'style radius=20 radii=4,6,16,20 headerbar=#7a1f1f accent=#123456 shadow=user' &&
+        echo 1 || echo 0)"
+LIGHT_TITLEBAR=$(tail -n +$((MARK + 1)) "$LOG" |
+    grep -F '[ssd-frame-shell] titlebar ' | tail -n 1)
+check 'the titlebar takes the light gtk.css colour' \
+    "$(printf '%s\n' "$LIGHT_TITLEBAR" | grep -qF 'bg=#7a1f1f' &&
+        echo 1 || echo 0)" "${LIGHT_TITLEBAR##*] }"
+MARK=$(wc -l < "$LOG")
+gsettings set org.gnome.desktop.interface color-scheme prefer-dark
+sleep 0.6
+check 'the dark scheme reaches the frame' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'theme .* dark' && echo 1 || echo 0)"
+check 'the dark gtk.css palette is read' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qF 'style radius=20 radii=4,6,16,20 headerbar=#202020 accent=#123456 shadow=user' &&
+        echo 1 || echo 0)"
+DARK_TITLEBAR=$(tail -n +$((MARK + 1)) "$LOG" |
+    grep -F '[ssd-frame-shell] titlebar ' | tail -n 1)
+check 'the titlebar takes the dark gtk.css colour' \
+    "$(printf '%s\n' "$DARK_TITLEBAR" | grep -qF 'bg=#202020' &&
+        echo 1 || echo 0)" "${DARK_TITLEBAR##*] }"
+gsettings set org.gnome.desktop.interface color-scheme default
+sleep 0.5
+
+# Editing gtk.css must reach the open frames without a restart.
+echo "== live gtk.css edit =="
+GTK_CSS=$STATE/config/gtk-4.0/gtk.css
+cp "$GTK_CSS" "$GTK_CSS.orig"
+MARK=$(wc -l < "$LOG")
+printf '\n@define-color headerbar_bg_color #6a1b1b;\n' >> "$GTK_CSS"
+sleep 0.6
+check 'editing gtk.css updates the chrome' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qF 'headerbar=#6a1b1b' && echo 1 || echo 0)"
+MARK=$(wc -l < "$LOG")
+mv "$GTK_CSS.orig" "$GTK_CSS"
+sleep 0.6
+check 'restoring gtk.css updates the chrome again' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE 'headerbar=#(7a1f1f|202020)' && echo 1 || echo 0)"
 
 # The frame reserves a titlebar strip: the client moves down by exactly the
 # titlebar height from Mutter's placement. The extension logs both values.

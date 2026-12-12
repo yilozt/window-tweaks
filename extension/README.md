@@ -72,9 +72,14 @@ Current behaviour:
   `window_bg_color`, `window_fg_color`, `headerbar_bg_color`,
   `headerbar_fg_color`, `headerbar_backdrop_color`,
   `accent_bg_color`/`accent_color`, `--window-radius`, a per-corner
-  `window.csd { border-radius }` and `window.csd { box-shadow }`; `@name`
-  references resolve inside the user file, while an expression such as
-  `color-mix()` stays with the Shell theme;
+  `window.csd { border-radius }` and `window.csd { box-shadow }`; the user
+  file may `@import` its palette (every file read is watched), and
+  `@define-color`, the `--window-*`/`--headerbar-*` custom properties, named
+  colours, GTK's `rgb(r g b / a)`, `mix()`, `alpha()`, `shade()` and
+  `color-mix(in srgb, ...)` are resolved. The light, dark or high-contrast
+  media block is selected from the Shell's scheme and the file is read again
+  on a scheme switch; a value the file does not define, or a relative colour
+  such as `oklab(from ...)`, stays with the Shell theme;
 - bottom corners are clipped by a shader on the client actor, with a 1 px
   outline and a shadow from the frame actor (removed in fullscreen and when
   maximized, where a window is square); each libadwaita shadow layer is drawn
@@ -157,7 +162,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 327 checks
+extension/script/smoke-test.sh       # 360 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 19 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
@@ -193,7 +198,9 @@ decoration proxy around the bundled GTK client and checks:
   its radius when the flags clear;
 - the titlebar carries the libadwaita headerbar separator and the gtk.css
   headerbar text colour drives the control circles; high contrast drops the
-  separator for its border and restores it afterwards;
+  separator for its border and restores it afterwards; switching the Shell
+  colour scheme re-reads the theme file and selects its light or dark palette
+  (including an imported palette and a `var()` shadow);
 - the same frame sits directly below its client, the revealed sliding bar and
   the compact cluster above it, and the frame returns under the client when
   the cluster closes;

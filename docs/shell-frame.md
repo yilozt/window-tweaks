@@ -1,6 +1,6 @@
 # Shell frame
 
-Status: **P0-P4 and P6 implemented; the real-session P5 checks are open.**
+Status: **P0-P4, P6 and P7 implemented; the real-session P5 checks are open.**
 The Shell frame is the only SSD backend: the client stays a normal Mutter
 window and the Shell draws its chrome. If the extension is unavailable, the
 proxy does not advertise server-side decorations and the client stays a normal
@@ -123,7 +123,8 @@ extension.js                 enable/disable
 prefs.js                     ExtensionPreferences entry for the settings window
 lib/prefsWindow.js           the preferences window (Adw), testable without
                              the Shell prefs runtime
-lib/sessionStatus.js         the readiness marker read by the prefs status row
+lib/sessionStatus.js         the readiness marker and published window list
+                             read by the prefs status row and rule picker
 lib/tracker.js               tag/poll ↔ Frame lifecycle, stacking, settings,
                              readiness marker, theme and gtk.css reload
 lib/frame.js                 titlebar, buttons, reserved/overlay strip, drag,
@@ -335,11 +336,26 @@ Implemented for the SSD frame:
   square (the titlebar sits above them) and the bottom corners follow the
   resolved radius, antialiased with the actor's resource scale; compact border
   mode has no titlebar, so all four corners are rounded;
-- shadow and outline: St `box-shadow` on the frame actor behind/around the
-  window (one owner, so no double shadow), with focused, backdrop, high-
-  contrast and dialog variants from the installed libadwaita stylesheet; a
-  tiled/edge-aligned window uses a flat edge instead of the large shadow; the
-  frame actor spans the decorated rect, which also makes overlay mode work;
+- shadow and outline: one child actor of the frame per libadwaita
+  `box-shadow` layer, all allocated to the decorated rect below the
+  titlebar (St keeps only one shadow per `box-shadow` property and drops the
+  rest with a warning), so the three-layer window shadow is really drawn and
+  no window gets a double shadow; focused, backdrop, high-
+  contrast and dialog variants come from the installed libadwaita stylesheet;
+  a tiled/edge-aligned window uses a flat edge instead of the large shadow;
+  the frame actor spans the decorated rect, which also makes overlay mode
+  work; without a readable libadwaita style and a user shadow the frame uses
+  a two-layer fallback;
+- window rim: the installed libadwaita `window.csd` outline (1 px, raised to
+  30 % white in high contrast) becomes the first shadow layer outside the
+  decorated rect, because St has no outline property. With `auto-colors` the
+  rim takes a 55 % sampled content border instead, so the whole frame edge,
+  not only the compact stroke, follows the window colour;
+- square states: a maximized or fullscreen window drops every frame radius,
+  like libadwaita's `window.csd.maximized` (its content effect is off too), and
+  a titlebar that sits at the work-area top is flush with the panel edge; a
+  capsule pill stays round, and the sliding bar keeps its rounded corners over
+  the content;
 - titlebar: St CSS with light, dark and high-contrast classes, a focused and
   a backdrop variant, and the headerbar background, foreground and backdrop
   colour read from the installed libadwaita stylesheet (the backdrop uses
@@ -395,7 +411,10 @@ libadwaita.
   titlebar; P0 found the content jumps on the first motion).
 - Double-click titlebar → maximize/restore; buttons → close/minimize/maximize,
   with Minimize/Maximize/Restore/Close accessible names; the panel entry's
-  controls carry the same names.
+  controls carry the same names. A dialog or transient child carries only the
+  close control (GTK and libadwaita draw dialogs without minimize/maximize),
+  and `Meta.Window.can_minimize()`/`can_maximize()` hide a control the
+  compositor would refuse.
 - Edges/corners are invisible St strips in `Main.uiGroup` above the window;
   they start a native `begin_grab_op(RESIZING_*)`, including the top strip on
   the titlebar's outer edge, so the decorated window resizes as one surface.
@@ -443,7 +462,10 @@ Acceptance:
 - Readiness is checked when each client connects: the extension writes
   `$XDG_RUNTIME_DIR/ssd-frame-shell-ready` and refreshes it every 30 s; the
   proxy withholds both decoration globals (and the tag manager) when the file
-  is missing or older than 90 s. A proxy started before the extension logs
+  is missing or older than 90 s. Next to it the extension writes
+  `ssd-frame-windows.json`, the open windows for the preferences rule picker,
+  with the same refresh and removed on disable. A proxy started before the
+  extension logs
   `shell_ready=false`; a client that connects after the extension is enabled
   is still decorated, and an existing connection is never migrated. The smoke
   test covers the late-enable case.
@@ -468,12 +490,16 @@ Acceptance:
   (`"chrome": "border"`; `"full"` follows the global mode) or keep the theme
   colours for that app (`"colors": false`). The schema keys are
   edited in the extension's preferences window (`prefs.js` → `lib/prefsWindow.js`):
-  a status row that reads the readiness marker, a mode row, spin rows for the
+  a status row that reads the readiness marker, a short mode picker with a
+  live drawing of the selected chrome, spin rows for the
   height and radius, switches for the title,
   panel merge and colour sampling, a refresh action that increases
   `resample-colors`, a reset that drops the radius override so
   libadwaita applies, and an add/remove rule editor that writes the JSON list,
-  including a per-rule Sampled/Theme colour choice.
+  including a per-rule Sampled/Theme colour choice. The rule editor also
+  expands a picker of the applications that are open now: the Shell publishes
+  them as `ssd-frame-windows.json` next to the readiness marker, so a rule
+  starts from a real window instead of a class name the user has to look up.
   The retired nested backend's chrome keys do not apply to this path.
 
 ## 12. Milestones
@@ -564,8 +590,10 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (260 checks, including
-  a dialog child in a CSD app, a proxy started before the extension, a
+- **P5 — tests. Mostly done.** Headless Shell smoke test (294 checks, including
+  a dialog child in a CSD app, a modal dialog whose titlebar carries only the
+  close control while a normal window keeps all three, the libadwaita and
+  sampled frame rims, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, an extension
   disable that releases the strip and a re-enable without drift, the session
   helper, the isolated installer layout, the proxy connectivity check, launch
@@ -574,7 +602,8 @@ Acceptance:
   libadwaita style parsing checks, the headerbar shade and control contrast
   of a decorated window and its high-contrast fallback, a drag
   out of the top-edge overlay and back, a chrome release that leaves a tiled
-  overlay window in place, and the preferences window driven row by row),
+  overlay window in place, and the preferences window driven row by row with
+  all four chrome previews rendered offscreen),
   Qt client,
   two-monitor test,
   fractional-scale test, monitor unplug/re-plug test, fullscreen/overview
@@ -599,17 +628,39 @@ Acceptance:
   `"colors": false` to keep the theme colours for that application, and a
   colour refresh leaves it alone; the preferences rule editor has the choice
   and the smoke test covers the opt-out and its removal.
+- **P7 — chrome polish. Done.** The installed libadwaita window outline is
+  parsed and drawn as the frame rim, with its high-contrast colour; a sampled
+  border replaces it in the compact and non-compact modes alike. The
+  libadwaita `box-shadow` layers are split across child actors, because St
+  renders only the first layer of a `box-shadow` list, so the three-layer
+  window shadow is actually drawn and the St warning is gone; the capsule
+  drops its second layer for a 1 px border. A dialog or
+  transient child now offers only the close control and non-resizable windows
+  drop their maximize button, as libadwaita hides them. The preferences mode
+  picker uses short labels (the selected value no longer ellipsizes) with the
+  mode explanation in the group description and a live drawing of the chosen
+  chrome that follows the system light/dark choice; the per-app rule dropdowns
+  use short labels too, and a picker expands the applications that are open
+  now so a rule starts from a real window. Maximized and fullscreen frames and
+  top-edge overlay titlebars lose their rounded corners, and a semantically
+  invisible fix keeps the compact border at one logical CSS pixel on scaled
+  monitors. The dialog controls, the theme and sampled rims, the split shadow
+  layers, the square states, the published window list and its removal, and
+  the preview drawing are covered by the smoke and preferences checks.
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 260 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 294 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, colour sampling of a live
-  window, the headerbar shade and control contrast, drag,
+  window and the sampled frame rim, the libadwaita rim and its high-contrast
+  colour, one actor per shadow layer and the absence of St shadow warnings,
+  the published window list for the rules picker, the headerbar shade and
+  control contrast, drag,
   maximize/panel/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, a chrome
   release on a tiled overlay window, settings,
-  app rule, close, Qt client, backdrop,
+  app rule, dialog controls, close, Qt client, backdrop,
   a disabled/re-enabled extension, dialog decoration, the session installer,
   the proxy connectivity check, the upstream override and its self-socket
   guard, a systemd-activated socket, launch routing and its restore after a
@@ -629,15 +680,18 @@ Acceptance:
   contrast choice; the smoke test runs it and counts its checks.
 - `extension/script/check-style.gjs`: the libadwaita style parser over a
   fixture stylesheet — radius, the three shadow layers and their backdrop,
-  contrast and dialog variants, the light and dark headerbar background,
-  foreground, backdrop and shade, the `@name` reference resolution, a user
-  gtk.css subset with its own references, and the GTK `RGB(r g b / a%)`
-  conversion; the smoke test runs it and counts its checks.
+  contrast and dialog variants, the outline and its high-contrast colour, the
+  shadow layer split, the light and dark headerbar background, foreground,
+  backdrop and shade, the `@name` reference resolution, a user gtk.css subset
+  with its own references, and the GTK `RGB(r g b / a%)` conversion; the
+  smoke test runs it and counts its checks.
 - `extension/script/check-prefs.gjs`: builds the preferences window under
   the private shell's Wayland display, drives each row and compares the
-  GSettings values, including the readiness status row, the colour sampling
-  switch and the per-app rule editor with its per-rule mode choice; the smoke
-  test runs it and then opens the installed window through
+  GSettings values, including the readiness status row, the mode picker with
+  its live preview description, the colour sampling switch, the per-app rule
+  editor with its per-rule mode choice and its open-window picker, renders
+  all four chrome previews offscreen and compares their pixels; the smoke test
+  runs it and then opens the installed window through
   `gnome-extensions prefs`.
 - `extension/script/smoke-monitors.sh`: two virtual monitors; the frame
   follows to the second monitor, maximizes as an overlay strip and does not
@@ -645,8 +699,10 @@ Acceptance:
 - `extension/script/smoke-scale.sh`: two virtual monitors at scales 1 and
   1.25 through Mutter's DisplayConfig, then a live change to the closest
   supported scale above 1.6 (1.6667); the titlebar and reserved strip become
-  round(37 * scale) stage pixels, and moving a window between the monitors
-  and changing the scale under it updates both and back (11 checks).
+  round(37 * scale) stage pixels, moving a window between the monitors and
+  changing the scale under it updates both and back, and the compact border
+  stays one logical CSS pixel while the frame grows by the scaled width per
+  side (14 checks).
 - `extension/script/smoke-hotplug.sh`: unplugs the second virtual monitor
   through DisplayConfig while a decorated window sits on it, then plugs it
   back; the frame follows onto the remaining monitor and back, the window and

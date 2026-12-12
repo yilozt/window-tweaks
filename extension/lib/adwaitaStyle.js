@@ -18,6 +18,11 @@ const BOX_SHADOW = /box-shadow\s*:\s*([^;]+);/;
 const CONTRAST = /@media \(prefers-contrast: more\) \{\s*window\.csd\s*\{([^}]*)\}\s*\}/;
 const CONTRAST_BACKDROP = /@media \(prefers-contrast: more\) \{\s*window\.csd:backdrop\s*\{([^}]*)\}\s*\}/;
 const DIALOG = /window\.csd\.dialog\.message,\s*window\.csd\.messagedialog\s*\{([^}]*)\}/;
+// libadwaita draws a 1 px rim outside the window shadow with `outline`, and
+// raises it in high contrast. St has no outline property; the chrome adds the
+// colour as the top box-shadow layer instead.
+const OUTLINE = /outline\s*:\s*[^;]*?(rgba?\([^)]*\))/i;
+const OUTLINE_COLOR = /outline-color\s*:\s*([^;]+);/i;
 // The headerbar separates itself from the content with a 1 px shade of its
 // own. libadwaita keeps the light palette at the top level and repeats the
 // window colours in a `prefers-color-scheme: dark` block without nested
@@ -63,6 +68,27 @@ export function normalizeShadow(value) {
     return splitLayers(value)
         .map(layer => layer.replace(/rgba?\([^)]*\)/gi, normalizeColor))
         .join(', ');
+}
+
+/**
+ * The individual layers of a GTK `box-shadow`. St understands only one shadow
+ * per box-shadow property (extra layers are dropped with a warning), so the
+ * chrome paints each libadwaita layer from its own actor.
+ */
+export function shadowLayers(value) {
+    return splitLayers(value ?? '');
+}
+
+/**
+ * The colour of a GTK `outline`/`outline-color` declaration, normalized for
+ * St. A shorthand (`1px solid RGB(255 255 255/7%)`) and a bare colour both
+ * work; an unreadable value returns null.
+ */
+function outlineColor(value) {
+    if (!value)
+        return null;
+    const match = value.match(/rgba?\([^)]*\)/i);
+    return match ? normalizeColor(match[0]) : null;
 }
 
 /**
@@ -133,6 +159,9 @@ export function parseLibadwaitaStyle(css) {
     const contrastBackdrop = text.match(CONTRAST_BACKDROP)?.[1]
         ?.match(BOX_SHADOW)?.[1];
     const dialogShadow = text.match(DIALOG)?.[1]?.match(BOX_SHADOW)?.[1];
+    const outlineLayer = text.match(WINDOW_CSD)?.[1]?.match(OUTLINE)?.[1];
+    const contrastLayer = text.match(CONTRAST)?.[1]
+        ?.match(OUTLINE_COLOR)?.[1];
     const shade = text.match(SHADE)?.[1];
     const shadeDark = darkBlocks
         .map(block => block.match(SHADE)?.[1])
@@ -152,6 +181,8 @@ export function parseLibadwaitaStyle(css) {
             ? normalizeShadow(contrastBackdrop)
             : null,
         dialogShadow: dialogShadow ? normalizeShadow(dialogShadow) : null,
+        outline: outlineColor(outlineLayer),
+        contrastOutline: outlineColor(contrastLayer),
         headerbarShade: shade ? normalizeShadow(shade) : null,
         headerbarShadeDark: shadeDark ? normalizeShadow(shadeDark) : null,
         palette,
@@ -162,7 +193,7 @@ export function parseLibadwaitaStyle(css) {
 /**
  * @param {string} extensionPath
  * @returns {{radius: number|null, shadow: string|null,
- *   headerbarShade: string|null, layers: number}|null}
+ *   outline: string|null, headerbarShade: string|null, layers: number}|null}
  */
 export function readLibadwaitaStyle(extensionPath) {
     const tool = GLib.build_filenamev([

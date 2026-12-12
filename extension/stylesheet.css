@@ -9,19 +9,10 @@
     border-radius: 15px;
 }
 
-.ssd-frame-light {
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.10),
-        0 3px 12px 3px rgba(0, 0, 0, 0.22);
-}
-
-.ssd-frame-dark {
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07),
-        0 3px 14px 3px rgba(0, 0, 0, 0.45);
-}
-
-.ssd-frame-hc {
-    box-shadow: 0 0 0 1px #ffffff,
-        0 3px 14px 3px rgba(0, 0, 0, 0.6);
+/* The shadow layers are child actors, one per libadwaita layer: St keeps only
+ * one box-shadow per property and drops the rest. */
+.ssd-frame-shadow {
+    background-color: transparent;
 }
 
 .ssd-frame-titlebar {
@@ -81,15 +72,16 @@
 }
 
 /* Hover capsule: a floating pill over the content, so it needs its own
- * edge and shadow instead of the frame's titlebar corners. */
+ * edge and shadow instead of the frame's titlebar corners. St keeps one
+ * box-shadow, so the edge is a border rather than a second layer. */
 .ssd-frame-light .ssd-frame-capsule {
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.10),
-        0 2px 8px 1px rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(0, 0, 0, 0.10);
+    box-shadow: 0 2px 8px 1px rgba(0, 0, 0, 0.28);
 }
 
 .ssd-frame-dark .ssd-frame-capsule {
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.10),
-        0 2px 10px 1px rgba(0, 0, 0, 0.50);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    box-shadow: 0 2px 10px 1px rgba(0, 0, 0, 0.50);
 }
 
 .ssd-frame-hc .ssd-frame-capsule {

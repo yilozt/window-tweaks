@@ -1,6 +1,6 @@
 # SSD Frame — Shell extension
 
-**Status: P0-P4 and P6 implemented; the real-session scanout check is open.**
+**Status: P0-P4, P6 and P7 implemented; the real-session scanout check is open.**
 It draws a real titlebar for windows tagged
 `ssd-frame:ssd` by [`apps/ssd-decoration-proxy`](../apps/ssd-decoration-proxy)
 and leaves every other window a normal Mutter window. The client is not
@@ -28,18 +28,23 @@ Current behaviour:
   painted to a small pixbuf and averaged); the preferences window refreshes
   the sample on demand; the sampled brightness picks the
   dark or light chrome with matching text. It overrides a gtk.css headerbar
-  colour and follows only the frame shadow with the Shell theme;
+  colour and adds a subtle sampled rim in place of the libadwaita window
+  outline; only the frame shadow follows the Shell theme;
 - windows with no room above them (tiled, or moved to the work-area top): the
   frame switches to an overlay strip above the content instead of pushing it
   under the panel; a drag that pulls such a window away from the top edge
   reserves the strip in the same motion, so the bar stays under the pointer;
 - maximized windows: the title and window controls move into the top panel
-  (focused window, primary monitor) and the frame hides;
+  (focused window, primary monitor) and the frame hides; a frame that stays
+  on a maximized window (unfocused, another monitor, or panel merging off) is
+  square, and a titlebar at the work-area top is flush with the panel edge;
 - icon, title, minimize/maximize/close (St actors) with
   Minimize/Maximize/Restore/Close accessible names, double-click maximize,
   manual titlebar drag by pointer delta, and edge snapping: a drag near a
   monitor edge shows a preview and lands on the half or quarter, while the
-  top edge maximizes;
+  top edge maximizes; a dialog or transient child carries only the close
+  control, and a window the compositor cannot minimize or maximize drops
+  those buttons, as libadwaita hides them;
 - invisible strips on all four edges and corners start a native resize grab;
   the top strip sits on the titlebar's outer edge, so the whole decorated
   window resizes like one surface;
@@ -67,17 +72,23 @@ Current behaviour:
   `color-mix()` stays with the Shell theme;
 - bottom corners are clipped by a shader on the client actor, with a 1 px
   outline and a shadow from the frame actor (removed in fullscreen and when
-  maximized, where a window is square);
+  maximized, where a window is square); each libadwaita shadow layer is drawn
+  by its own child actor, because St drops all but the first layer of a
+  box-shadow; the outline colour comes from the installed libadwaita
+  `outline` (raised in high contrast), so the rim follows the Shell theme even
+  without a user gtk.css;
 - settings: chrome mode, titlebar height, corner radius, panel merge, show
   title, content colour sampling, launch routing and a JSON per-app rule list
   (`{"glob": "*app*", "chrome": "border", "colors": false}`; `chrome` can be
   `full`/`none` or one of the four modes, and `colors: false` keeps the theme
   colours for that app) update the live chrome; the extension's preferences
-  window (`prefs.js`, built by `lib/prefsWindow.js`) edits all of them, keeps
-  the per-app rules as an add/remove list with a mode and a Sampled/Theme
-  colour choice, can refresh the sampled colours, can drop the
-  corner-radius override to follow libadwaita again, and shows whether the
-  readiness marker says the Shell frame is answering;
+  window (`prefs.js`, built by `lib/prefsWindow.js`) edits all of them, shows
+  a short mode picker with a live drawing of the selected chrome, keeps the
+  per-app rules as an add/remove list with a mode and a Sampled/Theme colour
+  choice and a picker for the applications that are open now, can refresh the
+  sampled colours, can drop the corner-radius override
+  to follow libadwaita again, and shows whether the readiness marker says the
+  Shell frame is answering;
 - `route-launches` (default on): while the listening decoration proxy answers
   `ssd-decoration-proxy --check --display wayland-ssd`, the extension sets
   `WAYLAND_DISPLAY` in the Shell process, so new application launches get the
@@ -95,6 +106,10 @@ While enabled, the extension writes
 `$XDG_RUNTIME_DIR/ssd-frame-shell-ready` and refreshes it every 30 s; the
 decoration proxy withholds server-side decoration when that file is missing
 or older than 90 s, so a client keeps its CSD instead of losing its chrome.
+Next to it, `ssd-frame-windows.json` lists the open windows (title, class and
+application id, and whether each one is decorated) for the preferences rule
+picker; it is refreshed with the readiness marker and removed when the
+extension is disabled.
 
 Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 
@@ -127,9 +142,9 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 260 checks
+extension/script/smoke-test.sh       # 294 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
-extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 11 checks
+extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 14 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
 extension/script/latency-check.sh    # native vs the proxy route
@@ -147,19 +162,27 @@ decoration proxy around the bundled GTK client and checks:
   top-edge hover; switching to capsule keeps it free and fades the pill in on
   a top-edge hover; switching back reserves it again;
 - turning on `auto-colors` samples the client's dark blue content, picks the
-  dark chrome, re-samples when the refresh token increases and restores the
-  theme colours when turned off; an app rule with `colors: false` keeps the
+  dark chrome, draws the sampled frame rim, re-samples when the refresh token
+  increases and restores the theme colours and the libadwaita rim when turned
+  off; an app rule with `colors: false` keeps the
   theme colours, ignores a refresh and samples again when the rule is removed;
 - the colour derivation tests pin the palette, the light/dark boundary and
   the colour arithmetic, and the style parser pins the libadwaita radius,
-  shadows, headerbar shade and the control contrast choice;
+  shadows, window outline, headerbar shade and the control contrast choice;
+- each libadwaita shadow layer has its own actor and the shell logs no St
+  "excess values in shadow definition" warning;
 - the titlebar carries the libadwaita headerbar separator and the gtk.css
   headerbar text colour drives the control circles; high contrast drops the
   separator for its border and restores it afterwards;
+- a normal window keeps minimize, maximize and close, while a modal dialog
+  carries only the close control;
 - dragging moves the window by the same delta as the pointer;
 - disabling the extension releases the reserved strip and logs no error;
   re-enabling decorates the open window once more without moving it down by a
   second strip;
+- the extension publishes the open windows next to the readiness marker for
+  the preferences picker, marks the decorated ones and removes the list when
+  it is disabled;
 - double-click maximizes, the panel title takes over and restore returns the
   frame;
 - dragging to the left edge snaps to the left half, switches the frame to
@@ -171,9 +194,11 @@ decoration proxy around the bundled GTK client and checks:
   and uninstalls them through fake `systemctl`/`gnome-extensions`;
 - the proxy takes its upstream from `SSD_DECORATION_UPSTREAM`, refuses its own
   socket as upstream and serves clients from a systemd-activated socket;
-- the preferences window builds, each row writes its key, the per-app rule
-  editor adds, edits, switches and removes rules, and `gnome-extensions prefs`
-  opens the installed window.
+- the preferences window builds, each row writes its key, the mode picker
+  updates its description and preview drawing, all four previews render
+  differently, the per-app rule editor adds, edits, switches and removes
+  rules and its open-window picker adds a rule for an application class, and
+  `gnome-extensions prefs` opens the installed window.
 
 The latency check starts the same private shell and runs the raw presentation
 probe twice: directly (native) and through the decoration proxy. The decorated

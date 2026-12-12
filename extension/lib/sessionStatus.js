@@ -13,6 +13,8 @@ import GLib from 'gi://GLib';
 
 export const READY_NAME = 'ssd-frame-shell-ready';
 export const READY_MAX_AGE = 90;
+export const WINDOWS_NAME = 'ssd-frame-windows.json';
+export const WINDOWS_MAX_AGE = 90;
 
 /**
  * The marker path. A devkit Shell shares the login runtime, so its test
@@ -32,7 +34,7 @@ export function readyFile(runtimeDir = GLib.get_user_runtime_dir()) {
 }
 
 /**
- * @param {string|null} path
+ * @param {string|null} [path]
  * @param {number} [nowSeconds]
  * @returns {boolean}
  */
@@ -47,5 +49,66 @@ export function shellReadyAt(path,
         return age >= 0 && age < READY_MAX_AGE;
     } catch (_e) {
         return false;
+    }
+}
+
+/**
+ * Where the extension publishes the open windows for the preferences picker.
+ * Like the readiness marker, a test Shell keeps it in its own state directory
+ * instead of the login runtime.
+ *
+ * @param {string|null} [runtimeDir]
+ * @returns {string|null}
+ */
+export function windowListFile(runtimeDir = GLib.get_user_runtime_dir()) {
+    const override = GLib.getenv('SSD_FRAME_READY_PATH');
+    if (override)
+        return GLib.build_filenamev([GLib.path_get_dirname(override),
+            WINDOWS_NAME]);
+    if (!runtimeDir)
+        return null;
+    return GLib.build_filenamev([runtimeDir, WINDOWS_NAME]);
+}
+
+/**
+ * The open windows written by the extension, or an empty list when the file is
+ * missing, stale or malformed. Entries carry `title`, `app_id`, `wm_class`,
+ * `wm_class_instance` and `decorated`.
+ *
+ * @param {string|null} path
+ * @param {number} [nowSeconds]
+ * @returns {{title: string, app_id: string, wm_class: string,
+ *   wm_class_instance: string, decorated: boolean}[]}
+ */
+export function readWindowList(path,
+    nowSeconds = GLib.get_real_time() / 1_000_000) {
+    if (!path)
+        return [];
+    try {
+        const info = Gio.File.new_for_path(path)
+            .query_info('time::modified', Gio.FileQueryInfoFlags.NONE, null);
+        const age = nowSeconds - info.get_attribute_uint64('time::modified');
+        if (age < 0 || age >= WINDOWS_MAX_AGE)
+            return [];
+        const [ok, contents] = Gio.File.new_for_path(path)
+            .load_contents(null);
+        if (!ok)
+            return [];
+        const parsed = JSON.parse(new TextDecoder().decode(contents));
+        if (!Array.isArray(parsed))
+            return [];
+        return parsed
+            .filter(entry => entry && typeof entry === 'object')
+            .map(entry => ({
+                title: String(entry.title ?? ''),
+                app_id: String(entry.app_id ?? ''),
+                wm_class: String(entry.wm_class ?? ''),
+                wm_class_instance: String(entry.wm_class_instance ?? ''),
+                decorated: Boolean(entry.decorated),
+            }))
+            .filter(entry => entry.app_id || entry.wm_class ||
+                entry.wm_class_instance);
+    } catch (_e) {
+        return [];
     }
 }

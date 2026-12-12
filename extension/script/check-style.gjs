@@ -10,6 +10,7 @@
 import {
     normalizeShadow,
     parseLibadwaitaStyle,
+    shadowLayers,
 } from '../lib/adwaitaStyle.js';
 import {parseUserStyle} from '../lib/userStyle.js';
 
@@ -37,9 +38,9 @@ const CSS = `
 @define-color headerbar_shade_color RGB(0 0 6 / 12%);
 @media (prefers-color-scheme: dark) { @define-color window_bg_color #222226; @define-color window_fg_color white; @define-color headerbar_bg_color #2e2e32; @define-color headerbar_fg_color white; @define-color headerbar_shade_color RGB(0 0 6 / 36%); }
 :root { --window-radius: 15px; --headerbar-shade-color: @headerbar_shade_color; }
-window.csd { background-color: var(--window-bg-color); box-shadow: 0 0 0 1px RGB(0 0 6/3%), 0 1px 3px 1px RGB(0 0 6/7%), 0 2px 6px 2px RGB(0 0 6/3%); }
+window.csd { background-color: var(--window-bg-color); outline: 1px solid RGB(255 255 255/7%); box-shadow: 0 0 0 1px RGB(0 0 6/3%), 0 1px 3px 1px RGB(0 0 6/7%), 0 2px 6px 2px RGB(0 0 6/3%); }
 window.csd:backdrop { box-shadow: 0 0 0 1px RGB(0 0 6/3%), 0 1px 3px 1px RGB(0 0 6/5%); }
-@media (prefers-contrast: more) { window.csd { box-shadow: 0 0 0 1px #ffffff; } }
+@media (prefers-contrast: more) { window.csd { outline-color: RGB(255 255 255/30%); box-shadow: 0 0 0 1px #ffffff; } }
 @media (prefers-contrast: more) { window.csd:backdrop { box-shadow: 0 0 0 1px #cccccc; } }
 window.csd.dialog.message, window.csd.messagedialog { box-shadow: 0 0 0 1px RGB(0 0 6/10%), 0 4px 10px 2px RGB(0 0 6/20%); }
 `;
@@ -67,6 +68,12 @@ same('the dark backdrop resolves against the dark window colour',
     style.palette.dark.headerbarBackdrop, '#222226');
 check('the focused shadow converts GTK colours',
     style.shadow?.startsWith('0 0 0 1px rgba(0, 0, 6, 0.03)'));
+check('the libadwaita window outline is read',
+    style.outline === 'rgba(255, 255, 255, 0.07)');
+check('the high-contrast outline is read',
+    style.contrastOutline === 'rgba(255, 255, 255, 0.3)');
+same('the window shadow splits into its layers',
+    shadowLayers(style.shadow).length, 3);
 check('the backdrop shadow is read', Boolean(style.backdropShadow));
 check('the high-contrast shadow is read', Boolean(style.contrastShadow));
 check('the high-contrast backdrop shadow is read',

@@ -15,7 +15,9 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {RoundedContentEffect} from './decorationEffect.js';
-import {chromeContrast, deriveChromeColors} from './contentColors.js';
+import {shadowLayers} from './adwaitaStyle.js';
+import {chromeContrast, deriveChromeColors, parseCssColor}
+    from './contentColors.js';
 import {sampleWindowColor} from './windowColors.js';
 
 export const TAG_SSD = 'ssd-frame:ssd';
@@ -81,6 +83,7 @@ export class Frame {
         this._contrastBackdropShadow = null;
         this._shadowSource = null;
         this._themeMode = null;
+        this._square = win.is_maximized() || win.is_fullscreen();
         this._titlebarStyle = null;
         this._titlebarContrast = null;
         this._titlebarInfo = null;
@@ -99,6 +102,10 @@ export class Frame {
             reactive: false,
             layout_manager: new Clutter.FixedLayout(),
         });
+        // St keeps only one box-shadow per property, so each libadwaita shadow
+        // layer gets its own child actor below the titlebar. They are created
+        // on demand by _applyFrameStyle().
+        this._shadowLayers = [];
         if (this._compactMode())
             this.actor.add_style_class_name('ssd-frame-border');
         // The sliding bar retracts above the content; without a clip the
@@ -144,16 +151,27 @@ export class Frame {
             style_class: 'ssd-frame-controls',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this.minimizeButton = this._button('window-minimize-symbolic',
-            'ssd-frame-minimize', () => this.win.minimize(), 'Minimize');
-        this.maximizeButton = this._button(this._maximizeIcon(),
-            'ssd-frame-maximize', () => this._toggleMaximize(), 'Maximize');
-        this.closeButton = this._button('window-close-symbolic',
-            'ssd-frame-close', () => this.win.delete(global.get_current_time()),
-            'Close');
-        this.controls.add_child(this.minimizeButton);
-        this.controls.add_child(this.maximizeButton);
-        this.controls.add_child(this.closeButton);
+        // Mutter decides which controls a window may use. Dialogs and
+        // transient children never minimize or maximize, and a non-resizable
+        // window has no maximize button; libadwaita hides them the same way.
+        const controls = this._controlOptions();
+        this.minimizeButton = controls.minimize
+            ? this._button('window-minimize-symbolic', 'ssd-frame-minimize',
+                () => this.win.minimize(), 'Minimize')
+            : null;
+        this.maximizeButton = controls.maximize
+            ? this._button(this._maximizeIcon(), 'ssd-frame-maximize',
+                () => this._toggleMaximize(), 'Maximize')
+            : null;
+        this.closeButton = controls.close
+            ? this._button('window-close-symbolic', 'ssd-frame-close',
+                () => this.win.delete(global.get_current_time()), 'Close')
+            : null;
+        for (const button of [this.minimizeButton, this.maximizeButton,
+            this.closeButton]) {
+            if (button)
+                this.controls.add_child(button);
+        }
         this.titlebar.add_child(this.controls);
 
         this.dragBox.connect('button-press-event',
@@ -276,7 +294,9 @@ export class Frame {
             system?.headerbarFg;
         const radius = this._capsuleMode()
             ? `border-radius: ${Math.round(this.height / 2)}px;`
-            : `border-radius: ${this._radii[0]}px ${this._radii[1]}px 0 0;`;
+            : this._flatTitlebar()
+                ? 'border-radius: 0;'
+                : `border-radius: ${this._radii[0]}px ${this._radii[1]}px 0 0;`;
         const shade = this._capsuleMode() ? null : this._titlebarShade();
         // High contrast draws its own separator as a border, so the controls
         // keep the CSS palette there.
@@ -294,8 +314,10 @@ export class Frame {
         if (this._buttonStyle !== buttonStyle) {
             this._buttonStyle = buttonStyle;
             for (const button of [this.minimizeButton, this.maximizeButton,
-                this.closeButton])
-                button.set_style(buttonStyle);
+                this.closeButton]) {
+                if (button)
+                    button.set_style(buttonStyle);
+            }
         }
         const info = `bg=${bg ?? 'theme'} fg=${fg ?? 'theme'} ` +
             `shade=${shade ?? 'none'} controls=${contrast ?? 'theme'}`;
@@ -341,6 +363,17 @@ export class Frame {
 
     _borderMode() {
         return this._chromeMode === 'border';
+    }
+
+    /**
+     * A titlebar flush with the monitor edge: an overlay strip at the work-area
+     * top, or a square maximized/fullscreen window. The sliding bar keeps its
+     * rounded corners over the content, and the capsule pill is always round.
+     */
+    _flatTitlebar() {
+        if (this._capsuleMode())
+            return false;
+        return this._square || (this._overlay && !this._sliding());
     }
 
     _sliding() {
@@ -627,6 +660,7 @@ export class Frame {
         }
         this.actor?.destroy();
         this.actor = null;
+        this._shadowLayers = [];
         this.titlebar = null;
         this.title = null;
         this.controls = null;
@@ -770,6 +804,8 @@ export class Frame {
             if (overlay && !this._sliding())
                 this.titlebar.add_style_class_name('ssd-frame-overlay');
             this.restack();
+            this._titlebarStyle = null;
+            this._applyTitlebarStyle();
             this._applyFrameStyle();
             console.log(`[ssd-frame-shell] mode ${this.win.get_id()} ` +
                 `${overlay ? 'overlay' : 'reserved'}`);
@@ -780,15 +816,19 @@ export class Frame {
             // it above the window actor so it stays clickable.
             this.actor.set_position(r.x, r.y);
             this.actor.set_size(width, this.height);
+            this._layoutShadowLayers(width, this.height);
         } else if (this._compactMode()) {
             // Compact border: a thin frame just outside the client, with no
             // reserved strip and no titlebar.
             const border = this._borderWidth();
             this.actor.set_position(r.x - border, r.y - border);
             this.actor.set_size(width + 2 * border, height + 2 * border);
+            this._layoutShadowLayers(width + 2 * border,
+                height + 2 * border);
         } else {
             this.actor.set_position(r.x, r.y - this.height);
             this.actor.set_size(width, height + this.height);
+            this._layoutShadowLayers(width, height + this.height);
         }
         if (this._capsuleMode()) {
             // A pill centred over the top of the content, inside the outline.
@@ -870,10 +910,35 @@ export class Frame {
                 : (this._backdropShadow ?? this._shadow));
         // A tiled/edge-aligned window is not floating; libadwaita removes the
         // large shadow there, so the overlay strip gets a flat edge instead.
-        // The compact border is its own outline and needs no shadow.
-        const border = this._compactMode() ? this._borderWidth() : 0;
-        const cssRadii = this._radii.map(value => `${value + border}px`).join(' ');
+        // The compact border is its own outline and needs no shadow. CSS
+        // lengths are logical pixels and St scales them with the monitor, so
+        // the border and radii here stay logical; the actor geometry uses the
+        // device-pixel width.
+        // A maximized or fullscreen window is square, like libadwaita's
+        // `window.csd.maximized`; the content effect is off for it too.
+        const radii = this._square
+            ? [0, 0, 0, 0]
+            : this._radii;
+        const border = this._compactMode() ? BORDER_WIDTH : 0;
+        const cssRadii = radii.map(value => `${value + border}px`).join(' ');
         let style = `border-radius: ${cssRadii};`;
+        // libadwaita draws a 1 px rim with `outline`. The frame has no
+        // outline property in St, so the rim becomes a shadow layer; a
+        // sampled content colour replaces it in the non-compact modes, which
+        // otherwise only tint the titlebar.
+        let ring = null;
+        if (!this._compactMode() && !this._overlay) {
+            const sampled = this._themeMode === 'hc'
+                ? null
+                : this._contentColors;
+            ring = sampled
+                ? this._ringColor(sampled.border)
+                : (this._themeMode === 'hc'
+                    ? (this._systemStyle?.contrastOutline ??
+                        this._systemStyle?.outline)
+                    : this._systemStyle?.outline);
+        }
+        let layerCount = 0;
         if (this._compactMode()) {
             const sampled = this._themeMode === 'hc'
                 ? null
@@ -883,20 +948,98 @@ export class Frame {
                     : (this._themeMode === 'dark'
                         ? 'rgba(255, 255, 255, 0.14)'
                         : 'rgba(0, 0, 0, 0.20)'));
+            this._ensureShadowLayers(0);
             style += ` border: ${border}px solid ${color}; box-shadow: none;`;
         } else if (this._overlay) {
+            this._ensureShadowLayers(0);
             style += ' box-shadow: none;';
-        } else if (shadow) {
-            style += ` box-shadow: ${shadow};`;
+        } else {
+            // One actor per libadwaita layer, because St drops extra shadows
+            // from a single box-shadow value.
+            const layers = [];
+            if (ring)
+                layers.push(`0 0 0 1px ${ring}`);
+            const shadowText = shadow ?? this._fallbackShadow();
+            if (shadowText)
+                layers.push(...shadowLayers(shadowText));
+            const actors = this._ensureShadowLayers(layers.length);
+            for (let i = 0; i < layers.length; i++) {
+                const text =
+                    `border-radius: ${cssRadii}; box-shadow: ${layers[i]};`;
+                const layer = actors[i];
+                if (layer._ssdStyle !== text) {
+                    layer._ssdStyle = text;
+                    layer.set_style(text);
+                }
+                layer.visible = true;
+            }
+            layerCount = layers.length;
+            style += ' box-shadow: none;';
         }
         this.actor.set_style(style);
         const source = this._compactMode()
             ? 'border'
             : (this._overlay ? 'flat' : (focused ? 'focus' : 'backdrop'));
-        if (this._shadowSource !== source) {
-            this._shadowSource = source;
-            console.log(`[ssd-frame-shell] shadow ${this.win.get_id()} ${source}`);
+        const key = `${source} ring=${ring ?? 'none'} layers=${layerCount}`;
+        if (this._shadowSource !== key) {
+            this._shadowSource = key;
+            console.log(`[ssd-frame-shell] shadow ${this.win.get_id()} ` +
+                `${source} ring=${ring ?? 'none'} layers=${layerCount}`);
         }
+    }
+
+    /**
+     * One child actor per shadow layer, inserted below the titlebar. They are
+     * allocated to the decorated rect like the frame itself.
+     */
+    _ensureShadowLayers(count) {
+        if (!this.actor)
+            return [];
+        while (this._shadowLayers.length < count) {
+            const layer = new St.Widget({
+                style_class: 'ssd-frame-shadow',
+                reactive: false,
+                visible: false,
+            });
+            this.actor.insert_child_at_index(layer,
+                this._shadowLayers.length);
+            this._shadowLayers.push(layer);
+        }
+        for (let i = count; i < this._shadowLayers.length; i++)
+            this._shadowLayers[i].visible = false;
+        return this._shadowLayers.slice(0, count);
+    }
+
+    _layoutShadowLayers(width, height) {
+        for (const layer of this._shadowLayers) {
+            layer.set_position(0, 0);
+            layer.set_size(Math.max(1, width), Math.max(1, height));
+        }
+    }
+
+    /** The sampled border as a subtle 1 px rim over the theme hairline. */
+    _ringColor(value) {
+        const colour = parseCssColor(value);
+        return colour
+            ? `rgba(${colour.r}, ${colour.g}, ${colour.b}, 0.55)`
+            : value;
+    }
+
+    /**
+     * A shadow for a system without a readable libadwaita stylesheet and
+     * without a user gtk.css shadow, so a window never ends up flat.
+     */
+    _fallbackShadow() {
+        if (this._themeMode === 'hc') {
+            return '0 0 0 1px #ffffff, ' +
+                '0 3px 14px 3px rgba(0, 0, 0, 0.6)';
+        }
+        if (this._themeMode === 'dark') {
+            return '0 0 0 1px rgba(255, 255, 255, 0.07), ' +
+                '0 3px 14px 3px rgba(0, 0, 0, 0.45)';
+        }
+        return '0 0 0 1px rgba(0, 0, 0, 0.10), ' +
+            '0 3px 12px 3px rgba(0, 0, 0, 0.22)';
     }
 
     _syncFocus() {
@@ -1211,10 +1354,23 @@ export class Frame {
                 `min=${win.minimized}`);
         }
         this.actor.visible = visible;
-        this.maximizeButton.child.icon_name = this._maximizeIcon();
-        this.maximizeButton.accessible_name =
-            win.is_maximized() ? 'Restore' : 'Maximize';
+        if (this.maximizeButton) {
+            this.maximizeButton.child.icon_name = this._maximizeIcon();
+            this.maximizeButton.accessible_name =
+                win.is_maximized() ? 'Restore' : 'Maximize';
+        }
+        // Maximized and fullscreen windows are square, like libadwaita's
+        // maximized window. The frame style follows the state change.
+        const square = win.is_maximized() || win.is_fullscreen();
+        const squareChanged = square !== this._square;
+        this._square = square;
         this._layout();
+        if (squareChanged) {
+            this._titlebarStyle = null;
+            this._applyTitlebarStyle();
+            this._shadowSource = null;
+            this._applyFrameStyle();
+        }
         if (this._resizeLayer) {
             const resizeVisible = visible &&
                 win === global.display.focus_window &&
@@ -1426,6 +1582,20 @@ export class Frame {
             this.win.unmaximize();
         else
             this.win.maximize();
+    }
+
+    /**
+     * Which window controls the frame offers. A dialog or transient child has
+     * only a close button, as GTK and libadwaita draw dialogs without
+     * minimize or maximize; Mutter's capability queries cover the rest.
+     */
+    _controlOptions() {
+        const dialog = Boolean(this._isDialog);
+        return {
+            minimize: !dialog && this.win.can_minimize?.() !== false,
+            maximize: !dialog && this.win.can_maximize?.() !== false,
+            close: this.win.can_close?.() !== false,
+        };
     }
 
     _maximizeIcon() {

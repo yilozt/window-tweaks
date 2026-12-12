@@ -7,12 +7,16 @@
 // prints one "ok"/"fail" line per check and exits non-zero on a failure.
 
 import Adw from 'gi://Adw';
+import cairo from 'gi://cairo';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
-import {buildPreferencesWindow, parseAppRules, SCHEMA_ID} from '../lib/prefsWindow.js';
-import {readyFile, shellReadyAt} from '../lib/sessionStatus.js';
+import {buildPreferencesWindow, drawChromePreview, parseAppRules,
+    SCHEMA_ID} from '../lib/prefsWindow.js';
+import {readyFile, readWindowList, shellReadyAt, windowListFile}
+    from '../lib/sessionStatus.js';
 
 Gtk.init();
 Adw.init();
@@ -62,15 +66,93 @@ check('a marker older than the proxy budget is not ready',
 const chromeMode = find(window, 'ssd-prefs-chrome-mode');
 check('the window has a chrome mode row', chromeMode !== null);
 check('the chrome mode shows the default', chromeMode?.selected === 0);
+const chromeGroup = find(window, 'ssd-prefs-chrome-group');
+check('the window has the chrome settings group', chromeGroup !== null);
+const preview = find(window, 'ssd-prefs-preview');
+check('the window has a chrome mode preview', preview !== null);
+check('the preview starts on the default mode',
+    preview?.getMode?.() === 'always');
 chromeMode.selected = 1;
 check('changing the chrome mode writes the setting',
     settings.get_string('chrome-mode') === 'border');
+check('the preview follows the chrome mode',
+    preview?.getMode?.() === 'border');
+check('the group description explains the selected mode',
+    chromeGroup?.description?.includes('reserves no space') === true);
 chromeMode.selected = 2;
 check('the chrome mode offers the sliding titlebar',
     settings.get_string('chrome-mode') === 'sliding');
 chromeMode.selected = 3;
 check('the chrome mode offers the hover capsule',
     settings.get_string('chrome-mode') === 'capsule');
+check('the capsule description mentions the hover pill',
+    chromeGroup?.description?.includes('pill') === true);
+
+// The mode preview must draw every mode, and differently: render each one to
+// an offscreen surface and compare the pixels.
+function renderPreview(mode) {
+    const width = 320;
+    const height = 160;
+    const surface = new cairo.ImageSurface(cairo.Format.ARGB32, width,
+        height);
+    const cr = new cairo.Context(surface);
+    drawChromePreview(cr, width, height, mode, false);
+    cr.$dispose?.();
+    surface.flush();
+    const path = GLib.build_filenamev([GLib.get_tmp_dir(),
+        `ssd-prefs-preview-${mode}.png`]);
+    surface.writeToPNG(path);
+    surface.finish();
+    const pixbuf = GdkPixbuf.Pixbuf.new_from_file(path);
+    GLib.unlink(path);
+    return pixbuf;
+}
+
+function pixelAt(pixbuf, x, y) {
+    const channels = pixbuf.get_n_channels();
+    const stride = pixbuf.get_rowstride();
+    const pixels = pixbuf.get_pixels();
+    const offset = y * stride + x * channels;
+    return {r: pixels[offset], g: pixels[offset + 1],
+        b: pixels[offset + 2], a: channels === 4 ? pixels[offset + 3] : 255};
+}
+
+function checksum(pixbuf) {
+    const pixels = pixbuf.get_pixels();
+    let hash = 2166136261;
+    for (let i = 0; i < pixels.length; i++) {
+        hash ^= pixels[i];
+        hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    return `${pixels.length}:${hash}`;
+}
+
+const rendered = {};
+let renderError = null;
+for (const mode of ['always', 'border', 'sliding', 'capsule']) {
+    try {
+        rendered[mode] = renderPreview(mode);
+    } catch (e) {
+        renderError = `${mode}: ${e}`;
+    }
+}
+check('every chrome mode preview renders', renderError === null,
+    renderError ?? '');
+check('the preview draws all four modes',
+    Object.keys(rendered).length === 4);
+const sums = new Set(Object.values(rendered).map(checksum));
+check('the four chrome mode previews differ', sums.size === 4,
+    `distinct=${sums.size}`);
+const alwaysShot = rendered.always;
+const borderShot = rendered.border;
+check('the preview leaves the row background transparent',
+    alwaysShot ? pixelAt(alwaysShot, 2, 2).a === 0 : false);
+check('the preview shows a window', alwaysShot
+    ? pixelAt(alwaysShot, 160, 90).a === 255
+    : false);
+check('the always preview draws a titlebar strip', alwaysShot && borderShot
+    ? pixelAt(alwaysShot, 160, 26).r < pixelAt(borderShot, 160, 26).r
+    : false);
 
 const height = find(window, 'ssd-prefs-titlebar-height');
 check('the window has a titlebar height row', height !== null);
@@ -179,6 +261,43 @@ const removeRule = findAll(window, 'ssd-prefs-remove-rule');
 check('every rule has a remove button', removeRule.length === 2);
 removeRule[1].emit('clicked');
 check('removing a rule stores one fewer rule', readRules().length === 1);
+
+// The open-window picker reads the list the extension publishes next to its
+// readiness marker.
+const listPath = windowListFile();
+Gio.File.new_for_path(listPath).replace_contents(
+    `${JSON.stringify([
+        {title: 'Pick One', app_id: 'org.example.One.desktop',
+            wm_class: 'SsdPickOne', wm_class_instance: 'ssdpickone',
+            decorated: true},
+        {title: 'Pick Two', app_id: 'org.example.Two.desktop',
+            wm_class: 'SsdPickTwo', wm_class_instance: 'ssdpicktwo',
+            decorated: false},
+    ])}\n`, null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+const picker = find(window, 'ssd-prefs-pick-window');
+check('the window offers an open-window picker', picker !== null);
+picker.expanded = true;
+const picks = findAll(window, 'ssd-prefs-pick-entry');
+check('the picker lists the open applications', picks.length === 2,
+    `entries=${picks.length}`);
+picks[1]?.emit('activated');
+const picked = readRules().find(rule => rule.glob === 'SsdPickTwo');
+check('picking an open window adds a rule for its class',
+    Boolean(picked), JSON.stringify(readRules()));
+check('a picked rule follows the default mode',
+    picked?.chrome === 'full');
+check('a stale window list is ignored',
+    readWindowList(listPath, GLib.get_real_time() / 1_000_000 + 91)
+        .length === 0);
+Gio.File.new_for_path(listPath).replace_contents('not json\n', null, false,
+    Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+check('a malformed window list is ignored',
+    readWindowList(listPath).length === 0);
+try {
+    Gio.File.new_for_path(listPath).delete(null);
+} catch (_e) {
+    // already gone
+}
 
 settings.set_string('app-rules', '[]');
 for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',

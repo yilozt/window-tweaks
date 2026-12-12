@@ -370,6 +370,15 @@ export class TestHook {
                 clip: Boolean(top.clip_to_allocation),
                 titlebar_y: 0,
                 titlebar_visible: false,
+                visible: Boolean(top.visible),
+                style: top.get_style() ?? '',
+                x: Math.round(top.x),
+                y: Math.round(top.y),
+                width: Math.round(top.width),
+                height: Math.round(top.height),
+                shadow_layers: top.get_children()
+                    .filter(child => hasStyleClass(child, 'ssd-frame-shadow') &&
+                        child.visible).length,
             };
             const visit = actor => {
                 if (actor instanceof St.Label &&
@@ -380,6 +389,7 @@ export class TestHook {
                 if (hasStyleClass(actor, 'ssd-frame-titlebar')) {
                     frame.titlebar_y = actor.translation_y;
                     frame.titlebar_visible = actor.visible;
+                    frame.titlebar_style = actor.get_style() ?? '';
                 }
                 if (hasStyleClass(actor, 'ssd-frame-button'))
                     frame.buttons.push(actor.accessible_name ?? '');

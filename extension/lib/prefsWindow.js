@@ -5,24 +5,265 @@
 // the settings object.
 
 import Adw from 'gi://Adw';
+import cairo from 'gi://cairo';
 import Gio from 'gi://Gio';
-import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
 
-import {readyFile, shellReadyAt} from './sessionStatus.js';
+import {readyFile, readWindowList, shellReadyAt, windowListFile}
+    from './sessionStatus.js';
 
 export const RULES_KEY = 'app-rules';
 export const SCHEMA_ID = 'org.gnome.shell.extensions.ssd-frame';
 
 const RULE_CHROME_VALUES = ['full', 'none', 'always', 'border', 'sliding',
     'capsule'];
-const RULE_CHROME_LABELS = ['Use the default mode', 'No chrome', 'Always',
-    'Compact border', 'Sliding titlebar', 'Hover capsule'];
+const RULE_CHROME_LABELS = ['Default', 'No chrome', 'Always', 'Border',
+    'Sliding', 'Capsule'];
 const COLOR_LABELS = ['Sampled', 'Theme'];
 
 export const CHROME_MODES = ['always', 'border', 'sliding', 'capsule'];
-const CHROME_MODE_LABELS = ['Always show a titlebar', 'Compact border',
-    'Sliding titlebar', 'Hover capsule'];
+const CHROME_MODE_LABELS = ['Always', 'Compact border', 'Sliding titlebar',
+    'Hover capsule'];
+
+// The mode row keeps its labels short so the selected value never ellipsizes;
+// the group description explains the mode the combo currently shows.
+const MODE_HELP = {
+    always: 'Reserves a titlebar strip above the content, with the icon, ' +
+        'title and window controls. The client sits below it as one window.',
+    border: 'Draws only a thin frame around the content and reserves no ' +
+        'space, like a compact tablet window. Move it with Super+drag; the ' +
+        'invisible edge strips still resize it.',
+    sliding: 'Draws the same compact frame and slides a titlebar out over ' +
+        'the content when the pointer reaches the top edge. It retracts by ' +
+        'itself when the pointer leaves.',
+    capsule: 'Draws the compact frame and floats a centred titlebar pill ' +
+        'over the top of the content on hover, so the window keeps its full ' +
+        'content area.',
+};
+
+// Colours for the mode preview, in cairo components. They only have to read
+// as a light or dark window; the real chrome takes its palette from
+// libadwaita.
+const PREVIEW_PALETTES = {
+    light: {
+        content: [0.98, 0.98, 0.99, 1],
+        titlebar: [0.91, 0.91, 0.93, 1],
+        text: [0.35, 0.35, 0.38, 1],
+        outline: [0, 0, 0, 0.22],
+        hairline: [0, 0, 0, 0.10],
+        shadow: [0, 0, 0, 0.16],
+        circle: [0, 0, 0, 0.22],
+        pointerFill: [1, 1, 1, 1],
+        pointerStroke: [0.1, 0.1, 0.1, 1],
+    },
+    dark: {
+        content: [0.13, 0.13, 0.14, 1],
+        titlebar: [0.21, 0.21, 0.23, 1],
+        text: [0.75, 0.75, 0.78, 1],
+        outline: [1, 1, 1, 0.22],
+        hairline: [1, 1, 1, 0.12],
+        shadow: [0, 0, 0, 0.55],
+        circle: [1, 1, 1, 0.28],
+        pointerFill: [1, 1, 1, 1],
+        pointerStroke: [0.08, 0.08, 0.08, 1],
+    },
+};
+
+function roundedPath(cr, x, y, width, height, radii) {
+    const [tl, tr, br, bl] = Array.isArray(radii)
+        ? radii
+        : [radii, radii, radii, radii];
+    const limit = Math.min(width, height) / 2;
+    const a = Math.min(tl, limit);
+    const b = Math.min(tr, limit);
+    const c = Math.min(br, limit);
+    const d = Math.min(bl, limit);
+    cr.newSubPath();
+    cr.moveTo(x + a, y);
+    cr.lineTo(x + width - b, y);
+    cr.arc(x + width - b, y + b, b, -Math.PI / 2, 0);
+    cr.lineTo(x + width, y + height - c);
+    cr.arc(x + width - c, y + height - c, c, 0, Math.PI / 2);
+    cr.lineTo(x + d, y + height);
+    cr.arc(x + d, y + height - d, d, Math.PI / 2, Math.PI);
+    cr.lineTo(x, y + a);
+    cr.arc(x + a, y + a, a, Math.PI, 1.5 * Math.PI);
+    cr.closePath();
+}
+
+function setColour(cr, colour) {
+    cr.setSourceRGBA(colour[0], colour[1], colour[2], colour[3]);
+}
+
+function drawPointer(cr, x, y, palette) {
+    cr.save();
+    setColour(cr, palette.pointerFill);
+    cr.moveTo(x, y);
+    cr.lineTo(x, y + 13);
+    cr.lineTo(x + 3.4, y + 9.6);
+    cr.lineTo(x + 6.2, y + 15.4);
+    cr.lineTo(x + 8.6, y + 14.2);
+    cr.lineTo(x + 5.8, y + 8.6);
+    cr.lineTo(x + 10.4, y + 8.1);
+    cr.closePath();
+    cr.fillPreserve();
+    cr.setLineWidth(1.2);
+    setColour(cr, palette.pointerStroke);
+    cr.stroke();
+    cr.restore();
+}
+
+/**
+ * Draw one chrome mode into a cairo context. Pure so the preferences test can
+ * render every mode offscreen and compare the result. The mode is a
+ * `CHROME_MODES` entry, `dark` picks the palette.
+ */
+export function drawChromePreview(cr, width, height, mode, dark = false) {
+    const palette = PREVIEW_PALETTES[dark ? 'dark' : 'light'];
+    const winWidth = Math.round(Math.max(120, Math.min(width - 48, 430)));
+    const winHeight = Math.round(Math.max(90, Math.min(height - 30, 150)));
+    const x = Math.round((width - winWidth) / 2);
+    const y = Math.round((height - winHeight) / 2) + 3;
+    const radius = 14;
+    const barHeight = Math.min(27, Math.round(winHeight * 0.3));
+
+    cr.save();
+    // A soft drop shadow under the mock window.
+    setColour(cr, palette.shadow);
+    roundedPath(cr, x + 1, y + 6, winWidth, winHeight, radius + 1);
+    cr.fill();
+    cr.restore();
+
+    const bodyRadii = [radius, radius, radius, radius];
+    setColour(cr, palette.content);
+    roundedPath(cr, x, y, winWidth, winHeight, bodyRadii);
+    cr.fill();
+
+    const drawTitlebar = (barY, barRadius) => {
+        cr.save();
+        roundedPath(cr, x, barY, winWidth, barHeight, barRadius);
+        cr.clip();
+        setColour(cr, palette.titlebar);
+        cr.rectangle(x, barY, winWidth, barHeight);
+        cr.fill();
+        cr.restore();
+    };
+    const drawTitlebarContent = (barX, barY, barWidth) => {
+        const mid = barY + barHeight / 2;
+        // App dot, a title placeholder and the window controls at the right.
+        setColour(cr, palette.circle);
+        cr.newSubPath();
+        cr.arc(barX + 15, mid, 4.5, 0, Math.PI * 2);
+        cr.fill();
+        setColour(cr, palette.text);
+        cr.save();
+        cr.globalAlpha = 0.55;
+        roundedPath(cr, barX + 25, mid - 2.5,
+            Math.min(74, barWidth * 0.3), 5, 2.5);
+        cr.fill();
+        cr.restore();
+        for (let i = 0; i < 3; i++) {
+            cr.newSubPath();
+            cr.arc(barX + barWidth - 16 - i * 16, mid, 4, 0, Math.PI * 2);
+            cr.fill();
+        }
+    };
+
+    if (mode === 'always') {
+        drawTitlebar(y, [radius, radius, 0, 0]);
+        drawTitlebarContent(x, y, winWidth);
+        setColour(cr, palette.hairline);
+        cr.rectangle(x, y + barHeight - 1, winWidth, 1);
+        cr.fill();
+    } else {
+        // The compact modes keep the whole content area and draw a 1 px rim
+        // around it instead of a reserved strip.
+        setColour(cr, palette.outline);
+        cr.setLineWidth(1.4);
+        roundedPath(cr, x + 0.7, y + 0.7, winWidth - 1.4, winHeight - 1.4,
+            bodyRadii.map(value => value - 1));
+        cr.stroke();
+
+        if (mode === 'capsule') {
+            const pillWidth = Math.round(Math.min(winWidth * 0.66, 210));
+            const pillX = Math.round(x + (winWidth - pillWidth) / 2);
+            const pillY = y + 9;
+            const pillHeight = Math.min(barHeight - 2, 24);
+            cr.save();
+            setColour(cr, palette.shadow);
+            roundedPath(cr, pillX + 1, pillY + 3, pillWidth, pillHeight,
+                pillHeight / 2);
+            cr.fill();
+            cr.restore();
+            setColour(cr, palette.titlebar);
+            roundedPath(cr, pillX, pillY, pillWidth, pillHeight,
+                pillHeight / 2);
+            cr.fill();
+            cr.save();
+            roundedPath(cr, pillX, pillY, pillWidth, pillHeight,
+                pillHeight / 2);
+            cr.clip();
+            drawTitlebarContent(pillX, pillY - (barHeight - pillHeight) / 2,
+                pillWidth);
+            cr.restore();
+            drawPointer(cr, Math.round(x + winWidth / 2) + 14, y - 2,
+                palette);
+        } else if (mode === 'sliding') {
+            // Show the bar halfway out so the slide reads as motion.
+            const reveal = Math.round(barHeight * 0.82);
+            const barY = y - barHeight + reveal;
+            cr.save();
+            roundedPath(cr, x, y, winWidth, winHeight, bodyRadii);
+            cr.clip();
+            drawTitlebar(barY, [radius, radius, 0, 0]);
+            drawTitlebarContent(x, barY, winWidth);
+            cr.restore();
+            drawPointer(cr, Math.round(x + winWidth / 2) + 14, y - 2,
+                palette);
+        }
+    }
+}
+
+/**
+ * The mode picker's live preview. A plain drawing area keeps the widget small;
+ * `setMode` repaints it when the row changes.
+ */
+export const ChromeModePreview = GObject.registerClass(
+class ChromeModePreview extends Gtk.DrawingArea {
+    constructor(mode = 'always', dark = false) {
+        super({
+            height_request: 132,
+            hexpand: true,
+            valign: Gtk.Align.FILL,
+        });
+        this.set_name('ssd-prefs-preview');
+        this._mode = mode;
+        this._dark = dark;
+        this.set_draw_func((_area, cr, width, height) => {
+            drawChromePreview(cr, width, height, this._mode, this._dark);
+        });
+    }
+
+    setMode(mode) {
+        if (mode === this._mode)
+            return;
+        this._mode = mode;
+        this.queue_draw();
+    }
+
+    getMode() {
+        return this._mode;
+    }
+
+    setDark(dark) {
+        if (dark === this._dark)
+            return;
+        this._dark = dark;
+        this.queue_draw();
+    }
+});
+
 
 export function parseAppRules(text) {
     try {
@@ -52,6 +293,18 @@ class RuleEditor {
         this._group = group;
         this._settings = settings;
         this._rows = [];
+        this._pickRows = [];
+        // The expander lists the applications the extension has published, so
+        // a rule does not start with a class or application id to look up.
+        this._pickRow = new Adw.ExpanderRow({
+            title: 'Add a rule for an open window',
+            subtitle: 'Choose an application that is running now.',
+        });
+        this._pickRow.set_name('ssd-prefs-pick-window');
+        this._pickRow.connect('notify::expanded', () => {
+            if (this._pickRow.expanded)
+                this._fillPicker();
+        });
         this._addRow = new Adw.ButtonRow({
             title: 'Add a rule',
             start_icon_name: 'list-add-symbolic',
@@ -74,10 +327,65 @@ class RuleEditor {
         this._settings.set_string(RULES_KEY, serializeAppRules(rules));
     }
 
+    _fillPicker() {
+        if (!this._pickRow)
+            return;
+        for (const row of this._pickRows)
+            this._pickRow.remove(row);
+        this._pickRows = [];
+        const seen = new Map();
+        for (const win of readWindowList(windowListFile())) {
+            const key = win.wm_class || win.wm_class_instance || win.app_id;
+            if (!key)
+                continue;
+            const entry = seen.get(key);
+            if (entry) {
+                entry.count++;
+                continue;
+            }
+            seen.set(key, {key, title: win.title, count: 1});
+        }
+        if (seen.size === 0) {
+            const row = new Adw.ActionRow({
+                title: 'No open windows',
+                subtitle: 'Open an application, then look again.',
+                sensitive: false,
+            });
+            row.set_name('ssd-prefs-pick-empty');
+            this._pickRow.add_row(row);
+            this._pickRows.push(row);
+            return;
+        }
+        for (const entry of seen.values()) {
+            const row = new Adw.ActionRow({
+                title: entry.title || entry.key,
+                subtitle: entry.count > 1
+                    ? `${entry.key} · ${entry.count} windows`
+                    : entry.key,
+                activatable: true,
+            });
+            row.set_name('ssd-prefs-pick-entry');
+            row.connect('activated', () => this._addWindowRule(entry.key));
+            this._pickRow.add_row(row);
+            this._pickRows.push(row);
+        }
+    }
+
+    _addWindowRule(key) {
+        const rules = this._read();
+        if (!rules.some(rule => rule.glob === key))
+            rules.push({glob: key, chrome: 'full', colors: true});
+        this._write(rules);
+        this._pickRow.expanded = false;
+        this._rebuild();
+    }
+
     _rebuild() {
         for (const row of this._rows)
             this._group.remove(row);
         this._rows = [];
+        if (this._pickRow.get_parent())
+            this._group.remove(this._pickRow);
         if (this._addRow.get_parent())
             this._group.remove(this._addRow);
 
@@ -151,6 +459,7 @@ class RuleEditor {
             this._rows.push(row);
         }
 
+        this._group.add(this._pickRow);
         this._group.add(this._addRow);
     }
 }
@@ -208,25 +517,57 @@ export function buildPreferencesWindow(window, settings) {
         title: 'Window chrome',
         description: 'Changes apply to open windows immediately.',
     });
+    chromeGroup.set_name('ssd-prefs-chrome-group');
+
+    const initialMode = Math.max(0,
+        CHROME_MODES.indexOf(settings.get_string('chrome-mode')));
+    const preview = new ChromeModePreview(CHROME_MODES[initialMode] ??
+        'always');
+    // Follow the system light/dark choice while the window is open.
+    const styleManager = Adw.StyleManager.get_default();
+    preview.setDark(styleManager.get_dark());
+    let darkId = styleManager.connect('notify::dark',
+        () => preview.setDark(styleManager.get_dark()));
 
     const modeRow = new Adw.ComboRow({
         title: 'Chrome mode',
-        subtitle: 'Always keeps a titlebar above the content; the compact ' +
-            'border draws only a thin frame and reserves no space (move ' +
-            'such a window with Super+drag); the sliding titlebar stays ' +
-            'hidden until the pointer reaches the top edge; the hover ' +
-            'capsule floats a pill over the content and fades it in at the ' +
-            'top edge.',
         model: Gtk.StringList.new(CHROME_MODE_LABELS),
-        selected: Math.max(0,
-            CHROME_MODES.indexOf(settings.get_string('chrome-mode'))),
+        selected: initialMode,
     });
     modeRow.set_name('ssd-prefs-chrome-mode');
+    const updateMode = () => {
+        const mode = CHROME_MODES[modeRow.selected] ?? 'always';
+        chromeGroup.description = MODE_HELP[mode];
+        preview.setMode(mode);
+    };
     modeRow.connect('notify::selected', () => {
         settings.set_string('chrome-mode',
             CHROME_MODES[modeRow.selected] ?? 'always');
+        updateMode();
     });
     chromeGroup.add(modeRow);
+
+    // A small drawing of the selected mode, so the combo's name is not the
+    // only thing that explains the chrome.
+    const previewRow = new Adw.PreferencesRow({
+        activatable: false,
+        selectable: false,
+    });
+    previewRow.set_name('ssd-prefs-preview-row');
+    const previewBox = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        margin_top: 6,
+        margin_bottom: 6,
+    });
+    previewBox.append(preview);
+    previewRow.set_child(previewBox);
+    chromeGroup.add(previewRow);
+    updateMode();
+    window.connect('close-request', () => {
+        if (darkId)
+            styleManager.disconnect(darkId);
+        darkId = 0;
+    });
 
     const heightRow = buildSpinRow('ssd-prefs-titlebar-height',
         'Titlebar height',
@@ -336,9 +677,10 @@ export function buildPreferencesWindow(window, settings) {
         title: 'Per-application rules',
         description: 'A rule matches the window class, instance or application ' +
             'id (for example firefox or org.gnome.Nautilus). * and ? are ' +
-            'wildcards; the first match wins. A rule can keep the default ' +
-            'mode, drop the chrome, or give the application its own mode; ' +
-            'the colour choice can keep the theme colours when window ' +
+            'wildcards; the first match wins. Expand the picker to add a rule ' +
+            'for an application that is running now. A rule can keep the ' +
+            'default mode, drop the chrome, or give the application its own ' +
+            'mode; the colour choice can keep the theme colours when window ' +
             'sampling is on.',
     });
     new RuleEditor(rulesGroup, settings);

@@ -279,6 +279,46 @@ BUTTONS=$(field '"|".join(next((f["buttons"] for f in d.get("frames", []) if f["
 check 'the titlebar buttons expose accessible names' \
     "$([ "$BUTTONS" = 'Minimize|Maximize|Close' ] && echo 1 || echo 0)" \
     "buttons=${BUTTONS:-none}"
+SHADOW_LAYERS=$(field 'next((f.get("shadow_layers", 0) for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
+check 'every shadow layer has its own actor' \
+    "$([ "$SHADOW_LAYERS" = 2 ] && echo 1 || echo 0)" \
+    "layers=${SHADOW_LAYERS:-0}"
+
+echo "== published window list =="
+WINDOW_FILE=$STATE/ssd-frame-windows.json
+for _ in $(seq 1 40); do
+    [ -s "$WINDOW_FILE" ] && break
+    sleep 0.1
+done
+PUBLISHED=$(python3 -c "
+import json
+try:
+    data = json.load(open('$WINDOW_FILE'))
+except Exception:
+    data = []
+print(next((w.get('wm_class', '') for w in data
+            if w.get('title') == 'probe-default'), ''))
+" 2>/dev/null || true)
+check 'the extension publishes the open windows' \
+    "$([ "$PUBLISHED" = org.example.SsdProbeTest ] && echo 1 || echo 0)" \
+    "class=${PUBLISHED:-none}"
+PUBLISHED_DECORATED=
+for _ in $(seq 1 40); do
+    PUBLISHED_DECORATED=$(python3 -c "
+import json
+try:
+    data = json.load(open('$WINDOW_FILE'))
+except Exception:
+    data = []
+entry = next((w for w in data if w.get('title') == 'probe-default'), None)
+print('yes' if entry and entry.get('decorated') else 'no')
+" 2>/dev/null || true)
+    [ "$PUBLISHED_DECORATED" = yes ] && break
+    sleep 0.1
+done
+check 'the published list marks the decorated window' \
+    "$([ "$PUBLISHED_DECORATED" = yes ] && echo 1 || echo 0)" \
+    "decorated=${PUBLISHED_DECORATED:-unknown}"
 check 'the chrome reads gtk.css colours, radius and shadow' \
     "$(grep -qF 'style radius=20 radii=4,6,16,20 headerbar=#7a1f1f accent=#123456 shadow=user backdrop-shadow=user' "$LOG" && echo 1 || echo 0)"
 check 'libadwaita supplies the default radius and shadow' \
@@ -330,6 +370,10 @@ gsettings set org.gnome.desktop.a11y.interface high-contrast true
 sleep 0.6
 check 'the high-contrast theme reaches the frame' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'theme .* hc' && echo 1 || echo 0)"
+check 'high contrast raises the window rim' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgba\(255, 255, 255, 0\.3\)' &&
+        echo 1 || echo 0)"
 HIGH_TITLEBAR=$(tail -n +$((MARK + 1)) "$LOG" |
     grep -F '[ssd-frame-shell] titlebar ' | tail -n 1)
 check 'high contrast drops the headerbar shade for its border' \
@@ -521,6 +565,9 @@ check 'the sampled titlebar and border are logged' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -qE 'colours [0-9]+ #[0-9a-f]{6} dark rgb=[0-9]+,[0-9]+,[0-9]+ border=#[0-9a-f]{6} fg=#[0-9a-f]{6}' &&
         echo 1 || echo 0)"
+check 'the sampled border draws the frame rim' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgba\(' && echo 1 || echo 0)"
 
 MARK=$(wc -l < "$LOG")
 TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.ssd-frame resample-colors)
@@ -569,6 +616,10 @@ MARK=$(wc -l < "$LOG")
 sleep 0.5
 check 'turning sampling off restores the theme colours' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* off' && echo 1 || echo 0)"
+check 'turning sampling off restores the libadwaita rim' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgba\(255, 255, 255, 0\.07\)' &&
+        echo 1 || echo 0)"
 
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
@@ -612,6 +663,15 @@ check 'panel-merge=false keeps an overlay strip' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
 check 'panel-merge=false keeps the frame visible' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 0 || echo 1)"
+FRAME_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+check 'a maximized frame is square' \
+    "$(printf '%s\n' "$FRAME_STYLE" |
+        grep -qF 'border-radius: 0px 0px 0px 0px' && echo 1 || echo 0)" \
+    "$FRAME_STYLE"
+TITLEBAR_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+check 'an overlay titlebar is flush with the edge' \
+    "$(printf '%s\n' "$TITLEBAR_STYLE" | grep -qF 'border-radius: 0;' &&
+        echo 1 || echo 0)" "$TITLEBAR_STYLE"
 
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame panel-merge true
@@ -704,6 +764,8 @@ check 'disabling the extension releases the reserved strip' \
     "y=$NEW_Y expected=$((CURRENT_Y - 37))"
 check 'disabling logs no JS error' \
     "$(! tail -n +$((MARK + 1)) "$LOG" | grep -qE 'JS ERROR|CRITICAL.*ssd-frame-shell' && echo 1 || echo 0)"
+check 'disabling removes the published window list' \
+    "$([ ! -e "$WINDOW_FILE" ] && echo 1 || echo 0)"
 
 MARK=$(wc -l < "$LOG")
 gnome-extensions enable "$EXT_UUID"
@@ -954,6 +1016,32 @@ check 'the CSD main window stays untagged' \
     "$([ "$MAIN_TAG" != ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${MAIN_TAG:-none}"
 call "$HOOK.WindowClose" probe-ssd-child
 call "$HOOK.WindowClose" probe-csd-main
+sleep 0.3
+kill -- "-$PROBE4_PID" 2>/dev/null || true
+PROBE4_PID=
+
+echo "== a transient dialog =="
+MARK=$(wc -l < "$LOG")
+SSD_DECORATION_TEST_DIALOG=1 setsid "$PROBE" -- "$CLIENT" \
+    >"$STATE/probe-modal.log" 2>&1 &
+PROBE4_PID=$!
+for _ in $(seq 1 100); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate .* "probe-dialog"' && break
+    sleep 0.1
+done
+sleep 0.3
+check 'the modal dialog is decorated' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate .* "probe-dialog"' && echo 1 || echo 0)"
+DIALOG_BUTTONS=$(field 'next((f["buttons"] for f in d["frames"] if f["title"] == "probe-dialog"), [])' 2>/dev/null || true)
+check 'a dialog offers only the close control' \
+    "$([ "$DIALOG_BUTTONS" = "['Close']" ] && echo 1 || echo 0)" \
+    "buttons=${DIALOG_BUTTONS:-none}"
+MAIN_BUTTONS=$(field 'next((f["buttons"] for f in d["frames"] if f["title"] == "probe-default"), [])' 2>/dev/null || true)
+check 'a normal window keeps all three controls' \
+    "$([ "$MAIN_BUTTONS" = "['Minimize', 'Maximize', 'Close']" ] && echo 1 || echo 0)" \
+    "buttons=${MAIN_BUTTONS:-none}"
+call "$HOOK.WindowClose" probe-dialog
+call "$HOOK.WindowClose" probe-default
 sleep 0.3
 kill -- "-$PROBE4_PID" 2>/dev/null || true
 PROBE4_PID=
@@ -1430,6 +1518,13 @@ PREFS_PID=$(gdbus call --session --dest org.freedesktop.DBus \
     --method org.freedesktop.DBus.GetConnectionUnixProcessID \
     "$PREFS_OWNER" 2>/dev/null | tr -dc '0-9')
 [ -n "$PREFS_PID" ] && kill "$PREFS_PID" 2>/dev/null || true
+
+echo
+echo "== St shadow definitions =="
+SHADOW_WARNINGS=$(grep -ac 'Ignoring excess values in shadow definition' "$LOG" || true)
+check 'St accepts every shadow definition' \
+    "$([ "${SHADOW_WARNINGS:-0}" = 0 ] && echo 1 || echo 0)" \
+    "warnings=${SHADOW_WARNINGS:-0}"
 
 echo
 echo "== $CHECKS checks, $FAILURES failed =="

@@ -10,6 +10,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 
 import St from 'gi://St';
 
@@ -18,7 +19,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Frame, TAG_SSD, TITLEBAR_HEIGHT} from './frame.js';
 import {LaunchRoute} from './launchRoute.js';
 import {PanelTitle} from './panelTitle.js';
-import {readyFile} from './sessionStatus.js';
+import {readyFile, windowListFile} from './sessionStatus.js';
 import {readUserStyle} from './userStyle.js';
 import {readLibadwaitaStyle} from './adwaitaStyle.js';
 import {systemAccent} from './accent.js';
@@ -26,6 +27,7 @@ import {systemAccent} from './accent.js';
 const POLL_MS = 150;
 const TAG_TIMEOUT_US = 5_000_000;
 const READY_REFRESH_SECONDS = 30;
+const WINDOWS_WRITE_DELAY_MS = 250;
 const RULE_CHROME_MODES = new Set(['always', 'border', 'sliding', 'capsule']);
 
 function globToRegExp(glob) {
@@ -42,6 +44,7 @@ export class FrameTracker {
         this._extensionPath = extensionPath;
         this._systemStyle = null;
         this._colorToken = 0;
+        this._windowsId = 0;
         this._config = {
             chromeMode: 'always',
             height: TITLEBAR_HEIGHT,
@@ -237,6 +240,8 @@ export class FrameTracker {
         this._readyId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
             READY_REFRESH_SECONDS, () => {
                 this._writeReady();
+                // Keep the picker's list fresh even when no window changed.
+                this._writeWindows();
                 return GLib.SOURCE_CONTINUE;
             });
 
@@ -247,6 +252,7 @@ export class FrameTracker {
 
         for (const win of global.display.list_all_windows())
             this._watch(win);
+        this._scheduleWindowsWrite();
 
         console.log('[ssd-frame-shell] enabled');
     }
@@ -302,6 +308,7 @@ export class FrameTracker {
             this._readyId = 0;
         }
         this._clearReady();
+        this._clearWindows();
         if (this._pollId) {
             GLib.source_remove(this._pollId);
             this._pollId = 0;
@@ -358,6 +365,82 @@ export class FrameTracker {
         }
     }
 
+    /**
+     * The preferences window offers a rule for an application that is open
+     * now. The Shell publishes them next to the readiness marker, so the
+     * prefs process needs no D-Bus interface and reads a file in the private
+     * runtime directory. Writes are debounced: opening several windows in a
+     * row is one write.
+     */
+    _scheduleWindowsWrite() {
+        if (this._windowsId)
+            return;
+        this._windowsId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            WINDOWS_WRITE_DELAY_MS, () => {
+                this._windowsId = 0;
+                this._writeWindows();
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    _appIdFor(win) {
+        try {
+            const app = Shell.WindowTracker.get_default()
+                .get_window_app(win);
+            // An unassociated window gets a synthetic `window:N` app from the
+            // tracker; the window's own ids are more useful for a rule.
+            const id = app?.get_id?.() ?? '';
+            if (id && !id.startsWith('window:'))
+                return id;
+        } catch (_e) {
+            // no tracker or app not resolved
+        }
+        return win.get_gtk_application_id?.() ||
+            win.get_sandboxed_app_id?.() || '';
+    }
+
+    _writeWindows() {
+        const path = windowListFile();
+        if (!path)
+            return;
+        const windows = [];
+        for (const win of this._watched) {
+            try {
+                windows.push({
+                    title: win.get_title() || '',
+                    app_id: this._appIdFor(win),
+                    wm_class: win.get_wm_class?.() || '',
+                    wm_class_instance: win.get_wm_class_instance?.() || '',
+                    decorated: this._frames.has(win),
+                });
+            } catch (_e) {
+                // a closing window is not worth publishing
+            }
+        }
+        try {
+            Gio.File.new_for_path(path).replace_contents(
+                `${JSON.stringify(windows)}\n`, null, false,
+                Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+        } catch (e) {
+            console.log(`[ssd-frame-shell] could not write ${path}: ${e}`);
+        }
+    }
+
+    _clearWindows() {
+        if (this._windowsId) {
+            GLib.source_remove(this._windowsId);
+            this._windowsId = 0;
+        }
+        const path = windowListFile();
+        if (!path)
+            return;
+        try {
+            Gio.File.new_for_path(path).delete(null);
+        } catch (_e) {
+            // already gone
+        }
+    }
+
     _watch(win) {
         if (this._watched.has(win))
             return;
@@ -379,6 +462,7 @@ export class FrameTracker {
             this);
 
         this._maybeDecorate(win);
+        this._scheduleWindowsWrite();
     }
 
     _onTag(win) {
@@ -389,6 +473,7 @@ export class FrameTracker {
             frame.release();
             console.log(`[ssd-frame-shell] drop ${win.get_id()} ` +
                 `tag=${tag ?? 'none'}`);
+            this._scheduleWindowsWrite();
         }
         if (tag === TAG_SSD)
             this._skipped.delete(win);
@@ -435,6 +520,7 @@ export class FrameTracker {
         this._frames.set(win, frame);
         frame.restack();
         this._panelTitle?.sync();
+        this._scheduleWindowsWrite();
     }
 
     _forget(win) {
@@ -446,6 +532,7 @@ export class FrameTracker {
             this._frames.delete(win);
             frame.destroy();
         }
+        this._scheduleWindowsWrite();
     }
 
     _poll() {

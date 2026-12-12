@@ -196,6 +196,34 @@ check 'the live scale change is logged' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q "scale .* -> $SCALE3 bar=" && echo 1 || echo 0)"
 
+echo "== compact border under the fractional scale =="
+SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
+MARK=$(wc -l < "$LOG")
+gsettings --schemadir "$SCHEMA" set \
+    org.gnome.shell.extensions.ssd-frame chrome-mode border
+for _ in $(seq 1 50); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* border' && break
+    sleep 0.1
+done
+sleep 0.3
+WIN_WIDTH=$(field 'd["windows"][0]["frame_rect"]["width"]')
+FRAME_WIDTH=$(field 'next((f.get("width", 0) for f in d["frames"] if f.get("title") == "probe-default"), 0)')
+BORDER=$(python3 -c "print(round(1 * $SCALE3))")
+check 'the compact frame adds one scaled border per side' \
+    "$([ "$FRAME_WIDTH" = $((WIN_WIDTH + 2 * BORDER)) ] && echo 1 || echo 0)" \
+    "frame=$FRAME_WIDTH window=$WIN_WIDTH border=$BORDER"
+FRAME_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+check 'the CSS border stays one logical pixel' \
+    "$(printf '%s\n' "$FRAME_STYLE" | grep -qF 'border: 1px solid' &&
+        echo 1 || echo 0)" "$FRAME_STYLE"
+check 'the compact radius stays logical in CSS' \
+    "$(printf '%s\n' "$FRAME_STYLE" |
+        grep -qF 'border-radius: 16px 16px 16px 16px' && echo 1 || echo 0)" \
+    "$FRAME_STYLE"
+gsettings --schemadir "$SCHEMA" set \
+    org.gnome.shell.extensions.ssd-frame chrome-mode always
+sleep 0.4
+
 echo "== moving back to the unscaled monitor =="
 MARK=$(wc -l < "$LOG")
 call "$HOOK.WindowMove" probe-default 200 200

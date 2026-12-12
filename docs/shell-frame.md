@@ -598,7 +598,7 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (321 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (326 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   sampled frame rims, a proxy started before the extension, a
@@ -664,7 +664,7 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 321 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 326 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, colour sampling of a live
   window and the sampled frame rim, the libadwaita rim and its high-contrast
@@ -675,7 +675,7 @@ Acceptance:
   maximize/panel/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, a chrome
   release on a tiled overlay window, the compact border's hover cluster and
-  its drag, settings,
+  its drag, the panel title following the panel-merge switch, settings,
   app rule, dialog controls, close, Qt client, backdrop,
   a disabled/re-enabled extension, dialog decoration, the session installer,
   the proxy connectivity check, the upstream override and its self-socket

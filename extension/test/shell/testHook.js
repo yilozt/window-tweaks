@@ -363,6 +363,8 @@ export class TestHook {
                 title: focus.get_title() || '',
             } : null,
             pointer: {x: px, y: py},
+            panel_title_visible: Boolean(
+                Main.panel.statusArea?.['ssd-frame-panel-title']?.visible),
             windows,
             frames: this._frames(),
         };

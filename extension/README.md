@@ -147,7 +147,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 321 checks
+extension/script/smoke-test.sh       # 326 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 18 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
@@ -190,6 +190,8 @@ decoration proxy around the bundled GTK client and checks:
 - the real-session check accepts the private shell (version, enabled
   extension, fresh marker, decorated window) and leaves the proxy route for a
   session whose socket exists;
+- the panel title appears for a maximized focused window, clears when
+  panel-merge is turned off and comes back when it is turned on;
 - a normal window keeps minimize, maximize and close, while a modal dialog
   carries only the close control;
 - dragging moves the window by the same delta as the pointer;

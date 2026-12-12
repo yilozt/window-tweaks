@@ -750,6 +750,9 @@ check 'panel-merge=false keeps an overlay strip' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
 check 'panel-merge=false keeps the frame visible' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 0 || echo 1)"
+PANEL=$(field 'd.get("panel_title_visible")')
+check 'panel-merge=false keeps the panel title hidden' \
+    "$([ "$PANEL" = False ] && echo 1 || echo 0)" "panel=${PANEL:-unknown}"
 FRAME_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
 check 'a maximized frame is square' \
     "$(printf '%s\n' "$FRAME_STYLE" |
@@ -771,6 +774,24 @@ check 'enabling panel-merge takes the title into the panel' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'panel title [0-9]' && echo 1 || echo 0)"
 check 'enabling panel-merge hides the frame' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 1 || echo 0)"
+PANEL=$(field 'd.get("panel_title_visible")')
+check 'enabling panel-merge shows the panel title' \
+    "$([ "$PANEL" = True ] && echo 1 || echo 0)" "panel=${PANEL:-unknown}"
+
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame panel-merge false
+sleep 0.6
+check 'turning panel-merge off clears the panel title' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'panel title cleared' &&
+        echo 1 || echo 0)"
+PANEL=$(field 'd.get("panel_title_visible")')
+check 'turning panel-merge off keeps the panel title hidden' \
+    "$([ "$PANEL" = False ] && echo 1 || echo 0)" "panel=${PANEL:-unknown}"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame panel-merge true
+sleep 0.6
+PANEL=$(field 'd.get("panel_title_visible")')
+check 'turning panel-merge back on shows the panel title' \
+    "$([ "$PANEL" = True ] && echo 1 || echo 0)" "panel=${PANEL:-unknown}"
 call "$HOOK.CaptureStage" "$STATE/p0-maximized.png"
 
 MARK=$(wc -l < "$LOG")

@@ -633,7 +633,8 @@ export function buildPreferencesWindow(window, settings) {
 
     const titleRow = new Adw.SwitchRow({
         title: 'Show the window title',
-        subtitle: 'Off keeps only the icon and the window controls.',
+        subtitle: 'Off keeps only the icon and the window controls. The ' +
+            'compact border always uses an icon-and-controls cluster.',
     });
     titleRow.set_name('ssd-prefs-show-title');
     settings.bind('show-title', titleRow, 'active',

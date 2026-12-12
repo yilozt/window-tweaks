@@ -36,6 +36,7 @@
 #   apps/ssd-decoration-proxy/script/install-session.sh
 #   apps/ssd-decoration-proxy/script/install-session.sh --no-enable
 #   apps/ssd-decoration-proxy/script/install-session.sh --bin PATH
+#     (without --bin it installs the newer of target/release and target/debug)
 #   apps/ssd-decoration-proxy/script/install-session.sh --uninstall
 #   apps/ssd-decoration-proxy/script/install-session.sh --system
 #                                            [--prefix /usr] [--sysconfdir /etc]
@@ -314,11 +315,14 @@ if [ "$UNINSTALL" = 1 ]; then
 fi
 
 if [ -z "$BIN" ]; then
+    # Take the newer of the two builds. A stale release binary that predates
+    # a feature (for example the --check handshake) must not win over a fresh
+    # debug build just because of its directory.
     for candidate in "$ROOT/target/release/ssd-decoration-proxy" \
         "$ROOT/target/debug/ssd-decoration-proxy"; do
-        if [ -x "$candidate" ]; then
+        [ -x "$candidate" ] || continue
+        if [ -z "$BIN" ] || [ "$candidate" -nt "$BIN" ]; then
             BIN=$candidate
-            break
         fi
     done
 fi

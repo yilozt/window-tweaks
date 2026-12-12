@@ -1141,6 +1141,7 @@ done
 check 'the extension routes new launches at the proxy' \
     "$([ "$(getenv WAYLAND_DISPLAY)" = wayland-ssd ] && echo 1 || echo 0)" \
     "display=$(getenv WAYLAND_DISPLAY)"
+SSD_DECORATION_BIN=$PROBE \
 SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
     setsid apps/ssd-decoration-proxy/script/ssd-decoration-session \
     --run -- "$CLIENT" >"$STATE/session-client.log" 2>&1 &

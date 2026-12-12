@@ -114,6 +114,7 @@ export class Frame {
 
         this._effect = new RoundedContentEffect();
         this.clientActor.add_effect(this._effect);
+        this._effectAttached = true;
 
         this.titlebar = new St.BoxLayout({
             style_class: 'ssd-frame-titlebar',
@@ -664,10 +665,12 @@ export class Frame {
         this._resizeHandles = null;
         if (this._effect) {
             try {
-                this.clientActor.remove_effect(this._effect);
+                if (this._effectAttached)
+                    this.clientActor.remove_effect(this._effect);
             } catch (_e) {
                 // the actor is already gone
             }
+            this._effectAttached = false;
             this._effect = null;
         }
         this.actor?.destroy();
@@ -879,11 +882,24 @@ export class Frame {
                     Math.round(this._radii[3] * scale)];
             this._effect.update(width, height, radii, texelScale);
             const effectEnabled = !this._square;
-            if (this._effect.enabled !== effectEnabled) {
+            if (this._effectAttached !== effectEnabled) {
+                // Fullscreen and square states keep the actor effect-free, so
+                // Mutter has a clean client buffer for direct scanout; a
+                // disabled effect that stays attached still costs the check.
                 this._effect.enabled = effectEnabled;
+                try {
+                    if (effectEnabled)
+                        this.clientActor.add_effect(this._effect);
+                    else
+                        this.clientActor.remove_effect(this._effect);
+                    this._effectAttached = effectEnabled;
+                } catch (_e) {
+                    // the actor is closing
+                }
                 console.log(`[ssd-frame-shell] effect ${this.win.get_id()} ` +
                     `${effectEnabled ? 'on' : 'off'}`);
             }
+            this._effect.enabled = effectEnabled;
         }
 
         const key = `${this._chromeMode}:${overlay}:` +

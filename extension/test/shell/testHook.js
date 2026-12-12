@@ -333,6 +333,15 @@ export class TestHook {
                 maximized: win.is_maximized(),
                 fullscreen: win.is_fullscreen(),
                 minimized: Boolean(win.minimized),
+                effect_count: win.get_compositor_private?.()
+                    ?.get_effects?.().length ?? 0,
+                content_radii: (() => {
+                    const effects = win.get_compositor_private?.()
+                        ?.get_effects?.() ?? [];
+                    const effect = effects.find(item =>
+                        item?._uniforms?.get?.('radii'));
+                    return effect ? [...effect._uniforms.get('radii')] : [];
+                })(),
             }));
 
         return {
@@ -376,6 +385,11 @@ export class TestHook {
                 clip: Boolean(top.clip_to_allocation),
                 titlebar_y: 0,
                 titlebar_visible: false,
+                titlebar_width: 0,
+                drag_x: 0,
+                title_x: 0,
+                controls_x: 0,
+                icon_x: 0,
                 visible: Boolean(top.visible),
                 style: top.get_style() ?? '',
                 x: Math.round(top.x),
@@ -390,11 +404,20 @@ export class TestHook {
                 if (actor instanceof St.Label &&
                     hasStyleClass(actor, 'ssd-frame-title'))
                     frame.title = actor.text ?? '';
-                if (hasStyleClass(actor, 'ssd-frame-controls'))
+                if (hasStyleClass(actor, 'ssd-frame-title'))
+                    frame.title_x = Math.round(actor.x);
+                if (hasStyleClass(actor, 'ssd-frame-icon'))
+                    frame.icon_x = Math.round(actor.x);
+                if (hasStyleClass(actor, 'ssd-frame-drag'))
+                    frame.drag_x = Math.round(actor.x);
+                if (hasStyleClass(actor, 'ssd-frame-controls')) {
                     frame.handle_opacity = actor.opacity;
+                    frame.controls_x = Math.round(actor.x);
+                }
                 if (hasStyleClass(actor, 'ssd-frame-titlebar')) {
                     frame.titlebar_y = actor.translation_y;
                     frame.titlebar_visible = actor.visible;
+                    frame.titlebar_width = Math.round(actor.width);
                     frame.titlebar_style = actor.get_style() ?? '';
                 }
                 if (hasStyleClass(actor, 'ssd-frame-button'))

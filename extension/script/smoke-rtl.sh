@@ -123,10 +123,43 @@ for _ in $(seq 1 50); do
 done
 check 'the frame logs the RTL direction' \
     "$(grep -q 'direction .* rtl controls-x=0' "$LOG" && echo 1 || echo 0)"
+CONTROLS_X=$(field 'next((f.get("controls_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
+TITLE_X=$(field 'next((f.get("title_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
+ICON_X=$(field 'next((f.get("icon_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
+DRAG_X=$(field 'next((f.get("drag_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
+TITLEBAR_W=$(field 'next((f.get("titlebar_width") for f in d["frames"] if f.get("title") == "probe-default"), 0)')
+check 'the window controls sit at the left edge' \
+    "$([ "$CONTROLS_X" -ge 0 ] && [ "$DRAG_X" -gt "$CONTROLS_X" ] && \
+       [ "$CONTROLS_X" -lt $((TITLEBAR_W / 2)) ] && echo 1 || echo 0)" \
+    "controls=$CONTROLS_X drag=$DRAG_X width=$TITLEBAR_W"
+check 'the title moves to the right of the controls' \
+    "$([ "$TITLE_X" -ge 0 ] && [ "$DRAG_X" -gt "$CONTROLS_X" ] &&
+       echo 1 || echo 0)" \
+    "title=$TITLE_X drag=$DRAG_X controls=$CONTROLS_X"
+check 'the application icon moves to the right of the title' \
+    "$([ "$ICON_X" -gt "$TITLE_X" ] && [ "$ICON_X" -ge 0 ] &&
+       echo 1 || echo 0)" \
+    "icon=$ICON_X title=$TITLE_X"
+
+echo "== hover capsule in RTL =="
+SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
+gsettings --schemadir "$SCHEMA" set \
+    org.gnome.shell.extensions.ssd-frame chrome-mode capsule
+sleep 0.5
+CAP_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+CAP_X=$(field 'd["windows"][0]["frame_rect"]["x"] + d["windows"][0]["frame_rect"]["width"] // 2')
 call "$HOOK.Warmup"
-call "$HOOK.Key" 65307
+call "$HOOK.PointerMove" "$CAP_X" "$((CAP_Y + 3))"
 sleep 0.4
-call "$HOOK.CaptureStage" "$STATE/rtl.png"
+CAP_CONTROLS=$(field 'next((f.get("controls_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
+CAP_DRAG=$(field 'next((f.get("drag_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
+CAP_TITLE=$(field 'next((f.get("title_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
+CAP_ICON=$(field 'next((f.get("icon_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
+check 'the capsule mirrors its title and controls' \
+    "$([ "$CAP_CONTROLS" -ge 0 ] && [ "$CAP_DRAG" -gt "$CAP_CONTROLS" ] &&
+       [ "$CAP_ICON" -gt "$CAP_TITLE" ] && echo 1 || echo 0)" \
+    "controls=$CAP_CONTROLS drag=$CAP_DRAG icon=$CAP_ICON title=$CAP_TITLE"
+call "$HOOK.CaptureStage" "$STATE/rtl-capsule.png"
 call "$HOOK.WindowClose" probe-default
 sleep 0.3
 call "$HOOK.SetTextDirection" false

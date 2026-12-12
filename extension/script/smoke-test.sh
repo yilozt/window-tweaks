@@ -672,6 +672,10 @@ TITLEBAR_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] i
 check 'an overlay titlebar is flush with the edge' \
     "$(printf '%s\n' "$TITLEBAR_STYLE" | grep -qF 'border-radius: 0;' &&
         echo 1 || echo 0)" "$TITLEBAR_STYLE"
+MAX_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
+check 'a maximized window leaves the actor effect-free' \
+    "$([ "$MAX_EFFECTS" = 0 ] && echo 1 || echo 0)" \
+    "effects=${MAX_EFFECTS:-unknown}"
 
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame panel-merge true
@@ -711,6 +715,10 @@ check 'a half-maximized window draws a square frame' \
 check 'a half-maximized window drops the content effect' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'effect .* off' &&
         echo 1 || echo 0)"
+HALF_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
+check 'a half-maximized window leaves the actor effect-free' \
+    "$([ "$HALF_EFFECTS" = 0 ] && echo 1 || echo 0)" \
+    "effects=${HALF_EFFECTS:-unknown}"
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SetMaximizeFlags" probe-default false false
 sleep 0.8
@@ -721,6 +729,10 @@ check 'leaving the half-maximized state restores the frame radius' \
 check 'leaving the half-maximized state restores the content effect' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'effect .* on' &&
         echo 1 || echo 0)"
+REST_HALF_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
+check 'leaving the half-maximized state reattaches the effect' \
+    "$([ "${REST_HALF_EFFECTS:-0}" -ge 1 ] && echo 1 || echo 0)" \
+    "effects=${REST_HALF_EFFECTS:-unknown}"
 
 echo "== fullscreen =="
 MARK=$(wc -l < "$LOG")
@@ -731,6 +743,27 @@ check 'fullscreen hides the frame' \
     "$([ "$FULL" = True ] && tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*full=true' && echo 1 || echo 0)"
 check 'fullscreen disables the content effect' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'effect .* off' && echo 1 || echo 0)"
+FULL_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+FULL_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+FULL_W=$(field 'd["windows"][0]["frame_rect"]["width"]')
+FULL_H=$(field 'd["windows"][0]["frame_rect"]["height"]')
+MON_X=$(field 'd["monitors"][0]["x"]')
+MON_Y=$(field 'd["monitors"][0]["y"]')
+MON_W=$(field 'd["monitors"][0]["width"]')
+MON_H=$(field 'd["monitors"][0]["height"]')
+check 'fullscreen fills the whole monitor' \
+    "$([ "$FULL_X $FULL_Y $FULL_W $FULL_H" = \
+        "$MON_X $MON_Y $MON_W $MON_H" ] && echo 1 || echo 0)" \
+    "window=$FULL_X,$FULL_Y ${FULL_W}x${FULL_H} " \
+    "monitor=$MON_X,$MON_Y ${MON_W}x${MON_H}"
+FULL_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
+check 'fullscreen leaves the client actor effect-free' \
+    "$([ "$FULL_EFFECTS" = 0 ] && echo 1 || echo 0)" \
+    "effects=${FULL_EFFECTS:-unknown}"
+FULL_FRAME=$(field 'next((f.get("visible") for f in d["frames"] if f.get("title") == "probe-default"), None)')
+check 'fullscreen keeps the frame actor hidden' \
+    "$([ "$FULL_FRAME" = False ] && echo 1 || echo 0)" \
+    "frame=${FULL_FRAME:-unknown}"
 call "$HOOK.SetFullscreen" probe-default false
 sleep 0.8
 FULL=$(field 'd["windows"][0]["fullscreen"]')
@@ -738,6 +771,10 @@ check 'leaving fullscreen restores the frame' \
     "$([ "$FULL" = False ] && tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
 check 'leaving fullscreen restores the effect' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'effect .* on' && echo 1 || echo 0)"
+REST_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
+check 'leaving fullscreen reattaches the content effect' \
+    "$([ "${REST_EFFECTS:-0}" -ge 1 ] && echo 1 || echo 0)" \
+    "effects=${REST_EFFECTS:-unknown}"
 
 echo "== overview =="
 MARK=$(wc -l < "$LOG")

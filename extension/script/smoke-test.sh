@@ -372,6 +372,8 @@ check 'the controls circle in the gtk.css headerbar text colour' \
 # select it and re-read the file instead of keeping the other palette. Force
 # the opposite scheme first so both changes are real on every host theme.
 echo "== colour scheme =="
+call "$HOOK.Focus" probe-default
+sleep 0.3
 gsettings set org.gnome.desktop.interface color-scheme prefer-dark
 sleep 0.6
 MARK=$(wc -l < "$LOG")

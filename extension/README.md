@@ -75,8 +75,9 @@ Current behaviour:
   `window.csd { border-radius }` and `window.csd { box-shadow }`; the user
   file may `@import` its palette (every file read is watched), and
   `@define-color`, the `--window-*`/`--headerbar-*` custom properties, named
-  colours, GTK's `rgb(r g b / a)`, `mix()`, `alpha()`, `shade()` and
-  `color-mix(in srgb, ...)` are resolved. The light, dark or high-contrast
+  colours, GTK's `rgb(r g b / a)`, `hsl()`, `mix()`, `alpha()`, `shade()` and
+  `color-mix(in srgb, ...)` are resolved; an import can carry a light or dark
+  media query. The light, dark or high-contrast
   media block is selected from the Shell's scheme and the file is read again
   on a scheme switch; a value the file does not define, or a relative colour
   such as `oklab(from ...)`, stays with the Shell theme, and high contrast
@@ -168,7 +169,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 371 checks
+extension/script/smoke-test.sh       # 376 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 19 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks

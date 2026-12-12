@@ -148,6 +148,12 @@ same('GTK alpha() is evaluated', functions.headerbarBg,
 same('GTK shade() is evaluated', functions.accent, '#808080');
 same('color-mix() keeps its premultiplied alpha',
     functions.headerbarBackdrop, 'rgba(0, 0, 0, 0.25)');
+same('hsl() is evaluated',
+    parseUserStyle('@define-color accent_bg_color hsl(210 50% 40%);')
+        .accent, '#336699');
+same('hsla() keeps its alpha',
+    parseUserStyle('@define-color accent_bg_color ' +
+        'hsla(210, 50%, 40%, 0.5);').accent, 'rgba(51, 102, 153, 0.5)');
 same('a relative oklab() colour stays with the theme',
     parseUserStyle('@define-color accent_bg_color ' +
         'oklab(from #3584e4 max(l, 0.85) a b);').accent, null);
@@ -223,8 +229,31 @@ check('the main file is reported for watching',
     imported?.files?.includes(mainPath));
 same('a missing @import does not break the style',
     imported?.headerbarBg, '#101010');
+// A theme can split its light and dark palettes into imported files, with
+// the media query on the @import.
+const lightPath = GLib.build_filenamev([dir, 'light.css']);
+const darkPath = GLib.build_filenamev([dir, 'dark.css']);
+const mediaPath = GLib.build_filenamev([dir, 'media.css']);
+GLib.file_set_contents(lightPath,
+    '@define-color window_bg_color #fafafa;');
+GLib.file_set_contents(darkPath,
+    '@define-color window_bg_color #202020;');
+GLib.file_set_contents(mediaPath, `
+@import "light.css" (prefers-color-scheme: light);
+@import "dark.css" (prefers-color-scheme: dark);
+/* @import "dark.css"; */
+`);
+same('an import for the light scheme is read',
+    readUserStyle({path: mediaPath, scheme: 'light'})?.windowBg, '#fafafa');
+same('an import for the dark scheme is read',
+    readUserStyle({path: mediaPath, scheme: 'dark'})?.windowBg, '#202020');
+same('a commented-out import is not loaded',
+    readUserStyle({path: mediaPath, scheme: 'light'})?.windowBg, '#fafafa');
 GLib.unlink(mainPath);
 GLib.unlink(palettePath);
+GLib.unlink(lightPath);
+GLib.unlink(darkPath);
+GLib.unlink(mediaPath);
 GLib.rmdir(dir);
 
 same('a multi-layer shadow keeps each GTK colour',

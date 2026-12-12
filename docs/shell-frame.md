@@ -384,10 +384,10 @@ Implemented for the SSD frame:
 - `lib/userStyle.js` reads the window colours, accent, `--window-radius`, a
   per-corner `window.csd { border-radius }`, the headerbar and its backdrop
   colour, and a `window.csd` box-shadow from
-  `~/.config/gtk-4.0/gtk.css`, following the `@import` chain and watching
-  every file it read; it resolves `@define-color` and the `--window-*` /
+  `~/.config/gtk-4.0/gtk.css`, following the `@import` chain (a light or
+  dark media query on an import is honoured) and watching every file it read; it resolves `@define-color` and the `--window-*` /
   `--headerbar-*` custom properties, named colours and GTK's
-  `rgb(r g b / a)`, and evaluates `mix()`, `alpha()`, `shade()`,
+  `rgb(r g b / a)`, `hsl()`, and evaluates `mix()`, `alpha()`, `shade()`,
   `lighter()`/`darker()` and `color-mix(in srgb, ...)`; the light, dark and
   high-contrast media blocks are selected from the Shell's scheme, and a
   scheme switch re-reads the file. A value the file does not define, or a
@@ -619,7 +619,7 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (371 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (376 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   sampled frame rims, a proxy started before the extension, a
@@ -690,7 +690,7 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 371 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 376 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, colour sampling of a live
   window and the sampled frame rim, the libadwaita rim and its high-contrast
@@ -729,8 +729,9 @@ Acceptance:
   shadow layer split, the light and dark headerbar background, foreground,
   backdrop and shade, the `@name` reference resolution, a user gtk.css with
   its `@import` chain, custom-property and `@name` references, named and
-  space-separated colours, `mix()`/`alpha()`/`shade()`/`color-mix()`, the
-  light/dark/contrast media selection, variable radii and shadows, and the GTK
+  space-separated and `hsl()` colours, `mix()`/`alpha()`/`shade()`/
+  `color-mix()`, the light/dark/contrast media selection (also on imports),
+  variable radii and shadows, and the GTK
   `RGB(r g b / a%)` conversion; the smoke test runs it and counts its checks.
 - `extension/script/check-prefs.gjs`: builds the preferences window under
   the private shell's Wayland display, drives each row and compares the

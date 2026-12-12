@@ -49,7 +49,8 @@ const NAMED_COLORS = new Map([
 ]);
 
 const COLOR_FUNCTIONS = new Set([
-    'rgb', 'rgba', 'color-mix', 'mix', 'alpha', 'shade', 'lighter', 'darker',
+    'rgb', 'rgba', 'hsl', 'hsla', 'color-mix', 'mix', 'alpha', 'shade',
+    'lighter', 'darker',
 ]);
 
 function clamp(value, low, high) {
@@ -113,21 +114,26 @@ function splitTop(text, separator = ',') {
 }
 
 function mediaMatches(prelude, dark, contrast) {
+    let result = true;
     if (prelude.includes('prefers-color-scheme')) {
         const wantsDark = prelude.includes('dark');
         const wantsLight = prelude.includes('light');
         if (wantsDark && !wantsLight)
-            return dark;
-        if (wantsLight && !wantsDark)
-            return !dark;
-        return false;
+            result = result && dark;
+        else if (wantsLight && !wantsDark)
+            result = result && !dark;
+        else if (prelude.includes('no-preference'))
+            result = result && !dark;
+        else
+            result = false;
     }
     if (prelude.includes('prefers-contrast')) {
-        if (prelude.includes('no-preference'))
-            return !contrast;
-        return contrast;
+        if (prelude.includes('no-preference') || prelude.includes('less'))
+            result = result && !contrast;
+        else
+            result = result && contrast;
     }
-    return true;
+    return result;
 }
 
 /**
@@ -364,6 +370,68 @@ function parseRgbFunction(args) {
     return {r: values[0], g: values[1], b: values[2], a};
 }
 
+function parseHslFunction(args) {
+    let parts;
+    let alphaPart = null;
+    if (args.includes(',')) {
+        parts = splitTop(args).map(part => part.trim());
+        if (parts.length !== 3 && parts.length !== 4)
+            return null;
+        if (parts.length === 4)
+            alphaPart = parts[3];
+    } else {
+        const slash = splitTop(args, '/');
+        parts = slash[0].trim().split(/\s+/);
+        if (parts.length !== 3 || parts.some(part => part === ''))
+            return null;
+        if (slash.length > 1)
+            alphaPart = slash.slice(1).join('/').trim();
+    }
+    const hueText = parts[0].match(/^(-?[\d.]+)(deg|turn|rad|grad)?$/i);
+    if (!hueText)
+        return null;
+    let hue = Number(hueText[1]);
+    const unit = (hueText[2] ?? 'deg').toLowerCase();
+    if (unit === 'turn')
+        hue *= 360;
+    else if (unit === 'rad')
+        hue *= 180 / Math.PI;
+    else if (unit === 'grad')
+        hue *= 0.9;
+    const saturation = parseNumber(parts[1], 1);
+    const lightness = parseNumber(parts[2], 1);
+    if (saturation === null || lightness === null)
+        return null;
+    let a = 1;
+    if (alphaPart !== null) {
+        a = parseNumber(alphaPart);
+        if (a === null)
+            return null;
+    }
+    const s = clamp(saturation, 0, 1);
+    const l = clamp(lightness, 0, 1);
+    const c = (1 - Math.abs(2 * l - 1)) * s;
+    const h = ((hue % 360) + 360) % 360 / 60;
+    const x = c * (1 - Math.abs((h % 2) - 1));
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    if (h < 1)
+        [r, g, b] = [c, x, 0];
+    else if (h < 2)
+        [r, g, b] = [x, c, 0];
+    else if (h < 3)
+        [r, g, b] = [0, c, x];
+    else if (h < 4)
+        [r, g, b] = [0, x, c];
+    else if (h < 5)
+        [r, g, b] = [x, 0, c];
+    else
+        [r, g, b] = [c, 0, x];
+    const m = l - c / 2;
+    return {r: (r + m) * 255, g: (g + m) * 255, b: (b + m) * 255, a};
+}
+
 function mixColors(first, second) {
     let w1 = first.weight;
     let w2 = second.weight;
@@ -408,6 +476,9 @@ function parseColorFunction(name, args, colors, vars) {
     case 'rgb':
     case 'rgba':
         return parseRgbFunction(args);
+    case 'hsl':
+    case 'hsla':
+        return parseHslFunction(args);
     case 'color-mix': {
         const parts = splitTop(args).map(part => part.trim());
         if (parts.length !== 3 ||
@@ -510,7 +581,7 @@ function colorizeShadow(value, colors, vars) {
     let text = value;
     for (let i = 0; i < 32; i++) {
         const match = text.match(
-            /(color-mix|rgba?|mix|alpha|shade|lighter|darker)\(/i);
+            /(color-mix|rgba?|hsla?|mix|alpha|shade|lighter|darker)\(/i);
         if (!match)
             break;
         const open = match.index + match[0].length - 1;
@@ -659,22 +730,26 @@ function importedPath(url, baseDir) {
     return GLib.canonicalize_filename(expanded, baseDir);
 }
 
-function expandImports(text, baseDir, files, depth) {
+function expandImports(text, baseDir, files, depth, dark, contrast) {
     if (depth > MAX_IMPORT_DEPTH)
         return text;
-    return text.replace(IMPORT, (_match, quoted, single, bare, quoted2,
-        single2) => {
-        const url = quoted ?? single ?? bare ?? quoted2 ?? single2;
-        const path = url ? importedPath(url, baseDir) : null;
-        if (!path || files.has(path))
-            return '';
-        files.add(path);
-        const imported = readFile(path);
-        if (imported === null)
-            return '';
-        return expandImports(imported, GLib.path_get_dirname(path), files,
-            depth + 1);
-    });
+    // A commented-out import must stay commented; strip comments before the
+    // import scan so an editor's disabled line is not loaded.
+    return text.replace(COMMENT, '').replace(IMPORT,
+        (_match, quoted, single, bare, quoted2, single2, media) => {
+            const url = quoted ?? single ?? bare ?? quoted2 ?? single2;
+            const path = url ? importedPath(url, baseDir) : null;
+            if (!path || files.has(path))
+                return '';
+            if (media && !mediaMatches(media.toLowerCase(), dark, contrast))
+                return '';
+            files.add(path);
+            const imported = readFile(path);
+            if (imported === null)
+                return '';
+            return expandImports(imported, GLib.path_get_dirname(path), files,
+                depth + 1, dark, contrast);
+        });
 }
 
 /**
@@ -691,7 +766,11 @@ export function readUserStyle(options = {}) {
     if (main === null)
         return null;
     const files = new Set([path]);
-    const text = expandImports(main, GLib.path_get_dirname(path), files, 0);
+    const scheme = typeof options === 'string'
+        ? options
+        : (options.scheme ?? 'light');
+    const text = expandImports(main, GLib.path_get_dirname(path), files, 0,
+        scheme !== 'light', scheme === 'hc');
     const style = parseUserStyle(text, options);
     if (!style)
         return null;

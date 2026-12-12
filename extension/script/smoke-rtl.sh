@@ -123,20 +123,25 @@ for _ in $(seq 1 50); do
 done
 check 'the frame logs the RTL direction' \
     "$(grep -q 'direction .* rtl controls-x=0' "$LOG" && echo 1 || echo 0)"
+# The layout actors only get an allocation after a paint.
+call "$HOOK.Warmup"
+sleep 0.3
 CONTROLS_X=$(field 'next((f.get("controls_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
 TITLE_X=$(field 'next((f.get("title_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
 ICON_X=$(field 'next((f.get("icon_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
 DRAG_X=$(field 'next((f.get("drag_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
+TITLEBAR_X=$(field 'next((f.get("titlebar_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
 TITLEBAR_W=$(field 'next((f.get("titlebar_width") for f in d["frames"] if f.get("title") == "probe-default"), 0)')
 check 'the window controls sit at the left edge' \
     "$([ "$CONTROLS_X" -ge 0 ] && [ "$DRAG_X" -gt "$CONTROLS_X" ] && \
-       [ "$CONTROLS_X" -lt $((TITLEBAR_W / 2)) ] && echo 1 || echo 0)" \
-    "controls=$CONTROLS_X drag=$DRAG_X width=$TITLEBAR_W"
-check 'the title moves to the right of the controls' \
-    "$([ "$TITLE_X" -ge 0 ] && [ "$DRAG_X" -gt "$CONTROLS_X" ] &&
+       [ $((CONTROLS_X - TITLEBAR_X)) -lt $((TITLEBAR_W / 2)) ] &&
        echo 1 || echo 0)" \
-    "title=$TITLE_X drag=$DRAG_X controls=$CONTROLS_X"
-check 'the application icon moves to the right of the title' \
+    "controls=$CONTROLS_X drag=$DRAG_X titlebar=$TITLEBAR_X width=$TITLEBAR_W"
+check 'the title sits right of the controls' \
+    "$([ "$TITLE_X" -ge 0 ] && [ "$TITLE_X" -gt "$CONTROLS_X" ] &&
+       echo 1 || echo 0)" \
+    "title=$TITLE_X controls=$CONTROLS_X"
+check 'the application icon sits right of the title' \
     "$([ "$ICON_X" -gt "$TITLE_X" ] && [ "$ICON_X" -ge 0 ] &&
        echo 1 || echo 0)" \
     "icon=$ICON_X title=$TITLE_X"

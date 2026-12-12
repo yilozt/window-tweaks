@@ -386,6 +386,7 @@ export class TestHook {
                 titlebar_y: 0,
                 titlebar_visible: false,
                 titlebar_width: 0,
+                titlebar_x: 0,
                 drag_x: 0,
                 title_x: 0,
                 controls_x: 0,
@@ -400,24 +401,38 @@ export class TestHook {
                     .filter(child => hasStyleClass(child, 'ssd-frame-shadow') &&
                         child.visible).length,
             };
+            // The x property of a layout child stays 0: St allocates the
+            // children instead of setting a fixed position. Sum the allocation
+            // origins up to the frame to get a stage position a mirroring
+            // check can compare. A test has to warm the stage up first, or
+            // the actors carry no allocation yet.
+            const stageXOf = actor => {
+                let x = top.x;
+                for (let item = actor; item && item !== top;
+                    item = item.get_parent())
+                    x += item.get_allocation_box().get_x();
+                return x;
+            };
             const visit = actor => {
+                const stageX = stageXOf(actor);
                 if (actor instanceof St.Label &&
                     hasStyleClass(actor, 'ssd-frame-title'))
                     frame.title = actor.text ?? '';
                 if (hasStyleClass(actor, 'ssd-frame-title'))
-                    frame.title_x = Math.round(actor.x);
+                    frame.title_x = Math.round(stageX);
                 if (hasStyleClass(actor, 'ssd-frame-icon'))
-                    frame.icon_x = Math.round(actor.x);
+                    frame.icon_x = Math.round(stageX);
                 if (hasStyleClass(actor, 'ssd-frame-drag'))
-                    frame.drag_x = Math.round(actor.x);
+                    frame.drag_x = Math.round(stageX);
                 if (hasStyleClass(actor, 'ssd-frame-controls')) {
                     frame.handle_opacity = actor.opacity;
-                    frame.controls_x = Math.round(actor.x);
+                    frame.controls_x = Math.round(stageX);
                 }
                 if (hasStyleClass(actor, 'ssd-frame-titlebar')) {
                     frame.titlebar_y = actor.translation_y;
                     frame.titlebar_visible = actor.visible;
                     frame.titlebar_width = Math.round(actor.width);
+                    frame.titlebar_x = Math.round(stageX);
                     frame.titlebar_style = actor.get_style() ?? '';
                 }
                 if (hasStyleClass(actor, 'ssd-frame-button'))

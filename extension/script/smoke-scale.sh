@@ -164,9 +164,12 @@ check 'the reserved strip moves with the bar' \
        [ "$NEW_Y" -le $((200 + EXPECTED - 37 + 2)) ] && echo 1 || echo 0)" \
     "y=$NEW_Y"
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
+# No gtk.css here, so the default window radius applies (15 px, like the
+# installed libadwaita window.csd).
+EXPECTED_RADII="0 0 $(python3 -c "print(round(15 * $SCALE2))") $(python3 -c "print(round(15 * $SCALE2))")"
 check 'the content corner radii follow the monitor scale' \
-    "$([ "$RADII" = "0 0 20 25" ] && echo 1 || echo 0)" \
-    "radii=${RADII:-none} expected=0 0 20 25"
+    "$([ "$RADII" = "$EXPECTED_RADII" ] && echo 1 || echo 0)" \
+    "radii=${RADII:-none} expected=$EXPECTED_RADII"
 check 'the scaled scale change is logged' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'scale .* -> 1.25 bar=' && echo 1 || echo 0)"
 call "$HOOK.Warmup"
@@ -200,7 +203,7 @@ check 'the live scale change is logged' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q "scale .* -> $SCALE3 bar=" && echo 1 || echo 0)"
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
-EXPECTED_RADII="0 0 $(python3 -c "print(round(16 * $SCALE3))") $(python3 -c "print(round(20 * $SCALE3))")"
+EXPECTED_RADII="0 0 $(python3 -c "print(round(15 * $SCALE3))") $(python3 -c "print(round(15 * $SCALE3))")"
 check 'the content radii follow the live scale change' \
     "$([ "$RADII" = "$EXPECTED_RADII" ] && echo 1 || echo 0)" \
     "radii=${RADII:-none} expected=$EXPECTED_RADII"
@@ -230,7 +233,7 @@ check 'the compact radius stays logical in CSS' \
         grep -qF 'border-radius: 16px 16px 16px 16px' && echo 1 || echo 0)" \
     "$FRAME_STYLE"
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
-EXPECTED_RADII="$(python3 -c "print(round(4 * $SCALE3))") $(python3 -c "print(round(6 * $SCALE3))") $(python3 -c "print(round(16 * $SCALE3))") $(python3 -c "print(round(20 * $SCALE3))")"
+EXPECTED_RADII="$(python3 -c "print(' '.join([str(round(15 * $SCALE3))] * 4))")"
 check 'the compact content radii follow the monitor scale' \
     "$([ "$RADII" = "$EXPECTED_RADII" ] && echo 1 || echo 0)" \
     "radii=${RADII:-none} expected=$EXPECTED_RADII"

@@ -32,8 +32,10 @@ const MODE_HELP = {
     always: 'Reserves a titlebar strip above the content, with the icon, ' +
         'title and window controls. The client sits below it as one window.',
     border: 'Draws only a thin frame around the content and reserves no ' +
-        'space, like a compact tablet window. Move it with Super+drag; the ' +
-        'invisible edge strips still resize it.',
+        'space, like a compact tablet window. A small cluster with the icon ' +
+        'and window controls appears when the pointer reaches the top edge; ' +
+        'drag it or use Super+drag to move the window, and the invisible ' +
+        'edge strips still resize it.',
     sliding: 'Draws the same compact frame and slides a titlebar out over ' +
         'the content when the pointer reaches the top edge. It retracts by ' +
         'itself when the pointer leaves.',
@@ -209,6 +211,37 @@ export function drawChromePreview(cr, width, height, mode, dark = false) {
             cr.restore();
             drawPointer(cr, Math.round(x + winWidth / 2) + 14, y - 2,
                 palette);
+        } else if (mode === 'border') {
+            // The compact border keeps a small controls cluster at the top
+            // right while the pointer is at the top edge.
+            const pillWidth = Math.round(Math.min(winWidth * 0.42, 116));
+            const pillHeight = Math.min(barHeight - 2, 24);
+            const pillX = x + winWidth - pillWidth - 9;
+            const pillY = y + 9;
+            const mid = pillY + pillHeight / 2;
+            cr.save();
+            setColour(cr, palette.shadow);
+            roundedPath(cr, pillX + 1, pillY + 3, pillWidth, pillHeight,
+                pillHeight / 2);
+            cr.fill();
+            cr.restore();
+            setColour(cr, palette.titlebar);
+            roundedPath(cr, pillX, pillY, pillWidth, pillHeight,
+                pillHeight / 2);
+            cr.fill();
+            // The icon on the left doubles as the drag handle.
+            setColour(cr, palette.circle);
+            cr.newSubPath();
+            cr.arc(pillX + 13, mid, 4, 0, Math.PI * 2);
+            cr.fill();
+            setColour(cr, palette.text);
+            for (let i = 0; i < 3; i++) {
+                cr.newSubPath();
+                cr.arc(pillX + pillWidth - 14 - i * 15, mid, 4, 0,
+                    Math.PI * 2);
+                cr.fill();
+            }
+            drawPointer(cr, pillX + pillWidth - 18, y - 2, palette);
         } else if (mode === 'sliding') {
             // Show the bar halfway out so the slide reads as motion.
             const reveal = Math.round(barHeight * 0.82);

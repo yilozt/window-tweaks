@@ -153,6 +153,9 @@ check('the preview shows a window', alwaysShot
 check('the always preview draws a titlebar strip', alwaysShot && borderShot
     ? pixelAt(alwaysShot, 160, 26).r < pixelAt(borderShot, 160, 26).r
     : false);
+check('the border preview draws the hover cluster', borderShot
+    ? pixelAt(borderShot, 273, 39).r < 120
+    : false);
 
 const height = find(window, 'ssd-prefs-titlebar-height');
 check('the window has a titlebar height row', height !== null);

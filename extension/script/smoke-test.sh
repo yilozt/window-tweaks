@@ -454,7 +454,49 @@ check 'the frame switches to the border chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* border' && echo 1 || echo 0)"
 check 'the compact border draws no shadow' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'shadow .* border' && echo 1 || echo 0)"
+BORDER_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", [])), None)')
+check 'the compact border keeps its cluster hidden' \
+    "$([ "$BORDER_BAR" = False ] && echo 1 || echo 0)" "visible=$BORDER_BAR"
 call "$HOOK.CaptureStage" "$STATE/chrome-border.png"
+
+BX=$(field 'd["windows"][0]["frame_rect"]["x"]')
+BY=$(field 'd["windows"][0]["frame_rect"]["y"]')
+BW=$(field 'd["windows"][0]["frame_rect"]["width"]')
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((BX + BW / 2))" "$((BY + 2))"
+sleep 0.5
+check 'hovering the top edge opens the compact cluster' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'cluster .* open' && echo 1 || echo 0)"
+BORDER_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", [])), None)')
+BC_X=$(field 'next((f.get("titlebar_x") for f in d.get("frames", [])), -1)')
+BC_W=$(field 'next((f.get("titlebar_width") for f in d.get("frames", [])), 0)')
+check 'the opened cluster is visible' \
+    "$([ "$BORDER_BAR" = True ] && [ "$BC_W" -gt 0 ] && echo 1 || echo 0)" \
+    "visible=$BORDER_BAR width=$BC_W"
+check 'the cluster is small and sits at the right of the window' \
+    "$([ "$BC_W" -lt $((BW / 2)) ] && [ $((BC_X - BX)) -gt $((BW / 2)) ] &&
+       echo 1 || echo 0)" \
+    "x=$BC_X width=$BC_W window=$BX,$BW"
+call "$HOOK.CaptureStage" "$STATE/chrome-border-hover.png"
+
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((BC_X + 20))" "$((BY + 24))"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((BC_X + 80))" "$((BY + 24))"
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+MOVED_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+check 'dragging the cluster moves the window' \
+    "$([ $((MOVED_X - BX)) -ge 50 ] && [ $((MOVED_X - BX)) -le 70 ] &&
+       echo 1 || echo 0)" "dx=$((MOVED_X - BX))"
+
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((MOVED_X + BW / 2))" "$((BY + 200))"
+sleep 0.6
+check 'leaving the cluster closes it' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'cluster .* close' && echo 1 || echo 0)"
 
 echo "== sliding titlebar mode =="
 MARK=$(wc -l < "$LOG")

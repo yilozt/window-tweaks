@@ -146,6 +146,25 @@ check 'the application icon sits right of the title' \
        echo 1 || echo 0)" \
     "icon=$ICON_X title=$TITLE_X"
 
+echo "== compact border cluster in RTL =="
+SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
+gsettings --schemadir "$SCHEMA" set \
+    org.gnome.shell.extensions.ssd-frame chrome-mode border
+sleep 0.5
+call "$HOOK.Warmup"
+BX=$(field 'd["windows"][0]["frame_rect"]["x"]')
+BY=$(field 'd["windows"][0]["frame_rect"]["y"]')
+BW=$(field 'd["windows"][0]["frame_rect"]["width"]')
+call "$HOOK.PointerMove" "$((BX + BW / 2))" "$((BY + 2))"
+sleep 0.5
+CLUSTER_X=$(field 'next((f.get("titlebar_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
+CLUSTER_W=$(field 'next((f.get("titlebar_width") for f in d["frames"] if f.get("title") == "probe-default"), 0)')
+check 'the compact cluster opens at the left in RTL' \
+    "$([ "$CLUSTER_W" -gt 0 ] && [ $((CLUSTER_X - BX)) -lt $((BW / 2)) ] &&
+       echo 1 || echo 0)" \
+    "x=$CLUSTER_X width=$CLUSTER_W window=$BX,$BW"
+call "$HOOK.CaptureStage" "$STATE/rtl-border.png"
+
 echo "== hover capsule in RTL =="
 SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
 gsettings --schemadir "$SCHEMA" set \

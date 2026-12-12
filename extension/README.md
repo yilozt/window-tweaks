@@ -13,8 +13,10 @@ Current behaviour:
   moved down once when the tag appears;
 - `chrome-mode=border`: no strip and no titlebar; a 1 px frame follows the
   client rect, all four content corners are rounded and the frame has no
-  shadow; move such a window with Super+drag (the edge strips still resize
-  it);
+  shadow; hovering the top edge fades in a small icon-and-controls cluster at
+  the top right, which drags the window and carries minimize/maximize/close,
+  so the compact mode needs no keyboard (Super+drag still works, and the edge
+  strips resize it);
 - `chrome-mode=sliding`: the same compact outline, with a hidden titlebar that
   slides down over the content when the pointer reaches the top edge and
   retracts when the pointer leaves the bar; the frame clips the bar to the
@@ -143,11 +145,11 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 299 checks
+extension/script/smoke-test.sh       # 313 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
-extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 14 checks
+extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 18 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
-extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
+extension/script/smoke-rtl.sh        # forced RTL direction, 8 checks
 extension/script/latency-check.sh    # native vs the proxy route
 ```
 
@@ -158,7 +160,9 @@ decoration proxy around the bundled GTK client and checks:
 
 - the proxy tags `ssd-frame:ssd` and the Shell decorates the window;
 - the client is moved down by the titlebar height;
-- switching `chrome-mode` to border gives the strip back to the client;
+- switching `chrome-mode` to border gives the strip back to the client and
+  opens a small icon-and-controls cluster on a top-edge hover, which drags
+  the window;
   switching to sliding keeps the strip free and slides the titlebar out on a
   top-edge hover; switching to capsule keeps it free and fades the pill in on
   a top-edge hover; switching back reserves it again;

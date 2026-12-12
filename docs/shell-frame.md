@@ -242,8 +242,11 @@ strip in the same motion, so the bar always follows the pointer.
 `chrome-mode=border` skips the titlebar reservation entirely: the client keeps
 the rect Mutter gave it and the frame actor draws a 1 px outline around the
 content, with all four corners rounded by the content shader and no shadow.
-The titlebar actor is hidden, so moving such a window uses Mutter's native
-Super+drag gesture rather than the frame drag.
+The titlebar actor stays hidden until the pointer reaches the top edge; then a
+small pill with the application icon and the window controls fades in at the
+top-right (top-left in RTL), like a tablet window, and fades out when the
+pointer leaves it. The icon end of the pill is a drag area, so the compact
+mode stays usable with a mouse; Super+drag still works too.
 
 `chrome-mode=sliding` also reserves no strip and keeps the same outline. Its
 titlebar stays hidden until the pointer reaches the top edge of the content:
@@ -591,7 +594,7 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (299 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (313 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   sampled frame rims, a proxy started before the extension, a
@@ -603,7 +606,8 @@ Acceptance:
   libadwaita style parsing checks, the headerbar shade and control contrast
   of a decorated window and its high-contrast fallback, a drag
   out of the top-edge overlay and back, a chrome release that leaves a tiled
-  overlay window in place, and the preferences window driven row by row with
+  overlay window in place, the compact border's hover cluster and its drag,
+  and the preferences window driven row by row with
   all four chrome previews rendered offscreen),
   Qt client,
   two-monitor test,
@@ -613,8 +617,9 @@ Acceptance:
   Open: real-session scanout and hardware fractional-scale/RTL checks.
 - **P6 — chrome modes and window colours. Done.** `chrome-mode`
   selects `always` (the reserved titlebar), `border` (a 1 px frame around the
-  content with no reserved strip, all four content corners rounded and no
-  shadow), `sliding` (the same compact outline, with a titlebar that slides
+  content with no reserved strip, all four content corners rounded, no shadow
+  and a small icon-and-controls cluster on a top-edge hover), `sliding` (the
+  same compact outline, with a titlebar that slides
   out over the content when the pointer reaches the top edge and retracts when
   it leaves) or `capsule` (the same compact outline with a centred titlebar
   pill that floats over the content and fades in on hover). An app rule can
@@ -652,7 +657,7 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 299 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 313 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, colour sampling of a live
   window and the sampled frame rim, the libadwaita rim and its high-contrast
@@ -662,7 +667,8 @@ Acceptance:
   shade and control contrast, drag,
   maximize/panel/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, a chrome
-  release on a tiled overlay window, settings,
+  release on a tiled overlay window, the compact border's hover cluster and
+  its drag, settings,
   app rule, dialog controls, close, Qt client, backdrop,
   a disabled/re-enabled extension, dialog decoration, the session installer,
   the proxy connectivity check, the upstream override and its self-socket
@@ -705,7 +711,7 @@ Acceptance:
   round(37 * scale) stage pixels, moving a window between the monitors and
   changing the scale under it updates both and back, and the compact border
   stays one logical CSS pixel while the frame grows by the scaled width per
-  side (14 checks).
+  side and the compact hover cluster (18 checks).
 - `extension/script/smoke-hotplug.sh`: unplugs the second virtual monitor
   through DisplayConfig while a decorated window sits on it, then plugs it
   back; the frame follows onto the remaining monitor and back, the window and
@@ -713,7 +719,7 @@ Acceptance:
   (13 checks). `set-monitor-layout.gjs` applies the kept monitor subset.
 - `extension/script/smoke-rtl.sh`: forces Clutter's text direction to RTL
   (no RTL locale needed); the controls move to the left and the title/icon to
-  the right (3 checks).
+  the right; the compact cluster opens on the left (8 checks).
 - `extension/script/latency-check.sh`: native vs the decoration-proxy route
   with the raw presentation probe, 180 frames, pass/fail on the acceptance
   budget.

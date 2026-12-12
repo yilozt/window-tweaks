@@ -33,6 +33,9 @@ const SNAP_THRESHOLD = 16;
 const BORDER_WIDTH = 1;
 const HOVER_POLL_MS = 50;
 const CAPSULE_MAX_WIDTH = 460;
+// The compact border's hover cluster: icon, the three window controls, the
+// titlebar padding and the spacing between them, in logical pixels.
+const BORDER_CLUSTER_WIDTH = 118;
 
 /**
  * A frame is created only once a window carries the SSD tag. It owns:
@@ -122,8 +125,8 @@ export class Frame {
             x_expand: true,
             visible: !this._compactMode(),
         });
-        if (this._capsuleMode())
-            this.titlebar.add_style_class_name('ssd-frame-capsule');
+        if (this._floatingBar())
+            this.titlebar.add_style_class_name('ssd-frame-floating');
         this.actor.add_child(this.titlebar);
 
         // Only this box starts a move grab. The window controls are a sibling,
@@ -145,7 +148,9 @@ export class Frame {
             y_align: Clutter.ActorAlign.CENTER,
         });
         this.title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-        this.title.visible = this._showTitle;
+        // The compact border has no titlebar of its own: its hover cluster
+        // carries only the icon and the controls, like a tablet window.
+        this.title.visible = this._showTitle && !this._borderMode();
         this.dragBox.add_child(this.title);
 
         this.controls = new St.BoxLayout({
@@ -293,12 +298,12 @@ export class Frame {
         const bg = sampled?.titlebarBg ?? userBg ?? systemBg;
         const fg = sampled?.titlebarFg ?? style?.headerbarFg ??
             system?.headerbarFg;
-        const radius = this._capsuleMode()
+        const radius = this._floatingBar()
             ? `border-radius: ${Math.round(this.height / 2)}px;`
             : this._flatTitlebar()
                 ? 'border-radius: 0;'
                 : `border-radius: ${this._radii[0]}px ${this._radii[1]}px 0 0;`;
-        const shade = this._capsuleMode() ? null : this._titlebarShade();
+        const shade = this._floatingBar() ? null : this._titlebarShade();
         // High contrast draws its own separator as a border, so the controls
         // keep the CSS palette there.
         const contrast = this._themeMode === 'hc' ? null : chromeContrast(fg);
@@ -398,6 +403,21 @@ export class Frame {
     }
 
     /**
+     * A pill that floats over the content: the capsule's title pill, and the
+     * compact border's hover cluster. Both need the pill radius and the
+     * floating edge instead of the titlebar corners.
+     */
+    _floatingBar() {
+        return this._capsuleMode() || this._borderMode();
+    }
+
+    /** The compact border reveals its controls cluster only while hovered. */
+    _borderRevealed() {
+        return this._borderMode() &&
+            (this._capsuleOpen || this._capsuleClosing);
+    }
+
+    /**
      * Border, sliding and capsule chrome reserve no strip: the client keeps
      * the rect Mutter gave it and the frame follows it (with an outline)
      * instead.
@@ -407,7 +427,7 @@ export class Frame {
     }
 
     _hoverPollMode() {
-        return this._sliding() || this._capsuleMode();
+        return this._sliding() || this._capsuleMode() || this._borderMode();
     }
 
     _borderWidth() {
@@ -432,10 +452,11 @@ export class Frame {
         this._closeCapsule(true);
         this._chromeMode = next;
         this.actor.clip_to_allocation = this._sliding();
-        if (this._capsuleMode())
-            this.titlebar.add_style_class_name('ssd-frame-capsule');
+        if (this._floatingBar())
+            this.titlebar.add_style_class_name('ssd-frame-floating');
         else
-            this.titlebar.remove_style_class_name('ssd-frame-capsule');
+            this.titlebar.remove_style_class_name('ssd-frame-floating');
+        this.title.visible = this._showTitle && !this._borderMode();
         if (this._compactMode()) {
             this.actor.add_style_class_name('ssd-frame-border');
             this.titlebar.visible = false;
@@ -487,7 +508,7 @@ export class Frame {
         }
         if (showTitle !== undefined && showTitle !== this._showTitle) {
             this._showTitle = showTitle;
-            this.title.visible = showTitle;
+            this.title.visible = showTitle && !this._borderMode();
         }
         if (height !== undefined && height !== this._baseHeight) {
             // Reserved mode moved the client down by the old height; move it
@@ -636,8 +657,9 @@ export class Frame {
             return;
         try {
             // The capsule floats over the content while it is out, so the
-            // whole frame (outline included) stays above the client there.
-            if (this._overlay || this._capsuleMode())
+            // whole frame (outline included) stays above the client there; the
+            // compact border does the same while its hover cluster is out.
+            if (this._overlay || this._capsuleMode() || this._borderRevealed())
                 global.window_group.set_child_above_sibling(this.actor, actor);
             else
                 global.window_group.set_child_below_sibling(this.actor, actor);
@@ -845,19 +867,34 @@ export class Frame {
             this.actor.set_size(width, height + this.height);
             this._layoutShadowLayers(width, height + this.height);
         }
-        if (this._capsuleMode()) {
-            // A pill centred over the top of the content, inside the outline.
+        if (this._floatingBar()) {
+            // A pill floating over the top of the content, inside the outline:
+            // the capsule centres the title pill, the compact border keeps a
+            // small controls cluster against the top-right (top-left in RTL).
             const border = this._borderWidth();
             const inset = Math.max(2, Math.round(6 * this._scale));
-            const maxWidth = Math.round(CAPSULE_MAX_WIDTH * this._scale);
-            const capsuleWidth = Math.max(1,
-                Math.min(width - 2 * inset, maxWidth));
-            const x = Math.round((width + 2 * border - capsuleWidth) / 2);
+            let pillWidth;
+            let x;
+            if (this._capsuleMode()) {
+                const maxWidth = Math.round(CAPSULE_MAX_WIDTH * this._scale);
+                pillWidth = Math.max(1, Math.min(width - 2 * inset,
+                    maxWidth));
+                x = Math.round((width + 2 * border - pillWidth) / 2);
+            } else {
+                // The cluster keeps the icon and the controls; its width is
+                // fixed in logical pixels, so it grows with the monitor scale.
+                pillWidth = Math.max(1, Math.min(width - 2 * inset,
+                    Math.round(BORDER_CLUSTER_WIDTH * this._scale)));
+                const rtl = this.titlebar.get_text_direction() ===
+                    Clutter.TextDirection.RTL;
+                x = rtl ? border + inset
+                    : width + border - inset - pillWidth;
+            }
             this._capsuleGeometry = {x, y: border + inset,
-                width: capsuleWidth, height: this.height};
+                width: pillWidth, height: this.height};
             this.titlebar.visible = this._capsuleOpen || this._capsuleClosing;
             this.titlebar.set_position(x, border + inset);
-            this.titlebar.set_size(capsuleWidth, this.height);
+            this.titlebar.set_size(pillWidth, this.height);
             this._applyTitlebarStyle();
         } else {
             this.titlebar.visible = !this._compactMode() ||
@@ -1196,13 +1233,13 @@ export class Frame {
     }
 
     /**
-     * The capsule is a pill that floats over the top of the content. It opens
-     * when the pointer reaches the window's top edge (or the pill itself) and
-     * fades away once the pointer leaves both, so it never costs the client
-     * any geometry.
+     * The floating pill of the capsule, or the compact border's controls
+     * cluster. It opens when the pointer reaches the window's top edge (or the
+     * pill itself) and fades away once the pointer leaves both, so it never
+     * costs the client any geometry.
      */
     _updateCapsule(x, y) {
-        if (this._destroyed || this._closing || !this._capsuleMode() ||
+        if (this._destroyed || this._closing || !this._floatingBar() ||
             this._drag || this._capsuleClosing)
             return;
         const r = this.win.get_frame_rect();
@@ -1229,6 +1266,9 @@ export class Frame {
         this._capsuleOpen = true;
         this._lastLayout = null;
         this._layout();
+        // The compact border keeps the frame under the client while its
+        // cluster is hidden; raise it so the pill is clickable.
+        this.restack();
         this.titlebar.remove_transition('opacity');
         this.titlebar.opacity = 0;
         this.titlebar.ease({
@@ -1236,7 +1276,8 @@ export class Frame {
             duration: 120,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
         });
-        console.log(`[ssd-frame-shell] capsule ${this.win.get_id()} open ` +
+        console.log(`[ssd-frame-shell] ${this._pillName()} ` +
+            `${this.win.get_id()} open ` +
             `y=${r.y} width=${this._capsuleGeometry?.width ?? 0}`);
     }
 
@@ -1253,6 +1294,7 @@ export class Frame {
             }
             this._lastLayout = null;
             this._layout();
+            this.restack();
             return;
         }
         this._capsuleClosing = true;
@@ -1268,9 +1310,18 @@ export class Frame {
                 this.titlebar.visible = false;
                 this._lastLayout = null;
                 this._layout();
-                console.log(`[ssd-frame-shell] capsule ${this.win.get_id()} close`);
+                // The compact border returns under the client, so the outline
+                // no longer sits over the content.
+                this.restack();
+                console.log(`[ssd-frame-shell] ${this._pillName()} ` +
+                    `${this.win.get_id()} close`);
             },
         });
+    }
+
+    /** The log name of the floating pill for the current chrome mode. */
+    _pillName() {
+        return this._borderMode() ? 'cluster' : 'capsule';
     }
 
     _buildResizeLayer() {

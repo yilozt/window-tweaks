@@ -237,6 +237,11 @@ EXPECTED_RADII="$(python3 -c "print(' '.join([str(round(15 * $SCALE3))] * 4))")"
 check 'the compact content radii follow the monitor scale' \
     "$([ "$RADII" = "$EXPECTED_RADII" ] && echo 1 || echo 0)" \
     "radii=${RADII:-none} expected=$EXPECTED_RADII"
+CLUSTER=$(field 'next((f.get("titlebar_width") for f in d["frames"] if f.get("title") == "probe-default"), 0)')
+EXPECTED_CLUSTER=$(python3 -c "print(round(118 * $SCALE3))")
+check 'the compact hover cluster follows the monitor scale' \
+    "$([ "$CLUSTER" = "$EXPECTED_CLUSTER" ] && echo 1 || echo 0)" \
+    "width=$CLUSTER expected=$EXPECTED_CLUSTER"
 gsettings --schemadir "$SCHEMA" set \
     org.gnome.shell.extensions.ssd-frame chrome-mode always
 sleep 0.4

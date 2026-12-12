@@ -140,7 +140,7 @@ SSD window (`probe-default`) and quits after 12 seconds; set
 
 | value | KDE `default_mode` | tagged SSD |
 | --- | --- | --- |
-| `gtk-default` (default) | `SERVER` | a GTK default-titlebar window that uses SSD without a per-surface request; explicit xdg/KDE server-side requests |
+| `gtk-default` (default) | `SERVER` | a KDE-only window that relies on the default without a per-surface request; explicit xdg/KDE server-side requests. A client that bound xdg-decoration and created no object is frameless |
 | `explicit` | `CLIENT` | only an explicit request (KDE `create` / `request_mode=SERVER`, xdg `set_mode(SERVER_SIDE)`) |
 
 GTK3/GTK4 still negotiate decorations through the legacy KDE protocol;
@@ -176,8 +176,10 @@ The `SSD_DECORATION_TEST_*` variables belong to the bundled test client
 ## Limits
 
 - X11/Xwayland clients are not tagged yet.
-- `gtk-default` tags a decorated GTK window that the app made frameless; hide
-  the bar per window once the Shell side has per-app rules.
+- `gtk-default` cannot tell a frameless KDE-only window from a
+  default-titlebar one; both are tagged SSD. A client that binds
+  xdg-decoration (Qt, Chromium, SDL) and creates no object is classified as
+  frameless.
 - Toplevels tagged after they map are picked up by the extension's poll, but
   the proxy's decision is per toplevel at creation time.
 - Readiness is checked when each client connects: the extension writes

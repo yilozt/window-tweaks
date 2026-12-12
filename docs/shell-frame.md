@@ -103,8 +103,9 @@ overlay probe):
   - `ssd-frame:csd` — client keeps client-side decoration;
   - `ssd-frame:none` — no decoration protocol or frameless.
 - Keep the existing classification rules: xdg-decoration `set_mode`, KDE
-  `request_mode`, geometry-inset detection for GTK/KDE windows, optional
-  launch hint and learned per-app cache.
+  `request_mode`, geometry-inset detection for KDE-only windows
+  (a client that bound xdg-decoration and created no object is frameless),
+  optional launch hint and learned per-app cache.
 - Pass the original PID/app id through; the Shell reads
   `Meta.Window.get_tag()`, `get_wm_class()`, `get_gtk_application_id()`.
 

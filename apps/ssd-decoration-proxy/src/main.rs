@@ -16,9 +16,11 @@
 //! The decision follows `SSD_DECORATION_POLICY`:
 //!
 //! - `gtk-default` (default): the KDE manager advertises `default_mode=SERVER`.
-//!   GTK default-titlebar windows use SSD without creating a per-surface
-//!   decoration object, so a zero-origin toplevel from a KDE client is tagged
-//!   `ssd-frame:ssd`.
+//!   A KDE-only client may rely on that default without creating a
+//!   per-surface decoration object, so a zero-origin toplevel from such a
+//!   client is tagged `ssd-frame:ssd`. A client that bound
+//!   xdg-decoration but created no object for the toplevel asked for a
+//!   frameless window and keeps `ssd-frame:none`.
 //! - `explicit`: the KDE manager advertises `default_mode=CLIENT`, so GTK
 //!   default-titlebar windows keep CSD. Only an explicit KDE `create` /
 //!   `request_mode=SERVER` or `zxdg_toplevel_decoration_v1.set_mode(SERVER)`
@@ -438,13 +440,18 @@ fn decide_tag(state: &ClientState, win: &WinInfo) -> Option<TagDecision> {
             Some(TagDecision::Inferred("ssd-frame:csd"))
         }
         Some(_) => {
-            // No per-surface decoration object and no CSD inset. Under
-            // `gtk-default` a KDE-bound client may still rely on the KDE
-            // default mode (`SERVER`); under `explicit` the default mode is
-            // `CLIENT`, so this is an unrequested/frameless toplevel.
-            Some(TagDecision::Inferred(
-                state.policy.unrequested_origin_tag(state.kde_bound.get()),
-            ))
+            // No per-surface decoration object and no CSD inset. A client
+            // that bound xdg-decoration and created no object for this
+            // toplevel asked for no decoration (a frameless window); the
+            // KDE default cannot apply to it. Only a KDE-only client
+            // may rely on the KDE default mode.
+            if state.xdg_bound.get() {
+                Some(TagDecision::Inferred("ssd-frame:none"))
+            } else {
+                Some(TagDecision::Inferred(
+                    state.policy.unrequested_origin_tag(state.kde_bound.get()),
+                ))
+            }
         }
         // Under `explicit` an unrequested toplevel is none even before it
         // reports geometry. Under `gtk-default`, wait for geometry: an absent
@@ -1081,7 +1088,30 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_upstream;
+    use super::{decide_tag, resolve_upstream, ClientState, DecorationPolicy, WinInfo};
+
+    fn origin_window() -> WinInfo {
+        WinInfo {
+            geometry: Some([0, 0, 100, 100]),
+            ..WinInfo::default()
+        }
+    }
+
+    #[test]
+    fn xdg_client_without_a_decoration_object_is_frameless() {
+        let state = ClientState::new(DecorationPolicy::GtkDefault, false);
+        state.xdg_bound.set(true);
+        let tag = decide_tag(&state, &origin_window()).unwrap().tag();
+        assert_eq!(tag, "ssd-frame:none");
+    }
+
+    #[test]
+    fn kde_only_origin_window_uses_the_default_mode() {
+        let state = ClientState::new(DecorationPolicy::GtkDefault, false);
+        state.kde_bound.set(true);
+        let tag = decide_tag(&state, &origin_window()).unwrap().tag();
+        assert_eq!(tag, "ssd-frame:ssd");
+    }
 
     #[test]
     fn upstream_prefers_the_explicit_variable() {

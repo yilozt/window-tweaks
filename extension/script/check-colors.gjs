@@ -7,9 +7,11 @@
 // a failure.
 
 import {
+    chromeContrast,
     deriveChromeColors,
     luminance,
     mix,
+    parseCssColor,
     toHex,
 } from '../lib/contentColors.js';
 
@@ -70,6 +72,38 @@ same('toHex clamps out-of-range channels',
     toHex({r: -10, g: 300, b: 12.6}), '#00ff0d');
 same('missing channels read as black',
     deriveChromeColors({r: 12}).titlebarBg, '#080000');
+
+check('parseCssColor reads a hex colour', (() => {
+    const c = parseCssColor('#3584e4');
+    return c.r === 0x35 && c.g === 0x84 && c.b === 0xe4;
+})());
+check('parseCssColor expands a short hex colour', (() => {
+    const c = parseCssColor('#abc');
+    return c.r === 0xaa && c.g === 0xbb && c.b === 0xcc;
+})());
+check('parseCssColor ignores the alpha of a long hex colour', (() => {
+    const c = parseCssColor('#11223344');
+    return c.r === 0x11 && c.g === 0x22 && c.b === 0x33;
+})());
+check('parseCssColor reads the comma rgba form', (() => {
+    const c = parseCssColor('rgba(0, 0, 6, 0.5)');
+    return c.r === 0 && c.g === 0 && c.b === 6;
+})());
+check('parseCssColor reads GTK rgb with a slash', (() => {
+    const c = parseCssColor('rgb(0 0 6 / 80%)');
+    return c.r === 0 && c.g === 0 && c.b === 6;
+})());
+same('parseCssColor drops a keyword', parseCssColor('white'), null);
+same('parseCssColor drops a var() reference',
+    parseCssColor('var(--headerbar-fg-color)'), null);
+same('parseCssColor drops a malformed hex', parseCssColor('#12345'), null);
+
+same('white titlebar text draws on-dark controls',
+    chromeContrast('#ffffff'), 'on-dark');
+same('dark titlebar text draws on-light controls',
+    chromeContrast('#1e1e1e'), 'on-light');
+same('an unreadable foreground keeps the theme controls',
+    chromeContrast(null), null);
 
 if (failures > 0) {
     print(`failures: ${failures}`);

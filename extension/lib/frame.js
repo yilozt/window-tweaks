@@ -15,7 +15,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {RoundedContentEffect} from './decorationEffect.js';
-import {deriveChromeColors} from './contentColors.js';
+import {chromeContrast, deriveChromeColors} from './contentColors.js';
 import {sampleWindowColor} from './windowColors.js';
 
 export const TAG_SSD = 'ssd-frame:ssd';
@@ -82,6 +82,8 @@ export class Frame {
         this._shadowSource = null;
         this._themeMode = null;
         this._titlebarStyle = null;
+        this._titlebarContrast = null;
+        this._titlebarInfo = null;
         this._buttonStyle = null;
         this._accent = options.accent ?? '#3584e4';
         this._autoColors = options.autoColors ?? false;
@@ -234,9 +236,9 @@ export class Frame {
     }
 
     /**
-     * Headerbar colours and radius. The capsule floats over the content, so
-     * it always uses a full pill radius instead of the titlebar's top-only
-     * corners.
+     * Headerbar colours, radius and the libadwaita separator. The capsule
+     * floats over the content, so it always uses a full pill radius and keeps
+     * its own CSS shadow instead of the headerbar shade.
      */
     _applyTitlebarStyle() {
         if (this._destroyed || !this.titlebar)
@@ -250,9 +252,15 @@ export class Frame {
         const radius = this._capsuleMode()
             ? `border-radius: ${Math.round(this.height / 2)}px;`
             : `border-radius: ${this._radii[0]}px ${this._radii[1]}px 0 0;`;
+        const shade = this._capsuleMode() ? null : this._titlebarShade();
+        // High contrast draws its own separator as a border, so the controls
+        // keep the CSS palette there.
+        const contrast = this._themeMode === 'hc' ? null : chromeContrast(fg);
+        this._setTitlebarContrast(contrast);
         const text = radius +
             (bg ? ` background-color: ${bg};` : '') +
-            (fg ? ` color: ${fg};` : '');
+            (fg ? ` color: ${fg};` : '') +
+            (shade ? ` box-shadow: inset 0 -1px ${shade};` : '');
         if (this._titlebarStyle !== text) {
             this._titlebarStyle = text;
             this.titlebar.set_style(text);
@@ -264,6 +272,45 @@ export class Frame {
                 this.closeButton])
                 button.set_style(buttonStyle);
         }
+        const info = `shade=${shade ?? 'none'} controls=${contrast ?? 'theme'}`;
+        if (this._titlebarInfo !== info) {
+            this._titlebarInfo = info;
+            console.log(`[ssd-frame-shell] titlebar ${this.win.get_id()} ` +
+                info);
+        }
+    }
+
+    /**
+     * libadwaita's 1 px headerbar separator for the current theme. High
+     * contrast uses the CSS border instead.
+     */
+    _titlebarShade() {
+        if (this._themeMode === 'hc')
+            return null;
+        const style = this._systemStyle;
+        if (!style)
+            return null;
+        return this._themeMode === 'dark'
+            ? (style.headerbarShadeDark ?? style.headerbarShade)
+            : style.headerbarShade;
+    }
+
+    /**
+     * The window controls draw a circle in their own foreground colour, so
+     * the circle follows the sampled or gtk.css headerbar text. Without one,
+     * the light/dark theme class owns the controls.
+     */
+    _setTitlebarContrast(contrast) {
+        if (this._destroyed || !this.titlebar)
+            return;
+        const name = contrast ? `ssd-frame-${contrast}` : null;
+        if (this._titlebarContrast === name)
+            return;
+        if (this._titlebarContrast)
+            this.titlebar.remove_style_class_name(this._titlebarContrast);
+        this._titlebarContrast = name;
+        if (name)
+            this.titlebar.add_style_class_name(name);
     }
 
     _borderMode() {

@@ -111,31 +111,73 @@
     spacing: 2px;
 }
 
+/* Window controls: libadwaita draws each control's icon on a faint circle of
+ * the headerbar foreground (10%, 15% on hover, 30% while pressed) and a close
+ * button is the same neutral circle, not red. The on-dark/on-light classes
+ * repeat that with the sampled or gtk.css foreground colour, which the light
+ * and dark theme classes do not know about. */
 .ssd-frame-button {
-    border-radius: 6px;
+    border-radius: 9999px;
     padding: 5px;
 }
 
 .ssd-frame-light .ssd-frame-button {
-    color: rgba(0, 0, 0, 0.72);
+    color: rgba(0, 0, 0, 0.80);
+    background-color: rgba(0, 0, 0, 0.08);
 }
 
 .ssd-frame-light .ssd-frame-button:hover {
-    background-color: rgba(0, 0, 0, 0.08);
-    color: rgba(0, 0, 0, 0.9);
+    background-color: rgba(0, 0, 0, 0.12);
+    color: rgba(0, 0, 0, 0.90);
+}
+
+.ssd-frame-light .ssd-frame-button:active {
+    background-color: rgba(0, 0, 0, 0.24);
 }
 
 .ssd-frame-dark .ssd-frame-button {
-    color: rgba(255, 255, 255, 0.72);
+    color: rgba(255, 255, 255, 0.80);
+    background-color: rgba(255, 255, 255, 0.10);
 }
 
 .ssd-frame-dark .ssd-frame-button:hover {
-    background-color: rgba(255, 255, 255, 0.12);
+    background-color: rgba(255, 255, 255, 0.15);
     color: #ffffff;
 }
 
+.ssd-frame-dark .ssd-frame-button:active {
+    background-color: rgba(255, 255, 255, 0.30);
+}
+
+.ssd-frame-on-light .ssd-frame-button {
+    background-color: rgba(0, 0, 0, 0.08);
+}
+
+.ssd-frame-on-light .ssd-frame-button:hover {
+    background-color: rgba(0, 0, 0, 0.12);
+}
+
+.ssd-frame-on-light .ssd-frame-button:active {
+    background-color: rgba(0, 0, 0, 0.24);
+}
+
+.ssd-frame-on-dark .ssd-frame-button {
+    background-color: rgba(255, 255, 255, 0.10);
+}
+
+.ssd-frame-on-dark .ssd-frame-button:hover {
+    background-color: rgba(255, 255, 255, 0.15);
+}
+
+.ssd-frame-on-dark .ssd-frame-button:active {
+    background-color: rgba(255, 255, 255, 0.30);
+}
+
+/* High contrast keeps a ring around each control, as libadwaita does. */
 .ssd-frame-hc .ssd-frame-button {
     color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 0 0 1px #ffffff;
 }
 
 .ssd-frame-hc .ssd-frame-button:hover {
@@ -143,8 +185,8 @@
     color: #000000;
 }
 
-.ssd-frame-close:hover {
-    background-color: #e01b24;
+.ssd-frame-hc .ssd-frame-button:active {
+    background-color: rgba(255, 255, 255, 0.30);
     color: #ffffff;
 }
 

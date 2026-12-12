@@ -284,6 +284,17 @@ check 'libadwaita supplies a high-contrast shadow' \
 check 'libadwaita supplies a dialog shadow' \
     "$(grep -qF 'dialog-shadow=yes' "$LOG" && echo 1 || echo 0)"
 
+# The headerbar separator and the control circles come from the installed
+# libadwaita stylesheet, so the shade is the light or the dark one.
+TITLEBAR_LINE=$(grep -F '[ssd-frame-shell] titlebar ' "$LOG" | tail -n 1)
+check 'the titlebar draws the libadwaita headerbar shade' \
+    "$(printf '%s\n' "$TITLEBAR_LINE" |
+        grep -qE 'shade=rgba\(0, 0, 6, 0\.(12|36)\)' && echo 1 || echo 0)" \
+    "${TITLEBAR_LINE##*] }"
+check 'the controls circle in the gtk.css headerbar text colour' \
+    "$(printf '%s\n' "$TITLEBAR_LINE" | grep -qF 'controls=on-dark' &&
+        echo 1 || echo 0)" "${TITLEBAR_LINE##*] }"
+
 # The frame reserves a titlebar strip: the client moves down by exactly the
 # titlebar height from Mutter's placement. The extension logs both values.
 RESERVE=$(sed -n 's/.*reserve [0-9]* y \([0-9]*\) -> \([0-9]*\).*/\1 \2/p' \
@@ -315,8 +326,19 @@ gsettings set org.gnome.desktop.a11y.interface high-contrast true
 sleep 0.6
 check 'the high-contrast theme reaches the frame' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'theme .* hc' && echo 1 || echo 0)"
+HIGH_TITLEBAR=$(tail -n +$((MARK + 1)) "$LOG" |
+    grep -F '[ssd-frame-shell] titlebar ' | tail -n 1)
+check 'high contrast drops the headerbar shade for its border' \
+    "$(printf '%s\n' "$HIGH_TITLEBAR" | grep -qF 'shade=none' &&
+        echo 1 || echo 0)" "${HIGH_TITLEBAR##*] }"
+MARK=$(wc -l < "$LOG")
 gsettings set org.gnome.desktop.a11y.interface high-contrast false
 sleep 0.4
+LIGHT_TITLEBAR=$(tail -n +$((MARK + 1)) "$LOG" |
+    grep -F '[ssd-frame-shell] titlebar ' | tail -n 1)
+check 'the headerbar shade returns after high contrast' \
+    "$(printf '%s\n' "$LIGHT_TITLEBAR" | grep -qF 'shade=rgba(' &&
+        echo 1 || echo 0)" "${LIGHT_TITLEBAR##*] }"
 
 echo "== settings =="
 SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
@@ -1309,6 +1331,22 @@ while IFS= read -r line; do
 done <"$COLORS_LOG"
 if [ "$COLORS_STATUS" != 0 ]; then
     sed 's/^/     /' "$COLORS_LOG" | tail -n 20 >&2
+fi
+
+echo "== window style parsing =="
+STYLE_LOG=$STATE/style.log
+gjs -m "$HERE/check-style.gjs" >"$STYLE_LOG" 2>&1
+STYLE_STATUS=$?
+check 'the libadwaita style checks exit cleanly' \
+    "$([ "$STYLE_STATUS" = 0 ] && echo 1 || echo 0)"
+while IFS= read -r line; do
+    case "$line" in
+        "ok "*) check "${line#ok }" 1 ;;
+        "fail "*) check "${line#fail }" 0 ;;
+    esac
+done <"$STYLE_LOG"
+if [ "$STYLE_STATUS" != 0 ]; then
+    sed 's/^/     /' "$STYLE_LOG" | tail -n 20 >&2
 fi
 
 echo "== preferences window =="

@@ -44,9 +44,13 @@ Current behaviour:
   minimized, fullscreen, off the active workspace, and when the client actor
   is hidden;
 - chrome follows the Shell's colour scheme (light, dark, high contrast) with
-  libadwaita headerbar colours; a short gjs probe reads the installed
-  libadwaita stylesheet for the default radius (15 px) and its three-layer
-  window shadow, and `~/.config/gtk-4.0/gtk.css` can override
+  libadwaita headerbar colours and its 1 px headerbar separator; the window
+  controls draw libadwaita's control circle in the headerbar text colour
+  (10 %, 15 % on hover, 30 % while pressed) with a high-contrast ring, so a
+  close button is not red; a short gjs probe reads the installed
+  libadwaita stylesheet for the default radius (15 px), its three-layer
+  window shadow and the light and dark separator colour, and
+  `~/.config/gtk-4.0/gtk.css` can override
   `window_bg_color`, `window_fg_color`, `headerbar_bg_color`,
   `headerbar_fg_color`, `accent_bg_color`/`accent_color`,
   `--window-radius`, a per-corner `window.csd { border-radius }` and
@@ -112,7 +116,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 203 checks
+extension/script/smoke-test.sh       # 235 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1 and 1.25 scales, 8 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 3 checks
@@ -135,7 +139,11 @@ decoration proxy around the bundled GTK client and checks:
   theme colours when turned off; an app rule with `colors: false` keeps the
   theme colours, ignores a refresh and samples again when the rule is removed;
 - the colour derivation tests pin the palette, the light/dark boundary and
-  the colour arithmetic;
+  the colour arithmetic, and the style parser pins the libadwaita radius,
+  shadows, headerbar shade and the control contrast choice;
+- the titlebar carries the libadwaita headerbar separator and the gtk.css
+  headerbar text colour drives the control circles; high contrast drops the
+  separator for its border and restores it afterwards;
 - dragging moves the window by the same delta as the pointer;
 - disabling the extension releases the reserved strip and logs no error;
   re-enabling decorates the open window once more without moving it down by a

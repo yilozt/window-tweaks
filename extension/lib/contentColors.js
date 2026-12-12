@@ -12,6 +12,10 @@ const LIGHT_TEXT = '#1e1e1e';
 // chrome switches to its light variant (dark text).
 const LIGHT_CONTENT_LUMINANCE = 0.30;
 
+// A chrome foreground above this luminance is light text on a dark titlebar,
+// so the window controls draw their circles in white.
+const LIGHT_FOREGROUND_LUMINANCE = 0.40;
+
 function clamp(value, low, high) {
     return Math.min(Math.max(value, low), high);
 }
@@ -50,6 +54,53 @@ export function mix(colour, other, amount) {
         g: normalizeChannel(colour.g * (1 - t) + other.g * t),
         b: normalizeChannel(colour.b * (1 - t) + other.b * t),
     };
+}
+
+/**
+ * Parse the CSS colour literals the chrome carries: `#rgb[a]`, `#rrggbb[aa]`,
+ * `rgb()`/`rgba()` in the comma form and in GTK's `rgb(r g b / a)` form.
+ * A keyword or a `var()`/`@name` reference returns null, so the caller keeps
+ * its theme default. Only the channels are returned; the alpha is not used by
+ * the contrast choice.
+ */
+export function parseCssColor(value) {
+    if (typeof value !== 'string')
+        return null;
+    const text = value.trim();
+    let match = text.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i);
+    if (match) {
+        const hex = match[1];
+        const step = hex.length <= 4 ? 1 : 2;
+        const channel = index => {
+            const part = hex.slice(index * step, index * step + step);
+            return normalizeChannel(parseInt(step === 1 ? part + part : part,
+                16));
+        };
+        return {r: channel(0), g: channel(1), b: channel(2)};
+    }
+    match = text.match(
+        /^rgba?\(\s*([\d.]+)\s*[, ]\s*([\d.]+)\s*[, ]\s*([\d.]+)/i);
+    if (!match)
+        return null;
+    return {
+        r: normalizeChannel(match[1]),
+        g: normalizeChannel(match[2]),
+        b: normalizeChannel(match[3]),
+    };
+}
+
+/**
+ * Which side of the titlebar a foreground colour sits on: `on-dark` for light
+ * text, `on-light` for dark text, null when the colour cannot be read and the
+ * theme class keeps owning the controls.
+ */
+export function chromeContrast(foreground) {
+    const colour = parseCssColor(foreground);
+    if (!colour)
+        return null;
+    return luminance(colour) > LIGHT_FOREGROUND_LUMINANCE
+        ? 'on-dark'
+        : 'on-light';
 }
 
 /**

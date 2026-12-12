@@ -327,13 +327,21 @@ Implemented for the SSD frame:
   frame actor spans the decorated rect, which also makes overlay mode work;
 - titlebar: St CSS with light, dark and high-contrast classes, a focused and
   a backdrop variant, and libadwaita headerbar colours;
+- titlebar states: the bar draws libadwaita's 1 px `headerbar_shade_color`
+  separator (`inset 0 -1px`, light and dark palette read by the probe), and
+  the window controls draw the libadwaita control circle in the headerbar
+  text colour (10 % at rest, 15 % on hover, 30 % while pressed), picked from
+  the sampled or gtk.css foreground so a sampled titlebar keeps readable
+  controls; a close button is the same neutral circle, not a red hover, and
+  high contrast keeps its own ring and border;
 - `lib/userStyle.js` reads the window colours, accent, `--window-radius`, a
   per-corner `window.csd { border-radius }` and a plain `window.csd`
   box-shadow from `~/.config/gtk-4.0/gtk.css` and watches the file;
 - `lib/adwaitaStyle.js` runs `tools/adw-probe.js` once at enable to read the
   installed libadwaita stylesheet: the default 15 px radius, the
-  three-layer `window.csd` shadow (focused, backdrop, high contrast) and the
-  message-dialog shadow, converted from GTK's `RGB(r g b / a%)` to `rgba()`.
+  three-layer `window.csd` shadow (focused, backdrop, high contrast), the
+  message-dialog shadow and the headerbar separator colour of both colour
+  schemes, converted from GTK's `RGB(r g b / a%)` to `rgba()`.
   An explicit user gtk.css value wins, then an explicitly set
   `corner-radius`, then libadwaita, then the schema default;
 - `auto-colors`: `lib/windowColors.js` paints the client actor to an
@@ -347,8 +355,8 @@ Implemented for the SSD frame:
   (square corners, no effect), so fullscreen keeps the scanout path.
 
 Open: a full libadwaita stylesheet resolver (the reference's `cssParse.js`),
-per-corner radii from `gtk.css`, accent-coloured controls and fractional-scale
-verification on real hardware.
+accent-coloured widget states and fractional-scale verification on real
+hardware.
 
 A full CSS3 engine is unnecessary: the reference's targeted window-CSS parser
 plus St's own CSS covers the chrome. GTK CSS is not CSS3 and St is a different
@@ -461,11 +469,12 @@ Acceptance:
 - **P2 — visuals. Done, with limits.** Rounded bottom corners, the
   libadwaita radius and three-layer window shadow (focused and backdrop,
   with gtk.css radius and per-corner radius overrides), outline,
-  light/dark/high-contrast, focused/backdrop titlebar and
+  light/dark/high-contrast, focused/backdrop titlebar, the libadwaita
+  headerbar separator and window-control circles, and
   effect-off in fullscreen/maximized are in. The titlebar, reserved strip,
   resize edges and snap threshold follow the monitor scale, including a move
-  between monitors at 1 and 1.25. Open: the remaining libadwaita CSS (the
-  full parser beyond window.csd rules), accent-coloured widget states and
+  between monitors at 1 and 1.25. Open: the remaining libadwaita CSS (accent
+  states and the parser beyond the window.csd/headerbar rules) and
   real-hardware fractional-scale verification.
 - **P3 — controls. Done.** Titlebar buttons, drag/double-click, all edge
   resizes, settings (`titlebar-height`, `corner-radius`, `panel-merge`,
@@ -524,13 +533,15 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (203 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (235 checks, including
   a dialog child in a CSD app, a proxy started before the extension, a
   high-contrast toggle, minimize and workspace switching, an extension
   disable that releases the strip and a re-enable without drift, the session
   helper, the isolated installer layout, the proxy connectivity check, launch
   routing through the Shell environment and its restore, colour sampling of a
-  live window and its per-app opt-out, the colour derivation checks, a drag
+  live window and its per-app opt-out, the colour derivation and
+  libadwaita style parsing checks, the headerbar shade and control contrast
+  of a decorated window and its high-contrast fallback, a drag
   out of the top-edge overlay and back, a chrome release that leaves a tiled
   overlay window in place, and the preferences window driven row by row),
   Qt client,
@@ -558,9 +569,10 @@ Acceptance:
 
 ## 13. Tests
 
-- `extension/script/smoke-test.sh`: private headless Shell; 203 checks across
+- `extension/script/smoke-test.sh`: private headless Shell; 235 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, colour
-  sampling of a live window, drag, maximize/panel/restore, fullscreen,
+  sampling of a live window, the headerbar shade and control contrast, drag,
+  maximize/panel/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, a chrome
   release on a tiled overlay window, settings,
   app rule, close, Qt client, backdrop,
@@ -579,7 +591,13 @@ Acceptance:
   uninstall.
 - `extension/script/check-colors.gjs`: the pure content-colour palette —
   dark/light choice, titlebar background and foreground, border, luminance
-  order, mix and hex clamping; the smoke test runs it and counts its checks.
+  order, mix and hex clamping, plus the CSS colour parsing and the control
+  contrast choice; the smoke test runs it and counts its checks.
+- `extension/script/check-style.gjs`: the libadwaita style parser over a
+  fixture stylesheet — radius, the three shadow layers and their backdrop,
+  contrast and dialog variants, the light and dark headerbar shade, and the
+  GTK `RGB(r g b / a%)` conversion; the smoke test runs it and counts its
+  checks.
 - `extension/script/check-prefs.gjs`: builds the preferences window under
   the private shell's Wayland display, drives each row and compares the
   GSettings values, including the colour sampling switch and the per-app rule

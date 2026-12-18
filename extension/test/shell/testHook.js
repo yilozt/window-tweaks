@@ -13,6 +13,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -44,6 +45,14 @@ const IFACE_XML = `<node>
     </method>
     <method name="ActivateMenu">
       <arg type="as" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
+    <method name="ActivateWindowMenuItem">
+      <arg type="s" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
+    <method name="ShowWindowMenu">
+      <arg type="s" direction="in"/>
       <arg type="b" direction="out"/>
     </method>
     <method name="PointerMove">
@@ -129,6 +138,12 @@ const IFACE_XML = `<node>
       <arg type="s" direction="in"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="StartAlignmentProbe">
+      <arg type="b" direction="out"/>
+    </method>
+    <method name="StopAlignmentProbe">
+      <arg type="s" direction="out"/>
+    </method>
   </interface>
 </node>`;
 
@@ -163,6 +178,43 @@ function rectToJson(rect) {
 function isNormalWindow(win) {
     return win.get_window_type() === Meta.WindowType.NORMAL &&
         !win.is_override_redirect();
+}
+
+// The frame's single chrome actor: geometry, compiled shadow layers and
+// outline, read from the WindowChrome wrapper the extension attaches.
+function chromeInfo(chrome) {
+    if (!chrome?.actor)
+        return null;
+    const actor = chrome.actor;
+    const state = chrome.state;
+    const outline = state?.outlineColor ?? [0, 0, 0, 0];
+    const outlineCss = state?.outlineCss ||
+        `rgba(${Math.round(outline[0] * 255)}, ` +
+        `${Math.round(outline[1] * 255)}, ` +
+        `${Math.round(outline[2] * 255)}, ${Number(outline[3].toFixed(3))})`;
+    const layers = state?.layers ?? [];
+    const radii = state?.radii ?? [];
+    return {
+        x: Math.round(actor.x),
+        y: Math.round(actor.y),
+        width: Math.round(actor.width),
+        height: Math.round(actor.height),
+        visible: Boolean(actor.visible),
+        active: Boolean(state?.active),
+        shadow_layers: layers.length,
+        shadows: layers.map(layer => ({
+            shape: [...layer.shape],
+            color: [...layer.color],
+        })),
+        outline_width: state?.outlineWidth ?? 0,
+        outline_color: [...outline],
+        outline_css: outlineCss,
+        radii: [...radii],
+        pads: chrome.pads ? {...chrome.pads} : null,
+        frame: chrome.frameRect ? {...chrome.frameRect} : null,
+        style: state ? `border: ${state.outlineWidth}px solid ${outlineCss}; ` +
+            `border-radius: ${radii.map(value => `${value}px`).join(' ')};` : '',
+    };
 }
 
 // Focus/close/move actions should also reach a transient/modal Adw dialog.
@@ -222,6 +274,8 @@ export class TestHook {
         this._keyboard = null;
         this._lastTimeUs = 0;
         this._deviceErrorLogged = false;
+        this._alignmentId = 0;
+        this._alignment = null;
     }
 
     // ------------------------------------------------------------------
@@ -276,6 +330,12 @@ export class TestHook {
         }
         this._exported = null;
 
+        if (this._alignmentId) {
+            global.stage.disconnect(this._alignmentId);
+            this._alignmentId = 0;
+            this._alignment = null;
+        }
+
         // Follow the shell's own KeyboardController: run_dispose() releases
         // any buttons/keys still held instead of waiting for GC.
         for (const device of [this._pointer, this._keyboard]) {
@@ -324,6 +384,8 @@ export class TestHook {
                 sandboxed_app_id: win.get_sandboxed_app_id?.() || '',
                 title: win.get_title() || '',
                 tag: win.get_tag?.() || '',
+                decorated: Boolean(win.decorated),
+                client_type: win.get_client_type?.() ?? -1,
                 app_id: this._appId(win),
                 pid: win.get_pid ? win.get_pid() : 0,
                 monitor: win.get_monitor(),
@@ -333,8 +395,27 @@ export class TestHook {
                 maximized: win.is_maximized(),
                 fullscreen: win.is_fullscreen(),
                 minimized: Boolean(win.minimized),
-                effect_count: win.get_compositor_private?.()
-                    ?.get_effects?.().length ?? 0,
+                effect_count: (win.get_compositor_private?.()
+                    ?.get_effects?.() ?? []).filter(item =>
+                    item?._uniforms?.get?.('windowSize')).length,
+                actor_rect: (() => {
+                    const actor = win.get_compositor_private?.();
+                    return actor ? {
+                        x: Math.round(actor.x),
+                        y: Math.round(actor.y),
+                        width: Math.round(actor.width),
+                        height: Math.round(actor.height),
+                    } : null;
+                })(),
+                actor_resource_scale: win.get_compositor_private?.()
+                    ?.get_resource_scale?.() ?? 0,
+                fbo_map: (() => {
+                    const effects = win.get_compositor_private?.()
+                        ?.get_effects?.() ?? [];
+                    const effect = effects.find(item =>
+                        item?._uniforms?.get?.('fboMap'));
+                    return effect ? [...effect._uniforms.get('fboMap')] : [];
+                })(),
                 content_radii: (() => {
                     const effects = win.get_compositor_private?.()
                         ?.get_effects?.() ?? [];
@@ -342,10 +423,36 @@ export class TestHook {
                         item?._uniforms?.get?.('radii'));
                     return effect ? [...effect._uniforms.get('radii')] : [];
                 })(),
+                effect_window: (() => {
+                    const effects = win.get_compositor_private?.()
+                        ?.get_effects?.() ?? [];
+                    const effect = effects.find(item =>
+                        item?._uniforms?.get?.('windowSize'));
+                    if (!effect)
+                        return null;
+                    const uniform = name => {
+                        const value = effect._uniforms.get(name);
+                        return value ? [...value] : [];
+                    };
+                    return {
+                        radii: uniform('radii'),
+                        actor: uniform('actorSize'),
+                        window: uniform('windowSize'),
+                        offset: uniform('windowOffset'),
+                        fbo: uniform('fboMap'),
+                    };
+                })(),
+                chrome: chromeInfo(win.get_compositor_private?.()
+                    ?._ssdWindowChrome ?? null),
             }));
 
         return {
             shell_version: Config.PACKAGE_VERSION,
+            stage: {
+                width: Math.round(global.stage.width),
+                height: Math.round(global.stage.height),
+                resource_scale: global.stage.get_resource_scale?.() ?? 0,
+            },
             text_direction: Clutter.get_default_text_direction() ===
                 Clutter.TextDirection.RTL ? 'rtl' : 'ltr',
             stage_text_direction: global.stage.text_direction ===
@@ -365,9 +472,105 @@ export class TestHook {
             pointer: {x: px, y: py},
             panel_title_visible: Boolean(
                 Main.panel.statusArea?.['ssd-frame-panel-title']?.visible),
+            panel_visible: Boolean(Main.layoutManager.panelBox.visible),
             windows,
             frames: this._frames(),
+            window_menus: this._windowMenus(),
         };
+    }
+
+    /**
+     * Open Shell window menus. A right click on the frame's titlebar asks the
+     * window manager for the same popup a GTK headerbar gets; the Shell's
+     * menu actor lives in the UI group with the `window-menu` class and
+     * keeps its `PopupMenu` on the actor's delegate.
+     */
+    _windowMenus() {
+        const menus = [];
+        for (const actor of Main.layoutManager.uiGroup.get_children()) {
+            if (!hasStyleClass(actor, 'window-menu') || !actor.visible)
+                continue;
+            const menu = actor._delegate;
+            const items = (menu?._getMenuItems?.() ?? []).map(item =>
+                firstLabelText(item) || item.label?.text || '');
+            menus.push({
+                x: Math.round(actor.x),
+                y: Math.round(actor.y),
+                width: Math.round(actor.width),
+                height: Math.round(actor.height),
+                items,
+            });
+        }
+        return menus;
+    }
+
+    /**
+     * Watch every allocation pass that paints. The stage emits `after-update`
+     * once its scene is allocated and just before it is painted, so reading
+     * the frame and client actor origins here is reading what the next paint
+     * will use; a frame that lags its client by a frame shows up as a
+     * non-zero offset. Used by the drag test to prove the chrome and the
+     * content are painted together.
+     */
+    StartAlignmentProbe() {
+        if (!this._enabled)
+            return false;
+        this._alignment = {samples: 0, worst: 0, mismatched: 0};
+        if (this._alignmentId)
+            global.stage.disconnect(this._alignmentId);
+        this._alignmentId = global.stage.connect('after-update',
+            () => this._checkAlignment());
+        return true;
+    }
+
+    StopAlignmentProbe() {
+        if (this._alignmentId) {
+            global.stage.disconnect(this._alignmentId);
+            this._alignmentId = 0;
+        }
+        const probe = this._alignment ?? {samples: 0, worst: 0,
+            mismatched: 0};
+        this._alignment = null;
+        return JSON.stringify(probe);
+    }
+
+    _checkAlignment() {
+        const probe = this._alignment;
+        if (!probe)
+            return;
+        probe.samples++;
+        for (const top of global.window_group.get_children()) {
+            const frame = top._ssdFrame;
+            if (!frame || frame._destroyed || !top.visible ||
+                !frame.clientActor)
+                continue;
+            let offsetX = 0;
+            let offsetY = 0;
+            if (frame._sampledOverlay || frame._overlay) {
+                offsetX = 0;
+                offsetY = 0;
+            } else if (frame._compactMode()) {
+                const border = frame._borderWidth();
+                offsetX = -border;
+                offsetY = -border;
+            } else {
+                offsetY = -frame.height;
+            }
+            // The frame origin is the visible window rect plus the mode
+            // offset; the client actor paints at its buffer rect. Their
+            // difference is the client's own shadow margin, if any.
+            const visible = frame.win.get_frame_rect();
+            const buffer = frame.win.get_buffer_rect();
+            offsetX += visible.x - buffer.x;
+            offsetY += visible.y - buffer.y;
+            const dx = Math.abs(top.x - (frame.clientActor.x + offsetX));
+            const dy = Math.abs(top.y - (frame.clientActor.y + offsetY));
+            const worst = Math.max(dx, dy);
+            if (worst > 0.5) {
+                probe.mismatched++;
+                probe.worst = Math.max(probe.worst, worst);
+            }
+        }
     }
 
     /**
@@ -393,15 +596,107 @@ export class TestHook {
                 title_x: 0,
                 controls_x: 0,
                 icon_x: 0,
+                button_rects: [],
                 visible: Boolean(top.visible),
+                window_fullscreen: Boolean(top._ssdWindowFullscreen),
                 style: top.get_style() ?? '',
                 x: Math.round(top.x),
                 y: Math.round(top.y),
                 width: Math.round(top.width),
                 height: Math.round(top.height),
-                shadow_layers: top.get_children()
-                    .filter(child => hasStyleClass(child, 'ssd-frame-shadow') &&
-                        child.visible).length,
+                shadow_layers: (() => {
+                    const chrome = top._ssdChrome ?? null;
+                    return chrome?.state?.active
+                        ? chrome.state.layers.length : 0;
+                })(),
+                chrome: chromeInfo(top._ssdChrome ?? null),
+                partition: (() => {
+                    const frame = top._ssdFrame ?? null;
+                    const bg = frame?._partitionBg ?? null;
+                    const data = frame?._partitionData?.() ?? null;
+                    if (!frame || !bg || !data)
+                        return null;
+                    const children = [frame._partitionLeft,
+                        frame._partitionLine, frame._partitionRight];
+                    const colour = c => [c.r, c.g, c.b];
+                    return {
+                        sidebar_on_left: Boolean(data.sidebarOnLeft),
+                        visible: Boolean(bg.visible),
+                        x: Math.round(bg.x),
+                        y: Math.round(bg.y),
+                        width: Math.round(bg.width),
+                        height: Math.round(bg.height),
+                        segments: data.segments.map(segment => ({
+                            role: segment.role,
+                            start: segment.start,
+                            end: segment.end,
+                            color: colour(segment.color),
+                        })),
+                        border: data.border ? {
+                            start: data.border.start,
+                            end: data.border.end,
+                            color: colour(data.border.color),
+                        } : null,
+                        children: children.map(child => child ? {
+                            visible: Boolean(child.visible),
+                            x: Math.round(child.x),
+                            y: Math.round(child.y),
+                            width: Math.round(child.width),
+                            height: Math.round(child.height),
+                            style: child.get_style() ?? '',
+                        } : null),
+                    };
+                })(),
+                work_area: (() => {
+                    const workspace =
+                        global.workspace_manager.get_active_workspace();
+                    const win = top._ssdWindow;
+                    const area = workspace.get_work_area_for_monitor(
+                        win?.get_monitor() ?? 0);
+                    return {x: area.x, y: area.y, width: area.width,
+                        height: area.height};
+                })(),
+                rim: (() => {
+                    const chrome = top._ssdChrome ?? null;
+                    const info = chromeInfo(chrome);
+                    if (!info || !info.frame)
+                        return null;
+                    const hasOutline = info.outline_width > 0 &&
+                        info.outline_color[3] > 0;
+                    return {
+                        x: Math.round(info.frame.x),
+                        y: Math.round(info.frame.y),
+                        width: Math.round(info.frame.width),
+                        height: Math.round(info.frame.height),
+                        visible: Boolean(info.visible && hasOutline),
+                        style: info.style,
+                    };
+                })(),
+                resize_layer_visible: Boolean(
+                    top._ssdResizeLayer?.visible),
+                resize_handles: (() => {
+                    const layer = top._ssdResizeLayer ?? null;
+                    if (!layer)
+                        return [];
+                    const names = [
+                        ['NW_RESIZE', 'nw'], ['N_RESIZE', 'n'],
+                        ['NE_RESIZE', 'ne'], ['W_RESIZE', 'w'],
+                        ['E_RESIZE', 'e'], ['SW_RESIZE', 'sw'],
+                        ['S_RESIZE', 's'], ['SE_RESIZE', 'se'],
+                    ];
+                    return layer.get_children().map(handle => {
+                        const type = handle.get_cursor_type?.();
+                        const cursor = names.find(([key]) =>
+                            Clutter.CursorType[key] === type)?.[1] ?? '';
+                        return {
+                            cursor,
+                            visible: Boolean(handle.visible),
+                            reactive: Boolean(handle.reactive),
+                            width: Math.round(handle.width),
+                            height: Math.round(handle.height),
+                        };
+                    });
+                })(),
                 below: null,
                 above: null,
             };
@@ -436,12 +731,24 @@ export class TestHook {
                 if (actor instanceof St.Label &&
                     hasStyleClass(actor, 'ssd-frame-title'))
                     frame.title = actor.text ?? '';
-                if (hasStyleClass(actor, 'ssd-frame-title'))
+                if (hasStyleClass(actor, 'ssd-frame-title')) {
                     frame.title_x = Math.round(stageX);
-                if (hasStyleClass(actor, 'ssd-frame-icon'))
+                    frame.title_width = Math.round(actor.width);
+                    frame.title_height = Math.round(actor.height);
+                    frame.title_visible = Boolean(actor.visible);
+                    frame.title_opacity = actor.opacity;
+                    frame.title_mapped = Boolean(actor.mapped);
+                }
+                if (hasStyleClass(actor, 'ssd-frame-icon')) {
                     frame.icon_x = Math.round(stageX);
-                if (hasStyleClass(actor, 'ssd-frame-drag'))
+                    frame.icon_width = Math.round(actor.width);
+                    frame.icon_visible = Boolean(actor.visible);
+                }
+                if (hasStyleClass(actor, 'ssd-frame-drag')) {
                     frame.drag_x = Math.round(stageX);
+                    frame.drag_width = Math.round(actor.width);
+                    frame.drag_height = Math.round(actor.height);
+                }
                 if (hasStyleClass(actor, 'ssd-frame-controls')) {
                     frame.handle_opacity = actor.opacity;
                     frame.controls_x = Math.round(stageX);
@@ -450,11 +757,30 @@ export class TestHook {
                     frame.titlebar_y = actor.translation_y;
                     frame.titlebar_visible = actor.visible;
                     frame.titlebar_width = Math.round(actor.width);
+                    frame.titlebar_height = Math.round(actor.height);
                     frame.titlebar_x = Math.round(stageX);
                     frame.titlebar_style = actor.get_style() ?? '';
+                    frame.titlebar_children = actor.get_children().map(child =>
+                        child.get_style_class_name?.() ?? '');
                 }
-                if (hasStyleClass(actor, 'ssd-frame-button'))
+                if (hasStyleClass(actor, 'ssd-frame-button')) {
                     frame.buttons.push(actor.accessible_name ?? '');
+                    const [bx, by] = actor.get_transformed_position();
+                    const [bw, bh] = actor.get_transformed_size();
+                    frame.button_rects.push({
+                        name: actor.accessible_name ?? '',
+                        x: Math.round(bx),
+                        y: Math.round(by),
+                        width: Math.round(bw),
+                        height: Math.round(bh),
+                        opacity: actor.opacity,
+                        style: actor.get_style() ?? '',
+                        icon_style: actor.get_first_child?.()?.get_style?.() ??
+                            '',
+                        icon: actor.get_first_child?.()?.gicon?.to_string?.() ??
+                            actor.get_first_child?.()?.icon_name ?? '',
+                    });
+                }
                 for (const child of actor.get_children())
                     visit(child);
             };
@@ -566,6 +892,55 @@ export class TestHook {
         // would run). Checkable items use a ClickGesture instead and are not
         // covered by this helper.
         item.emit('activate', null);
+        return true;
+    }
+
+    /**
+     * Activate an entry of the open Shell window menu by its label, the way
+     * a click does. The entry is the Shell's own or one the extension added;
+     * the menu is reached through the actor's delegate, like _windowMenus().
+     */
+    ActivateWindowMenuItem(label) {
+        if (!this._enabled)
+            return false;
+        for (const actor of Main.layoutManager.uiGroup.get_children()) {
+            if (!hasStyleClass(actor, 'window-menu') || !actor.visible)
+                continue;
+            const menu = actor._delegate;
+            const item = (menu?._getMenuItems?.() ?? []).find(entry =>
+                firstLabelText(entry) === label);
+            if (!item)
+                continue;
+            item.emit('activate', null);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Ask the Shell for a window's menu, the way a CSD titlebar's
+     * xdg_toplevel.show_window_menu does: the Shell's WindowMenuManager
+     * builds the menu and the extension adds its entry. The anchor is the
+     * top centre of the window, so the popup opens below it.
+     */
+    ShowWindowMenu(match) {
+        if (!this._enabled)
+            return false;
+        const win = this._findWindow(match);
+        if (!win) {
+            console.log(`[ssd-frame] test hook: ShowWindowMenu: ` +
+                `no window matches "${match}"`);
+            return false;
+        }
+        const r = win.get_frame_rect();
+        const rect = new Mtk.Rectangle({
+            x: Math.round(r.x + r.width / 2),
+            y: Math.round(r.y),
+            width: 0,
+            height: 0,
+        });
+        global.window_manager.emit('show-window-menu', win,
+            Meta.WindowMenuType.WM, rect);
         return true;
     }
 

@@ -165,9 +165,11 @@ check 'the reserved strip moves with the bar' \
     "y=$NEW_Y"
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
 # No gtk.css here, so the default window radius applies (15 px, like the
-# installed libadwaita window.csd).
-EXPECTED_RADII="0 0 $(python3 -c "print(round(15 * $SCALE2))") $(python3 -c "print(round(15 * $SCALE2))")"
-check 'the content corner radii follow the monitor scale' \
+# installed libadwaita window.csd). Radii are actor pixels, so the monitor
+# scale does not change them; the shader only uses the resource scale for
+# its antialiasing.
+EXPECTED_RADII="0 0 15 15"
+check 'the content corner radii stay logical under a fractional scale' \
     "$([ "$RADII" = "$EXPECTED_RADII" ] && echo 1 || echo 0)" \
     "radii=${RADII:-none} expected=$EXPECTED_RADII"
 check 'the scaled scale change is logged' \
@@ -203,8 +205,8 @@ check 'the live scale change is logged' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q "scale .* -> $SCALE3 bar=" && echo 1 || echo 0)"
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
-EXPECTED_RADII="0 0 $(python3 -c "print(round(15 * $SCALE3))") $(python3 -c "print(round(15 * $SCALE3))")"
-check 'the content radii follow the live scale change' \
+EXPECTED_RADII="0 0 15 15"
+check 'the content radii stay logical after a live scale change' \
     "$([ "$RADII" = "$EXPECTED_RADII" ] && echo 1 || echo 0)" \
     "radii=${RADII:-none} expected=$EXPECTED_RADII"
 
@@ -224,24 +226,28 @@ BORDER=$(python3 -c "print(round(1 * $SCALE3))")
 check 'the compact frame adds one scaled border per side' \
     "$([ "$FRAME_WIDTH" = $((WIN_WIDTH + 2 * BORDER)) ] && echo 1 || echo 0)" \
     "frame=$FRAME_WIDTH window=$WIN_WIDTH border=$BORDER"
+CHROME_OUTLINE=$(field 'next((f["chrome"]["outline_width"] for f in d["frames"] if f.get("title") == "probe-default" and f.get("chrome")), 0)')
+check 'the chrome outline fills the scaled compact border' \
+    "$([ "$CHROME_OUTLINE" = "$BORDER" ] && echo 1 || echo 0)" \
+    "outline=${CHROME_OUTLINE:-none} expected=$BORDER"
 FRAME_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
-check 'the CSS border stays one logical pixel' \
-    "$(printf '%s\n' "$FRAME_STYLE" | grep -qF 'border: 1px solid' &&
-        echo 1 || echo 0)" "$FRAME_STYLE"
 check 'the compact radius stays logical in CSS' \
     "$(printf '%s\n' "$FRAME_STYLE" |
         grep -qF 'border-radius: 16px 16px 16px 16px' && echo 1 || echo 0)" \
     "$FRAME_STYLE"
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
-EXPECTED_RADII="$(python3 -c "print(' '.join([str(round(15 * $SCALE3))] * 4))")"
-check 'the compact content radii follow the monitor scale' \
+EXPECTED_RADII="15 15 15 15"
+check 'the compact content radii stay logical under the fractional scale' \
     "$([ "$RADII" = "$EXPECTED_RADII" ] && echo 1 || echo 0)" \
     "radii=${RADII:-none} expected=$EXPECTED_RADII"
 CLUSTER=$(field 'next((f.get("titlebar_width") for f in d["frames"] if f.get("title") == "probe-default"), 0)')
-EXPECTED_CLUSTER=$(python3 -c "print(round(118 * $SCALE3))")
+# The cluster width comes from the theme's control sizes, so pin the logical
+# width it represents rather than one fixed pixel count.
+CLUSTER_LOGICAL=$(python3 -c "print(round($CLUSTER / $SCALE3))")
 check 'the compact hover cluster follows the monitor scale' \
-    "$([ "$CLUSTER" = "$EXPECTED_CLUSTER" ] && echo 1 || echo 0)" \
-    "width=$CLUSTER expected=$EXPECTED_CLUSTER"
+    "$([ "$CLUSTER_LOGICAL" -ge 110 ] && [ "$CLUSTER_LOGICAL" -le 130 ] &&
+       echo 1 || echo 0)" \
+    "width=$CLUSTER logical=$CLUSTER_LOGICAL"
 gsettings --schemadir "$SCHEMA" set \
     org.gnome.shell.extensions.ssd-frame chrome-mode always
 sleep 0.4

@@ -1,0 +1,593 @@
+// One Shader-drawn chrome actor per window: the theme window shadow (all
+// box-shadow layers) and the inner outline, painted in a single analytic
+// pass into a ring around the decorated rect.
+//
+// St keeps only the first layer of a CSS box-shadow, so the frame used to
+// spawn one St actor per layer and a separate rim actor. Here a single
+// Clutter.Effect paints a handful of non-overlapping strips that cover only
+// the shadow reach plus the outline band, using the same GTK box-shadow
+// approximation as the CSD path (erfRange/blurCorner). The interior of the
+// window is never shaded, so the actor can sit above the client and draw the
+// outline inside the window edge without tinting the content.
+
+import Clutter from 'gi://Clutter';
+import Cogl from 'gi://Cogl';
+import GObject from 'gi://GObject';
+import St from 'gi://St';
+
+import {shadowLayers} from './adwaitaStyle.js';
+
+export const MAX_SHADOW_LAYERS = 8;
+const SHADOW_SLOTS = MAX_SHADOW_LAYERS;
+const SLOTS = Array.from({length: SHADOW_SLOTS}, (_, i) => i);
+const SIGMA_OF_BLUR = blur => blur < 0.01 ? 0 : blur / 2;
+
+/** A CSS rgba()/rgb()/hex colour as [r, g, b, a] in 0..1. */
+export function parseShadowColor(text) {
+    if (typeof text !== 'string')
+        return null;
+    let match = text.match(/rgba?\(([^)]*)\)/i);
+    if (match) {
+        const parts = match[1].replace(/\//g, ' ')
+            .split(/[\s,]+/).filter(Boolean);
+        const channel = value => Math.min(Math.max(parseFloat(value), 0), 255);
+        const alpha = value => {
+            if (value === undefined)
+                return 1;
+            const number = parseFloat(value);
+            return Math.min(Math.max(value.includes('%') ? number / 100 : number,
+                0), 1);
+        };
+        return [channel(parts[0]) / 255, channel(parts[1]) / 255,
+            channel(parts[2]) / 255, alpha(parts[3])];
+    }
+    match = text.match(/#([0-9a-f]{3,8})/i);
+    if (!match)
+        return null;
+    const hex = match[1];
+    const step = hex.length <= 4 ? 1 : 2;
+    const channel = index => {
+        const part = hex.slice(index * step, index * step + step);
+        return parseInt(step === 1 ? part + part : part, 16) / 255;
+    };
+    return [channel(0), channel(1), channel(2),
+        hex.length === 4 || hex.length === 8 ? channel(3) : 1];
+}
+
+/**
+ * One `box-shadow` layer as the shader slots expect it.
+ *
+ * @param {string} text - A single layer, e.g. `0 3px 14px 3px rgba(0,0,0,.45)`.
+ * @returns {?{shape: number[], color: number[]}}
+ */
+export function parseShadowLayer(text) {
+    const color = parseShadowColor(text);
+    if (!color)
+        return null;
+    const lengths = [];
+    const rest = text.replace(/rgba?\([^)]*\)|#[0-9a-f]+/gi, ' ');
+    for (const token of rest.trim().split(/\s+/)) {
+        const match = token.match(/^(-?(?:\d*\.)?\d+)(?:px)?$/);
+        if (!match || lengths.length >= 4)
+            break;
+        lengths.push(parseFloat(match[1]));
+    }
+    const [dx = 0, dy = 0, blur = 0, spread = 0] = lengths;
+    return {shape: [dx, dy, spread, SIGMA_OF_BLUR(blur)], color};
+}
+
+/**
+ * Compile a GTK `box-shadow` value into shader layer slots. Fully transparent
+ * layers (libadwaita's backdrop shadow starts with one) and unreadable layers
+ * are dropped, and the list is capped at the shader's uniform slots.
+ *
+ * @param {?string} value
+ * @returns {Array<{shape: number[], color: number[]}>}
+ */
+export function parseShadowText(value) {
+    if (!value)
+        return [];
+    const layers = [];
+    for (const text of shadowLayers(value)) {
+        const layer = parseShadowLayer(text);
+        if (layer && layer.color[3] > 0)
+            layers.push(layer);
+        if (layers.length >= MAX_SHADOW_LAYERS)
+            break;
+    }
+    return layers;
+}
+
+/** How far, per side, the compiled shadow layers reach outside the window. */
+export function shadowReach(layers) {
+    let left = 0;
+    let right = 0;
+    let top = 0;
+    let bottom = 0;
+    if (!layers?.length)
+        return {left: 0, right: 0, top: 0, bottom: 0};
+    for (const layer of layers) {
+        const [dx = 0, dy = 0, spread = 0, sigma = 0] = layer.shape ?? [];
+        const reach = spread + 3 * sigma;
+        left = Math.max(left, reach - dx);
+        right = Math.max(right, reach + dx);
+        top = Math.max(top, reach - dy);
+        bottom = Math.max(bottom, reach + dy);
+    }
+    // One extra pixel covers the antialiased outer edge of the last layer.
+    const pad = value => Math.max(0, Math.ceil(value) + 1);
+    return {left: pad(left), right: pad(right), top: pad(top),
+        bottom: pad(bottom)};
+}
+
+const DECLARATIONS = `
+uniform vec2 actorSize;
+uniform vec2 windowOffset;
+uniform vec2 windowSize;
+uniform vec4 radii;
+uniform float texelScale;
+uniform float paintOpacity;
+uniform float shadowOpacity;
+uniform vec4 outlineColor;
+uniform float outlineWidth;
+${SLOTS.map(i => `uniform vec4 shadowShape${i};
+uniform vec4 shadowColor${i};`).join('\n')}
+
+const float PI = 3.14159265;
+
+float coverage(float distance) {
+    return clamp(0.5 - distance * texelScale, 0.0, 1.0);
+}
+
+float cornerRadius(vec4 corners, vec2 p) {
+    vec2 side = p.x < 0.0 ? corners.xw : corners.yz;
+    return p.y < 0.0 ? side.x : side.y;
+}
+
+float sdRoundRect(vec2 p, vec2 halfSize, float r) {
+    vec2 q = abs(p) - halfSize + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+// GTK's box shadow, from gsk/gpu/shaders/gskgpuboxshadow.glsl (LGPL-2.1-or-later).
+
+// Abramowitz and Stegun 7.1.27.
+vec2 erfApprox(vec2 x) {
+    vec2 s = sign(x);
+    vec2 a = abs(x);
+    x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    x *= x;
+    return s - s / (x * x);
+}
+
+float erfRange(vec2 x, float sigma) {
+    vec2 fromTo = 0.5 - 0.5 * erfApprox(x / (sigma * sqrt(2.0)));
+    return fromTo.y - fromTo.x;
+}
+
+// p measured inward from the corner.
+float blurCorner(vec2 p, float r, float sigma) {
+    if (r <= 0.0)
+        return 0.0;
+    p /= sigma;
+    r /= sigma;
+    if (min(p.x, p.y) <= -2.95 || max(p.x, p.y) - r >= 2.95)
+        return 0.0;
+
+    float start = max(p.y - 3.0, 0.0);
+    float step = (min(p.y + 3.0, r) - start) / 7.0;
+    float result = 0.0;
+    for (int i = 0; i < 8; i++) {
+        float y = start + float(i) * step;
+        float t = (r - y) / r;
+        float x = r - r * sqrt(max(1.0 - t * t, 0.0));
+        result -= exp(-0.5 * (p.y - y) * (p.y - y)) / sqrt(2.0 * PI) * erfRange(vec2(-p.x, x - p.x), 1.0);
+    }
+    return step * result;
+}
+
+// Like GTK, an unblurred layer is a plain shape.
+float shadowLayer(vec2 p, vec2 halfSize, float spread, float sigma) {
+    vec2 h = halfSize + spread;
+    vec4 corners = max(radii + sign(radii) * spread, 0.0);
+    if (sigma == 0.0)
+        return coverage(sdRoundRect(p, h, min(cornerRadius(corners, p), min(h.x, h.y))));
+
+    float shadow = erfRange(vec2(-h.x - p.x, h.x - p.x), sigma) * erfRange(vec2(-h.y - p.y, h.y - p.y), sigma);
+    shadow -= blurCorner(p + h, corners.x, sigma);
+    shadow -= blurCorner(vec2(h.x - p.x, p.y + h.y), corners.y, sigma);
+    shadow -= blurCorner(h - p, corners.z, sigma);
+    shadow -= blurCorner(vec2(p.x + h.x, h.y - p.y), corners.w, sigma);
+    return shadow;
+}
+
+void shadowSlot(int i, out vec4 shape, out vec4 color) {
+${SLOTS.map(i => `    ${i > 0 ? 'else ' : ''}if (i == ${i}) {
+        shape = shadowShape${i};
+        color = shadowColor${i};
+    }`).join('\n')}
+}
+
+// Premultiplied. As in GTK, each layer is drawn over the ones before it.
+vec4 shadow(vec2 p, vec2 halfSize) {
+    vec4 result = vec4(0.0);
+    for (int i = 0; i < ${SHADOW_SLOTS}; i++) {
+        vec4 shape, color;
+        shadowSlot(i, shape, color);
+        if (color.a == 0.0)
+            break;
+        float a = color.a * shadowLayer(p - shape.xy, halfSize, shape.z, shape.w);
+        result = vec4(color.rgb * a, a) + result * (1.0 - a);
+    }
+    return result;
+}
+`;
+
+const CODE = `
+// The strip texture coordinates carry actor-local pixels: a 1x1 white
+// texture is sampled across each ring strip with uv = pixel / actorSize.
+vec2 actorPixel = cogl_tex_coord0_in.xy * actorSize;
+vec2 p = actorPixel - windowOffset - windowSize * 0.5;
+vec2 halfSize = windowSize * 0.5;
+float r = min(cornerRadius(radii, p), min(halfSize.x, halfSize.y));
+float d = sdRoundRect(p, halfSize, r);
+float inside = clamp(coverage(d), 0.0, 1.0);
+
+vec4 result = vec4(0.0);
+if (shadowOpacity > 0.0) {
+    // Shadow only outside the rounded window; the interior stays untouched.
+    result = shadow(p, halfSize) * shadowOpacity * (1.0 - inside);
+}
+if (outlineWidth > 0.001 && outlineColor.a > 0.0) {
+    // Inner outline band: inside the edge, preserving the outline semantics.
+    float ring = clamp(inside - coverage(d + outlineWidth), 0.0, 1.0);
+    result += vec4(outlineColor.rgb, 1.0) * (outlineColor.a * ring);
+}
+cogl_color_out = result * paintOpacity;
+`;
+
+// A 1x1 white texture shared by every chrome pipeline, so the fragment
+// snippet receives normalized actor-local coordinates as texture coords.
+let sharedTemplate = null;
+
+function ensureTemplate(context) {
+    if (sharedTemplate && sharedTemplate.context === context)
+        return sharedTemplate;
+    const snippet = Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT,
+        DECLARATIONS, CODE);
+    const template = Cogl.Pipeline.new(context);
+    template.add_snippet(snippet);
+    template.set_layer_filters(0, Cogl.PipelineFilter.NEAREST,
+        Cogl.PipelineFilter.NEAREST);
+    const pixels = new Uint8Array([255, 255, 255, 255]);
+    const texture = Cogl.Texture2D.new_from_data(context, 1, 1,
+        Cogl.PixelFormat.RGBA_8888, 4, pixels);
+    template.set_layer_texture(0, texture);
+    sharedTemplate = {context, template, texture, snippet};
+    return sharedTemplate;
+}
+
+/**
+ * The analytic shadow + outline fragment shader on a non-offscreen effect.
+ * It emits a few textured rectangles (ring strips) through a Cogl pipeline;
+ * no offscreen buffer, blur texture or per-layer actor is involved.
+ */
+export const ChromeEffect = GObject.registerClass(
+class ChromeEffect extends Clutter.Effect {
+    constructor() {
+        super();
+        this._uniforms = new Map();
+        this._locations = new Map();
+        this._template = null;
+        this._pipeline = null;
+        this._strips = [];
+        this._lastOpacity = -1;
+    }
+
+    setUniform(name, values) {
+        const list = Array.from(values ?? [], value => Number(value) || 0);
+        const old = this._uniforms.get(name);
+        if (old && old.length === list.length &&
+            old.every((value, index) => value === list[index]))
+            return;
+        this._uniforms.set(name, list);
+        if (this._pipeline)
+            this._upload(this._pipeline, name, list);
+    }
+
+    setStrips(strips) {
+        this._strips = strips ?? [];
+    }
+
+    queueRepaint() {
+        this.queue_repaint();
+    }
+
+    _ensurePipeline(actor) {
+        if (this._pipeline)
+            return;
+        const context = actor.get_context().get_backend().get_cogl_context();
+        const shared = ensureTemplate(context);
+        this._template = shared.template;
+        this._pipeline = shared.template.copy();
+        this._locations.clear();
+        for (const [name, values] of this._uniforms)
+            this._upload(this._pipeline, name, values);
+        this._lastOpacity = -1;
+    }
+
+    _upload(pipeline, name, values) {
+        let location = this._locations.get(name);
+        if (location === undefined) {
+            location = pipeline.get_uniform_location(name);
+            this._locations.set(name, location);
+        }
+        if (location < 0)
+            return;
+        pipeline.set_uniform_float(location, values.length, 1, values);
+    }
+
+    vfunc_paint(node, paintContext, flags) {
+        const actor = this.get_actor();
+        if (!actor || !this._strips.length)
+            return;
+        try {
+            this._ensurePipeline(actor);
+        } catch (e) {
+            if (!this._pipelineError) {
+                this._pipelineError = true;
+                console.log(`[ssd-frame-shell] chrome pipeline failed: ${e}`);
+            }
+            return;
+        }
+        if (!this._pipeline)
+            return;
+        const opacity = (actor.get_paint_opacity?.() ?? 255) / 255;
+        if (opacity !== this._lastOpacity) {
+            this._lastOpacity = opacity;
+            this._upload(this._pipeline, 'paintOpacity', [opacity]);
+        }
+        const pipelineNode = Clutter.PipelineNode.new(this._pipeline);
+        node.add_child(pipelineNode);
+        for (const strip of this._strips) {
+            const box = new Clutter.ActorBox();
+            box.init(...strip.box);
+            pipelineNode.add_texture_rectangle(box, ...strip.uv);
+        }
+    }
+
+    vfunc_set_actor(actor) {
+        this._pipeline = null;
+        this._locations.clear();
+        this._lastOpacity = -1;
+        super.vfunc_set_actor(actor);
+    }
+});
+
+/**
+ * The chrome actor of one window. It holds the decorative state (radii,
+ * outline, shadow layers), computes the per-side shadow pads and lays out the
+ * ring strips around the given decorated window rect.
+ */
+export class WindowChrome {
+    constructor(role = 'frame') {
+        this.role = role;
+        this.actor = new St.Widget({
+            style_class: role === 'csd' ? 'ssd-frame-chrome ssd-frame-csd-chrome' : 'ssd-frame-chrome',
+            reactive: false,
+            visible: false,
+            layout_manager: new Clutter.FixedLayout(),
+        });
+        this.effect = new ChromeEffect();
+        this.actor.add_effect(this.effect);
+        // The test hook reads the live state through the actor.
+        this.actor._ssdWindowChrome = this;
+        this.state = null;
+        this.pads = {left: 0, right: 0, top: 0, bottom: 0};
+        this.frameRect = null;
+        this._visible = false;
+        this._stateKey = '';
+        this._geometryKey = '';
+        this._stripKey = '';
+        this._actorSize = [0, 0];
+        this._texelScale = 1;
+    }
+
+    /**
+     * @param {{active?: boolean, radii?: number[],
+     *   outlineColor?: number[], outlineCss?: string, outlineWidth?: number,
+     *   layers?: Array<{shape: number[], color: number[]}>}} state
+     */
+    setState(state) {
+        const radii = (state.radii ?? [0, 0, 0, 0]).map(value =>
+            Math.max(0, Number(value) || 0));
+        const outlineColor = (state.outlineColor ?? [0, 0, 0, 0]).map(value =>
+            Math.min(Math.max(Number(value) || 0, 0), 1));
+        const outlineWidth = Math.max(0, Number(state.outlineWidth) || 0);
+        const layers = (state.layers ?? []).slice(0, MAX_SHADOW_LAYERS)
+            .map(layer => ({
+                shape: (layer.shape ?? [0, 0, 0, 0]).map(value =>
+                    Number(value) || 0),
+                color: (layer.color ?? [0, 0, 0, 0]).map(value =>
+                    Math.min(Math.max(Number(value) || 0, 0), 1)),
+            }))
+            .filter(layer => layer.color[3] > 0);
+        const hasOutline = outlineColor[3] > 0 && outlineWidth > 0;
+        const active = Boolean(state.active) && (hasOutline ||
+            layers.length > 0);
+        const next = {
+            active,
+            radii,
+            outlineColor,
+            outlineCss: state.outlineCss ?? '',
+            outlineWidth,
+            layers,
+            hasOutline,
+        };
+        const pads = active ? shadowReach(layers) : {left: 0, right: 0,
+            top: 0, bottom: 0};
+        const key = JSON.stringify({
+            active, radii, outlineColor, outlineWidth, layers, pads,
+        });
+        if (key === this._stateKey)
+            return false;
+        this._stateKey = key;
+        this.state = next;
+        this.pads = active ? pads : {left: 0, right: 0, top: 0, bottom: 0};
+        this._uploadState();
+        this._updateGeometry();
+        return true;
+    }
+
+    _uploadState() {
+        const state = this.state;
+        if (!state)
+            return;
+        const effect = this.effect;
+        effect.setUniform('radii', state.radii);
+        effect.setUniform('outlineColor', state.outlineColor);
+        effect.setUniform('outlineWidth', [state.outlineWidth]);
+        effect.setUniform('shadowOpacity', [state.layers.length ? 1 : 0]);
+        for (let i = 0; i < SHADOW_SLOTS; i++) {
+            const layer = state.layers[i];
+            effect.setUniform(`shadowShape${i}`, layer?.shape ?? [0, 0, 0, 0]);
+            effect.setUniform(`shadowColor${i}`, layer?.color ?? [0, 0, 0, 0]);
+        }
+    }
+
+    /**
+     * Place the actor around a decorated window rect. The actor is expanded
+     * by the shadow pads; the window rect itself stays at frameRect.
+     *
+     * @param {{x: number, y: number, width: number, height: number}} rect
+     * @param {{texelScale?: number}} [options]
+     */
+    layout(rect, options = {}) {
+        this.frameRect = {x: rect.x, y: rect.y, width: rect.width,
+            height: rect.height};
+        this._texelScale = Number(options.texelScale) || 1;
+        return this._updateGeometry();
+    }
+
+    _updateGeometry() {
+        const rect = this.frameRect;
+        const state = this.state;
+        if (!rect || !state) {
+            this.actor.visible = false;
+            return false;
+        }
+        const pads = this.pads;
+        const x = Math.round(rect.x) - pads.left;
+        const y = Math.round(rect.y) - pads.top;
+        const width = Math.max(1, Math.round(rect.width) + pads.left +
+            pads.right);
+        const height = Math.max(1, Math.round(rect.height) + pads.top +
+            pads.bottom);
+        const key = JSON.stringify([x, y, width, height, this._stateKey,
+            this._texelScale]);
+        if (key === this._geometryKey)
+            return false;
+        this._geometryKey = key;
+        // The size is only set when it changes; moves update the fixed origin
+        // (the BindConstraint replaces it during allocation).
+        if (this._actorSize[0] !== width || this._actorSize[1] !== height) {
+            this._actorSize = [width, height];
+            this.actor.set_size(width, height);
+        }
+        this.actor.set_position(x, y);
+        const effect = this.effect;
+        effect.setUniform('actorSize', [width, height]);
+        effect.setUniform('windowOffset', [rect.x - x, rect.y - y]);
+        effect.setUniform('windowSize', [rect.width, rect.height]);
+        effect.setUniform('texelScale', [this._texelScale]);
+        const stripKey = `${this._stateKey}:${width}x${height}`;
+        if (stripKey !== this._stripKey) {
+            this._stripKey = stripKey;
+            effect.setStrips(this._buildStrips(width, height, rect, state));
+        }
+        this._applyVisibility();
+        if (this.actor.visible)
+            effect.queueRepaint();
+        return true;
+    }
+
+    _applyVisibility() {
+        this.actor.visible = this._visible && Boolean(this.state?.active) &&
+            this.effect._strips.length > 0;
+    }
+
+    _buildStrips(width, height, rect, state) {
+        if (!state.active || (state.layers.length === 0 &&
+            !state.hasOutline))
+            return [];
+        const pads = this.pads;
+        const outline = Math.ceil(state.outlineWidth) + 1;
+        let topH = Math.min(height, pads.top + outline);
+        const bottomH = Math.min(height - topH, pads.bottom + outline);
+        const middleTop = topH;
+        const middleBottom = height - bottomH;
+        const middleHeight = middleBottom - middleTop;
+        const leftW = Math.min(width, pads.left + outline);
+        const rightW = Math.min(width - leftW, pads.right + outline);
+        const rects = [];
+        if (topH > 0)
+            rects.push([0, 0, width, topH]);
+        if (bottomH > 0)
+            rects.push([0, height - bottomH, width, height]);
+        if (middleHeight > 0 && leftW > 0)
+            rects.push([0, middleTop, leftW, middleBottom]);
+        if (middleHeight > 0 && rightW > 0)
+            rects.push([width - rightW, middleTop, width, middleBottom]);
+        return rects.map(([x1, y1, x2, y2]) => ({
+            box: [x1, y1, x2, y2],
+            uv: [x1 / width, y1 / height, x2 / width, y2 / height],
+        }));
+    }
+
+    setVisible(visible) {
+        const value = Boolean(visible);
+        if (value === this._visible)
+            return;
+        this._visible = value;
+        this._applyVisibility();
+        if (this.actor.visible)
+            this.effect.queueRepaint();
+    }
+
+    get active() {
+        return Boolean(this.state?.active);
+    }
+
+    /**
+     * Keep this window's chrome directly above the given actor (the upper of
+     * the client and the frame/titlebar) and below every higher window.
+     */
+    restackAbove(anchor) {
+        const actor = this.actor;
+        const parent = actor.get_parent();
+        if (!parent || parent !== global.window_group || !anchor ||
+            anchor.get_parent() !== parent)
+            return;
+        const children = parent.get_children();
+        const index = children.indexOf(actor);
+        const anchorIndex = children.indexOf(anchor);
+        if (index < 0 || anchorIndex < 0 || index === anchorIndex + 1)
+            return;
+        try {
+            parent.set_child_above_sibling(actor, anchor);
+        } catch (_e) {
+            // Window actors move between groups during overview transitions.
+        }
+    }
+
+    destroy() {
+        if (this.actor) {
+            if (this.actor._ssdWindowChrome === this)
+                this.actor._ssdWindowChrome = null;
+            this.actor.destroy();
+        }
+        this.actor = null;
+        this.effect = null;
+        this.state = null;
+    }
+}

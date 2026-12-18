@@ -9,9 +9,10 @@
     border-radius: 15px;
 }
 
-/* The shadow layers are child actors, one per libadwaita layer: St keeps only
- * one box-shadow per property and drops the rest. */
-.ssd-frame-shadow {
+/* The single window chrome actor paints every theme shadow layer and the
+ * inner outline in one analytic shader pass (windowChrome.js); it has no
+ * background of its own. */
+.ssd-frame-chrome {
     background-color: transparent;
 }
 
@@ -96,10 +97,8 @@
     padding: 0 4px;
 }
 
-.ssd-frame-icon {
-    margin-right: 2px;
-}
-
+/* The icon's outer margin mirrors the themed controls inset, so it comes from
+ * the frame's inline style rather than a fixed CSS margin. */
 .ssd-frame-controls {
     spacing: 2px;
 }
@@ -181,6 +180,41 @@
 .ssd-frame-hc .ssd-frame-button:active {
     background-color: rgba(255, 255, 255, 0.30);
     color: #ffffff;
+}
+
+/* A themed control brings its own size, padding, radius, colours and art from
+ * the user's gtk.css; the fallback circle above must not leak through the
+ * properties the theme leaves unset. Inline styles win over these. */
+.ssd-frame-button.ssd-frame-button-themed {
+    padding: 0;
+    border-radius: 0;
+}
+
+.ssd-frame-light .ssd-frame-button.ssd-frame-button-themed,
+.ssd-frame-dark .ssd-frame-button.ssd-frame-button-themed,
+.ssd-frame-on-light .ssd-frame-button.ssd-frame-button-themed,
+.ssd-frame-on-dark .ssd-frame-button.ssd-frame-button-themed {
+    background-color: transparent;
+    color: inherit;
+    box-shadow: none;
+}
+
+.ssd-frame-light .ssd-frame-button.ssd-frame-button-themed:hover,
+.ssd-frame-light .ssd-frame-button.ssd-frame-button-themed:active,
+.ssd-frame-dark .ssd-frame-button.ssd-frame-button-themed:hover,
+.ssd-frame-dark .ssd-frame-button.ssd-frame-button-themed:active,
+.ssd-frame-on-light .ssd-frame-button.ssd-frame-button-themed:hover,
+.ssd-frame-on-light .ssd-frame-button.ssd-frame-button-themed:active,
+.ssd-frame-on-dark .ssd-frame-button.ssd-frame-button-themed:hover,
+.ssd-frame-on-dark .ssd-frame-button.ssd-frame-button-themed:active {
+    background-color: transparent;
+    color: inherit;
+    box-shadow: none;
+}
+
+.ssd-frame-button.ssd-frame-button-image {
+    background-color: transparent;
+    box-shadow: none;
 }
 
 /* Maximized window: title and controls in the top panel, no overlay. */

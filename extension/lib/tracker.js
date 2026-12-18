@@ -16,11 +16,13 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {Frame, TAG_SSD, TITLEBAR_HEIGHT} from './frame.js';
+import {Frame, TAG_CSD, TAG_SSD, TITLEBAR_HEIGHT} from './frame.js';
 import {LaunchRoute} from './launchRoute.js';
 import {PanelTitle} from './panelTitle.js';
 import {readyFile, windowListFile} from './sessionStatus.js';
-import {readUserStyle} from './userStyle.js';
+import {WindowFullscreenFeature} from './windowFullscreen.js';
+import {computeChromeStyle, readUserCss} from './userStyle.js';
+import {CsdRounder} from './csdRounder.js';
 import {readLibadwaitaStyle} from './adwaitaStyle.js';
 import {systemAccent} from './accent.js';
 
@@ -28,6 +30,9 @@ const POLL_MS = 150;
 const TAG_TIMEOUT_US = 5_000_000;
 const READY_REFRESH_SECONDS = 30;
 const WINDOWS_WRITE_DELAY_MS = 250;
+// A file monitor reports a write several times (truncate, write, close); a
+// short delay folds those events into one probe and one style pass.
+const STYLE_RELOAD_MS = 400;
 const RULE_CHROME_MODES = new Set(['always', 'border', 'sliding', 'capsule']);
 
 function globToRegExp(glob) {
@@ -43,9 +48,15 @@ export class FrameTracker {
         this._settings = settings;
         this._extensionPath = extensionPath;
         this._systemStyle = null;
+        this._systemStyleMonitors = new Map();
+        this._systemStyleReloadId = 0;
+        this._layout = '';
         this._colorToken = 0;
         this._windowsId = 0;
         this._destroyed = false;
+        this._windowFullscreen = new WindowFullscreenFeature(
+            win => this.frameForWindow(win),
+            win => this.lookupFrame(win));
         this._config = {
             chromeMode: 'always',
             height: TITLEBAR_HEIGHT,
@@ -57,6 +68,51 @@ export class FrameTracker {
         };
     }
 
+    /** A frame found without creating one. */
+    lookupFrame(win) {
+        return this._frames?.get(win) ?? this._csdFrames?.get(win) ?? null;
+    }
+
+    /**
+     * The frame for the window menu entry. An SSD window already has one.
+     * A CSD window gets a dormant mode frame on first use: no actor, no
+     * effect and no geometry until the entry turns the mode on, so its own
+     * chrome and rounding stay untouched.
+     */
+    frameForWindow(win) {
+        const frame = this.lookupFrame(win);
+        if (frame)
+            return frame;
+        return this._csdFrameFor(win);
+    }
+
+    _csdFrameFor(win) {
+        if (this._destroyed || !this._frames || !this._watched.has(win))
+            return null;
+        if (this._tag(win) !== TAG_CSD || this._ruleFor(win)?.chrome === 'none')
+            return null;
+        const actor = win.get_compositor_private();
+        if (!actor)
+            return null;
+        const frame = new Frame(win, actor, {
+            ...this._config,
+            height: this._effectiveHeight(),
+            chromeMode: 'capsule',
+            csdChrome: true,
+            autoColors: false,
+            systemStyle: this._systemStyle,
+            baseStyle: null,
+            layout: this._layout,
+            accent: this._accent,
+            onModeChanged: () => this._csdRounder?.resync(),
+        });
+        frame.applyUserStyle(this._userStyle);
+        this._csdFrames.set(win, frame);
+        console.log(`[ssd-frame-shell] csd frame ${win.get_id()} ` +
+            `"${win.get_title() ?? ''}"`);
+        return frame;
+    }
+
     _effectiveRadius() {
         if (!this._settings)
             return this._config.radius;
@@ -65,6 +121,21 @@ export class FrameTracker {
             return this._settings.get_int('corner-radius');
         return this._systemStyle?.radius ??
             this._settings.get_int('corner-radius');
+    }
+
+    /**
+     * The titlebar height: the user's explicit choice, otherwise the theme's
+     * `headerbar.default-decoration`/`headerbar` min-height, otherwise the
+     * schema default. A theme is free to make a 44 px bar; the spin row takes
+     * over as soon as the user changes it.
+     */
+    _effectiveHeight() {
+        const setting = this._settings?.get_int('titlebar-height') ??
+            TITLEBAR_HEIGHT;
+        if (!this._settings ||
+            this._settings.get_user_value('titlebar-height') !== null)
+            return setting;
+        return this._userStyle?.metrics?.titlebarHeight ?? setting;
     }
 
     _loadSettings() {
@@ -93,7 +164,7 @@ export class FrameTracker {
             chromeMode: ['border', 'sliding', 'capsule'].includes(mode)
                 ? mode
                 : 'always',
-            height: this._settings.get_int('titlebar-height'),
+            height: this._effectiveHeight(),
             radius: this._effectiveRadius(),
             panelMerge: this._settings.get_boolean('panel-merge'),
             showTitle: this._settings.get_boolean('show-title'),
@@ -138,6 +209,8 @@ export class FrameTracker {
         this._loadSettings();
         this._launchRoute?.sync();
         this._panelTitle?.setEnabled(this._config.panelMerge);
+        this._csdRounder?.setEnabled(
+            this._settings?.get_boolean('round-csd-windows') ?? true);
         for (const [win, frame] of [...this._frames]) {
             if (this._ruleFor(win)?.chrome === 'none') {
                 this._frames.delete(win);
@@ -153,6 +226,21 @@ export class FrameTracker {
             if (resample)
                 frame.resampleColors();
         }
+        for (const [win, frame] of [...(this._csdFrames ?? [])]) {
+            if (this._ruleFor(win)?.chrome === 'none') {
+                this._csdFrames.delete(win);
+                frame.release();
+                continue;
+            }
+            frame.setSettings({
+                height: this._config.height,
+                radius: this._config.radius,
+                showTitle: this._config.showTitle,
+                panelMerge: this._config.panelMerge,
+                autoColors: false,
+            });
+        }
+        this._csdRounder?.resync();
         // A rule that was removed or changed to "full" may decorate a window
         // again; clear the skip marks and re-evaluate every watched window.
         for (const win of this._watched) {
@@ -164,11 +252,15 @@ export class FrameTracker {
     enable() {
         this._loadSettings();
         this._colorToken = this._settings?.get_int('resample-colors') ?? 0;
+        this._windowFullscreen.enable();
         this._systemStyle = readLibadwaitaStyle(this._extensionPath);
+        this._layout = this._readLayout();
         this._config.radius = this._effectiveRadius();
         console.log(`[ssd-frame-shell] libadwaita radius=${this._systemStyle?.radius ?? 'unknown'} ` +
             `shadow=${this._systemStyle?.layers ?? 0} layers`);
+        this._watchSystemStyle();
         this._frames = new Map();
+        this._csdFrames = new Map();
         this._watched = new Set();
         this._seenAt = new Map();
         this._skipped = new Set();
@@ -198,8 +290,14 @@ export class FrameTracker {
         this._panelTitle.enable();
         this._panelTitle.setEnabled(this._config.panelMerge);
 
-        this._userStyle = this._readUserStyle();
+        this._userStyle = this._readChromeStyle();
         this._accent = this._userStyle?.accent ?? systemAccent();
+        this._csdRounder = new CsdRounder(this._settings);
+        this._csdRounder.setEnabled(
+            this._settings?.get_boolean('round-csd-windows') ?? true);
+        this._csdRounder.setModeLookup(win => this.lookupFrame(win));
+        this._csdRounder.setStyle(this._userStyle, this._systemStyle);
+        this._csdRounder.enable();
         this._styleMonitors = new Map();
         this._watchStyleFiles();
         this._logStyle();
@@ -219,6 +317,25 @@ export class FrameTracker {
             [this._themeSettings, this._themeSettings.connect(
                 'notify::accent-color', () => this._syncTheme())],
         ];
+
+        // The system's titlebar layout lives outside the extension schema, so
+        // watch it separately; a change re-places the open controls at once.
+        this._layoutSettings = null;
+        this._layoutId = 0;
+        try {
+            this._layoutSettings = Gio.Settings.new(
+                'org.gnome.desktop.wm.preferences');
+            this._layoutId = this._layoutSettings.connect(
+                'changed::button-layout', () => {
+                    this._layout = this._readLayout();
+                    for (const frame of this._frames?.values() ?? [])
+                        frame.setLayout(this._layout);
+                    console.log(`[ssd-frame-shell] button-layout ` +
+                        `"${this._layout}"`);
+                });
+        } catch (_e) {
+            // Headless or non-GNOME sessions may not ship the schema.
+        }
 
         // The decoration proxy only advertises SSD while this file is fresh.
         this._writeReady();
@@ -252,12 +369,33 @@ export class FrameTracker {
         return settings.highContrast ? 'hc' : (dark ? 'dark' : 'light');
     }
 
+    /** The user's GTK titlebar layout (the same string GNOME Tweaks edits). */
+    _readLayout() {
+        try {
+            return this._layoutSettings?.get_string('button-layout') ??
+                Gio.Settings.new('org.gnome.desktop.wm.preferences')
+                    .get_string('button-layout') ?? '';
+        } catch (_e) {
+            return '';
+        }
+    }
+
     /**
-     * Read gtk.css with the media block of the current scheme. The returned
-     * style lists its imported files, so a change in any of them is seen.
+     * Read gtk.css, cascade it over the installed libadwaita stylesheet with
+     * the current scheme, and return one computed decoration style. The
+     * returned files let the caller watch every source file.
      */
-    _readUserStyle() {
-        return readUserStyle({scheme: this._scheme()});
+    _readChromeStyle() {
+        const scheme = this._scheme();
+        this._userCss = readUserCss({scheme});
+        const style = computeChromeStyle({
+            baseCss: this._systemStyle?.css ?? null,
+            userCss: this._userCss?.text ?? null,
+            scheme,
+        });
+        if (style && this._userCss?.files)
+            style.files = this._userCss.files;
+        return style;
     }
 
     /**
@@ -288,6 +426,85 @@ export class FrameTracker {
     }
 
     /**
+     * Watch the installed libadwaita stylesheet. It lives inside the mapped
+     * library, so the library file and its directory are both watched: a
+     * package update replaces the file, and the next probe reads the new
+     * sheet and re-applies the chrome. A test override names a plain file.
+     */
+    _watchSystemStyle() {
+        if (this._destroyed)
+            return;
+        const library = this._systemStyle?.library;
+        if (!library)
+            return;
+        if (!this._systemStyleMonitors)
+            this._systemStyleMonitors = new Map();
+        const name = GLib.path_get_basename(library);
+        // A versioned library arrives as libadwaita-1.so.0.x; accept every
+        // member of that family so a rename is noticed after an update.
+        const stem = name.match(/^(libadwaita[\w.-]*?\.so)/)?.[1] ?? null;
+        const matches = basename => basename === name ||
+            (stem !== null && basename.startsWith(stem));
+        const targets = [
+            [library, false],
+            [GLib.path_get_dirname(library), true],
+        ];
+        for (const [path, directory] of targets) {
+            if (this._systemStyleMonitors.has(path))
+                continue;
+            try {
+                const monitor = directory
+                    ? Gio.File.new_for_path(path).monitor_directory(
+                        Gio.FileMonitorFlags.WATCH_MOVES, null)
+                    : Gio.File.new_for_path(path).monitor_file(
+                        Gio.FileMonitorFlags.WATCH_MOVES, null);
+                monitor.connect('changed', (_monitor, file) => {
+                    if (this._destroyed)
+                        return;
+                    if (directory && !matches(file?.get_basename() ?? ''))
+                        return;
+                    this._scheduleSystemStyleReload();
+                });
+                this._systemStyleMonitors.set(path, monitor);
+            } catch (_e) {
+                // The library vanished or its directory is not watchable;
+                // the cached sheet stays valid.
+            }
+        }
+    }
+
+    _scheduleSystemStyleReload() {
+        if (this._destroyed)
+            return;
+        if (this._systemStyleReloadId)
+            GLib.source_remove(this._systemStyleReloadId);
+        this._systemStyleReloadId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            STYLE_RELOAD_MS, () => {
+                this._systemStyleReloadId = 0;
+                this._reloadSystemStyle();
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    /** Re-probe the libadwaita sheet and re-lay the chrome with it. */
+    _reloadSystemStyle() {
+        if (this._destroyed)
+            return;
+        const style = readLibadwaitaStyle(this._extensionPath);
+        if (!style) {
+            console.log('[ssd-frame-shell] libadwaita sheet unavailable; ' +
+                'keeping the cached one');
+            return;
+        }
+        this._systemStyle = style;
+        this._watchSystemStyle();
+        this._config.radius = this._effectiveRadius();
+        console.log(`[ssd-frame-shell] libadwaita reloaded ` +
+            `radius=${style.radius ?? 'unknown'} shadow=${style.layers} layers`);
+        this._applyStyle();
+    }
+
+    /**
      * One style line in the log, shared by enable and every reload, so the
      * smoke test can see which palette and files are in use.
      */
@@ -300,16 +517,41 @@ export class FrameTracker {
             `backdrop-shadow=${this._userStyle?.backdropShadow ? 'user' : (this._systemStyle?.backdropShadow ? 'libadwaita' : 'none')} ` +
             `contrast-shadow=${this._systemStyle?.contrastShadow ? 'yes' : 'no'} ` +
             `dialog-shadow=${this._systemStyle?.dialogShadow ? 'yes' : 'no'}`);
+        const style = this._userStyle;
+        console.log(`[ssd-frame-shell] controls ` +
+            `layout="${this._layout}" ` +
+            `spacing=${style?.controlsSpacing ?? 'default'} ` +
+            `opacity=${style?.contentOpacity ?? 'default'} ` +
+            `button=${style?.controls?.close?.normal?.normal?.button
+                ?.backgroundColor ?? 'theme'} ` +
+            `outline=${style?.outline ?? 'none'}`);
     }
 
     _applyStyle() {
         if (this._destroyed)
             return;
-        this._userStyle = this._readUserStyle();
+        this._userStyle = this._readChromeStyle();
         this._accent = this._userStyle?.accent ?? systemAccent();
+        this._csdRounder?.setStyle(this._userStyle, this._systemStyle);
         this._watchStyleFiles();
         for (const frame of this._frames.values()) {
+            frame.setSystemStyle(this._systemStyle);
+            frame.setBaseStyle(null);
             frame.applyUserStyle(this._userStyle);
+            frame.setSettings({
+                height: this._effectiveHeight(),
+                radius: this._config.radius,
+            });
+            frame.setAccent(this._accent);
+        }
+        for (const frame of this._csdFrames?.values() ?? []) {
+            frame.setSystemStyle(this._systemStyle);
+            frame.applyUserStyle(this._userStyle);
+            frame.setSettings({
+                height: this._effectiveHeight(),
+                radius: this._config.radius,
+                showTitle: this._config.showTitle,
+            });
             frame.setAccent(this._accent);
         }
         this._logStyle();
@@ -323,10 +565,14 @@ export class FrameTracker {
         this._applyStyle();
         for (const frame of this._frames.values())
             frame.applyTheme();
+        for (const frame of this._csdFrames?.values() ?? [])
+            frame.applyTheme();
     }
 
     destroy() {
         this._destroyed = true;
+        this._windowFullscreen?.disable();
+        this._windowFullscreen = null;
         // Windows outlive the extension: drop their handlers before the
         // frames go, or a later signal would reach a half-torn-down tracker.
         for (const win of this._watched) {
@@ -339,6 +585,11 @@ export class FrameTracker {
         for (const [obj, id] of this._themeIds ?? [])
             obj.disconnect(id);
         this._themeIds = [];
+        if (this._layoutSettings && this._layoutId) {
+            this._layoutSettings.disconnect(this._layoutId);
+            this._layoutId = 0;
+        }
+        this._layoutSettings = null;
         if (this._settingsId) {
             this._settings.disconnect(this._settingsId);
             this._settingsId = 0;
@@ -350,6 +601,19 @@ export class FrameTracker {
             // already gone
         }
         this._styleMonitors?.clear();
+        if (this._systemStyleReloadId) {
+            GLib.source_remove(this._systemStyleReloadId);
+            this._systemStyleReloadId = 0;
+        }
+        try {
+            for (const monitor of this._systemStyleMonitors?.values() ?? [])
+                monitor.cancel();
+        } catch (_e) {
+            // already gone
+        }
+        this._systemStyleMonitors?.clear();
+        this._csdRounder?.destroy();
+        this._csdRounder = null;
         this._launchRoute?.destroy();
         this._launchRoute = null;
         if (this._readyId) {
@@ -379,6 +643,9 @@ export class FrameTracker {
         for (const frame of this._frames.values())
             frame.release();
         this._frames.clear();
+        for (const frame of this._csdFrames?.values() ?? [])
+            frame.release();
+        this._csdFrames?.clear();
         this._watched.clear();
         this._seenAt.clear();
         this._skipped.clear();
@@ -524,6 +791,11 @@ export class FrameTracker {
                 `tag=${tag ?? 'none'}`);
             this._scheduleWindowsWrite();
         }
+        const csdFrame = this._csdFrames?.get(win);
+        if (csdFrame && tag !== TAG_CSD) {
+            this._csdFrames.delete(win);
+            csdFrame.release();
+        }
         if (tag === TAG_SSD)
             this._skipped.delete(win);
         this._maybeDecorate(win);
@@ -560,9 +832,12 @@ export class FrameTracker {
 
         const frame = new Frame(win, actor, {
             ...this._config,
+            height: this._effectiveHeight(),
             chromeMode: this._chromeModeFor(win),
             autoColors: this._config.autoColors && rule?.colors !== false,
             systemStyle: this._systemStyle,
+            baseStyle: null,
+            layout: this._layout,
             accent: this._accent,
         });
         frame.applyUserStyle(this._userStyle);
@@ -581,13 +856,19 @@ export class FrameTracker {
             this._frames.delete(win);
             frame.destroy();
         }
+        const csdFrame = this._csdFrames?.get(win);
+        if (csdFrame) {
+            this._csdFrames.delete(win);
+            csdFrame.destroy();
+        }
         this._scheduleWindowsWrite();
     }
 
     _poll() {
         const now = GLib.get_monotonic_time();
         for (const win of this._watched) {
-            if (this._frames.has(win) || this._skipped.has(win))
+            if (this._frames.has(win) || this._csdFrames?.has(win) ||
+                this._skipped.has(win))
                 continue;
             if (this._tag(win) === TAG_SSD) {
                 this._maybeDecorate(win);
@@ -611,11 +892,20 @@ export class FrameTracker {
             if (!Main.overview.visible)
                 frame.restack();
         }
+        for (const frame of this._csdFrames?.values() ?? []) {
+            frame.sync();
+            if (!Main.overview.visible)
+                frame.restack();
+        }
+        this._csdRounder?.syncAll();
         this._panelTitle?.sync();
     }
 
     _restackAll() {
         for (const frame of this._frames.values())
             frame.restack();
+        for (const frame of this._csdFrames?.values() ?? [])
+            frame.restack();
+        this._csdRounder?.restackAll();
     }
 }

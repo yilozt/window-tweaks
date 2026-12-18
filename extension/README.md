@@ -11,29 +11,43 @@ Current behaviour:
 
 - normal windows: the titlebar reserves a 37 px strip, and the client is
   moved down once when the tag appears;
-- `chrome-mode=border`: no strip and no titlebar; a 1 px frame follows the
-  client rect, all four content corners are rounded and the frame has no
-  shadow; hovering the top edge fades in a small icon-and-controls cluster at
+- `chrome-mode=border`: no strip and no titlebar; a compact outline and the
+  theme window shadow follow the client rect, and all four content corners are
+  rounded; hovering the top edge fades in a small icon-and-controls cluster at
   the top right, which drags the window and carries minimize/maximize/close,
   so the compact mode needs no keyboard (Super+drag still works, and the edge
   strips resize it);
-- `chrome-mode=sliding`: the same compact outline, with a hidden titlebar that
-  slides down over the content when the pointer reaches the top edge and
-  retracts when the pointer leaves the bar; the frame clips the bar to the
-  window while it retracts, so the hidden part is never painted outside the
-  window; the revealed bar drags, maximizes and closes like the reserved one;
-  with the Shell's animations off it appears and retracts at once;
-- `chrome-mode=capsule`: the same compact outline, with the titlebar drawn as a
-  centred pill floating over the top of the content; it fades in when the
-  pointer reaches the top edge or the pill and fades out when it leaves both
-  (at once with the Shell's animations off);
-- `auto-colors`: the titlebar and the compact border take a tint from the
-  window content, sampled once when the frame appears (the window actor is
-  painted to a small pixbuf and averaged); the preferences window refreshes
-  the sample on demand; the sampled brightness picks the
-  dark or light chrome with matching text. It overrides a gtk.css headerbar
-  colour and adds a subtle sampled rim in place of the libadwaita window
-  outline; only the frame shadow follows the Shell theme;
+- `chrome-mode=sliding`: the same compact outline and theme shadow, with a
+  hidden titlebar that slides down over the content when the pointer reaches
+  the top edge and retracts when the pointer leaves the bar; the frame clips
+  the bar to the window while it retracts, so the hidden part is never painted
+  outside the window; the revealed bar drags, maximizes and closes like the
+  reserved one; with the Shell's animations off it appears and retracts at
+  once;
+- `chrome-mode=capsule`: the same compact outline and theme shadow, with the
+  titlebar drawn as a centred pill floating over the top of the content; it
+  fades in when the pointer reaches the top edge or the pill and fades out
+  when it leaves both (at once with the Shell's animations off);
+- `auto-colors`: sample the window's first eight pixels while it is visible
+  and follow the top edge. A fixed colour keeps the reserved strip and tints
+  the titlebar; a photo, a video or a translucent strip moves the bar over the
+  top of the content, where it stays transparent and shows the picture
+  through. A leading colour that is clearly ahead of the rest counts as fixed
+  even when it is only about 40 % of the strip, and one odd sample is held
+  until the next one agrees, so a single repaint cannot flip the bar. A strip
+  whose cells move between samples is a playing video even when one frame
+  looks like a dark fixed band, so it floats too. Either
+  way no headerbar separator is drawn. A flat application layout of
+  sidebar + divider + content (sidebar on either physical side, so LTR and
+  RTL both work) is recognized even when the columns use close dark shades:
+  the sampler measures the column bands and their dividing line, tints the
+  titlebar in the same sidebar/content bands and carries the sampled divider
+  up through the titlebar as its own border. The sampled colours replace the
+  titlebar colours. The rim keeps the theme's outline width, and its colour
+  is the theme outline's shift over the theme window background applied to
+  the sampled bar, so the border keeps the theme's contrast; geometry,
+  spacing and control art are the theme's too. The preferences window
+  refreshes the sample on demand;
 - windows with no room above them (tiled, or moved to the work-area top): the
   frame switches to an overlay strip above the content instead of pushing it
   under the panel; a drag that pulls such a window away from the top edge
@@ -43,13 +57,31 @@ Current behaviour:
   on a maximized window (unfocused, another monitor, or panel merging off) is
   square, a natively tiled window is square too, and a titlebar at the
   work-area top is flush with the panel edge;
-- icon, title, minimize/maximize/close (St actors) with
-  Minimize/Maximize/Restore/Close accessible names, double-click maximize,
-  manual titlebar drag by pointer delta, and edge snapping: a drag near a
-  monitor edge shows a preview and lands on the half or quarter, while the
-  top edge maximizes; a dialog or transient child carries only the close
-  control, and a window the compositor cannot minimize or maximize drops
-  those buttons, as libadwaita hides them;
+- icon, title and the window controls follow
+  `org.gnome.desktop.wm.preferences button-layout`; the colon splits the start
+  and end sides, each side keeps its order, and `icon`/`appmenu` place the
+  application icon. The usual orders are icon, title, controls and controls,
+  title, icon. A dialog or transient child carries only the close control, and
+  a window the compositor cannot minimize or maximize drops those buttons;
+  double-click maximizes, and a drag near a monitor edge shows a preview and
+  lands on the half or quarter, while the top edge maximizes;
+- right-clicking the titlebar opens the Shell's window menu at the pointer:
+  take screenshot, hide, maximize/restore, move, resize, always on top, stick,
+  move to a workspace or a monitor, and close. It is the same popup a GTK
+  headerbar requests through `show_window_menu`, so the Shell owns its items,
+  their sensitivity and the grab;
+- the window menu's "Fullscreen to Window" entry pins a fullscreen toplevel to
+  its window instead of the monitor: the client keeps the fullscreen state,
+  so a fullscreen video or page fills the client area, while the titlebar,
+  the rounded corners, dragging and edge resizing stay, and the top panel
+  stays visible. The frame enforces the window rect with a
+  `Meta.ExternalConstraint`, which runs after Mutter's fullscreen constraint;
+  toggling the entry while the client is already fullscreen takes effect at
+  once, and leaving fullscreen restores the moved and resized window. CSD
+  windows are covered too: the first menu open gives them a dormant mode
+  frame, and the mode activates only a hover capsule for dragging, the
+  controls and the edge strips, while the CSD rounding shader keeps their
+  corners and theme shadow;
 - invisible strips on all four edges and corners start a native resize grab;
   the top strip sits on the titlebar's outer edge, so the whole decorated
   window resizes like one surface;
@@ -58,37 +90,68 @@ Current behaviour:
   is hidden; a monitor unplug or re-plug re-lays the frames and clamps the
   window's old monitor number before it reaches Mutter's scale and work-area
   getters;
-- chrome follows the Shell's colour scheme (light, dark, high contrast) with
-  libadwaita headerbar colours and its 1 px headerbar separator; a focused
-  window uses the headerbar colour and a backdrop window
-  `headerbar_backdrop_color` (the window background) with its title, icon and
-  controls faded to 50 %, as libadwaita fades the window handle; the window
-  controls draw libadwaita's control circle in the headerbar text colour
-  (10 %, 15 % on hover, 30 % while pressed) with a high-contrast ring, so a
-  close button is not red; a short gjs probe reads the installed
-  libadwaita stylesheet for the default radius (15 px), its three-layer
-  window shadow, the light and dark headerbar palette and separator colour,
-  and `~/.config/gtk-4.0/gtk.css` can override
-  `window_bg_color`, `window_fg_color`, `headerbar_bg_color`,
-  `headerbar_fg_color`, `headerbar_backdrop_color`,
-  `accent_bg_color`/`accent_color`, `--window-radius`, a per-corner
-  `window.csd { border-radius }` and `window.csd { box-shadow }`; the user
-  file may `@import` its palette (every file read is watched), and
-  `@define-color`, the `--window-*`/`--headerbar-*` custom properties, named
-  colours, GTK's `rgb(r g b / a)`, `hsl()`, `mix()`, `alpha()`, `shade()` and
-  `color-mix(in srgb, ...)` are resolved; an import can carry a light or dark
-  media query. The light, dark or high-contrast
-  media block is selected from the Shell's scheme and the file is read again
-  on a scheme switch; a value the file does not define, or a relative colour
-  such as `oklab(from ...)`, stays with the Shell theme, and high contrast
-  keeps its own palette;
-- bottom corners are clipped by a shader on the client actor, with a 1 px
-  outline and a shadow from the frame actor (removed in fullscreen and when
-  maximized, where a window is square); each libadwaita shadow layer is drawn
-  by its own child actor, because St drops all but the first layer of a
-  box-shadow; the outline colour comes from the installed libadwaita
-  `outline` (raised in high contrast), so the rim follows the Shell theme even
-  without a user gtk.css;
+- chrome follows the user's theme, not a built-in palette. A short gjs probe
+  dumps the installed libadwaita stylesheet and `~/.config/gtk-4.0/gtk.css`
+  (and its `@import` chain, watched file by file) is layered over it, so the
+  user's file wins. The probe names the library it read, so the extension
+  watches that file and its directory: a package update or theme replacement
+  re-probes the stylesheet and re-lays every open frame without a Shell
+  restart. The stylesheets go through a real structure parser and a selector
+  matcher against the virtual window/headerbar/windowcontrols tree; the
+  parser counts braces, so nested at-rules (`@media { :root { ... } }`,
+  `@keyframes`) do not swallow the rules after them. The cascade uses origin,
+  `!important`, specificity and source order, expands
+  shorthands, inherits custom properties and evaluates colour/URL values. The
+  reader resolves:
+  the window radius (a uniform `border-radius`, a per-corner one or
+  `--window-radius`), the `window`/`window.csd` outline and every box-shadow
+  layer, the headerbar background/foreground/backdrop and its separator,
+  the title padding and weight, and the close/minimize/maximize buttons in
+  their normal, hover, active, backdrop and maximized (restore) states. The
+  icon side mirrors the `windowcontrols` padding, margin and outer control
+  margin of the controls box on the opposite side, so both ends of the bar
+  keep the same inset however the theme spaces its controls. Each
+  control keeps its theme size, padding, margins, radius, background, shadow,
+  opacity and `-gtk-scaled()` image (the 2x asset is picked on a scaled
+  monitor); a percentage image radius (libadwaita's `100%` circle) is drawn
+  as the pill St can express; a theme whose controls are coloured circles and
+  a theme that ships traffic-light PNGs both work. GTK4 builds a control as
+  `button.image-button.<control>` and never gives it the GTK3 `titlebutton`
+  class, so an old `button.titlebutton` block in gtk.css is not painted on the
+  frame; St cannot take a negative margin, so a theme's hover padding
+  (`padding: 2px; margin: -2px 0`) grows the circle and centres the control
+  instead of stretching the whole cluster. `@define-color`, the `--window-*` and
+  `--headerbar-*` custom properties, named colours, GTK's `rgb(r g b / a)`,
+  `hsl()`, `mix()`, `alpha()`, `shade()` and `color-mix(in srgb, ...)` are
+  resolved; a value the file does not define, or a relative colour such as
+  `oklab(from ...)`, stays with the Shell theme, and high contrast keeps its
+  own accessible palette. The Shell's light, dark or high-contrast scheme
+  selects the matching media block and re-reads the file on a switch;
+- bottom corners are clipped by a shader on the client actor (removed in
+  fullscreen and when maximized, where a window is square); the effect draws
+  through its own buffer at the density the window is shown at, so a 1.25 or
+  1.6667 monitor does not resample the content (Clutter's offscreen buffer
+  would use `ceil(resource scale)`; this is the sharp path of RWC's
+  `sharp-windows`). The shader masks the visible frame only;
+- window shadow and outline: one non-reactive `ssd-frame-chrome` actor above
+  each window paints every libadwaita `box-shadow` layer and the inner theme
+  outline in a single analytic shader pass (`lib/windowChrome.js`), without
+  per-layer actors, shadow textures or an offscreen buffer. The actor covers
+  the decorated rect plus the shadow reach and only emits non-overlapping
+  strips around the shadow and outline band, so the window interior is never
+  shaded; it sits directly above the frame/client and below higher windows,
+  and follows the decorated rect with a `BindConstraint`. Transparent shadow
+  layers are dropped and the four-to-eight uniform slots cover the theme;
+- CSD rounding: non-libadwaita client-side decorated windows get the same
+  rounded-rectangle mask shader at the theme's window radius. The mask effect
+  is clipped to the visible frame rect, so the app's square CSD shadow margin
+  is neither buffered nor rendered, and the same kind of chrome actor draws
+  the theme's rounded box-shadow and inner outline above the window.
+  Maximized, tiled and fullscreen windows stay square. libadwaita and libhandy
+  are detected from the process maps and left to round themselves; bare
+  undecorated surfaces and frameless windows stay square. While Rounded Window
+  Corners is enabled, that extension owns CSD rounding and this tracker stays
+  out of its way; the `round-csd-windows` switch can turn the feature off;
 - settings: chrome mode, titlebar height, corner radius, panel merge, show
   title, content colour sampling, launch routing and a JSON per-app rule list
   (`{"glob": "*app*", "chrome": "border", "colors": false}`; `chrome` can be
@@ -169,7 +232,7 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 376 checks
+extension/script/smoke-test.sh       # 650 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 19 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
@@ -179,28 +242,64 @@ extension/script/check-session.sh    # live session: extension, marker, route
 ```
 
 It starts a private headless GNOME Shell (own D-Bus session, runtime dir and
-Wayland socket), loads this extension next to
+Wayland socket) on a plain white test background, loads this extension next to
 `extension/test/shell` (the input/screenshot test hook), runs the
 decoration proxy around the bundled GTK client and checks:
 
 - the proxy tags `ssd-frame:ssd` and the Shell decorates the window;
 - the client is moved down by the titlebar height;
+- a right click on the titlebar opens the Shell's window menu at the pointer,
+  and its "Fullscreen to Window" entry keeps the fullscreen client at the
+  window rect with the frame, rounded corners and the top panel, still lets
+  the bar drag it and the edge strips resize it, expands it back to the
+  monitor when the entry is turned off, and restores the moved window when
+  the client leaves fullscreen; the same entry works for a CSD window (a
+  dormant mode frame, the hover capsule as the drag handle and the CSD
+  rounding shader kept in fullscreen);
 - switching `chrome-mode` to border gives the strip back to the client and
   opens a small icon-and-controls cluster on a top-edge hover, which drags
   the window;
   switching to sliding keeps the strip free and slides the titlebar out on a
   top-edge hover; switching to capsule keeps it free and fades the pill in on
   a top-edge hover; switching back reserves it again;
-- turning on `auto-colors` samples the client's dark blue content, picks the
-  dark chrome, draws the sampled frame rim, re-samples when the refresh token
-  increases and restores the theme colours and the libadwaita rim when turned
-  off; an app rule with `colors: false` keeps the
-  theme colours, ignores a refresh and samples again when the rule is removed;
-- the colour derivation tests pin the palette, the light/dark boundary and
-  the colour arithmetic, and the style parser pins the libadwaita radius,
-  shadows, window outline, headerbar shade and the control contrast choice;
-- each libadwaita shadow layer has its own actor and the shell logs no St
-  "excess values in shadow definition" warning;
+- turning on `auto-colors` keeps the reserved strip for the client's dark blue
+  fixed top edge, picks that colour, draws no separator, re-samples when the
+  refresh token increases and restores the theme colours when turned off; a
+  tab-bar top with a 44 % leading colour still counts as fixed, a lone odd
+  sample is held until the next one agrees, a photo-like top floats a
+  transparent bar over the content and a strip that changes between samples
+  floats even when one frame looks uniform; an app
+  rule with `colors: false` keeps the theme colours, ignores a refresh and
+  samples again when the rule is removed;
+- the titlebar keeps the window radius instead of a theme headerbar radius,
+  its left and right padding adds the theme's `window` padding, the compact
+  border's pill includes that padding so its controls stay inside, the glyph
+  image keeps the theme's circle radius, the sampled rim keeps the theme
+  outline's background shift, high contrast keeps a photo window reserved, and
+  the eight resize handles carry the edge cursors;
+- the colour tests pin the palette, the light/dark boundary, the colour
+  arithmetic and the sampled-bar decision (solid, translucent and two-tone
+  strips); the style parser pins the window radius/rim/shadow, headerbar
+  shade, control sizes, spacing, hover, backdrop and theme images;
+- the control layout follows `button-layout`: the tests switch to
+  `close,minimize:appmenu` and check the two controls on the left, the title
+  between them and the icon on the right, then restore the three-control
+  icon-first order; the icon's outer margin matches the controls inset on
+  the opposite side, a themed button carries the gtk.css background, radius,
+  size and hover art, a GTK3 `button.titlebutton` rule is not painted, and a
+  hovered control keeps its size without stretching its neighbours;
+- all libadwaita shadow layers and the outline are compiled into one chrome
+  actor and the shell logs no St "excess values in shadow definition" warning;
+- flat sidebar + divider + content top edges are sampled in both LTR and RTL
+  orientation, keep the reserved strip, paint the sampled sidebar, divider and
+  content bands in the titlebar and inherit the divider colour;
+- the sampled frame leaves the content's own colours untouched (a captured
+  stage pixel, not just an actor state), so the chrome shader cannot tint the
+  client again;
+- a square CSD window gets the rounded mask and a single chrome actor with the
+  theme shadow, its content stays inside the radius, and the captured corner
+  pixels keep neither the content nor the corner text or a square shadow
+  block;
 - a half-maximized (natively tiled) window draws a square frame and restores
   its radius when the flags clear;
 - the titlebar carries the libadwaita headerbar separator and the gtk.css
@@ -208,8 +307,8 @@ decoration proxy around the bundled GTK client and checks:
   separator for its border and restores it afterwards; switching the Shell
   colour scheme re-reads the theme file and selects its light or dark palette
   (including an imported palette and a `var()` shadow), high contrast keeps
-  its own palette, and an edit to gtk.css or an imported file is applied
-  live;
+  its own palette, and an edit to gtk.css, an imported file or the libadwaita
+  sheet itself is applied live;
 - the same frame sits directly below its client, the revealed sliding bar and
   the compact cluster above it, and the frame returns under the client when
   the cluster closes;

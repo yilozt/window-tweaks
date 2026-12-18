@@ -14,6 +14,16 @@
  *   SSD_DECORATION_TEST_SINGLE=1        only window A
  *   SSD_DECORATION_TEST_CSD_ONLY=1      only window B (probe-custom, CSD), so a
  *                                  second app can take focus with a CSD window
+ *   SSD_DECORATION_TEST_SQUARE=1        CSD windows keep square corners and
+ *                                  their client-drawn square shadow
+ *   SSD_DECORATION_TEST_CORNER=1        put text at the content's bottom-right
+ *                                  corner (shader clipping checks)
+ *   SSD_DECORATION_TEST_PHOTO=1         draw a photo-like multi-colour top
+ *                                  edge on window A (non-uniform sampling)
+ *   SSD_DECORATION_TEST_SIDEBAR=1       draw a flat sidebar + divider +
+ *                                  content top edge on window A
+ *   SSD_DECORATION_TEST_SIDEBAR=rtl     the same layout mirrored (sidebar right)
+ *   SSD_DECORATION_TEST_NAME=<title>    rename window A (sampling tests)
  *   SSD_DECORATION_TEST_MAXIMIZE=1      maximize window A after 300 ms
  *   SSD_DECORATION_TEST_RESTORE=1       unmaximize A after 3 s (with MAXIMIZE)
  *   SSD_DECORATION_TEST_RENAME=1        rename window A after 2 s
@@ -29,9 +39,23 @@
 
 static const char *css =
     "window { background: #20242c; }\n"
+    "window.square { border-radius: 0px; }\n"
     "label.probe { color: #e8e8e8; font-size: 21px; font-weight: 600; }\n"
     "label.hint  { color: #9aa4b2; font-size: 14px; }\n"
+    "label.corner { color: #ff5566; font-size: 16px; font-weight: 700; }\n"
     "window.a { background: #243447; }\n"
+    /* A photo-like top: every scanline of the first rows has several colours,
+     * so the 8 px sample is not a fixed colour. */
+    "window.a.photo { background-image: linear-gradient(90deg, #c01c28,"
+    " #f5c211, #26a269, #1c71d8, #9141ac); }\n"
+    /* A flat sidebar (22 % wide) + 1 px divider + content top edge; the
+     * mirrored gradient puts the sidebar on the right (RTL). */
+    "window.a.sidebar { background-image: linear-gradient(90deg,"
+    " #1d2329 0%, #1d2329 22%, #3c4650 22%, #3c4650 22.4%,"
+    " #252d36 22.4%, #252d36 100%); }\n"
+    "window.a.sidebar-rtl { background-image: linear-gradient(90deg,"
+    " #252d36 0%, #252d36 77.6%, #3c4650 77.6%, #3c4650 78%,"
+    " #1d2329 78%, #1d2329 100%); }\n"
     "window.b { background: #3a2b45; }\n"
     "window.c { background: #2b3a2b; }\n";
 
@@ -97,6 +121,21 @@ static GtkWidget *make_body(const char *title, const char *hint)
     gtk_widget_add_css_class(sub, "hint");
     gtk_box_append(GTK_BOX(box), sub);
 
+    /* Optional corner text: a CSD window with content at the very
+     * bottom-right corner, for the shader's corner clipping checks. */
+    if (g_getenv("SSD_DECORATION_TEST_CORNER")) {
+        GtkWidget *overlay = gtk_overlay_new();
+        gtk_overlay_set_child(GTK_OVERLAY(overlay), box);
+        GtkWidget *corner = gtk_label_new("n fixed batch size");
+        gtk_widget_add_css_class(corner, "corner");
+        gtk_widget_set_halign(corner, GTK_ALIGN_END);
+        gtk_widget_set_valign(corner, GTK_ALIGN_END);
+        gtk_widget_set_margin_end(corner, 2);
+        gtk_widget_set_margin_bottom(corner, 2);
+        gtk_overlay_add_overlay(GTK_OVERLAY(overlay), corner);
+        return overlay;
+    }
+
     /* Optional xdg_popup test: a menu button with a small popover. */
     if (g_getenv("SSD_DECORATION_TEST_MENU") || g_getenv("SSD_DECORATION_TEST_MENU_OPEN")) {
         probe_menu_button = GTK_MENU_BUTTON(gtk_menu_button_new());
@@ -121,9 +160,21 @@ static GtkWidget *new_window(GtkApplication *app, const char *title, const char 
                              const char *body, const char *hint)
 {
     GtkWidget *win = gtk_application_window_new(app);
+    const char *name = g_getenv("SSD_DECORATION_TEST_NAME");
+    if (name && g_strcmp0(title, "probe-default") == 0)
+        title = name;
     gtk_window_set_title(GTK_WINDOW(win), title);
     gtk_window_set_default_size(GTK_WINDOW(win), 540, 340);
     gtk_widget_add_css_class(win, css_class);
+    if (g_getenv("SSD_DECORATION_TEST_PHOTO") &&
+        g_strcmp0(css_class, "a") == 0)
+        gtk_widget_add_css_class(win, "photo");
+    if (g_getenv("SSD_DECORATION_TEST_SIDEBAR") &&
+        g_strcmp0(css_class, "a") == 0) {
+        gtk_widget_add_css_class(win,
+            g_strcmp0(g_getenv("SSD_DECORATION_TEST_SIDEBAR"), "rtl") == 0
+                ? "sidebar-rtl" : "sidebar");
+    }
     gtk_window_set_child(GTK_WINDOW(win), make_body(body, hint));
     return win;
 }
@@ -137,6 +188,10 @@ static GtkWidget *new_csd_window(GtkApplication *app)
     gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header),
                                     gtk_label_new("custom headerbar"));
     gtk_window_set_titlebar(GTK_WINDOW(win), header);
+    /* A square CSD window with a client-drawn shadow, like a toolkit that
+     * does not round its own corners. */
+    if (g_getenv("SSD_DECORATION_TEST_SQUARE"))
+        gtk_widget_add_css_class(win, "square");
     return win;
 }
 

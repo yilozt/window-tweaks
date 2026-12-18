@@ -1,20 +1,32 @@
-// Content clipping for the Shell frame backend.
+// Window clipping for the Shell frame backend and CSD windows.
 //
-// The client surface is square; libadwaita windows are rounded at the bottom.
-// This shader clips the client actor to a rounded rectangle whose top corners
-// stay square (the titlebar sits above them) and antialiases the cut with the
-// actor's resource scale.
+// The client surface is square; libadwaita windows are rounded at the
+// bottom (or all four corners for compact/sampled CSD chrome). This shader
+// clips the client actor to a rounded rectangle. It takes a window rectangle
+// inside the actor, so a CSD window's own shadow margins are cut away while
+// the visible window is rounded.
 //
-// The rounded-rect distance function and the Cogl snippet pattern follow
-// Rounded Window Corners Native (GPL-3.0-or-later) by Ahmet Öztürk.
+// The shadow and outline are not drawn here anymore: ChromeEffect paints
+// them analytically in one ring pass for both SSD and CSD windows. This
+// effect only masks the client content and lets RoundedMaskMap clip its
+// paint volume to the visible window, so the offscreen buffer never covers a
+// CSD application's own square shadow margin.
+//
+// The rounded-rect distance function, the Cogl snippet pattern, the
+// framebuffer mapping and the sharp buffer effect are ported from Rounded
+// Window Corners Native (GPL-3.0-or-later) by Ahmet Öztürk.
 
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
+import Graphene from 'gi://Graphene';
 
 const DECLARATIONS = `
-uniform vec2 size;
+uniform vec2 actorSize;
+uniform vec2 windowOffset;
+uniform vec2 windowSize;
 uniform vec4 radii;
+uniform vec4 fboMap;
 uniform float texelScale;
 
 float coverage(float distance) {
@@ -33,45 +45,67 @@ float sdRoundRect(vec2 p, vec2 halfSize, float r) {
 `;
 
 const CODE = `
-vec2 p = (cogl_tex_coord0_in.xy - 0.5) * size;
-vec2 halfSize = size * 0.5;
+// fboMap is the shader buffer in actor coordinates:
+// actorPixel = fboMap.xy + texCoord * fboMap.zw.
+vec2 actorPixel = fboMap.xy + cogl_tex_coord0_in.xy * fboMap.zw;
+vec2 p = actorPixel - windowOffset - windowSize * 0.5;
+vec2 halfSize = windowSize * 0.5;
 float r = min(cornerRadius(radii, p), min(halfSize.x, halfSize.y));
 float d = sdRoundRect(p, halfSize, r);
-float alpha = coverage(d);
-if (alpha <= 0.0)
-    discard;
-cogl_color_out *= alpha;
+cogl_color_out *= coverage(d);
 `;
 
-export const RoundedContentEffect = GObject.registerClass(
-class RoundedContentEffect extends Clutter.ShaderEffect {
+/** The fragment snippet the rounded content mask draws with. */
+export function newContentSnippet() {
+    return Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, DECLARATIONS, CODE);
+}
+
+/**
+ * Restricts the actor's paint volume to the visible window rect, so an
+ * offscreen buffer (and the shader work feeding it) covers only the window
+ * rather than a CSD client's square shadow margin.
+ */
+export const RoundedMaskMap = GObject.registerClass(
+class RoundedMaskMap extends Clutter.Effect {
     constructor() {
         super();
-        this._uniforms = new Map();
-    }
-
-    vfunc_get_static_snippet() {
-        return Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, DECLARATIONS, CODE);
+        this._clip = null;
     }
 
     /**
-     * @param {number} width - Actor width in stage pixels.
-     * @param {number} height - Actor height in stage pixels.
-     * @param {number[]} radii - Clockwise from top-left, in stage pixels.
-     * @param {number} scale - The actor's resource scale.
+     * @param {?number[]} box - [x1, y1, x2, y2] in actor coordinates.
+     * @returns {boolean} whether the box changed.
      */
-    update(width, height, radii, scale) {
-        this._set('size', [Math.max(1, width), Math.max(1, height)]);
-        this._set('radii', radii);
-        this._set('texelScale', [scale > 0 ? scale : 1]);
+    setClip(box) {
+        if (!box) {
+            if (!this._clip)
+                return false;
+            this._clip = null;
+            this.queue_repaint();
+            return true;
+        }
+        if (this._clip && this._clip[0] === box[0] &&
+            this._clip[1] === box[1] && this._clip[2] === box[2] &&
+            this._clip[3] === box[3])
+            return false;
+        this._clip = box;
+        this.queue_repaint();
+        return true;
     }
 
-    _set(name, values) {
-        const last = this._uniforms.get(name);
-        if (last && last.length === values.length &&
-            last.every((value, i) => value === values[i]))
-            return;
-        this._uniforms.set(name, values);
-        this.set_uniform_float(name, values.length, values);
+    vfunc_modify_paint_volume(volume) {
+        if (!this._clip)
+            return false;
+        const [x1, y1, x2, y2] = this._clip;
+        const origin = new Graphene.Point3D({x: x1, y: y1, z: 0});
+        try {
+            volume.set_origin(origin);
+            volume.set_width(Math.max(1, x2 - x1));
+            volume.set_height(Math.max(1, y2 - y1));
+        } catch (_e) {
+            // Older bindings: leave the actor's own volume intact.
+            return false;
+        }
+        return true;
     }
 });

@@ -214,6 +214,17 @@ panelMerge.active = false;
 check('turning the panel merge off writes the setting',
     settings.get_boolean('panel-merge') === false);
 
+const roundCsd = find(window, 'ssd-prefs-round-csd');
+check('the window has a CSD rounding switch', roundCsd !== null);
+check('the CSD rounding switch mirrors the setting',
+    roundCsd?.active === true);
+roundCsd.active = false;
+check('turning CSD rounding off writes the setting',
+    settings.get_boolean('round-csd-windows') === false);
+roundCsd.active = true;
+check('turning CSD rounding back on writes the setting',
+    settings.get_boolean('round-csd-windows') === true);
+
 const routeLaunches = find(window, 'ssd-prefs-route-launches');
 check('the window has a launch routing switch', routeLaunches !== null);
 check('the launch routing switch mirrors the setting',

@@ -9,6 +9,9 @@
 #   * dragging the titlebar moves the client window;
 #   * double-clicking the titlebar maximizes it and hides the frame;
 #   * restoring brings the frame back;
+#   * the window menu offers fullscreen to window, which keeps a fullscreen
+#     client at its window rect with the frame, the panel and edge resizing;
+#     the same entry works for a CSD window through its own window menu;
 #   * the close button closes the client.
 #
 # The nested Adw backend is not involved. Nothing here touches the user's
@@ -39,12 +42,15 @@ PROBE3_PID=
 PROBE4_PID=
 PROBE5_PID=
 PROBE6_PID=
+CSD_W2W_PID=
+PHOTO_PROXY_PID=
 ACTIVATED_PID=
 ACTIVATED_CLIENT_PID=
 OVERRIDE_PID=
 OVERRIDE_CLIENT_PID=
 CLIENT_CSD_PID=
 CLIENT_SSD_PID=
+CSD_SQUARE_PID=
 STARTED=0
 STARTED_NOEXT=0
 STARTED_LATE=0
@@ -107,6 +113,11 @@ call() {
         --method "$1" "${@:2}" >/dev/null
 }
 
+# shot_check MODE PNG X Y R G B TOLERANCE - 'pixel' matches, 'avoid' must not.
+shot_check() {
+    gjs -m "$HERE/check-shot.gjs" "$@" >/dev/null 2>&1
+}
+
 stop_all() {
     if [ -n "$PROBE_PID" ]; then
         kill -- "-$PROBE_PID" 2>/dev/null || kill "$PROBE_PID" 2>/dev/null
@@ -137,6 +148,15 @@ PROBE4_PID=
         kill -- "-$PROBE6_PID" 2>/dev/null || kill "$PROBE6_PID" 2>/dev/null
         PROBE6_PID=
     fi
+    if [ -n "$CSD_W2W_PID" ]; then
+        kill -- "-$CSD_W2W_PID" 2>/dev/null || kill "$CSD_W2W_PID" 2>/dev/null
+        CSD_W2W_PID=
+    fi
+    if [ -n "$PHOTO_PROXY_PID" ]; then
+        kill -- "-$PHOTO_PROXY_PID" 2>/dev/null ||
+            kill "$PHOTO_PROXY_PID" 2>/dev/null
+        PHOTO_PROXY_PID=
+    fi
     if [ -n "$ACTIVATED_PID" ]; then
         kill -- "-$ACTIVATED_PID" 2>/dev/null || kill "$ACTIVATED_PID" 2>/dev/null
         ACTIVATED_PID=
@@ -153,11 +173,12 @@ PROBE4_PID=
         kill "$OVERRIDE_CLIENT_PID" 2>/dev/null
         OVERRIDE_CLIENT_PID=
     fi
-    for pid in "$CLIENT_CSD_PID" "$CLIENT_SSD_PID"; do
+    for pid in "$CLIENT_CSD_PID" "$CLIENT_SSD_PID" "$CSD_SQUARE_PID"; do
         [ -n "$pid" ] && kill "$pid" 2>/dev/null
     done
     CLIENT_CSD_PID=
     CLIENT_SSD_PID=
+    CSD_SQUARE_PID=
     if [ "$STARTED_LATE" = 1 ]; then
         "$RUN_SHELL" --name "$LATE_NAME" --stop >/dev/null 2>&1
         STARTED_LATE=0
@@ -234,6 +255,15 @@ cat > "$STATE/config/gtk-4.0/gtk.css" <<'CSS'
 @media (prefers-color-scheme: dark) {
     @define-color headerbar_bg_color #202020;
 }
+/* GTK nests rules inside at-rules; a block reader that stops at the first }
+   would lose every rule after these and drop the radius and control art. */
+@media (prefers-color-scheme: dark) {
+    :root { --ssd-nested-probe: 1; }
+}
+@keyframes ssd-nested-probe {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
 :root {
     --ssd-radius: 20px;
     --window-radius: var(--ssd-radius);
@@ -241,10 +271,47 @@ cat > "$STATE/config/gtk-4.0/gtk.css" <<'CSS'
 }
 window.csd { border-radius: 4px 6px 16px 20px; box-shadow: var(--ssd-shadow); }
 window.csd:backdrop { box-shadow: 0 0 0 3px #0000ff; }
+windowcontrols { border-spacing: 4px; }
+windowcontrols > button > image {
+    padding: 0;
+    background-color: transparent;
+    border-radius: 9999px;
+}
+/* GTK4's GtkWindowControls is the tree the frame draws. The hover rule is the
+   one a real theme (Tahoe-Dark) uses: it pads the control and pulls the
+   layout back with a negative margin, which St cannot take. */
+windowcontrols > button {
+    min-width: 12px;
+    min-height: 12px;
+    padding: 0;
+    margin: 0 2px;
+    border-radius: 9999px;
+    color: transparent;
+    background-color: #345678;
+}
+windowcontrols > button.close { background-color: #ff4245; }
+windowcontrols > button:hover {
+    padding: 2px;
+    margin: -2px 0;
+    background-color: #00ff00;
+}
+windowcontrols > button:backdrop { opacity: 0.5; }
+/* A GTK3-only titlebutton block stays in real themes; GTK4 never gives its
+   window controls that class, so the frame must not paint it either. */
+headerbar button.titlebutton.close { background-color: #123456; }
+
 CSS
+
+# The installed libadwaita sheet lives inside the mapped library. Point the
+# probe at a copy so the test can replace the sheet the way a package update
+# does; the extension watches the file and re-probes it.
+ADW_CSS=$STATE/libadwaita.css
+gjs -m "$ROOT/extension/tools/adw-probe.js" > "$ADW_CSS" ||
+    die "could not copy the libadwaita stylesheet"
 
 echo "== starting the private shell =="
 SSD_FRAME_TEST_HOOK=1 \
+SSD_FRAME_TEST_ADWAITA_CSS=$ADW_CSS \
 SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
 SSD_DECORATION_BIN=$PROBE \
 SSD_FRAME_TEST_REVALIDATE_SECONDS=2 \
@@ -296,9 +363,48 @@ check 'the titlebar buttons expose accessible names' \
     "$([ "$BUTTONS" = 'Minimize|Maximize|Close' ] && echo 1 || echo 0)" \
     "buttons=${BUTTONS:-none}"
 SHADOW_LAYERS=$(field 'next((f.get("shadow_layers", 0) for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
-check 'every shadow layer has its own actor' \
-    "$([ "$SHADOW_LAYERS" = 2 ] && echo 1 || echo 0)" \
-    "layers=${SHADOW_LAYERS:-0}"
+CHROME_ACTIVE=$(field 'next((f["chrome"]["active"] for f in d.get("frames", []) if f["title"] == "probe-default" and f.get("chrome")), False)')
+check 'the shadow layers are compiled into one chrome actor' \
+    "$([ "$SHADOW_LAYERS" = 1 ] && [ "$CHROME_ACTIVE" = True ] && echo 1 || echo 0)" \
+    "layers=${SHADOW_LAYERS:-0} chrome=${CHROME_ACTIVE:-none}"
+RIM_STYLE=$(field 'next((f["rim"]["style"] for f in d.get("frames", []) if f["title"] == "probe-default" and f.get("rim")), "")')
+check 'the window outline paints its own 1 px border' \
+    "$(printf '%s' "$RIM_STYLE" | grep -qF 'border: 1px solid rgba(' &&
+        echo 1 || echo 0)" "$RIM_STYLE"
+
+CLOSE_STYLE=$(field 'next((b.get("style", "") for f in d.get("frames", []) if f["title"] == "probe-default" for b in f.get("button_rects", []) if b.get("name") == "Close"), "")')
+check 'a close control takes its gtk.css background' \
+    "$(printf '%s' "$CLOSE_STYLE" | grep -qF 'background-color: #ff4245' &&
+        echo 1 || echo 0)" "$CLOSE_STYLE"
+check 'a close control takes its gtk.css radius' \
+    "$(printf '%s' "$CLOSE_STYLE" | grep -qF 'border-radius: 9999px' &&
+        echo 1 || echo 0)"
+check 'a themed control keeps its theme size' \
+    "$(printf '%s' "$CLOSE_STYLE" | grep -qF 'min-width: 12px' &&
+        echo 1 || echo 0)" "$CLOSE_STYLE"
+check 'the control spacing comes from gtk.css' \
+    "$(grep -qF 'controls layout="appmenu:minimize,maximize,close" spacing=4' "$LOG" &&
+        echo 1 || echo 0)"
+
+BAR_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f["title"] == "probe-default"), "")')
+check 'the titlebar top radius follows the window radius' \
+    "$(printf '%s' "$BAR_STYLE" | grep -qF 'border-radius: 4px 6px 0 0' &&
+        echo 1 || echo 0)" "$BAR_STYLE"
+CLOSE_ICON_STYLE=$(field 'next((b.get("icon_style", "") for f in d["frames"] if f["title"] == "probe-default" for b in f.get("button_rects", []) if b.get("name") == "Close"), "")')
+check 'a themed control keeps its glyph circle radius' \
+    "$(printf '%s' "$CLOSE_ICON_STYLE" | grep -qF 'border-radius: 9999px' &&
+        echo 1 || echo 0)" "$CLOSE_ICON_STYLE"
+check 'a GTK3 titlebutton rule does not reach a GTK4 control' \
+    "$(printf '%s' "$CLOSE_STYLE" | grep -qF '#123456' && echo 0 || echo 1)" \
+    "$CLOSE_STYLE"
+CURSORS=$(field '"|".join(h.get("cursor", "") for h in next((f.get("resize_handles", []) for f in d["frames"] if f["title"] == "probe-default"), []))')
+REACTIVE=$(field '"|".join("1" if h.get("reactive") else "0" for h in next((f.get("resize_handles", []) for f in d["frames"] if f["title"] == "probe-default"), []))')
+check 'the resize handles carry the edge cursors' \
+    "$([ "$CURSORS" = 'nw|n|ne|w|e|sw|s|se' ] && echo 1 || echo 0)" \
+    "cursors=$CURSORS"
+check 'the resize handles are reactive' \
+    "$([ "$REACTIVE" = '1|1|1|1|1|1|1|1' ] && echo 1 || echo 0)" \
+    "reactive=$REACTIVE"
 
 echo "== published window list =="
 WINDOW_FILE=$STATE/ssd-frame-windows.json
@@ -426,6 +532,21 @@ check 'restoring gtk.css updates the chrome again' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -qE 'headerbar=#(7a1f1f|202020)' && echo 1 || echo 0)"
 
+# A theme may give its inner headerbar its own corners. The frame's top edge
+# is the window, so it must keep the window radius the content clips below,
+# not the headerbar's 2/8.
+MARK=$(wc -l < "$LOG")
+cp "$GTK_CSS" "$GTK_CSS.bar"
+printf '\nheaderbar { border-top-left-radius: 2px; border-top-right-radius: 8px; }\n' \
+    >> "$GTK_CSS"
+sleep 0.6
+BAR_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f["title"] == "probe-default"), "")')
+check 'the titlebar keeps the window radius, not the headerbar radius' \
+    "$(printf '%s' "$BAR_STYLE" | grep -qF 'border-radius: 4px 6px 0 0' &&
+        echo 1 || echo 0)" "$BAR_STYLE"
+mv "$GTK_CSS.bar" "$GTK_CSS"
+sleep 0.4
+
 # An imported palette is watched like the file that imports it.
 PALETTE_CSS=$STATE/config/gtk-4.0/palette.css
 cp "$PALETTE_CSS" "$PALETTE_CSS.orig"
@@ -442,6 +563,24 @@ check 'restoring the imported file updates the chrome again' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -qF 'accent=#123456' && echo 1 || echo 0)"
 
+# The libadwaita stylesheet is part of the mapped library; a package update
+# replaces it. The probe reads the test copy, so editing that file exercises
+# the same watch-and-reload path.
+echo "== live libadwaita sheet =="
+cp "$ADW_CSS" "$ADW_CSS.orig"
+MARK=$(wc -l < "$LOG")
+sed -i '0,/--window-radius: [0-9.]*px/s//--window-radius: 21px/' "$ADW_CSS"
+sleep 1
+check 'replacing the libadwaita sheet reloads the chrome' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'libadwaita reloaded radius=21 shadow=' && echo 1 || echo 0)"
+MARK=$(wc -l < "$LOG")
+mv "$ADW_CSS.orig" "$ADW_CSS"
+sleep 1
+check 'restoring the libadwaita sheet reloads the chrome again' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'libadwaita reloaded radius=15 shadow=' && echo 1 || echo 0)"
+
 # The frame reserves a titlebar strip: the client moves down by exactly the
 # titlebar height from Mutter's placement. The extension logs both values.
 RESERVE=$(sed -n 's/.*reserve [0-9]* y \([0-9]*\) -> \([0-9]*\).*/\1 \2/p' \
@@ -453,6 +592,29 @@ W=$(field 'd["windows"][0]["frame_rect"]["width"]')
 call "$HOOK.Warmup"
 call "$HOOK.Key" 65307 # Escape leaves the overview.
 sleep 0.4
+
+CLOSE_POS=$(field 'next((str(b["x"] + b["width"] // 2) + "," +
+    str(b["y"] + b["height"] // 2) for f in d.get("frames", [])
+    if f.get("title") == "probe-default"
+    for b in f.get("button_rects", []) if b.get("name") == "Close"), "0,0")')
+call "$HOOK.PointerMove" "${CLOSE_POS%,*}" "${CLOSE_POS#*,}"
+sleep 0.3
+HOVER_STYLE=$(field 'next((b.get("style", "") for f in d.get("frames", []) if f["title"] == "probe-default" for b in f.get("button_rects", []) if b.get("name") == "Close"), "")')
+check 'a hovered control takes its gtk.css hover art' \
+    "$(printf '%s' "$HOVER_STYLE" | grep -qF 'background-color: #00ff00' &&
+        echo 1 || echo 0)" "$HOVER_STYLE"
+# A hovered control grows by its 2 px padding and no more: a negative margin
+# the reader forwards to St makes the box report an overflowed height and
+# stretches every control into a pill.
+HOVER_MAX_H=$(field 'max((b["height"] for f in d.get("frames", []) for b in f.get("button_rects", [])), default=0)')
+check 'a hovered control keeps its size' \
+    "$([ "$HOVER_MAX_H" -ge 16 ] && [ "$HOVER_MAX_H" -le 22 ] &&
+        echo 1 || echo 0)" "height=$HOVER_MAX_H"
+HOVER_OTHERS=$(field '"|".join(str(b["height"]) for f in d.get("frames", []) for b in f.get("button_rects", []) if b.get("name") != "Close")')
+check 'a hovered control does not stretch its cluster' \
+    "$([ "$HOVER_OTHERS" = '16|16' ] && echo 1 || echo 0)" \
+    "heights=$HOVER_OTHERS"
+call "$HOOK.PointerMove" 4 700
 
 TITLE_X=$((X + W / 2))
 TITLE_Y=$((Y - 19))
@@ -495,6 +657,30 @@ check 'the headerbar shade returns after high contrast' \
     "$(printf '%s\n' "$LIGHT_TITLEBAR" | grep -qF 'shade=rgba(' &&
         echo 1 || echo 0)" "${LIGHT_TITLEBAR##*] }"
 
+echo "== theme metrics =="
+GTK_CSS=$STATE/config/gtk-4.0/gtk.css
+cp "$GTK_CSS" "$GTK_CSS.metrics"
+MARK=$(wc -l < "$LOG")
+cat >> "$GTK_CSS" <<'CSS'
+headerbar.default-decoration { min-height: 43px; }
+windowcontrols { padding: 0 9px; }
+CSS
+sleep 0.8
+THEME_HEIGHT=$(field 'next((f.get("titlebar_height", 0) for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
+check 'the theme headerbar height reaches the frame' \
+    "$([ "$THEME_HEIGHT" = 43 ] && echo 1 || echo 0)" "height=${THEME_HEIGHT:-none}"
+CLOSE_RECT=$(field 'next((b for f in d.get("frames", []) if f["title"] == "probe-default" for b in f.get("button_rects", []) if b.get("name") == "Close"), None)')
+CLOSE_GAP=$(field 'next((f["titlebar_x"] + f["titlebar_width"] - (b["x"] + b["width"]) for f in d.get("frames", []) if f["title"] == "probe-default" for b in f.get("button_rects", []) if b.get("name") == "Close"), -1)')
+check 'the theme controls padding reaches the frame' \
+    "$([ "$CLOSE_GAP" -ge 13 ] && [ "$CLOSE_GAP" -le 24 ] && echo 1 || echo 0)" \
+    "gap=${CLOSE_GAP:-none} rect=${CLOSE_RECT:-none}"
+MARK=$(wc -l < "$LOG")
+mv "$GTK_CSS.metrics" "$GTK_CSS"
+sleep 0.8
+THEME_HEIGHT=$(field 'next((f.get("titlebar_height", 0) for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
+check 'the theme height returns after the edit' \
+    "$([ "$THEME_HEIGHT" = 37 ] && echo 1 || echo 0)" "height=${THEME_HEIGHT:-none}"
+
 echo "== settings =="
 SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
 GSETTINGS=(gsettings --schemadir "$SCHEMA_DIR")
@@ -529,6 +715,57 @@ NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 're-decorating reserves the strip again' \
     "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
 
+echo "== decoration layout =="
+MARK=$(wc -l < "$LOG")
+gsettings set org.gnome.desktop.wm.preferences button-layout \
+    'close,minimize:appmenu'
+sleep 0.7
+LAYOUT_BUTTONS=$(field '"|".join(next((f["buttons"] for f in d.get("frames", []) if f["title"] == "probe-default"), []))')
+LAYOUT_CONTROLS_X=$(field 'next((f.get("controls_x") for f in d.get("frames", []) if f["title"] == "probe-default"), -1)')
+LAYOUT_ICON_X=$(field 'next((f.get("icon_x") for f in d.get("frames", []) if f["title"] == "probe-default"), -1)')
+LAYOUT_TITLE_X=$(field 'next((f.get("title_x") for f in d.get("frames", []) if f["title"] == "probe-default"), -1)')
+check 'the user layout keeps only its two controls' \
+    "$([ "$LAYOUT_BUTTONS" = 'Close|Minimize' ] && echo 1 || echo 0)" \
+    "buttons=${LAYOUT_BUTTONS:-none}"
+check 'the controls take the layout start side' \
+    "$([ "$LAYOUT_CONTROLS_X" -ge 0 ] && [ "$LAYOUT_CONTROLS_X" -lt "$LAYOUT_ICON_X" ] &&
+        echo 1 || echo 0)" \
+    "controls=$LAYOUT_CONTROLS_X icon=$LAYOUT_ICON_X"
+check 'the title sits between the controls and the icon' \
+    "$([ "$LAYOUT_TITLE_X" -gt "$LAYOUT_CONTROLS_X" ] &&
+       [ "$LAYOUT_TITLE_X" -lt "$LAYOUT_ICON_X" ] && echo 1 || echo 0)" \
+    "title=$LAYOUT_TITLE_X controls=$LAYOUT_CONTROLS_X icon=$LAYOUT_ICON_X"
+check 'a button-layout change is logged' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'button-layout "close,minimize:appmenu"' && echo 1 || echo 0)"
+cp "$GTK_CSS" "$GTK_CSS.layout"
+cat >> "$GTK_CSS" <<'CSS'
+windowcontrols { padding: 0 9px; margin: 0 0 0 7px; }
+CSS
+sleep 0.8
+LAYOUT_ICON_GAP=$(field 'next((f["titlebar_x"] + f["titlebar_width"] - (f["icon_x"] + f["icon_width"]) for f in d.get("frames", []) if f["title"] == "probe-default"), -1)')
+LAYOUT_CONTROLS_GAP=$(field 'next((min(b["x"] for b in f["button_rects"]) - f["titlebar_x"] for f in d.get("frames", []) if f["title"] == "probe-default" and f["button_rects"]), -1)')
+LAYOUT_GAP_DIFF=$((LAYOUT_ICON_GAP - LAYOUT_CONTROLS_GAP))
+check 'the icon margin mirrors the inset of the controls on the other side' \
+    "$([ "$LAYOUT_ICON_GAP" -ge 0 ] && [ "$LAYOUT_GAP_DIFF" -ge -1 ] &&
+       [ "$LAYOUT_GAP_DIFF" -le 1 ] && echo 1 || echo 0)" \
+    "icon=$LAYOUT_ICON_GAP controls=$LAYOUT_CONTROLS_GAP"
+mv "$GTK_CSS.layout" "$GTK_CSS"
+sleep 0.8
+gsettings set org.gnome.desktop.wm.preferences button-layout \
+    'appmenu:minimize,maximize,close'
+sleep 0.7
+LAYOUT_BUTTONS=$(field '"|".join(next((f["buttons"] for f in d.get("frames", []) if f["title"] == "probe-default"), []))')
+LAYOUT_CONTROLS_X=$(field 'next((f.get("controls_x") for f in d.get("frames", []) if f["title"] == "probe-default"), -1)')
+LAYOUT_ICON_X=$(field 'next((f.get("icon_x") for f in d.get("frames", []) if f["title"] == "probe-default"), -1)')
+check 'the default layout restores the three controls' \
+    "$([ "$LAYOUT_BUTTONS" = 'Minimize|Maximize|Close' ] && echo 1 || echo 0)" \
+    "buttons=${LAYOUT_BUTTONS:-none}"
+check 'the default layout puts the icon first' \
+    "$([ "$LAYOUT_ICON_X" -ge 0 ] && [ "$LAYOUT_ICON_X" -lt "$LAYOUT_CONTROLS_X" ] &&
+        echo 1 || echo 0)" \
+    "icon=$LAYOUT_ICON_X controls=$LAYOUT_CONTROLS_X"
+
 echo "== per-app chrome mode =="
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules \
@@ -559,8 +796,9 @@ check 'the compact border drops the reserved strip' \
     "y=$NEW_Y expected=${OLD_Y:-unknown}"
 check 'the frame switches to the border chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* border' && echo 1 || echo 0)"
-check 'the compact border draws no shadow' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'shadow .* border' && echo 1 || echo 0)"
+check 'the compact border draws the theme shadow' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE 'shadow [0-9]+ border .* layers=[1-9]' && echo 1 || echo 0)"
 BORDER_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", [])), None)')
 check 'the compact border keeps its cluster hidden' \
     "$([ "$BORDER_BAR" = False ] && echo 1 || echo 0)" "visible=$BORDER_BAR"
@@ -580,6 +818,21 @@ BC_W=$(field 'next((f.get("titlebar_width") for f in d.get("frames", [])), 0)')
 check 'the opened cluster is visible' \
     "$([ "$BORDER_BAR" = True ] && [ "$BC_W" -gt 0 ] && echo 1 || echo 0)" \
     "visible=$BORDER_BAR width=$BC_W"
+CLUSTER_FIT=$(field 'next((f.get("titlebar_width", 0) > 0 and f.get("icon_x", 0) >= f["titlebar_x"] and f["icon_x"] + f.get("icon_width", 0) <= f["titlebar_x"] + f["titlebar_width"] and all(b["x"] >= f["titlebar_x"] and b["x"] + b["width"] <= f["titlebar_x"] + f["titlebar_width"] for b in f["button_rects"]) for f in d["frames"] if f["title"] == "probe-default"), None)')
+check 'the cluster icon and controls stay inside the pill' \
+    "$([ "$CLUSTER_FIT" = True ] && echo 1 || echo 0)" \
+    "fit=$CLUSTER_FIT"
+cp "$GTK_CSS" "$GTK_CSS.cluster"
+cat >> "$GTK_CSS" <<'CSS'
+windowcontrols { padding: 0 9px; margin: 0 0 0 7px; }
+CSS
+sleep 0.8
+CLUSTER_FIT=$(field 'next((f.get("titlebar_width", 0) > 0 and f.get("icon_x", 0) >= f["titlebar_x"] and f["icon_x"] + f.get("icon_width", 0) <= f["titlebar_x"] + f["titlebar_width"] and all(b["x"] >= f["titlebar_x"] and b["x"] + b["width"] <= f["titlebar_x"] + f["titlebar_width"] for b in f["button_rects"]) for f in d["frames"] if f["title"] == "probe-default"), None)')
+check 'the cluster stays inside the pill with themed controls margins' \
+    "$([ "$CLUSTER_FIT" = True ] && echo 1 || echo 0)" \
+    "fit=$CLUSTER_FIT"
+mv "$GTK_CSS.cluster" "$GTK_CSS"
+sleep 0.8
 CLUSTER_BELOW=$(field 'next((f.get("below") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
 check 'the open cluster is stacked above its client' \
     "$([ "$CLUSTER_BELOW" = probe-default ] && echo 1 || echo 0)" \
@@ -633,6 +886,7 @@ check 'the retracted sliding titlebar is hidden' \
 SX=$(field 'd["windows"][0]["frame_rect"]["x"]')
 SY=$(field 'd["windows"][0]["frame_rect"]["y"]')
 SW=$(field 'd["windows"][0]["frame_rect"]["width"]')
+SH=$(field 'd["windows"][0]["frame_rect"]["height"]')
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((SX + SW / 2))" "$((SY + 2))"
 sleep 0.5
@@ -644,6 +898,11 @@ SLIDE_BELOW=$(field 'next((f.get("below") for f in d.get("frames", []) if f["tit
 check 'the sliding bar is stacked above its client' \
     "$([ "$SLIDE_BELOW" = probe-default ] && echo 1 || echo 0)" \
     "below=${SLIDE_BELOW:-none}"
+SLIDE_CHROME=$(field 'next("%d %d %d %d" % (f["chrome"]["frame"]["x"], f["chrome"]["frame"]["y"], f["chrome"]["frame"]["width"], f["chrome"]["frame"]["height"]) for f in d["frames"] if f["title"] == "probe-default" and f.get("chrome") and f["chrome"].get("frame"))')
+check 'the sliding bar keeps the compact outline around the window' \
+    "$([ "$SLIDE_CHROME" = "$((SX - 1)) $((SY - 1)) $((SW + 2)) $((SH + 2))" ] &&
+        echo 1 || echo 0)" \
+    "chrome=$SLIDE_CHROME expected=$((SX - 1)) $((SY - 1)) $((SW + 2)) $((SH + 2))"
 call "$HOOK.CaptureStage" "$STATE/chrome-sliding.png"
 
 MARK=$(wc -l < "$LOG")
@@ -695,8 +954,9 @@ check 'the hover capsule drops the reserved strip' \
     "y=$NEW_Y expected=$SLID_Y"
 check 'the frame switches to the hover capsule' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* capsule' && echo 1 || echo 0)"
-check 'the capsule draws the compact outline' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'shadow .* border' && echo 1 || echo 0)"
+check 'the capsule draws the compact outline and theme shadow' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE 'shadow [0-9]+ border .* layers=[1-9]' && echo 1 || echo 0)"
 
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 2))"
@@ -719,6 +979,7 @@ check 'switching back from the capsule reserves the titlebar strip' \
     "$([ "$NEW_Y" = $((SLID_Y + 37)) ] && echo 1 || echo 0)" "y=$NEW_Y"
 check 'the always chrome is back' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* always' && echo 1 || echo 0)"
+ALWAYS_Y=$NEW_Y
 
 echo "== colour sampling =="
 MARK=$(wc -l < "$LOG")
@@ -739,13 +1000,58 @@ check 'the sample is the client dark blue' \
 check 'dark content picks the dark chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q 'colours .* dark rgb=' && echo 1 || echo 0)"
-check 'the sampled titlebar and border are logged' \
+check 'the sampled titlebar and border colour are logged' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -qE 'colours [0-9]+ #[0-9a-f]{6} dark rgb=[0-9]+,[0-9]+,[0-9]+ border=#[0-9a-f]{6} fg=#[0-9a-f]{6}' &&
         echo 1 || echo 0)"
-check 'the sampled border draws the frame rim' \
+check 'the sampled rim keeps the theme outline' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgba\(' && echo 1 || echo 0)"
+        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgba\(255, 255, 255, 0\.07\)' &&
+        echo 1 || echo 0)"
+check 'the sampled top strip is logged as uniform' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'colours .* uniform=yes' && echo 1 || echo 0)"
+check 'a static titlebar has no motion between samples' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'colours .* motion=0\.00' && echo 1 || echo 0)"
+check 'only the window top edge is sampled' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'colours .* strip=8' && echo 1 || echo 0)"
+SAMPLE_FRAME_H=$(field 'next((f.get("height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
+SAMPLE_FRAME_BAR=$(field 'next((f.get("titlebar_height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
+SAMPLE_WIN_H=$(field 'd["windows"][0]["frame_rect"]["height"]')
+SAMPLE_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'sampling still reserves the titlebar strip' \
+    "$([ "$SAMPLE_Y" = "$ALWAYS_Y" ] && echo 1 || echo 0)" \
+    "y=$SAMPLE_Y reserved=$ALWAYS_Y"
+check 'the sampled frame covers the bar and the client' \
+    "$([ "$SAMPLE_FRAME_H" = $((SAMPLE_WIN_H + SAMPLE_FRAME_BAR)) ] &&
+        echo 1 || echo 0)" \
+    "frame=$SAMPLE_FRAME_H window=$SAMPLE_WIN_H bar=$SAMPLE_FRAME_BAR"
+check 'the sampled titlebar draws no separator' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -F '[ssd-frame-shell] titlebar ' | grep -q 'shade=none' &&
+        echo 1 || echo 0)"
+
+# The shadow layers used to be children of the frame: St paints a shadow's
+# interior too, so they tinted the whole content. They live below the client
+# now; a content pixel must be the client's own colour.
+call "$HOOK.CaptureStage" "$STATE/sampled.png"
+read -r WIN_X WIN_Y WIN_W WIN_H <<<"$(info | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+r = next(w["frame_rect"] for w in d["windows"] if w["title"] == "probe-default")
+print(r["x"], r["y"], r["width"], r["height"])
+')"
+SHOT_X=$((WIN_X + WIN_W / 5))
+SHOT_Y=$((WIN_Y + WIN_H / 4))
+check 'the sampled frame does not shade the content' \
+    "$(shot_check pixel "$STATE/sampled.png" "$SHOT_X" "$SHOT_Y" 36 52 71 6 &&
+        echo 1 || echo 0)" "pixel=$SHOT_X,$SHOT_Y"
+SHOT_X=$((WIN_X + WIN_W * 4 / 5))
+check 'the sampled shadow stays below the client' \
+    "$(shot_check pixel "$STATE/sampled.png" "$SHOT_X" "$SHOT_Y" 36 52 71 6 &&
+        echo 1 || echo 0)" "pixel=$SHOT_X,$SHOT_Y"
 
 MARK=$(wc -l < "$LOG")
 TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.ssd-frame resample-colors)
@@ -759,7 +1065,6 @@ check 'refreshing the sample reads the window again' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && echo 1 || echo 0)"
 
 MARK=$(wc -l < "$LOG")
-SAMPLE_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules \
     '[{"glob":"*SsdProbeTest*","chrome":"full","colors":false}]'
 for _ in $(seq 1 40); do
@@ -769,8 +1074,9 @@ done
 check 'an app rule can opt out of colour sampling' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* off' && echo 1 || echo 0)"
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'the colour opt-out keeps the chrome' \
-    "$([ "$NEW_Y" = "$SAMPLE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
+check 'the colour opt-out keeps the reserved strip' \
+    "$([ "$NEW_Y" = "$SAMPLE_Y" ] && echo 1 || echo 0)" \
+    "y=$NEW_Y sampled=$SAMPLE_Y"
 
 MARK=$(wc -l < "$LOG")
 TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.ssd-frame resample-colors)
@@ -799,11 +1105,247 @@ check 'turning sampling off restores the libadwaita rim' \
         grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgba\(255, 255, 255, 0\.07\)' &&
         echo 1 || echo 0)"
 
+echo "== sampled photo top =="
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors true
+setsid env SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
+    SSD_DECORATION_TEST_PHOTO=1 SSD_DECORATION_TEST_NAME=probe-photo \
+    "$PROBE" -- "$CLIENT" >"$STATE/probe-photo.log" 2>&1 &
+PHOTO_PROXY_PID=$!
+for _ in $(seq 1 100); do
+    [ "$(field 'len(d["windows"])' 2>/dev/null || echo 0)" -ge 2 ] && break
+    sleep 0.1
+done
+for _ in $(seq 1 60); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* uniform=no' && break
+    sleep 0.1
+done
+call "$HOOK.SetOverview" false
+call "$HOOK.Focus" probe-photo
+sleep 0.8
+RIM_VISIBLE=$(field 'next((f["rim"]["visible"] for f in d.get("frames", []) if f["title"] == "probe-photo" and f.get("rim")), False)')
+check 'the window outline is visible over the client' \
+    "$([ "$RIM_VISIBLE" = True ] && echo 1 || echo 0)" \
+    "visible=${RIM_VISIBLE:-none}"
+PHOTO_WIN=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
+read -r PHOTO_X PHOTO_Y PHOTO_W PHOTO_H <<<"$PHOTO_WIN"
+PHOTO_FRAME=$(field 'next("%d %d %d %d %d %s" % (f["x"], f["y"], f["width"], f["height"], f["titlebar_height"], f["below"] or "") for f in d["frames"] if f["title"] == "probe-photo")')
+read -r _PHOTO_FX PHOTO_FY _PHOTO_FW PHOTO_FH PHOTO_BAR PHOTO_BELOW <<<"$PHOTO_FRAME"
+check 'a photo top floats the bar over the content' \
+    "$([ "$PHOTO_FH" = "$PHOTO_H" ] && [ "$PHOTO_FY" = "$PHOTO_Y" ] &&
+        echo 1 || echo 0)" \
+    "frame=$PHOTO_FY+$PHOTO_FH window=$PHOTO_Y+$PHOTO_H"
+check 'the floating photo bar stays above its client' \
+    "$([ "$PHOTO_BELOW" = "probe-photo" ] && echo 1 || echo 0)" \
+    "below=$PHOTO_BELOW"
+check 'the photo top is sampled as non-uniform' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'colours .* uniform=no' && echo 1 || echo 0)"
+check 'only the photo top edge is sampled' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'colours .* strip=8' && echo 1 || echo 0)"
+call "$HOOK.CaptureStage" "$STATE/photo.png"
+PHOTO_BAR_X=$((PHOTO_X + PHOTO_W / 4))
+check 'the transparent bar shows the photo through' \
+    "$(shot_check same "$STATE/photo.png" "$PHOTO_BAR_X" \
+        $((PHOTO_Y + PHOTO_BAR / 2)) "$PHOTO_BAR_X" \
+        $((PHOTO_Y + PHOTO_BAR + PHOTO_H / 4)) 8 && echo 1 || echo 0)" \
+    "pixel=$PHOTO_BAR_X"
+
+# High contrast drops the sampled palette; a floating transparent bar would
+# become an opaque accessibility background over the picture. The strip must
+# come back.
+gsettings set org.gnome.desktop.a11y.interface high-contrast true
+sleep 0.9
+PHOTO_WIN_HC=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
+read -r _PHOTO_X_HC PHOTO_Y_HC _PHOTO_W_HC PHOTO_H_HC <<<"$PHOTO_WIN_HC"
+PHOTO_FRAME_HC=$(field 'next("%d %d %d %d %d %s" % (f["x"], f["y"], f["width"], f["height"], f["titlebar_height"], f["below"] or "") for f in d["frames"] if f["title"] == "probe-photo")')
+read -r _PHOTO_FX_HC PHOTO_FY_HC _PHOTO_FW_HC PHOTO_FH_HC PHOTO_BAR_HC _PHOTO_BELOW_HC <<<"$PHOTO_FRAME_HC"
+check 'high contrast keeps the photo strip reserved' \
+    "$([ "$PHOTO_Y_HC" = $((PHOTO_Y + PHOTO_BAR)) ] &&
+        [ "$PHOTO_FY_HC" = $((PHOTO_Y_HC - PHOTO_BAR_HC)) ] &&
+        [ "$PHOTO_FH_HC" = $((PHOTO_H_HC + PHOTO_BAR_HC)) ] &&
+        echo 1 || echo 0)" \
+    "window=$PHOTO_Y_HC frame=$PHOTO_FY_HC+$PHOTO_FH_HC bar=$PHOTO_BAR_HC"
+gsettings set org.gnome.desktop.a11y.interface high-contrast false
+sleep 0.9
+PHOTO_WIN_FC=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
+read -r _PHOTO_X_FC PHOTO_Y_FC _PHOTO_W_FC PHOTO_H_FC <<<"$PHOTO_WIN_FC"
+PHOTO_FRAME_FC=$(field 'next("%d %d %d %d %d %s" % (f["x"], f["y"], f["width"], f["height"], f["titlebar_height"], f["below"] or "") for f in d["frames"] if f["title"] == "probe-photo")')
+read -r _PHOTO_FX_FC PHOTO_FY_FC _PHOTO_FW_FC PHOTO_FH_FC PHOTO_BAR_FC _PHOTO_BELOW_FC <<<"$PHOTO_FRAME_FC"
+check 'leaving high contrast floats the photo again' \
+    "$([ "$PHOTO_FY_FC" = "$PHOTO_Y_FC" ] &&
+        [ "$PHOTO_FH_FC" = "$PHOTO_H_FC" ] && echo 1 || echo 0)" \
+    "frame=$PHOTO_FY_FC+$PHOTO_FH_FC window=$PHOTO_Y_FC+$PHOTO_H_FC"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors false
+sleep 0.7
+PHOTO_WIN2=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
+read -r _PHOTO_X2 PHOTO_Y2 _PHOTO_W2 PHOTO_H2 <<<"$PHOTO_WIN2"
+PHOTO_FRAME2=$(field 'next("%d %d %d %d %d %s" % (f["x"], f["y"], f["width"], f["height"], f["titlebar_height"], f["below"] or "") for f in d["frames"] if f["title"] == "probe-photo")')
+read -r _PHOTO_FX2 PHOTO_FY2 _PHOTO_FW2 PHOTO_FH2 PHOTO_BAR2 _PHOTO_BELOW2 <<<"$PHOTO_FRAME2"
+check 'turning sampling off reserves the photo strip' \
+    "$([ "$PHOTO_Y2" = $((PHOTO_Y + PHOTO_BAR)) ] &&
+        [ "$PHOTO_FY2" = $((PHOTO_Y2 - PHOTO_BAR2)) ] &&
+        [ "$PHOTO_FH2" = $((PHOTO_H2 + PHOTO_BAR2)) ] &&
+        echo 1 || echo 0)" \
+    "window=$PHOTO_Y2 frame=$PHOTO_FY2+$PHOTO_FH2 bar=$PHOTO_BAR2"
+
+# A half-tiled window owns Mutter's rect. Turning sampling on for its photo
+# top must float the bar over that rect, never move the client up a bar.
+call "$HOOK.SetMaximizeFlags" probe-photo true false
+sleep 0.8
+PHOTO_TILE=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors true
+for _ in $(seq 1 80); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'sampled .* overlay' && break
+    sleep 0.1
+done
+PHOTO_FLOAT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
+PHOTO_FRAME_FLOAT=$(field 'next("%d %d %d %d %d" % (f["x"], f["y"], f["width"], f["height"], f["titlebar_height"]) for f in d["frames"] if f["title"] == "probe-photo")')
+read -r _PHOTO_FFX PHOTO_FFY _PHOTO_FFW PHOTO_FFH _PHOTO_FBAR <<<"$PHOTO_FRAME_FLOAT"
+read -r _PHOTO_TX PHOTO_TY _PHOTO_TW PHOTO_TH <<<"$PHOTO_TILE"
+check 'sampling does not move a half-tiled window' \
+    "$([ "$PHOTO_FLOAT" = "$PHOTO_TILE" ] && echo 1 || echo 0)" \
+    "tile=$PHOTO_TILE sampled=$PHOTO_FLOAT"
+check 'a half-tiled sampled bar follows the tile rect' \
+    "$([ "$PHOTO_FFY" = "$PHOTO_TY" ] && [ "$PHOTO_FFH" = "$PHOTO_TH" ] &&
+        echo 1 || echo 0)" \
+    "frame=$PHOTO_FFY+$PHOTO_FFH tile=$PHOTO_TY+$PHOTO_TH"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors false
+sleep 0.7
+PHOTO_AFTER=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
+check 'turning sampling off keeps the half-tiled rect' \
+    "$([ "$PHOTO_AFTER" = "$PHOTO_TILE" ] && echo 1 || echo 0)" \
+    "tile=$PHOTO_TILE after=$PHOTO_AFTER"
+# The reserved flag must survive the tile: Mutter's normal rect already
+# contains the strip, so un-tiling must not reserve a second one.
+call "$HOOK.SetMaximizeFlags" probe-photo false false
+sleep 0.8
+PHOTO_RESTORED=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
+check 'un-tiling keeps the reserved photo position' \
+    "$([ "$PHOTO_RESTORED" = "$PHOTO_WIN2" ] && echo 1 || echo 0)" \
+    "reserved=$PHOTO_WIN2 restored=$PHOTO_RESTORED"
+call "$HOOK.WindowClose" probe-photo
+sleep 0.4
+kill -- "-$PHOTO_PROXY_PID" 2>/dev/null || true
+PHOTO_PROXY_PID=
+for _ in $(seq 1 30); do
+    [ "$(field 'len(d["windows"])' 2>/dev/null || echo 1)" = 1 ] && break
+    sleep 0.1
+done
+
+echo "== sampled sidebar + border + content layout =="
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors true
+sleep 0.4
+for ORIENTATION in ltr rtl; do
+    TITLE=probe-sidebar
+    if [ "$ORIENTATION" = rtl ]; then
+        TITLE=probe-sidebar-rtl
+    fi
+    MARK=$(wc -l < "$LOG")
+    SIDEBAR_ENV=1
+    [ "$ORIENTATION" = rtl ] && SIDEBAR_ENV=rtl
+    setsid env SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
+        SSD_DECORATION_TEST_SIDEBAR="$SIDEBAR_ENV" \
+        SSD_DECORATION_TEST_NAME="$TITLE" \
+        "$PROBE" -- "$CLIENT" >"$STATE/probe-$TITLE.log" 2>&1 &
+    PHOTO_PROXY_PID=$!
+    for _ in $(seq 1 100); do
+        [ "$(field 'len(d["windows"])' 2>/dev/null || echo 0)" -ge 2 ] && break
+        sleep 0.1
+    done
+    PART_SIDE=left
+    [ "$ORIENTATION" = rtl ] && PART_SIDE=right
+    for _ in $(seq 1 80); do
+        tail -n +$((MARK + 1)) "$LOG" |
+            grep -q "colours .* partition=$PART_SIDE" && break
+        sleep 0.1
+    done
+    call "$HOOK.SetOverview" false
+    call "$HOOK.Focus" "$TITLE"
+    sleep 0.8
+    check "the $ORIENTATION sidebar layout is sampled" \
+        "$(tail -n +$((MARK + 1)) "$LOG" |
+            grep -q "colours .* partition=$PART_SIDE" && echo 1 || echo 0)"
+
+    SIDEBAR_WIN=$(field "next('%d %d %d %d' % (w['frame_rect']['x'], w['frame_rect']['y'], w['frame_rect']['width'], w['frame_rect']['height']) for w in d['windows'] if w['title'] == '$TITLE')")
+    SIDEBAR_FRAME=$(field "next('%d %d %d %d %d %s' % (f['x'], f['y'], f['width'], f['height'], f['titlebar_height'], f.get('above') or '') for f in d['frames'] if f['title'] == '$TITLE')")
+    read -r SIDEBAR_X SIDEBAR_Y SIDEBAR_W SIDEBAR_H <<<"$SIDEBAR_WIN"
+    read -r SFX SFY SFW SFH SBAR SABOVE <<<"$SIDEBAR_FRAME"
+    check "the $ORIENTATION sidebar layout keeps the titlebar strip reserved" \
+        "$([ "$SFY" = $((SIDEBAR_Y - SBAR)) ] &&
+            [ "$SFH" = $((SIDEBAR_H + SBAR)) ] &&
+            [ "$SABOVE" = "$TITLE" ] && echo 1 || echo 0)" \
+        "frame=$SFY+$SFH window=$SIDEBAR_Y+$SIDEBAR_H bar=$SBAR above=$SABOVE"
+
+    if [ "$ORIENTATION" = ltr ]; then
+        EXPECTED_SEGMENTS="[['sidebar', [29, 35, 41]], ['border', [60, 70, 80]], ['content', [37, 45, 54]]]"
+        EXPECTED_SIDE=True
+        EXPECTED_LEFT_STYLE="rgb(29, 35, 41)"
+        EXPECTED_LINE_STYLE="rgb(60, 70, 80)"
+        EXPECTED_RIGHT_STYLE="rgb(37, 45, 54)"
+    else
+        EXPECTED_SEGMENTS="[['content', [37, 45, 54]], ['border', [60, 70, 80]], ['sidebar', [29, 35, 41]]]"
+        EXPECTED_SIDE=False
+        EXPECTED_LEFT_STYLE="rgb(37, 45, 54)"
+        EXPECTED_LINE_STYLE="rgb(60, 70, 80)"
+        EXPECTED_RIGHT_STYLE="rgb(29, 35, 41)"
+    fi
+    SIDEBAR_PART=$(field "next(('ok' if (p and p['visible'] and p['sidebar_on_left'] == $EXPECTED_SIDE and [[s['role'], s['color']] for s in p['segments']] == $EXPECTED_SEGMENTS) else 'no') for f in d['frames'] if f['title'] == '$TITLE' for p in [f.get('partition')])" 2>/dev/null || true)
+    check "the $ORIENTATION sidebar layout partitions the titlebar colours" \
+        "$([ "$SIDEBAR_PART" = ok ] && echo 1 || echo 0)" \
+        "partition=${SIDEBAR_PART:-missing}"
+    SIDEBAR_BG=$(field "next(('ok' if (len(p['children']) == 3 and all(c['visible'] for c in p['children']) and p['children'][0]['x'] == 0 and p['children'][0]['width'] > 0 and p['children'][1]['width'] >= 1 and p['children'][2]['x'] == p['children'][0]['width'] + p['children'][1]['width'] and p['children'][2]['x'] + p['children'][2]['width'] == f['titlebar_width'] and p['children'][0]['height'] == f['titlebar_height'] and '$EXPECTED_LEFT_STYLE' in p['children'][0]['style'] and '$EXPECTED_LINE_STYLE' in p['children'][1]['style'] and '$EXPECTED_RIGHT_STYLE' in p['children'][2]['style'] and 'border-radius:' in p['children'][0]['style'] and 'border-radius:' in p['children'][2]['style'] and 'background-color: transparent' in f['titlebar_style']) else 'no') for f in d['frames'] if f['title'] == '$TITLE' for p in [f.get('partition')])" 2>/dev/null || true)
+    check "the $ORIENTATION titlebar inherits the sidebar divider as its own border" \
+        "$([ "$SIDEBAR_BG" = ok ] && echo 1 || echo 0)" \
+        "background=${SIDEBAR_BG:-missing} style=$(field "next(f.get('titlebar_style', '') for f in d['frames'] if f['title'] == '$TITLE')" 2>/dev/null || true)"
+    call "$HOOK.CaptureStage" "$STATE/sidebar-$ORIENTATION.png"
+    SIDEBAR_LINE_X=$(field "next(f['x'] + int(round((p['segments'][1]['start'] + p['segments'][1]['end']) / 2 * f['titlebar_width'])) for f in d['frames'] if f['title'] == '$TITLE' for p in [f.get('partition')])" 2>/dev/null || echo 0)
+    if [ "$ORIENTATION" = ltr ]; then
+        LEFT_RGB="29 35 41"
+        RIGHT_RGB="37 45 54"
+    else
+        LEFT_RGB="37 45 54"
+        RIGHT_RGB="29 35 41"
+    fi
+    read -r LR LG LB <<<"$LEFT_RGB"
+    read -r RR RG RB <<<"$RIGHT_RGB"
+    SIDEBAR_Y=$((SFY + 4))
+    check "the $ORIENTATION titlebar paints the sidebar band" \
+        "$(shot_check pixel "$STATE/sidebar-$ORIENTATION.png" \
+            $((SFX + 40)) "$SIDEBAR_Y" $LR $LG $LB 6 && echo 1 || echo 0)" \
+        "pixel=$((SFX + 40)),$SIDEBAR_Y expected=$LEFT_RGB"
+    check "the $ORIENTATION titlebar paints the inherited divider" \
+        "$(shot_check pixel "$STATE/sidebar-$ORIENTATION.png" \
+            "$SIDEBAR_LINE_X" "$SIDEBAR_Y" 60 70 80 6 && echo 1 || echo 0)" \
+        "pixel=${SIDEBAR_LINE_X:-none},$SIDEBAR_Y expected=60 70 80"
+    check "the $ORIENTATION titlebar paints the content band" \
+        "$(shot_check pixel "$STATE/sidebar-$ORIENTATION.png" \
+            $((SFX + SFW - 40)) "$SIDEBAR_Y" $RR $RG $RB 6 && echo 1 || echo 0)" \
+        "pixel=$((SFX + SFW - 40)),$SIDEBAR_Y expected=$RIGHT_RGB"
+    call "$HOOK.WindowClose" "$TITLE"
+    sleep 0.4
+    kill -- "-$PHOTO_PROXY_PID" 2>/dev/null || true
+    PHOTO_PROXY_PID=
+    for _ in $(seq 1 30); do
+        [ "$(field 'len(d["windows"])' 2>/dev/null || echo 1)" = 1 ] && break
+        sleep 0.1
+    done
+done
+
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors false
+sleep 0.4
+
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 W=$(field 'd["windows"][0]["frame_rect"]["width"]')
 
 echo "== dragging the titlebar =="
+# Record every allocation pass during the drag: the frame and its shadow/rim
+# must be allocated with the same client origin they are painted with, not a
+# frame behind it.
+call "$HOOK.StartAlignmentProbe" >/dev/null
 call "$HOOK.PointerMove" "$((X + W / 2))" "$((Y - 19))"
 sleep 0.1
 call "$HOOK.PointerButton" 1 true
@@ -822,9 +1364,81 @@ check 'the client moved horizontally with the titlebar drag' \
 check 'the client moved down with the titlebar drag' \
     "$([ "$DY" -ge 30 ] && [ "$DY" -le 50 ] && echo 1 || echo 0)" "dy=$DY"
 
-echo "== maximizing and restoring =="
+# The chrome is a sibling actor of the client, so a drag moves it through a
+# BindConstraint to the client actor instead of through the window rectangle.
+# At rest the constraint must resolve to the same decorated rect the frame
+# reports: the painted client position minus the titlebar strip.
+FRAME_AT=$(field 'next("%d %d %d %d %d" % (f["x"], f["y"], f["width"], f["height"], f["titlebar_height"]) for f in d["frames"] if f["title"] == "probe-default")')
+ACTOR_AT=$(field 'next("%d %d %d %d" % (w["actor_rect"]["x"], w["actor_rect"]["y"], w["actor_rect"]["width"], w["actor_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+read -r FRAME_X FRAME_Y FRAME_W FRAME_H FRAME_BAR <<<"$FRAME_AT"
+read -r ACTOR_X ACTOR_Y ACTOR_W ACTOR_H <<<"$ACTOR_AT"
+check 'the frame origin follows the painted client actor' \
+    "$([ "$FRAME_X" = "$ACTOR_X" ] &&
+        [ "$FRAME_Y" = $((ACTOR_Y - FRAME_BAR)) ] && echo 1 || echo 0)" \
+    "frame=$FRAME_X,$FRAME_Y actor=$ACTOR_X,$ACTOR_Y bar=$FRAME_BAR"
+check 'the frame size follows the painted client actor' \
+    "$([ "$FRAME_W" = "$ACTOR_W" ] &&
+        [ "$FRAME_H" = $((ACTOR_H + FRAME_BAR)) ] && echo 1 || echo 0)" \
+    "frame=${FRAME_W}x$FRAME_H actor=${ACTOR_W}x$ACTOR_H bar=$FRAME_BAR"
+FOLLOW_AT=$(field 'next("%d %d %d %d %d %d %d %d" % (f["x"], f["y"], f["chrome"]["x"], f["chrome"]["y"], f["chrome"]["frame"]["x"], f["chrome"]["frame"]["y"], f["chrome"]["pads"]["left"], f["chrome"]["pads"]["top"]) for f in d["frames"] if f["title"] == "probe-default")')
+read -r _FRAME_X _FRAME_Y CHROME_X CHROME_Y CHROME_FX CHROME_FY PAD_L PAD_T <<<"$FOLLOW_AT"
+check 'the chrome actor follows the frame origin with its shadow pads' \
+    "$([ $((CHROME_X + PAD_L)) = "$FRAME_X" ] &&
+        [ $((CHROME_Y + PAD_T)) = "$FRAME_Y" ] &&
+        [ "$CHROME_FX" = "$FRAME_X" ] && [ "$CHROME_FY" = "$FRAME_Y" ] &&
+        echo 1 || echo 0)" \
+    "frame=$FRAME_X,$FRAME_Y chrome=$CHROME_X,$CHROME_Y frameRect=$CHROME_FX,$CHROME_FY pads=$PAD_L,$PAD_T"
+ALIGN=$(gdbus call --session --dest org.gnome.Shell \
+    --object-path "$HOOK_PATH" --method "$HOOK.StopAlignmentProbe" |
+    python3 -c 'import ast,json,sys; print(ast.literal_eval(sys.stdin.read().strip())[0])')
+ALIGN_SAMPLES=$(printf '%s' "$ALIGN" | python3 -c \
+    'import json,sys; print(json.load(sys.stdin)["samples"])')
+ALIGN_WORST=$(printf '%s' "$ALIGN" | python3 -c \
+    'import json,sys; print(json.load(sys.stdin)["worst"])')
+check 'the chrome is allocated with the client in every dragged frame' \
+    "$([ "$ALIGN_SAMPLES" -gt 0 ] && [ "$ALIGN_WORST" -le 1 ] &&
+        echo 1 || echo 0)" \
+    "samples=$ALIGN_SAMPLES worst=$ALIGN_WORST"
+
+echo "== the window menu =="
 X=$NEW_X
 Y=$NEW_Y
+MENU_CLICK_X=$((X + W / 2))
+MENU_CLICK_Y=$((Y - 19))
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$MENU_CLICK_X" "$MENU_CLICK_Y"
+sleep 0.1
+call "$HOOK.PointerClick" "$MENU_CLICK_X" "$MENU_CLICK_Y" 3
+sleep 0.6
+MENUS=$(field 'len(d.get("window_menus", []))')
+check 'a right click opens the Shell window menu' \
+    "$([ "$MENUS" = 1 ] && echo 1 || echo 0)" "menus=$MENUS"
+MENU_ITEMS=$(field 'len(d["window_menus"][0]["items"]) if d.get("window_menus") else 0')
+check 'the window menu carries the Shell entries' \
+    "$([ "$MENU_ITEMS" -ge 8 ] && echo 1 || echo 0)" "items=$MENU_ITEMS"
+MENU_AT=$(field 'next("%d %d" % (m["x"], m["y"]) for m in d.get("window_menus", []))')
+read -r MENU_X MENU_Y <<<"$MENU_AT"
+check 'the window menu opens at the click' \
+    "$([ "$MENU_X" -ge $((MENU_CLICK_X - 96)) ] &&
+        [ "$MENU_X" -le $((MENU_CLICK_X + 8)) ] &&
+        [ "$MENU_Y" -ge $((MENU_CLICK_Y - 4)) ] &&
+        [ "$MENU_Y" -le $((MENU_CLICK_Y + 60)) ] && echo 1 || echo 0)" \
+    "menu=$MENU_X,$MENU_Y click=$MENU_CLICK_X,$MENU_CLICK_Y"
+check 'the right click is logged' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'menu [0-9]* x=' && echo 1 || echo 0)"
+call "$HOOK.CaptureStage" "$STATE/window-menu.png"
+call "$HOOK.Key" 65307 # Escape closes the popup.
+sleep 0.4
+MENUS=$(field 'len(d.get("window_menus", []))')
+check 'Escape closes the window menu' \
+    "$([ "$MENUS" = 0 ] && echo 1 || echo 0)" "menus=$MENUS"
+AFTER_MENU=$(field 'next("%d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'the right click leaves the window in place' \
+    "$([ "$AFTER_MENU" = "$X $Y $W" ] && echo 1 || echo 0)" \
+    "before=$X $Y $W after=$AFTER_MENU"
+
+echo "== maximizing and restoring =="
 SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
 GSETTINGS=(gsettings --schemadir "$SCHEMA_DIR")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame panel-merge false
@@ -975,6 +1589,295 @@ check 'leaving fullscreen reattaches the content effect' \
     "$([ "${REST_EFFECTS:-0}" -ge 1 ] && echo 1 || echo 0)" \
     "effects=${REST_EFFECTS:-unknown}"
 
+echo "== fullscreen to window =="
+call "$HOOK.Focus" probe-default
+sleep 0.3
+read -r X Y W H <<<"$(info | python3 -c '
+import json, sys
+r = json.load(sys.stdin)["windows"][0]["frame_rect"]
+print(r["x"], r["y"], r["width"], r["height"])
+')"
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((X + W / 2))" "$((Y - 19))"
+call "$HOOK.PointerClick" "$((X + W / 2))" "$((Y - 19))" 3
+sleep 0.5
+MENU_ITEM=$(field 'next(("yes" if "Fullscreen to Window" in m.get("items", []) else "no") for m in d.get("window_menus", []))')
+check 'the window menu offers fullscreen to window' \
+    "$([ "$MENU_ITEM" = yes ] && echo 1 || echo 0)" \
+    "item=${MENU_ITEM:-missing}"
+call "$HOOK.ActivateWindowMenuItem" 'Fullscreen to Window'
+sleep 0.4
+call "$HOOK.Key" 65307 # A menu that stayed open would eat the next click.
+sleep 0.2
+check 'the window menu turns the mode on' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'window-fullscreen .* on' && echo 1 || echo 0)"
+MODE=$(field 'next((f.get("window_fullscreen") for f in d["frames"] if f.get("title") == "probe-default"), None)')
+check 'the frame carries the fullscreen-to-window mode' \
+    "$([ "$MODE" = True ] && echo 1 || echo 0)" "mode=${MODE:-unknown}"
+
+call "$HOOK.SetFullscreen" probe-default true
+sleep 0.8
+FULL=$(field 'd["windows"][0]["fullscreen"]')
+read -r FX FY FW FH <<<"$(info | python3 -c '
+import json, sys
+r = json.load(sys.stdin)["windows"][0]["frame_rect"]
+print(r["x"], r["y"], r["width"], r["height"])
+')"
+check 'fullscreen to window is still fullscreen to the client' \
+    "$([ "$FULL" = True ] && echo 1 || echo 0)"
+check 'fullscreen to window keeps the window rect' \
+    "$([ "$FX $FY $FW $FH" = "$X $Y $W $H" ] && echo 1 || echo 0)" \
+    "window=$FX,$FY ${FW}x$FH before=$X,$Y ${W}x$H"
+W2W_FRAME=$(field 'next("%s %s %d" % ("yes" if f.get("visible") else "no", f.get("window_fullscreen"), f.get("height", 0)) for f in d["frames"] if f.get("title") == "probe-default")')
+read -r W2W_VISIBLE W2W_MODE W2W_FH <<<"$W2W_FRAME"
+W2W_BAR=$((W2W_FH - FH))
+check 'the frame stays visible in fullscreen to window' \
+    "$([ "$W2W_VISIBLE" = yes ] && echo 1 || echo 0)" \
+    "visible=${W2W_VISIBLE:-unknown}"
+check 'fullscreen to window keeps the titlebar strip' \
+    "$([ "$W2W_BAR" -ge 30 ] && [ "$W2W_BAR" -le 50 ] && echo 1 || echo 0)" \
+    "bar=$W2W_BAR"
+W2W_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
+check 'fullscreen to window keeps the content effect' \
+    "$([ "${W2W_EFFECTS:-0}" -ge 1 ] && echo 1 || echo 0)" \
+    "effects=${W2W_EFFECTS:-unknown}"
+W2W_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+check 'a window-sized fullscreen keeps its rounded corners' \
+    "$(printf '%s\n' "$W2W_STYLE" | grep -qF 'border-radius:' &&
+        ! printf '%s\n' "$W2W_STYLE" |
+            grep -qF 'border-radius: 0px 0px 0px 0px' && echo 1 || echo 0)" \
+    "$W2W_STYLE"
+W2W_PANEL=$(field 'd.get("panel_visible")')
+check 'the panel stays visible for a window-sized fullscreen' \
+    "$([ "$W2W_PANEL" = True ] && echo 1 || echo 0)" \
+    "panel=${W2W_PANEL:-unknown}"
+
+DX=60
+DY=30
+call "$HOOK.PointerMove" "$((FX + FW / 2))" "$((FY - 19))"
+sleep 0.1
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" $((FX + FW / 2 + DX)) $((FY - 19 + DY))
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+read -r MX MY MW MH <<<"$(info | python3 -c '
+import json, sys
+r = json.load(sys.stdin)["windows"][0]["frame_rect"]
+print(r["x"], r["y"], r["width"], r["height"])
+')"
+check 'a window-sized fullscreen window drags' \
+    "$([ "$MX" -ge $((FX + DX - 2)) ] && [ "$MX" -le $((FX + DX + 2)) ] &&
+        [ "$MY" -ge $((FY + DY - 2)) ] && [ "$MY" -le $((FY + DY + 2)) ] &&
+        echo 1 || echo 0)" \
+    "moved=$MX,$MY expected=$((FX + DX)),$((FY + DY))"
+
+call "$HOOK.PointerMove" "$((MX + MW - 2))" "$((MY + MH / 2))"
+sleep 0.1
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((MX + MW + 58))" "$((MY + MH / 2))"
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.6
+call "$HOOK.CaptureStage" "$STATE/w2w-resize.png"
+read -r RX RY RW RH <<<"$(info | python3 -c '
+import json, sys
+r = json.load(sys.stdin)["windows"][0]["frame_rect"]
+print(r["x"], r["y"], r["width"], r["height"])
+')"
+check 'a window-sized fullscreen window resizes' \
+    "$([ "$RW" -ge $((MW + 50)) ] && [ "$RW" -le $((MW + 68)) ] &&
+        echo 1 || echo 0)" "width=$RW was=$MW"
+FULL=$(field 'd["windows"][0]["fullscreen"]')
+check 'resizing keeps the client fullscreen' \
+    "$([ "$FULL" = True ] && echo 1 || echo 0)"
+
+call "$HOOK.SetFullscreen" probe-default false
+sleep 0.8
+RESTORED=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+read -r NX NY NW NH <<<"$RESTORED"
+check 'leaving fullscreen keeps the moved and resized window' \
+    "$([ "$NX" -ge $((RX - 2)) ] && [ "$NX" -le $((RX + 2)) ] &&
+        [ "$NY" -ge $((RY - 2)) ] && [ "$NY" -le $((RY + 2)) ] &&
+        [ "$NW" -ge $((RW - 2)) ] && [ "$NW" -le $((RW + 2)) ] &&
+        [ "$NH" -ge $((RH - 2)) ] && [ "$NH" -le $((RH + 2)) ] &&
+        echo 1 || echo 0)" "restored=$NX,$NY ${NW}x$NH expected=$RX,$RY ${RW}x$RH"
+MODE=$(field 'next((f.get("window_fullscreen") for f in d["frames"] if f.get("title") == "probe-default"), None)')
+check 'leaving fullscreen keeps the mode armed' \
+    "$([ "$MODE" = True ] && echo 1 || echo 0)" "mode=${MODE:-unknown}"
+
+# Toggling the mode off while the client is fullscreen gives the monitor
+# back to it at once, and the frame hides like any fullscreen window.
+call "$HOOK.SetFullscreen" probe-default true
+sleep 0.7
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((NX + NW / 2))" "$((NY - 19))"
+call "$HOOK.PointerClick" "$((NX + NW / 2))" "$((NY - 19))" 3
+sleep 0.5
+call "$HOOK.ActivateWindowMenuItem" 'Fullscreen to Window'
+sleep 0.8
+check 'turning the mode off expands to the monitor' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'window-fullscreen .* off' && echo 1 || echo 0)"
+W2W_FULL=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+MON=$(field '"%d %d %d %d" % (d["monitors"][0]["x"], d["monitors"][0]["y"], d["monitors"][0]["width"], d["monitors"][0]["height"])')
+check 'the mode-off fullscreen fills the monitor' \
+    "$([ "$W2W_FULL" = "$MON" ] && echo 1 || echo 0)" \
+    "window=$W2W_FULL monitor=$MON"
+W2W_FRAME_VISIBLE=$(field 'next(("yes" if f.get("visible") else "no") for f in d["frames"] if f.get("title") == "probe-default")')
+check 'the frame hides for a real fullscreen' \
+    "$([ "$W2W_FRAME_VISIBLE" = no ] && echo 1 || echo 0)" \
+    "visible=${W2W_FRAME_VISIBLE:-unknown}"
+W2W_PANEL=$(field 'd.get("panel_visible")')
+check 'the panel hides for a real fullscreen' \
+    "$([ "$W2W_PANEL" = False ] && echo 1 || echo 0)" \
+    "panel=${W2W_PANEL:-unknown}"
+call "$HOOK.SetFullscreen" probe-default false
+sleep 0.8
+W2W_BACK=$(field 'next(("yes" if f.get("visible") else "no") for f in d["frames"] if f.get("title") == "probe-default")')
+check 'the frame returns after the mode-off fullscreen' \
+    "$([ "$W2W_BACK" = yes ] && echo 1 || echo 0)" \
+    "visible=${W2W_BACK:-unknown}"
+# The later edge tests grow the window to the right; put it back where this
+# section found it so they keep room before the monitor edge.
+call "$HOOK.WindowMove" probe-default "$X" "$Y"
+sleep 0.5
+
+echo "== CSD fullscreen to window =="
+MARK=$(wc -l < "$LOG")
+SSD_DECORATION_TEST_CSD_ONLY=1 SSD_DECORATION_TEST_STAY=1 \
+    setsid "$PROBE" -- "$CLIENT" >"$STATE/probe-csd-w2w.log" 2>&1 &
+CSD_W2W_PID=$!
+read -r CX CY CW CH <<<"$(for _ in $(seq 1 100); do
+    RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-custom" and w["frame_rect"]["width"] > 200)' 2>/dev/null || true)
+    [ -n "$RECT" ] && echo "$RECT" && break
+    sleep 0.1
+done)"
+CX=${CX:-0}
+CY=${CY:-0}
+CW=${CW:-0}
+CH=${CH:-0}
+check 'the CSD client window appeared' \
+    "$([ -n "${CX:-}" ] && echo 1 || echo 0)" "rect=${CX:-none}"
+call "$HOOK.Focus" probe-custom
+sleep 0.5
+call "$HOOK.ShowWindowMenu" probe-custom
+sleep 0.6
+CSD_MENU_ITEM=$(field 'next(("yes" if "Fullscreen to Window" in m.get("items", []) else "no") for m in d.get("window_menus", []))')
+check 'the CSD window menu offers fullscreen to window' \
+    "$([ "$CSD_MENU_ITEM" = yes ] && echo 1 || echo 0)" \
+    "item=${CSD_MENU_ITEM:-missing}"
+CSD_FRAME=$(field 'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-custom")')
+check 'the menu creates the dormant CSD mode frame' \
+    "$([ "$CSD_FRAME" = 1 ] && echo 1 || echo 0)" "frames=$CSD_FRAME"
+C_MODE=$(field 'next((f.get("window_fullscreen") for f in d.get("frames", []) if f.get("title") == "probe-custom"), None)')
+check 'the dormant CSD frame starts off' \
+    "$([ "$C_MODE" = False ] && echo 1 || echo 0)" "mode=${C_MODE:-unknown}"
+call "$HOOK.ActivateWindowMenuItem" 'Fullscreen to Window'
+sleep 0.4
+call "$HOOK.Key" 65307
+sleep 0.2
+check 'the CSD menu turns the mode on' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'window-fullscreen .* on' && echo 1 || echo 0)"
+
+call "$HOOK.SetFullscreen" probe-custom true
+sleep 0.8
+C_FULL=$(field 'next((w["fullscreen"] for w in d["windows"] if w["title"] == "probe-custom"), None)')
+C_RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-custom")')
+check 'the CSD client is still fullscreen' \
+    "$([ "$C_FULL" = True ] && echo 1 || echo 0)"
+check 'CSD fullscreen to window keeps the window rect' \
+    "$([ "$C_RECT" = "$CX $CY $CW $CH" ] && echo 1 || echo 0)" \
+    "window=$C_RECT before=$CX $CY $CW $CH"
+C_CSD_EFFECTS=$(field 'next((w.get("effect_count", 0) for w in d["windows"] if w["title"] == "probe-custom"), 0)')
+C_RADII=$(field 'next(("|".join(str(x) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-custom"), "")')
+check 'a CSD window-sized fullscreen keeps its rounding shader' \
+    "$([ "${C_CSD_EFFECTS:-0}" -ge 1 ] && [ -n "$C_RADII" ] &&
+        [ "$C_RADII" != '0|0|0|0' ] && echo 1 || echo 0)" \
+    "effects=${C_CSD_EFFECTS:-none} radii=${C_RADII:-none}"
+C_FRAME=$(field 'next("%s %s" % (f.get("visible"), f.get("window_fullscreen")) for f in d.get("frames", []) if f.get("title") == "probe-custom")')
+read -r C_VISIBLE C_MODE <<<"$C_FRAME"
+check 'the CSD mode frame is active in fullscreen' \
+    "$([ "$C_VISIBLE" = True ] && [ "$C_MODE" = True ] && echo 1 || echo 0)" \
+    "visible=${C_VISIBLE:-none} mode=${C_MODE:-none}"
+C_PANEL=$(field 'd.get("panel_visible")')
+check 'the panel stays visible for a CSD window-sized fullscreen' \
+    "$([ "$C_PANEL" = True ] && echo 1 || echo 0)" \
+    "panel=${C_PANEL:-unknown}"
+call "$HOOK.CaptureStage" "$STATE/csd-w2w-fullscreen.png"
+
+# The CSD window has no titlebar of its own in fullscreen; the frame's hover
+# capsule appears at the top edge and is the drag handle.
+call "$HOOK.PointerMove" "$((CX + CW / 2))" "$((CY + 3))"
+sleep 0.6
+call "$HOOK.CaptureStage" "$STATE/csd-w2w-capsule.png"
+C_BAR=$(field 'next(("yes" if f.get("titlebar_visible") else "no") for f in d.get("frames", []) if f.get("title") == "probe-custom")')
+check 'the CSD mode capsule opens on the top edge' \
+    "$([ "$C_BAR" = yes ] && echo 1 || echo 0)" "bar=${C_BAR:-unknown}"
+C_BAR_Y=$((CY + 24))
+call "$HOOK.PointerMove" "$((CX + CW / 2))" "$C_BAR_Y"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((CX + CW / 2 + 40))" "$((C_BAR_Y + 30))"
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+C_MOVED=$(field 'next("%d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"]) for w in d["windows"] if w["title"] == "probe-custom")')
+read -r C_MX C_MY <<<"$C_MOVED"
+check 'a CSD window-sized fullscreen window drags by its capsule' \
+    "$([ "$C_MX" -ge $((CX + 38)) ] && [ "$C_MX" -le $((CX + 42)) ] &&
+        [ "$C_MY" -ge $((CY + 28)) ] && [ "$C_MY" -le $((CY + 32)) ] &&
+        echo 1 || echo 0)" \
+    "moved=$C_MX,$C_MY expected=$((CX + 40)),$((CY + 30))"
+call "$HOOK.PointerMove" "$((C_MX + CW - 2))" "$((C_MY + CH / 2))"
+sleep 0.1
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((C_MX + CW + 48))" "$((C_MY + CH / 2))"
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.6
+C_W=$(field 'next((w["frame_rect"]["width"] for w in d["windows"] if w["title"] == "probe-custom"), 0)')
+check 'a CSD window-sized fullscreen window resizes' \
+    "$([ "$C_W" -ge $((CW + 42)) ] && [ "$C_W" -le $((CW + 56)) ] &&
+        echo 1 || echo 0)" "width=$C_W was=$CW"
+
+MARK=$(wc -l < "$LOG")
+call "$HOOK.ShowWindowMenu" probe-custom
+sleep 0.5
+call "$HOOK.ActivateWindowMenuItem" 'Fullscreen to Window'
+sleep 0.8
+check 'turning the CSD mode off expands to the monitor' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'window-fullscreen .* off' && echo 1 || echo 0)"
+C_MON=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-custom")')
+MON=$(field '"%d %d %d %d" % (d["monitors"][0]["x"], d["monitors"][0]["y"], d["monitors"][0]["width"], d["monitors"][0]["height"])')
+check 'the CSD mode-off fullscreen fills the monitor' \
+    "$([ "$C_MON" = "$MON" ] && echo 1 || echo 0)" \
+    "window=$C_MON monitor=$MON"
+C_CSD_EFFECTS=$(field 'next((w.get("effect_count", 0) for w in d["windows"] if w["title"] == "probe-custom"), 0)')
+check 'a real CSD fullscreen drops the rounding shader' \
+    "$([ "${C_CSD_EFFECTS:-0}" = 0 ] && echo 1 || echo 0)" \
+    "effects=${C_CSD_EFFECTS:-unknown}"
+C_PANEL=$(field 'd.get("panel_visible")')
+check 'the panel hides for a real CSD fullscreen' \
+    "$([ "$C_PANEL" = False ] && echo 1 || echo 0)" \
+    "panel=${C_PANEL:-unknown}"
+call "$HOOK.SetFullscreen" probe-custom false
+sleep 0.8
+C_CSD_EFFECTS=$(field 'next((w.get("effect_count", 0) for w in d["windows"] if w["title"] == "probe-custom"), 0)')
+check 'the CSD window gets its rounding back after fullscreen' \
+    "$([ "${C_CSD_EFFECTS:-0}" -ge 1 ] && echo 1 || echo 0)" \
+    "effects=${C_CSD_EFFECTS:-unknown}"
+call "$HOOK.WindowClose" probe-custom
+sleep 0.4
+kill -- "-$CSD_W2W_PID" 2>/dev/null || true
+CSD_W2W_PID=
+
 echo "== overview =="
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SetOverview" true
@@ -1086,6 +1989,35 @@ check 'the top edge grows the window upwards' \
 Y=$NEW_Y
 H=$NEW_H
 
+# A top resize that runs into the panel must stop at the work-area top: the
+# reserved titlebar is part of the window, so the client may not be resized
+# under the panel and flip the frame into the overlay bar over the content.
+AREA_Y=$(field 'next(f["work_area"]["y"] for f in d.get("frames", []) if f["title"] == "probe-default")')
+MARK=$(wc -l < "$LOG")
+TOP=$((Y - 37 + 2))
+call "$HOOK.PointerMove" "$((X + W / 2))" "$TOP"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((X + W / 2))" "$((AREA_Y + 1))"
+sleep 0.4
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+FRAME_TOP=$(field 'next(f["y"] for f in d.get("frames", []) if f["title"] == "probe-default")')
+FRAME_BAR=$(field 'next(f["titlebar_height"] for f in d.get("frames", []) if f["title"] == "probe-default")')
+NEW_WIN_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+NEW_H=$(field 'd["windows"][0]["frame_rect"]["height"]')
+check 'a top resize stops at the work area top' \
+    "$([ "$FRAME_TOP" -ge "$AREA_Y" ] && echo 1 || echo 0)" \
+    "frame_y=$FRAME_TOP area_y=$AREA_Y"
+check 'a top resize keeps the reserved titlebar' \
+    "$(! tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'mode .* overlay' && echo 1 || echo 0)"
+check 'a top resize keeps the content below the titlebar' \
+    "$([ "$NEW_WIN_Y" -ge $((FRAME_TOP + FRAME_BAR)) ] && echo 1 || echo 0)" \
+    "window_y=$NEW_WIN_Y frame=$FRAME_TOP+$FRAME_BAR"
+Y=$NEW_WIN_Y
+H=$NEW_H
+
 echo "== snapping to the left half =="
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((X + W / 2))" "$((Y - 19))"
@@ -1194,7 +2126,14 @@ check 'the overlay window regains its chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
 
 echo "== closing from the overlay titlebar =="
-call "$HOOK.PointerClick" "$((SW - 18))" "$((SY + 19))" 1
+CLOSE_POS=$(field 'next((str(b["x"] + b["width"] // 2) + "," +
+    str(b["y"] + b["height"] // 2) for f in d.get("frames", [])
+    if f.get("title") == "probe-default"
+    for b in f.get("button_rects", []) if b.get("name") == "Close"), "0,0")')
+CLOSE_X=${CLOSE_POS%,*}
+CLOSE_Y=${CLOSE_POS#*,}
+echo "   close button at $CLOSE_POS (window width $SW)"
+call "$HOOK.PointerClick" "$CLOSE_X" "$CLOSE_Y" 1
 CLOSED=0
 for _ in $(seq 1 30); do
     [ "$(field 'len(d["windows"])')" = 0 ] && CLOSED=1 && break
@@ -1231,6 +2170,10 @@ PROBE4_PID=$!
         "$([ "$QT_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${QT_TAG:-none}"
     check 'the Qt frameless window is not tagged SSD' \
         "$([ "$FRAME_TAG" != ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${FRAME_TAG:-none}"
+    QT_BARE_EFFECTS=$(field 'next((w.get("effect_count", 0) for w in d["windows"] if w["title"] == "qt-frameless"), 0)')
+    check 'a frameless window gets no rounding effect' \
+        "$([ "$QT_BARE_EFFECTS" = 0 ] && echo 1 || echo 0)" \
+        "frameless=$QT_BARE_EFFECTS"
     check 'the Shell decorated the Qt window' \
         "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate.*qt-default' && echo 1 || echo 0)"
     call "$HOOK.Focus" qt-frameless
@@ -1338,12 +2281,131 @@ check 'each tagged toplevel gets its own frame' \
     "$([ "$FRAMES" -ge "$TAGGED" ] && echo 1 || echo 0)" "frames=$FRAMES tagged=$TAGGED"
 check 'the CSD window gets no frame' \
     "$([ "$FRAMES" = "$TAGGED" ] && echo 1 || echo 0)" "frames=$FRAMES tagged=$TAGGED"
+
+for _ in $(seq 1 30); do
+    CSD_RADII=$(field 'next(("|".join(str(x) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-custom"), "")' 2>/dev/null || true)
+    [ -n "$CSD_RADII" ] && break
+    sleep 0.1
+done
+check 'the CSD window gets the rounding shader' \
+    "$([ -n "$CSD_RADII" ] && [ "$CSD_RADII" != '0|0|0|0' ] &&
+       echo 1 || echo 0)" "radii=${CSD_RADII:-none}"
+CSD_EFFECT_WINDOW=$(field 'next(("|".join(str(x) for x in (w.get("effect_window") or {}).get("window", [])) for w in d["windows"] if w["title"] == "probe-custom"), "")')
+CSD_EFFECT_OFFSET=$(field 'next(("|".join(str(x) for x in (w.get("effect_window") or {}).get("offset", [])) for w in d["windows"] if w["title"] == "probe-custom"), "")')
+CSD_EFFECT_ACTOR=$(field 'next(("|".join(str(x) for x in (w.get("effect_window") or {}).get("actor", [])) for w in d["windows"] if w["title"] == "probe-custom"), "")')
+check 'the CSD effect masks the frame inside the actor' \
+    "$([ -n "$CSD_EFFECT_WINDOW" ] && [ -n "$CSD_EFFECT_OFFSET" ] &&
+       [ -n "$CSD_EFFECT_ACTOR" ] &&
+       [ "${CSD_EFFECT_OFFSET%%|*}" -gt 0 ] &&
+       [ "${CSD_EFFECT_ACTOR%%|*}" -gt "${CSD_EFFECT_WINDOW%%|*}" ] &&
+       echo 1 || echo 0)" \
+    "window=$CSD_EFFECT_WINDOW offset=$CSD_EFFECT_OFFSET actor=$CSD_EFFECT_ACTOR"
+CSD_SELF_EFFECTS=$(field 'next((w.get("effect_count", 0) for w in d["windows"] if w["title"] == "probe-custom"), 0)')
+SSD_EFFECTS=$(field 'next((w.get("effect_count", 0) for w in d["windows"] if w["title"] == "probe-default"), 0)')
+BARE_EFFECTS=$(field 'next((w.get("effect_count", 0) for w in d["windows"] if w["title"] == "probe-undecorated"), 0)')
+check 'the CSD window gets one effect' \
+    "$([ "$CSD_SELF_EFFECTS" = 1 ] && echo 1 || echo 0)" \
+    "csd=$CSD_SELF_EFFECTS"
+check 'the tagged window keeps only its frame effect' \
+    "$([ "$SSD_EFFECTS" = 1 ] && echo 1 || echo 0)" \
+    "ssd=$SSD_EFFECTS"
+check 'a tagged bare window gets no extra CSD effect' \
+    "$([ "$BARE_EFFECTS" -le 1 ] && echo 1 || echo 0)" \
+    "bare=$BARE_EFFECTS"
 for title in probe-default probe-custom probe-undecorated; do
     call "$HOOK.WindowClose" "$title"
 done
 sleep 0.3
 kill -- "-$PROBE6_PID" 2>/dev/null || true
 PROBE6_PID=
+
+echo "== CSD rounded corners and shadow =="
+# The app's own square corners must win over the smoke test's gtk.css radius,
+# which would otherwise round the GTK window itself and hide a mask that stops
+# short of the edge. Keep the file for the later checks and put it back after.
+CSD_CSS=$STATE/config/gtk-4.0/gtk.css
+if [ -f "$CSD_CSS" ]; then
+    cp "$CSD_CSS" "$CSD_CSS.csd"
+fi
+printf '/* square CSD corner fixture */\n' > "$CSD_CSS"
+sleep 0.6
+MARK=$(wc -l < "$LOG")
+SSD_DECORATION_TEST_CSD_ONLY=1 SSD_DECORATION_TEST_SQUARE=1 \
+    SSD_DECORATION_TEST_CORNER=1 SSD_DECORATION_TEST_STAY=1 \
+    setsid "$CLIENT" >"$STATE/csd-square.log" 2>&1 &
+CSD_SQUARE_PID=$!
+for _ in $(seq 1 80); do
+    CSD_TITLE=$(field 'next((w["title"] for w in d["windows"] if w["title"] == "probe-custom"), "")' 2>/dev/null || true)
+    [ -n "$CSD_TITLE" ] && break
+    sleep 0.1
+done
+for _ in $(seq 1 80); do
+    CSD_EFFECT=$(info | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+w = next((w for w in d["windows"] if w["title"] == "probe-custom"), None)
+ch = (w or {}).get("chrome") or {}
+fx = (w or {}).get("effect_window") or {}
+print(len(ch.get("shadows") or []),
+      "|".join(str(x) for x in (fx.get("fbo") or [])))
+' 2>/dev/null || true)
+    CSD_SHADOW=${CSD_EFFECT%% *}
+    CSD_FBO=${CSD_EFFECT#* }
+    # The chrome shadow is set on update; fboMap appears once the effect has
+    # painted, so wait for both instead of racing the first frame.
+    [ -n "$CSD_SHADOW" ] && [ "$CSD_SHADOW" != 0 ] && \
+        [ -n "$CSD_FBO" ] && break
+    sleep 0.1
+done
+check 'the square CSD window gets the rounding shader' \
+    "$([ "${CSD_SHADOW:-0}" != 0 ] &&
+        printf '%s' "${CSD_FBO:-}" | awk -F'|' 'NF == 4 && $3 > 0 && $4 > 0 {ok = 1} END {exit ok ? 0 : 1}' &&
+        echo 1 || echo 0)" \
+    "shadow=${CSD_SHADOW:-none} fbo=${CSD_FBO:-none}"
+check 'the CSD chrome draws the theme window shadow' \
+    "$([ "${CSD_SHADOW:-0}" = 3 ] && echo 1 || echo 0)" \
+    "layers=${CSD_SHADOW:-none} fbo=${CSD_FBO:-none}"
+check 'the CSD shader maps the offscreen framebuffer' \
+    "$(printf '%s' "${CSD_FBO:-}" | awk -F'|' 'NF == 4 && $3 > 0 && $4 > 0 {ok = 1} END {exit ok ? 0 : 1}' &&
+        echo 1 || echo 0)" "fbo=${CSD_FBO:-none}"
+
+call "$HOOK.Focus" probe-custom
+sleep 0.5
+call "$HOOK.CaptureStage" "$STATE/csd-square.png"
+read -r CSD_X CSD_Y CSD_W CSD_H <<<"$(info | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+r = next(w["frame_rect"] for w in d["windows"] if w["title"] == "probe-custom")
+print(r["x"], r["y"], r["width"], r["height"])
+')"
+CSD_IN_X=$((CSD_X + CSD_W / 4))
+CSD_IN_Y=$((CSD_Y + CSD_H / 4))
+check 'the CSD content stays inside its radius' \
+    "$(shot_check pixel "$STATE/csd-square.png" "$CSD_IN_X" "$CSD_IN_Y" 58 43 69 8 &&
+        echo 1 || echo 0)" "pixel=$CSD_IN_X,$CSD_IN_Y"
+# The square client's corner text would show through a mask that stops short
+# of the frame edge, and its square shadow would leave a dark block there.
+for POINT in "$((CSD_X + CSD_W - 1)) $((CSD_Y + CSD_H - 1))" \
+    "$((CSD_X + CSD_W - 1)) $((CSD_Y + CSD_H - 3))" \
+    "$((CSD_X + CSD_W - 3)) $((CSD_Y + CSD_H - 1))"; do
+    set -- $POINT
+    check "the CSD corner $1,$2 keeps no content" \
+        "$(shot_check avoid "$STATE/csd-square.png" "$1" "$2" 58 43 69 24 &&
+            echo 1 || echo 0)"
+    check "the CSD corner $1,$2 keeps no corner text" \
+        "$(shot_check avoid "$STATE/csd-square.png" "$1" "$2" 255 85 102 40 &&
+            echo 1 || echo 0)"
+done
+call "$HOOK.WindowClose" probe-custom
+sleep 0.3
+kill "$CSD_SQUARE_PID" 2>/dev/null || true
+CSD_SQUARE_PID=
+if [ -f "$CSD_CSS.csd" ]; then
+    mv "$CSD_CSS.csd" "$CSD_CSS"
+else
+    rm -f "$CSD_CSS"
+fi
+sleep 0.5
 
 echo "== upstream selection and socket activation =="
 ORIGINAL_DISPLAY=$(getenv WAYLAND_DISPLAY)

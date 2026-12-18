@@ -6,12 +6,18 @@
 // arithmetic. It prints one "ok"/"fail" line per check and exits non-zero on
 // a failure.
 
+import GdkPixbuf from 'gi://GdkPixbuf';
+
+import {analyzeTopStrip, confirmSampleKind, stripMotion, stripVerdict}
+    from '../lib/colourSample.js';
 import {
+    borderShift,
     chromeContrast,
     deriveChromeColors,
     luminance,
     mix,
     parseCssColor,
+    shiftColor,
     toHex,
 } from '../lib/contentColors.js';
 
@@ -81,13 +87,31 @@ check('parseCssColor expands a short hex colour', (() => {
     const c = parseCssColor('#abc');
     return c.r === 0xaa && c.g === 0xbb && c.b === 0xcc;
 })());
-check('parseCssColor ignores the alpha of a long hex colour', (() => {
+check('parseCssColor reads the RGB of a long hex colour', (() => {
     const c = parseCssColor('#11223344');
     return c.r === 0x11 && c.g === 0x22 && c.b === 0x33;
 })());
 check('parseCssColor reads the comma rgba form', (() => {
     const c = parseCssColor('rgba(0, 0, 6, 0.5)');
-    return c.r === 0 && c.g === 0 && c.b === 6;
+    return c.r === 0 && c.g === 0 && c.b === 6 &&
+        Math.abs(c.a - 0.5) < 0.001;
+})());
+check('parseCssColor reads a percentage alpha', (() => {
+    const c = parseCssColor('rgb(0 0 6 / 80%)');
+    return Math.abs(c.a - 0.8) < 0.001;
+})());
+check('a translucent white rim shifts a dark background up', (() => {
+    const shift = borderShift('#202020', 'rgba(255, 255, 255, 0.07)');
+    return shift.r === 16 && shift.g === 16 && shift.b === 16;
+})());
+check('the shifted rim follows the sampled background', (() => {
+    const shift = borderShift('#202020', 'rgba(255, 255, 255, 0.07)');
+    const rim = shiftColor('#243447', shift);
+    return rim.r === 52 && rim.g === 68 && rim.b === 87;
+})());
+check('a translucent black rim darkens a light background', (() => {
+    const shift = borderShift('#f0f0f0', 'rgba(0, 0, 0, 0.2)');
+    return shift.r === -48 && shift.g === -48 && shift.b === -48;
 })());
 check('parseCssColor reads GTK rgb with a slash', (() => {
     const c = parseCssColor('rgb(0 0 6 / 80%)');
@@ -104,6 +128,278 @@ same('dark titlebar text draws on-light controls',
     chromeContrast('#1e1e1e'), 'on-light');
 same('an unreadable foreground keeps the theme controls',
     chromeContrast(null), null);
+
+// The sampled titlebar: a solid top edge supplies its exact colour; a
+// photo-like strip or a translucent one stays a mask.
+function strip(r, g, b, a = 255) {
+    const pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8,
+        16, 4);
+    pixbuf.fill((((r << 24) | (g << 16) | (b << 8) | a) >>> 0));
+    return pixbuf;
+}
+const solidStrip = analyzeTopStrip(strip(0x24, 0x34, 0x47));
+check('a solid top strip is a fixed colour', solidStrip.uniform === true);
+check('a solid top strip is unambiguous',
+    solidStrip.stable === 'uniform');
+check('the fixed colour is the strip colour', (() => {
+    const c = solidStrip.color;
+    return c.r === 0x24 && c.g === 0x34 && c.b === 0x47;
+})());
+same('a solid strip is fully covered', solidStrip.coverage, 1);
+check('a solid strip is opaque', solidStrip.alpha === 1);
+const nearOpaqueStrip = analyzeTopStrip(strip(0x24, 0x34, 0x47, 250));
+check('a near-opaque strip is still a fixed colour',
+    nearOpaqueStrip.uniform === true);
+const translucentStrip = analyzeTopStrip(strip(0x24, 0x34, 0x47, 128));
+check('a translucent strip is a mask, not a fixed colour',
+    translucentStrip.uniform === false);
+check('the translucent strip alpha is read',
+    Math.abs(translucentStrip.alpha - 0.5) < 0.01);
+check('a translucent strip is clearly a mask',
+    translucentStrip.stable === 'pattern');
+const split = strip(0, 0, 0);
+const left = split.new_subpixbuf(0, 0, 8, 4);
+left.fill(0x000000ff);
+const right = split.new_subpixbuf(8, 0, 8, 4);
+right.fill(0xffffffff);
+const splitStrip = analyzeTopStrip(split);
+check('a two-tone strip is not a fixed colour', splitStrip.uniform === false);
+check('a two-tone strip has half coverage',
+    Math.abs(splitStrip.coverage - 0.5) < 0.01);
+check('a two-tone strip is clearly a mask',
+    splitStrip.stable === 'pattern');
+same('analyzing a fully transparent strip fails',
+    analyzeTopStrip(strip(0, 0, 0, 0)), null);
+
+// A flat sidebar + divider + content strip is a fixed application layout,
+// not a two-tone photo. The sidebar may sit on either physical side (RTL or
+// a right-hand sidebar); the frame carries the sampled divider into the
+// titlebar.
+function bands(list, width = 64, height = 4) {
+    const pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8,
+        width, height);
+    for (const [x1, x2, colour] of list) {
+        const part = pixbuf.new_subpixbuf(x1, 0, x2 - x1, height);
+        part.fill(colour);
+    }
+    return pixbuf;
+}
+const sidebarLtr = analyzeTopStrip(bands([
+    [0, 14, 0x1d2329ff],
+    [14, 16, 0x3c4650ff],
+    [16, 64, 0x252d36ff],
+]));
+check('a flat sidebar + border + content strip is a fixed colour',
+    sidebarLtr.uniform === true && sidebarLtr.stable === 'uniform');
+check('the sidebar layout is detected',
+    Boolean(sidebarLtr.partition));
+check('the LTR sidebar is on the left',
+    sidebarLtr.partition?.sidebarOnLeft === true);
+check('the sidebar layout has sidebar, border and content segments',
+    sidebarLtr.partition?.segments.length === 3 &&
+    sidebarLtr.partition.segments[0].role === 'sidebar' &&
+    sidebarLtr.partition.segments[1].role === 'border' &&
+    sidebarLtr.partition.segments[2].role === 'content');
+check('the sampled sidebar colour is kept', (() => {
+    const c = sidebarLtr.partition?.sidebar.color;
+    return c?.r === 0x1d && c?.g === 0x23 && c?.b === 0x29;
+})());
+check('the sampled border colour is inherited', (() => {
+    const c = sidebarLtr.partition?.border?.color;
+    return c?.r === 0x3c && c?.g === 0x46 && c?.b === 0x50;
+})());
+check('the sampled content colour is kept', (() => {
+    const c = sidebarLtr.partition?.content.color;
+    return c?.r === 0x25 && c?.g === 0x2d && c?.b === 0x36;
+})());
+check('the LTR divider column is measured', (() => {
+    const b = sidebarLtr.partition?.border;
+    return b && Math.abs(b.start - 14 / 64) < 0.001 &&
+        Math.abs(b.end - 16 / 64) < 0.001;
+})());
+const sidebarRtl = analyzeTopStrip(bands([
+    [0, 48, 0x252d36ff],
+    [48, 50, 0x3c4650ff],
+    [50, 64, 0x1d2329ff],
+]));
+check('a right-hand (RTL) sidebar is detected',
+    sidebarRtl.uniform === true &&
+    sidebarRtl.partition?.sidebarOnLeft === false);
+check('the RTL sidebar keeps the content on the left and sidebar on the right',
+    sidebarRtl.partition?.segments[0].role === 'content' &&
+    sidebarRtl.partition?.segments[2].role === 'sidebar' &&
+    sidebarRtl.partition?.border?.color.r === 0x3c);
+const sidebarNoBorder = analyzeTopStrip(bands([
+    [0, 14, 0x1d2329ff],
+    [14, 64, 0x252d36ff],
+]));
+check('a two-band sidebar without a divider still partitions',
+    sidebarNoBorder.uniform === true &&
+    sidebarNoBorder.partition?.segments.length === 2 &&
+    sidebarNoBorder.partition?.border === null);
+
+// A titlebar is mostly one background with a lighter active tab, tab labels
+// and a couple of icons on it. The background must still count as the main
+// colour; a photo has several similar shares and no leader.
+function tiled(base, patches) {
+    const pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8,
+        16, 4);
+    pixbuf.fill(base);
+    for (const [x, y, width, height, color] of patches) {
+        const patch = pixbuf.new_subpixbuf(x, y, width, height);
+        patch.fill(color);
+    }
+    return pixbuf;
+}
+const tab = analyzeTopStrip(tiled(0x181818ff, [
+    [0, 0, 3, 4, 0x252525ff],
+    [15, 0, 1, 1, 0x0b4877ff],
+    [15, 1, 1, 1, 0x0f3756ff],
+]));
+check('a tab bar with a lighter active tab is a fixed colour',
+    tab.uniform === true);
+check('the tab bar keeps its background colour',
+    tab.color.r === 0x18 && tab.color.g === 0x18 && tab.color.b === 0x18);
+check('the tab bar has a clear colour leader',
+    tab.coverage > 0.7 && tab.runnerUp < 0.25);
+
+// The same shape at the borderline coverage seen on a live Code window: a
+// 44 % background, a 20 % second shade and text. The leader still wins.
+const busy = analyzeTopStrip(tiled(0xf9efc5ff, [
+    [0, 0, 13, 1, 0xd0c8a0ff],
+    [0, 1, 12, 1, 0x202020ff],
+    [0, 2, 11, 1, 0x2a5a8aff],
+]));
+check('a busy titlebar with a 44 % background is a fixed colour',
+    busy.uniform === true);
+check('the busy titlebar keeps the background colour',
+    busy.color.r === 0xf9 && busy.color.g === 0xef && busy.color.b === 0xc5);
+check('a busy titlebar is unambiguous',
+    busy.stable === 'uniform');
+// Structural, not a leader ratio: a photo can have a 75 % sky and still be a
+// mask because the clouds change the colour along x in every row.
+const photo = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8, 16, 4);
+photo.fill(0x5a8fbfff);
+for (let y = 0; y < 4; y++) {
+    for (let x = 0; x < 16; x++) {
+        if ((x + y * 3) % 4 === 0) {
+            const cell = photo.new_subpixbuf(x, y, 1, 1);
+            cell.fill(x % 8 < 4 ? 0xdfe8f0ff : 0x8899aaff);
+        }
+    }
+}
+const photoStrip = analyzeTopStrip(photo);
+check('a dominant sky with clouds is not a fixed colour',
+    photoStrip.uniform === false);
+check('a photo-like top is clearly a mask',
+    photoStrip.stable === 'pattern');
+check('the photo has many transitions along x',
+    photoStrip.transitions >= 6);
+
+// Every colour has a low share: no background to tint.
+const confetti = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8,
+    16, 4);
+// Clearly different colours: no shade family can cover them.
+const palette = [0xe01b24ff, 0x2ec27eff, 0x3584e4ff, 0xf6d32dff,
+    0x9141acff, 0x00ffffff, 0x000000ff, 0xff7800ff];
+for (let y = 0; y < 4; y++) {
+    for (let x = 0; x < 16; x++) {
+        const cell = confetti.new_subpixbuf(x, y, 1, 1);
+        cell.fill(palette[(x + y) % palette.length]);
+    }
+}
+const confettiStrip = analyzeTopStrip(confetti);
+check('a strip with only low shares is not a fixed colour',
+    confettiStrip.uniform === false);
+check('a low-share strip has many colours', confettiStrip.colors >= 6);
+check('a low-share strip is clearly a mask',
+    confettiStrip.stable === 'pattern');
+// A UI paints one colour family in several close teal shades. They merge, the
+// leading shade becomes the bar colour, and the strip is not a photo.
+const shades = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8,
+    16, 4);
+const teal = [0x00232dff, 0x002b36ff, 0x073642ff, 0x00212bff,
+    0x0a3a42ff, 0x0d4550ff, 0x00252ffff, 0x082e38ff];
+for (let y = 0; y < 4; y++) {
+    for (let x = 0; x < 16; x++) {
+        const cell = shades.new_subpixbuf(x, y, 1, 1);
+        cell.fill(teal[(x + y * 3) % teal.length]);
+    }
+}
+const shadeStrip = analyzeTopStrip(shades);
+check('close UI shades join one colour family', shadeStrip.colors <= 4);
+check('a family of close shades is a fixed colour',
+    shadeStrip.uniform === true);
+check('a family of close shades is unambiguous',
+    shadeStrip.stable === 'uniform');
+
+const steadyTop = analyzeTopStrip(strip(0x24, 0x34, 0x47));
+const steadyAgain = analyzeTopStrip(strip(0x24, 0x34, 0x47));
+check('a steady strip has no motion between samples',
+    stripMotion(steadyTop.cells, steadyAgain.cells) === 0);
+check('a steady fixed colour keeps the reserved look',
+    stripVerdict(steadyAgain, steadyTop.cells).stable === 'uniform');
+
+// A video's top edge can be one dark band in a single frame. The next sample
+// is another frame: most cells changed, so the bar floats like a photo.
+const videoFrame = analyzeTopStrip(strip(0x18, 0x20, 0x30));
+const nextFrame = analyzeTopStrip(strip(0x30, 0x40, 0x58));
+const videoVerdict = stripVerdict(nextFrame, videoFrame.cells);
+check('a moving strip is measured between samples',
+    Math.abs(videoVerdict.motion - 1) < 0.001);
+check('a moving fixed-looking strip is a picture',
+    videoVerdict.stable === 'pattern');
+check('the first sample has no motion to compare',
+    stripVerdict(videoFrame, null).stable === 'uniform');
+
+// A titlebar changes a label or a tab between samples, not the whole band.
+const labelBefore = analyzeTopStrip(tiled(0x181818ff, [
+    [15, 0, 1, 1, 0x0b4877ff],
+]));
+const labelAfter = analyzeTopStrip(tiled(0x181818ff, [
+    [15, 0, 1, 1, 0xffffffff],
+]));
+const labelVerdict = stripVerdict(labelAfter, labelBefore.cells);
+check('a changed titlebar label is not motion',
+    labelVerdict.motion < 0.2 && labelVerdict.stable === 'uniform');
+
+// A strip whose leader and runner-up sit just around the 40 %/1.5x rule is
+// not allowed to vote; the accepted geometry stays put. The same sample can
+// alternate sides from frame to frame without moving the bar.
+check('an unclear sample keeps the reserved look',
+    (() => {
+        const r = confirmSampleKind('uniform', 0, false, 'unclear');
+        return r.accept === true && r.kind === 'uniform';
+    })());
+check('an unclear sample keeps the floating look',
+    (() => {
+        const r = confirmSampleKind('pattern', 0, true, 'unclear');
+        return r.accept === true && r.kind === 'pattern';
+    })());
+const clearPattern = confirmSampleKind('uniform', 0, false, 'pattern');
+check('a clearly patterned sample still needs confirmation',
+    clearPattern.accept === false && clearPattern.votes === 1);
+check('a second clearly patterned sample switches',
+    confirmSampleKind(clearPattern.kind, clearPattern.votes, false,
+        'pattern').accept === true);
+
+// A single different sample must not flip the bar; the next agreeing sample
+// does.
+const held = confirmSampleKind('uniform', 0, false);
+check('a lone pattern sample is held',
+    held.accept === false && held.kind === 'uniform' && held.votes === 1);
+const flipped = confirmSampleKind(held.kind, held.votes, false);
+check('a second pattern sample switches the bar',
+    flipped.accept === true && flipped.kind === 'pattern');
+const backHeld = confirmSampleKind('pattern', 0, true);
+check('a lone solid sample is held on the floating bar',
+    backHeld.accept === false && backHeld.kind === 'pattern');
+const back = confirmSampleKind(backHeld.kind, backHeld.votes, true);
+check('a second solid sample reserves the strip again',
+    back.accept === true && back.kind === 'uniform');
+const steady = confirmSampleKind('uniform', 1, true);
+check('the accepted look resets the vote count',
+    steady.accept === true && steady.votes === 0);
 
 if (failures > 0) {
     print(`failures: ${failures}`);

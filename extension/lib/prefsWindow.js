@@ -619,9 +619,10 @@ export function buildPreferencesWindow(window, settings) {
                         return;
                     const row = new Adw.ActionRow({
                         title: 'Rounded Window Corners is enabled',
-                        subtitle: 'It adds its own corners and shadow to the ' +
-                            'same windows. Turn it off, or add the SSD ' +
-                            'applications to its blacklist.',
+                        subtitle: 'It adds its own corners and shadow to CSD ' +
+                            'windows, so SSD Frame leaves CSD rounding to it. ' +
+                            'Turn it off to let SSD Frame round ' +
+                            'non-libadwaita CSD windows.',
                     });
                     row.set_name('ssd-prefs-rounded-corners-warning');
                     row.add_prefix(new Gtk.Image({
@@ -727,11 +728,25 @@ export function buildPreferencesWindow(window, settings) {
 
     const heightRow = buildSpinRow('ssd-prefs-titlebar-height',
         'Titlebar height',
-        'Pixels reserved above the window content.',
+        'Follows the theme headerbar until you change it.',
         24, 64);
     settings.bind('titlebar-height', heightRow.adjustment, 'value',
         Gio.SettingsBindFlags.DEFAULT);
     chromeGroup.add(heightRow);
+
+    const resetHeight = new Adw.ActionRow({
+        title: 'Follow the theme titlebar height',
+        subtitle: 'Drop the override and use the theme headerbar again.',
+    });
+    const resetHeightButton = new Gtk.Button({
+        label: 'Reset',
+        valign: Gtk.Align.CENTER,
+    });
+    resetHeightButton.set_name('ssd-prefs-reset-height');
+    resetHeightButton.connect('clicked',
+        () => settings.reset('titlebar-height'));
+    resetHeight.add_suffix(resetHeightButton);
+    chromeGroup.add(resetHeight);
 
     const radiusRow = buildSpinRow('ssd-prefs-corner-radius',
         'Window corner radius',
@@ -773,11 +788,23 @@ export function buildPreferencesWindow(window, settings) {
         Gio.SettingsBindFlags.DEFAULT);
     chromeGroup.add(panelRow);
 
+    const csdRow = new Adw.SwitchRow({
+        title: 'Round CSD windows',
+        subtitle: 'Apply the theme radius to non-libadwaita client-side ' +
+            'decorated windows, including their shadow margins. Deferred ' +
+            'while Rounded Window Corners is enabled.',
+    });
+    csdRow.set_name('ssd-prefs-round-csd');
+    settings.bind('round-csd-windows', csdRow, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    chromeGroup.add(csdRow);
+
     const colorsRow = new Adw.SwitchRow({
         title: 'Sample the window colours',
-        subtitle: 'Tint the titlebar and the compact border with a colour ' +
-            'taken from the window content; light or dark text follows the ' +
-            'sampled brightness.',
+        subtitle: 'Follow the window\'s top edge. A fixed colour keeps the ' +
+            'titlebar strip above the content; a photo, a video or a ' +
+            'translucent strip floats a transparent bar over it. The theme ' +
+            'still owns the geometry, spacing and control art.',
     });
     colorsRow.set_name('ssd-prefs-auto-colors');
     settings.bind('auto-colors', colorsRow, 'active',

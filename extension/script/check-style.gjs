@@ -14,7 +14,16 @@ import {
     parseLibadwaitaStyle,
     shadowLayers,
 } from '../lib/adwaitaStyle.js';
-import {parseUserStyle, readUserStyle} from '../lib/userStyle.js';
+import {parseStylesheet} from '../lib/cssSyntax.js';
+import {parseDecorationLayout} from '../lib/decorations.js';
+import {SELF_ROUNDING, toolkitFromMaps} from '../lib/toolkit.js';
+import {
+    computeChromeStyle,
+    mergeChromeStyles,
+    mergeControlStyles,
+    parseUserStyle,
+    readUserStyle,
+} from '../lib/userStyle.js';
 
 let failures = 0;
 
@@ -259,10 +268,421 @@ GLib.rmdir(dir);
 same('a multi-layer shadow keeps each GTK colour',
     normalizeShadow('0 0 0 1px RGB(0 0 6/3%), 0 1px 3px 1px RGB(0 0 6/7%)'),
     '0 0 0 1px rgba(0, 0, 6, 0.03), 0 1px 3px 1px rgba(0, 0, 6, 0.07)');
+// A real theme writes the rim after a normalized rgb() layer and builds the
+// soft shadow out of alpha(). The reader used to rewrite the first rgba()
+// literal forever and hand St the unresolved alpha(), which painted an opaque
+// black 2px border instead of the theme's 3 % shadow.
+const themeShadow = parseUserStyle(`
+@define-color headerbar_darker_shade_color RGB(0 0 12 / 90%);
+window.csd {
+    box-shadow: 0 0 14px 5px RGB(0 0 0 / 15%),
+        0 0 0 2px alpha(#000000, 0.03),
+        0 0 0 1px @headerbar_darker_shade_color;
+}
+`, 'dark');
+same('an alpha() layer after a normalized rgb() layer is resolved',
+    themeShadow.shadow, '0 0 14px 5px rgba(0, 0, 0, 0.15), ' +
+        '0 0 0 2px rgba(0, 0, 0, 0.03), 0 0 0 1px rgba(0, 0, 12, 0.9)');
+const relativeShadow = parseUserStyle(`
+window.csd { box-shadow: 0 0 0 1px oklab(from #3584e4 l a b); }
+`, 'dark');
+same('a shadow with a relative colour stays with the theme',
+    relativeShadow.shadow, null);
 same('a percentage alpha becomes a fraction',
     normalizeShadow('0 0 0 1px RGB(0 0 6 / 80%)'),
     '0 0 0 1px rgba(0, 0, 6, 0.8)');
 same('a plain colour is left alone', normalizeShadow('#ffffff'), '#ffffff');
+
+// ---------------------------------------------------------------------------
+// The user's titlebar layout.
+const userButtons = new Set(['close', 'minimize', 'maximize']);
+const buttonsFirst = parseDecorationLayout('close,minimize:appmenu',
+    userButtons);
+same('a control-first layout starts with close',
+    buttonsFirst.start[0]?.name, 'close');
+same('the second control follows the first',
+    buttonsFirst.start[1]?.name, 'minimize');
+same('appmenu places the icon on the end side',
+    buttonsFirst.end[0]?.type, 'icon');
+same('the control-first side is reported', buttonsFirst.controlsSide,
+    'start');
+
+const controlsLast = parseDecorationLayout(
+    'appmenu:minimize,maximize,close', userButtons);
+same('an icon-first layout starts with the icon',
+    controlsLast.start[0]?.type, 'icon');
+same('the controls keep their listed order',
+    controlsLast.end.map(token => token.name).join(','),
+    'minimize,maximize,close');
+same('the control-last side is reported', controlsLast.controlsSide, 'end');
+
+const noIcon = parseDecorationLayout('close,minimize', userButtons);
+same('a layout without an icon puts it opposite the controls',
+    noIcon.start[0]?.type, 'icon');
+same('dropping a control the window cannot use',
+    parseDecorationLayout('close,minimize', new Set(['close']))
+        .end.map(token => token.name).join(','), 'close');
+const emptyLayout = parseDecorationLayout('', userButtons);
+same('an empty layout falls back to icon-first',
+    emptyLayout.start[0]?.type, 'icon');
+same('the fallback keeps all three controls',
+    emptyLayout.end.map(token => token.name).join(','),
+    'minimize,maximize,close');
+
+// A user stylesheet can set the radius on `window`, while libadwaita uses
+// `window.csd`; the user layer still owns the result.
+const windowRule = parseUserStyle(`
+window { border-radius: 30px; border: none; }
+window.csd { outline: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2); }
+`, 'dark');
+same('a window rule supplies the radius', windowRule.radius, 30);
+same('a window rule supplies all four corners', windowRule.radii?.[2], 30);
+same('a window rule supplies the rim', windowRule.outline,
+    'rgba(255, 255, 255, 0.1)');
+same('a window rule supplies the shadow', windowRule.shadow,
+    '0 0 0 1px rgba(0, 0, 0, 0.2)');
+
+// Window controls: sizes, spacing, the image circle, hover and backdrop.
+// GTK4's GtkWindowControls builds `button.image-button.<control>`; a theme's
+// older `button.titlebutton` block describes its GTK3 window only.
+const controlCss = `
+@define-color window_bg_color #202020;
+windowcontrols { border-spacing: 6px; }
+windowcontrols > button { min-width: 24px; padding: 5px; }
+windowcontrols > button > image {
+    padding: 4px;
+    border-radius: 100%;
+    background-color: color-mix(in srgb, currentColor 10%, transparent);
+}
+headerbar button.titlebutton.close {
+    min-width: 2px;
+    background-color: #00ff00;
+    -gtk-icon-size: 30px;
+}
+headerbar windowcontrols button.close {
+    min-width: 12px; min-height: 12px; margin: 0 2px;
+    background-color: #ff4245; color: transparent;
+    border-radius: 9999px;
+}
+headerbar windowcontrols button.close:hover {
+    padding: 2px; margin: -2px 0;
+    background-color: #f25056; color: rgba(255, 255, 255, 0.7);
+}
+headerbar windowcontrols button:backdrop { opacity: 0.5; }
+headerbar.default-decoration windowcontrols > button {
+    min-height: 22px; padding: 4px;
+}
+headerbar .title { padding-left: 12px; padding-right: 12px;
+    font-weight: bold; }
+headerbar:backdrop > windowhandle { filter: opacity(0.4); }
+`;
+const controls = parseUserStyle(controlCss, 'dark');
+same('the controls spacing is read', controls.controlsSpacing, 6);
+same('a more specific button rule wins over a later generic one',
+    controls.controls.close.normal.normal.button.minHeight, '22px');
+same('the default-decoration padding wins over the generic rule',
+    controls.controls.close.normal.normal.button.padding, '4px');
+same('a control keeps its theme background',
+    controls.controls.close.normal.normal.button.backgroundColor, '#ff4245');
+same('a GTK3 titlebutton size does not reach a GTK4 control',
+    controls.controls.close.normal.normal.button.minWidth, '12px');
+same('a GTK3 titlebutton icon does not reach a GTK4 control',
+    controls.controls.close.normal.normal.button.iconSize, undefined);
+same('a control keeps its transparent glyph',
+    controls.controls.close.normal.normal.button.color,
+    'rgba(0, 0, 0, 0)');
+same('hover overrides the background',
+    controls.controls.close.normal.hover.button.backgroundColor, '#f25056');
+same('hover padding grows the circle',
+    controls.controls.close.normal.hover.button.padding, '2px');
+// GTK's negative margin lets a hovered control overflow its slot. St's box
+// layout reports an overflowed preferred size for it, so it is dropped: the
+// control keeps its own size and stays centred in the cluster.
+same('a negative hover margin is dropped',
+    controls.controls.close.normal.hover.button.marginTop, undefined);
+same('the horizontal hover margin is still read',
+    controls.controls.close.normal.hover.button.marginLeft, '0');
+same('the image circle is currentColor-relative',
+    controls.controls.close.normal.normal.image.backgroundColorCurrent, 0.1);
+same('a percentage image radius becomes the pill St can draw',
+    controls.controls.close.normal.normal.image.borderRadius, '9999px');
+same('a backdrop rule keeps the circle and adds opacity',
+    controls.controls.close.normal.backdrop.button.opacity, 0.5);
+same('a backdrop rule does not lose the colour',
+    controls.controls.close.normal.backdrop.button.backgroundColor, '#ff4245');
+same('the title padding is read',
+    controls.title.paddingLeft, '12px');
+same('the title weight is read', controls.title.fontWeight, 'bold');
+same('the backdrop content opacity is read', controls.contentOpacity, 0.4);
+same('a window without a control rule still gets the generic size',
+    controls.controls.minimize.normal.normal.button.minWidth, '24px');
+
+// Headerbar geometry comes from the theme too: a simple titlebar follows the
+// default-decoration rule, and the content/control insets add up.
+const metricsCss = `
+@define-color window_bg_color #202020;
+window { padding: 2px 6px 4px 6px; }
+headerbar { min-height: 48px; padding: 0; }
+headerbar.default-decoration {
+    min-height: 44px;
+    padding: 3px 9px;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 5px;
+}
+headerbar > windowhandle > box { padding: 2px 4px 6px 4px; }
+windowcontrols {
+    border-spacing: 7px;
+    padding: 0 11px;
+    margin: 0 3px;
+}
+headerbar windowcontrols > button.close { -gtk-icon-size: 18px; }
+`;
+const metrics = parseUserStyle(metricsCss, 'dark');
+same('the default-decoration height is preferred',
+    metrics.metrics.titlebarHeight, 44);
+same('the headerbar, content and window side padding add up',
+    metrics.metrics.titlebarPadding, '5px 19px 9px 19px');
+same('the window side padding is kept for the metrics',
+    metrics.metrics.windowPadding?.left, 6);
+same('the theme top corners are read',
+    metrics.metrics.titlebarRadii?.join(','), '8,5');
+same('the controls container padding is read',
+    metrics.metrics.controlsPadding, '0 11px');
+same('the controls container margin is read',
+    metrics.metrics.controlsMargin, '0 3px');
+same('the control icon size is read',
+    metrics.controls.close.normal.normal.button.iconSize, 18);
+
+// The user layer is merged over the base property by property, including
+// each button state.
+const baseControls = parseUserStyle(`
+window { border-radius: 20px; }
+windowcontrols > button { min-width: 24px; background-color: #111111; }
+windowcontrols > button > image { padding: 4px; }
+`, 'dark');
+const userControls = parseUserStyle(`
+window { border-radius: 30px; }
+windowcontrols > button { min-width: 12px; }
+windowcontrols > button.close { color: red; }
+windowcontrols > button:backdrop { opacity: 0.5; }
+`, 'dark');
+const mergedControls = mergeControlStyles(baseControls.controls,
+    userControls.controls);
+same('the user width replaces the base width',
+    mergedControls.close.normal.normal.button.minWidth, '12px');
+same('a base property the user leaves alone survives',
+    mergedControls.close.normal.normal.button.backgroundColor, '#111111');
+same('the user backdrop opacity reaches the merged state',
+    mergedControls.close.normal.backdrop.button.opacity, 0.5);
+same('the base image padding survives the merge',
+    mergedControls.close.normal.normal.image.padding, '4px');
+const mergedStyle = mergeChromeStyles(baseControls, userControls);
+same('the user radius wins over the base layer', mergedStyle.radius,
+    userControls.radius);
+check('the merged style has all six states',
+    Object.keys(mergedStyle.controls.close.normal).length === 6);
+
+// A theme image is resolved relative to the CSS file that names it, and the
+// 2x asset is kept beside the 1x one.
+const assets = GLib.dir_make_tmp('ssd-control-assets-XXXXXX');
+GLib.mkdir_with_parents(GLib.build_filenamev([assets, 'assets']), 0o755);
+GLib.file_set_contents(GLib.build_filenamev([assets, 'assets',
+    'close.png']), 'not a real png');
+GLib.file_set_contents(GLib.build_filenamev([assets, 'assets',
+    'close@2.png']), 'not a real png');
+const imagePath = GLib.build_filenamev([assets, 'gtk.css']);
+GLib.file_set_contents(imagePath, `
+headerbar windowcontrols button.close {
+    background-image: -gtk-scaled(url("assets/close.png"), url("assets/close@2.png"));
+    background-size: 16px 16px;
+}
+`);
+const imageStyle = readUserStyle({path: imagePath, scheme: 'dark'});
+const image = imageStyle?.controls?.close?.normal?.normal?.button
+    ?.backgroundImage;
+check('the 1x control image is resolved to a file URI',
+    image?.small?.startsWith('file://') && image.small.endsWith('close.png'));
+check('the 2x control image is kept',
+    image?.large?.endsWith('close@2.png'));
+same('the image size is read',
+    imageStyle?.controls?.close?.normal?.normal?.button
+        ?.backgroundSize?.height, 16);
+GLib.unlink(GLib.build_filenamev([assets, 'assets', 'close.png']));
+GLib.unlink(GLib.build_filenamev([assets, 'assets', 'close@2.png']));
+GLib.unlink(imagePath);
+GLib.rmdir(GLib.build_filenamev([assets, 'assets']));
+GLib.rmdir(assets);
+
+// ---------------------------------------------------------------------------
+// The real cascade: origins, importance, specificity, combinators, shorthands,
+// custom properties and media blocks.
+const cascadeBase = `
+@define-color window_bg_color #101010;
+@define-color headerbar_bg_color #111111;
+window { border-radius: 10px; }
+headerbar { min-height: 40px; background-color: @headerbar_bg_color; }
+windowcontrols > button { min-width: 20px; background-color: #222222; }
+windowcontrols > button.minimize { background-color: #eeeeee !important; }
+windowcontrols.start > button.close { background-color: #aaaaaa; }
+windowcontrols.end > button.close { background-color: #bbbbbb; }
+headerbar > windowhandle > box > label.title { font-weight: 700; }
+windowcontrols > button:not(.raised) { color: #010203; }
+`;
+const cascadeUser = `
+:root { --ssd-test-bg: #123456; }
+headerbar { min-height: 44px; background-color: var(--ssd-test-bg); }
+windowcontrols > button.close {
+    background-color: #777777;
+    padding: 1px 2px;
+    padding-right: 9px;
+}
+windowcontrols.start > button.close { background-color: #888888; }
+windowcontrols > button.maximize { background-color: #777777 !important; }
+windowcontrols > button.minimize { background-color: #dddddd; }
+windowcontrols > button.close:hover { background-color: #00ff00; }
+.maximized headerbar windowcontrols > button.maximize {
+    background-color: #ff00ff !important;
+}
+headerbar:backdrop { background-color: #303030; }
+`;
+const cascadeStyle = computeChromeStyle({
+    baseCss: cascadeBase,
+    userCss: cascadeUser,
+    scheme: 'dark',
+});
+same('the user origin wins over the base origin for a longhand',
+    cascadeStyle.metrics.titlebarHeight, 44);
+same('a custom property resolves and wins over the base background',
+    cascadeStyle.headerbarBg, '#123456');
+same('a user important declaration beats a specific base declaration',
+    cascadeStyle.controls.maximize.normal.normal.button.backgroundColor,
+    '#777777');
+same('a base important declaration beats a user normal declaration',
+    cascadeStyle.controls.minimize.normal.normal.button.backgroundColor,
+    '#eeeeee');
+same('a start-side selector reaches the start side only',
+    cascadeStyle.controls.close.sides.start.normal.normal.button
+        .backgroundColor, '#888888');
+same('the start side is not the end side',
+    cascadeStyle.controls.close.sides.end.normal.normal.button
+        .backgroundColor, '#777777');
+same('a shorthand and a later longhand keep CSS order',
+    cascadeStyle.controls.close.normal.normal.button.padding,
+    '1px 9px 1px 2px');
+same('a :not() selector applies to the image button',
+    cascadeStyle.controls.close.normal.normal.button.color,
+    '#010203');
+same('a child combinator reaches the title label',
+    cascadeStyle.title.fontWeight, '700');
+same('a hover rule fills the hover state',
+    cascadeStyle.controls.close.normal.hover.button.backgroundColor,
+    '#00ff00');
+same('a maximized ancestor selects the restore art',
+    cascadeStyle.controls.maximize.maximized.normal.button.backgroundColor,
+    '#ff00ff');
+same('a backdrop rule supplies the backdrop headerbar',
+    cascadeStyle.headerbarBackdrop, '#303030');
+
+// @define-color is global in GTK: the user's definition replaces the theme's
+// for theme rules too. A correct base parse must not let the theme's own
+// `--headerbar-bg-color: @headerbar_bg_color` keep the theme colour.
+const defineOverride = computeChromeStyle({
+    baseCss: `
+@define-color window_bg_color #101010;
+@define-color headerbar_bg_color #111111;
+:root {
+    --window-bg-color: @window_bg_color;
+    --headerbar-bg-color: @headerbar_bg_color;
+}
+window { background-color: var(--window-bg-color); }
+headerbar { background-color: var(--headerbar-bg-color); }
+windowcontrols > button { background-color: @headerbar_bg_color; }
+`,
+    userCss: `
+@define-color window_bg_color #202020;
+@define-color headerbar_bg_color #7a1f1f;
+`,
+    scheme: 'dark',
+});
+same('a user @define-color reaches the theme window rule', defineOverride.windowBg,
+    '#202020');
+same('a user @define-color reaches the theme headerbar rule',
+    defineOverride.headerbarBg, '#7a1f1f');
+same('a user @define-color reaches a theme control rule',
+    defineOverride.controls.close.normal.normal.button.backgroundColor,
+    '#7a1f1f');
+
+const darkStyle = computeChromeStyle({
+    userCss: `
+@define-color window_bg_color #fafafa;
+@media (prefers-color-scheme: dark) {
+    @define-color window_bg_color #202020;
+}
+window { background-color: @window_bg_color; }
+`,
+    scheme: 'dark',
+});
+const lightStyle = computeChromeStyle({
+    userCss: `
+@define-color window_bg_color #fafafa;
+@media (prefers-color-scheme: dark) {
+    @define-color window_bg_color #202020;
+}
+window { background-color: @window_bg_color; }
+`,
+    scheme: 'light',
+});
+same('a dark media block is selected', darkStyle.windowBg, '#202020');
+same('a light session selects the light palette', lightStyle.windowBg,
+    '#fafafa');
+
+// GTK's stylesheet nests blocks: a media block holds rules and `@keyframes`
+// holds frames. A block reader that stops at the first `}` leaves a stray
+// brace behind and every following rule loses its selector, which is how the
+// installed libadwaita sheet (and a gtk.css that imports a copy of it) lost
+// its window radius and control rules.
+const nestedBlocks = `
+:root { --window-radius: 14px; }
+@media (prefers-color-scheme: dark) { :root { --window-radius: 16px; } }
+@keyframes needs_attention {
+    from { background-image: radial-gradient(#fff, transparent); }
+    to { background-image: radial-gradient(#000, transparent); }
+}
+headerbar { min-height: 45px; }
+windowcontrols > button { min-width: 30px; }
+windowcontrols > button.close { background-color: #123456; }
+`;
+const nestedLight = parseUserStyle(nestedBlocks, 'light');
+const nestedDark = parseUserStyle(nestedBlocks, 'dark');
+same('a rule after a nested media block still applies',
+    nestedLight.metrics.titlebarHeight, 45);
+same('a rule after @keyframes still applies',
+    nestedLight.controls.close.normal.normal.button.minWidth, '30px');
+same('a rule after @keyframes keeps its control colour',
+    nestedLight.controls.close.normal.normal.button.backgroundColor,
+    '#123456');
+same('a media block holds a nested rule', nestedLight.radius, 14);
+same('the nested rule in the dark media block is selected',
+    nestedDark.radius, 16);
+check('no rule keeps a stray closing brace in its selector',
+    parseStylesheet(nestedBlocks).rules.every(rule =>
+        !rule.selector.includes('}')));
+
+// CSD rounding: libadwaita and libhandy already round their own windows; the
+// other toolkits get the Shell shader.
+same('libadwaita is detected from the process maps',
+    toolkitFromMaps('7f00 r-xp libadwaita-1.so.0\n7f10 libgtk-4.so.1'),
+    'libadwaita');
+check('libadwaita is left to round itself', SELF_ROUNDING.has('libadwaita'));
+same('libhandy is detected too',
+    toolkitFromMaps('7f00 libhandy-1.so.0\n7f10 libgtk-3.so.0'),
+    'libhandy');
+same('a GTK4 app is a CSD target', toolkitFromMaps(
+    '7f00 libgtk-4.so.1\n7f10 libgio-2.0.so.0'), 'gtk4');
+same('a Qt app is a CSD target', toolkitFromMaps(
+    '7f00 libQt6Gui.so.6\n7f10 libc.so.6'), 'qt');
+same('an unknown process is not classified', toolkitFromMaps(''), null);
 
 if (failures > 0) {
     print(`failures: ${failures}`);

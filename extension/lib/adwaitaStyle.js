@@ -11,6 +11,9 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 const COMMENT = /\/\*[\s\S]*?\*\//g;
+// The probe's leading comment names the library file it dumped, so the
+// extension can watch it for a package update.
+const LIBRARY = /\/\*\s*ssd-frame libadwaita-library:\s*([^*]*?)\s*\*\//;
 const RADIUS = /--window-radius\s*:\s*([\d.]+)px/;
 const WINDOW_CSD = /window\.csd\s*\{([^}]*)\}/;
 const WINDOW_BACKDROP = /window\.csd:backdrop\s*\{([^}]*)\}/;
@@ -193,7 +196,8 @@ export function parseLibadwaitaStyle(css) {
 /**
  * @param {string} extensionPath
  * @returns {{radius: number|null, shadow: string|null,
- *   outline: string|null, headerbarShade: string|null, layers: number}|null}
+ *   outline: string|null, headerbarShade: string|null, layers: number,
+ *   library: string|null}|null}
  */
 export function readLibadwaitaStyle(extensionPath) {
     const tool = GLib.build_filenamev([
@@ -207,7 +211,16 @@ export function readLibadwaitaStyle(extensionPath) {
         const [, stdout] = process.communicate_utf8(null, null);
         if (!process.get_successful() || !stdout)
             return null;
-        return parseLibadwaitaStyle(stdout);
+        const style = parseLibadwaitaStyle(stdout);
+        if (style) {
+            // The Shell reader parses the same stylesheet for the chrome's
+            // window, headerbar and control rules.
+            style.css = stdout;
+            // Where the sheet lives: the mapped library, or the file the
+            // test override read. The tracker watches it for a theme update.
+            style.library = stdout.match(LIBRARY)?.[1] || null;
+        }
+        return style;
     } catch (_e) {
         return null;
     }

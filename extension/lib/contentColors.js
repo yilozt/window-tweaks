@@ -60,8 +60,8 @@ export function mix(colour, other, amount) {
  * Parse the CSS colour literals the chrome carries: `#rgb[a]`, `#rrggbb[aa]`,
  * `rgb()`/`rgba()` in the comma form and in GTK's `rgb(r g b / a)` form.
  * A keyword or a `var()`/`@name` reference returns null, so the caller keeps
- * its theme default. Only the channels are returned; the alpha is not used by
- * the contrast choice.
+ * its theme default. The channels and the alpha are returned; the ratio code
+ * ignores the alpha where the solid colour is what matters.
  */
 export function parseCssColor(value) {
     if (typeof value !== 'string')
@@ -76,16 +76,58 @@ export function parseCssColor(value) {
             return normalizeChannel(parseInt(step === 1 ? part + part : part,
                 16));
         };
-        return {r: channel(0), g: channel(1), b: channel(2)};
+        const a = (hex.length === 4 || hex.length === 8)
+            ? channel(3) / 255 : 1;
+        return {r: channel(0), g: channel(1), b: channel(2), a};
     }
     match = text.match(
-        /^rgba?\(\s*([\d.]+)\s*[, ]\s*([\d.]+)\s*[, ]\s*([\d.]+)/i);
+        /^rgba?\(\s*([\d.]+)\s*[, ]\s*([\d.]+)\s*[, ]\s*([\d.]+)\s*(?:[,/]\s*([\d.]+%?))?\s*\)$/i);
     if (!match)
         return null;
+    let alpha = 1;
+    if (match[4] !== undefined) {
+        alpha = match[4].endsWith('%')
+            ? Number(match[4].slice(0, -1)) / 100
+            : Number(match[4]);
+    }
     return {
         r: normalizeChannel(match[1]),
         g: normalizeChannel(match[2]),
         b: normalizeChannel(match[3]),
+        a: clamp(Number.isFinite(alpha) ? alpha : 1, 0, 1),
+    };
+}
+
+/**
+ * The visible shift a theme's outline gives its window background:
+ * `composite(outline over background) - background`. A translucent white
+ * rim contributes only its alpha share of the difference; an opaque rim
+ * contributes the whole difference. Applying that shift to the sampled
+ * background keeps the theme's border/background relationship instead of a
+ * fixed lighter or darker line.
+ */
+export function borderShift(background, outline) {
+    const bg = parseCssColor(background);
+    const line = parseCssColor(outline);
+    if (!bg || !line)
+        return null;
+    const a = line.a ?? 1;
+    return {
+        r: Math.round((line.r - bg.r) * a),
+        g: Math.round((line.g - bg.g) * a),
+        b: Math.round((line.b - bg.b) * a),
+    };
+}
+
+/** Move a colour by a channel shift, clamped to the sRGB range. */
+export function shiftColor(colour, shift) {
+    const base = parseCssColor(colour);
+    if (!base || !shift)
+        return null;
+    return {
+        r: clamp(base.r + shift.r, 0, 255),
+        g: clamp(base.g + shift.g, 0, 255),
+        b: clamp(base.b + shift.b, 0, 255),
     };
 }
 

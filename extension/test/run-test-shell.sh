@@ -287,6 +287,11 @@ fi
 mkdir -p "$PRIVATE_RUNTIME" "$DATA" "$CONFIG" "$CACHE" ||
     fail "cannot create the state directory under $STATE"
 chmod 700 "$PRIVATE_RUNTIME" || fail "cannot secure $PRIVATE_RUNTIME"
+# A plain white desktop keeps the screenshot checks about the window and its
+# shadow, not the wallpaper. It is the private test dconf, never the user's.
+BACKGROUND=$STATE/background.png
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAE0lEQVR4nGP8//8/AwMDEwMYAAAkBgMBXaJOiAAAAABJRU5ErkJggg==' |
+    base64 -d > "$BACKGROUND" || fail "cannot write the test background"
 # Clear leftovers from a previous failed start: the safe-mode marker disables
 # user extensions on the next start, and start.marker is only for this run.
 rm -f "$PRIVATE_RUNTIME/gnome-shell-disable-extensions"
@@ -373,6 +378,18 @@ fi
     if [ "$MODE" = devkit ]; then
         printf 'export MUTTER_DEBUG_DUMMY_MODE_SPECS=%q\n' "$SIZE"
     fi
+    # The private dconf starts from the schema default, which is the GNOME
+    # close-only layout. Give the tests the usual three controls; a test that
+    # checks the layout changes this setting itself.
+    echo "gsettings set org.gnome.desktop.wm.preferences button-layout 'appmenu:minimize,maximize,close' >/dev/null"
+    # A plain white desktop keeps the screenshot checks about the window and
+    # its shadow, not the wallpaper. It is the private test dconf, never the
+    # user's.
+    printf "gsettings set org.gnome.desktop.background picture-uri 'file://%s' >/dev/null\n" "$BACKGROUND"
+    printf "gsettings set org.gnome.desktop.background picture-uri-dark 'file://%s' >/dev/null\n" "$BACKGROUND"
+    echo "gsettings set org.gnome.desktop.background picture-options 'stretched' >/dev/null"
+    echo "gsettings set org.gnome.desktop.background primary-color '#ffffff' >/dev/null"
+    echo "gsettings set org.gnome.desktop.background color-shading-type 'solid' >/dev/null"
     if [ -n "$EXTRA_EXTENSION" ] && [ "$EXTRA_EXTENSION_DISABLED" != 1 ]; then
         echo "gsettings set org.gnome.shell enabled-extensions \"['$EXT_UUID', '$EXTRA_EXTENSION']\" >/dev/null"
     else

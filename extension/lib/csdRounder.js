@@ -1,0 +1,491 @@
+// Rounded corners and theme shadow for client-side decorated windows.
+//
+// The SSD frame rounds its own content; a CSD application draws its own
+// square window and shadow. This tracker attaches the rounded-rectangle mask
+// shader to those window actors and clips their paint volume to the visible
+// frame rect (dropping the app's square CSD shadow margins), while one
+// WindowChrome actor above the window draws the theme's rounded box-shadow
+// and inner outline in a single analytic shader pass. The feature defers to
+// Rounded Window Corners when that extension is enabled: two corner shaders
+// on one actor would double the clip.
+
+import Gio from 'gi://Gio';
+import Meta from 'gi://Meta';
+import St from 'gi://St';
+
+import {RoundedMaskMap} from './decorationEffect.js';
+import {RoundedContentEffect} from './sharpContentEffect.js';
+import {TAG_SSD} from './frame.js';
+import {SELF_ROUNDING, probeToolkit} from './toolkit.js';
+import {WindowChrome, parseShadowColor, parseShadowText} from './windowChrome.js';
+
+const RWC_UUID = 'rounded-window-corners@ztrahmet.github.io';
+const ROUNDABLE_TYPES = new Set([
+    Meta.WindowType.NORMAL,
+    Meta.WindowType.DIALOG,
+    Meta.WindowType.MODAL_DIALOG,
+]);
+const DEFAULT_RADIUS = 12;
+
+/** A window has a client shadow when its buffer is larger/offset from its frame. */
+function hasClientShadow(win) {
+    try {
+        const frame = win.get_frame_rect();
+        const buffer = win.get_buffer_rect();
+        return frame.x !== buffer.x || frame.y !== buffer.y ||
+            frame.width !== buffer.width || frame.height !== buffer.height;
+    } catch (_e) {
+        return false;
+    }
+}
+
+export class CsdRounder {
+    constructor(settings = null) {
+        this._settings = settings;
+        this._enabled = true;
+        this._logicalRadii = [DEFAULT_RADIUS, DEFAULT_RADIUS, DEFAULT_RADIUS,
+            DEFAULT_RADIUS];
+        this._userShadow = null;
+        this._userBackdropShadow = null;
+        this._userOutline = null;
+        this._systemShadow = null;
+        this._systemBackdropShadow = null;
+        this._systemContrastShadow = null;
+        this._systemOutline = null;
+        this._systemContrastOutline = null;
+        this._windows = new Map();
+        this._toolkits = new Map();
+        this._modeLookup = null;
+        this._signals = [];
+        this._extensionsSignal = 0;
+        this._rwcEnabled = false;
+        this._rwcKnown = false;
+        this._suspendedLogged = false;
+        this._destroyed = false;
+    }
+
+    enable() {
+        this._signals = [
+            [global.display, global.display.connect('window-created',
+                (_display, win) => this._watch(win))],
+            [global.display, global.display.connect('restacked',
+                () => this._restackAll())],
+            [global.backend.get_monitor_manager(),
+                global.backend.get_monitor_manager().connect(
+                    'monitors-changed', () => this._syncAll())],
+        ];
+        this._watchExtensions();
+        for (const win of global.display.list_all_windows())
+            this._watch(win);
+    }
+
+    destroy() {
+        this._destroyed = true;
+        for (const [obj, id] of this._signals) {
+            try {
+                obj.disconnect(id);
+            } catch (_e) {
+                // already gone
+            }
+        }
+        this._signals = [];
+        if (this._extensionsSignal) {
+            try {
+                Gio.DBus.session.signal_unsubscribe(this._extensionsSignal);
+            } catch (_e) {
+                // bus already gone
+            }
+            this._extensionsSignal = 0;
+        }
+        for (const win of [...this._windows.keys()])
+            this._forget(win);
+        this._windows.clear();
+        this._toolkits.clear();
+    }
+
+    /** The user's switch; disabling removes every effect and chrome actor. */
+    setEnabled(enabled) {
+        const value = Boolean(enabled);
+        if (value === this._enabled)
+            return;
+        this._enabled = value;
+        this._syncAll();
+    }
+
+    /**
+     * The theme radius and window shadow, in logical pixels.
+     *
+     * @param {?object} style - The user's gtk.css layer.
+     * @param {?object} systemStyle - The installed libadwaita layer.
+     */
+    setStyle(style, systemStyle = null) {
+        const fromStyle = style?.radii ?? (style?.radius !== null &&
+            style?.radius !== undefined ? [style.radius, style.radius,
+                style.radius, style.radius] : null);
+        const fromSystem = fromStyle === null
+            ? (systemStyle?.radii ?? (systemStyle?.radius !== null &&
+                systemStyle?.radius !== undefined
+                ? [systemStyle.radius, systemStyle.radius,
+                    systemStyle.radius, systemStyle.radius] : null))
+            : null;
+        const radii = fromStyle ?? fromSystem;
+        if (radii) {
+            this._logicalRadii = radii.map(value =>
+                Math.min(Math.max(Number(value) || 0, 0), 64));
+        }
+        this._userShadow = style?.shadow ?? null;
+        this._userBackdropShadow = style?.backdropShadow ?? null;
+        this._userOutline = style?.outline ?? null;
+        this._systemShadow = systemStyle?.shadow ?? null;
+        this._systemBackdropShadow = systemStyle?.backdropShadow ?? null;
+        this._systemContrastShadow = systemStyle?.contrastShadow ?? null;
+        this._systemOutline = systemStyle?.outline ?? null;
+        this._systemContrastOutline = systemStyle?.contrastOutline ?? null;
+        this._syncAll();
+    }
+
+    /**
+     * The chrome look for the current focus and accessibility state: the
+     * user's layers first, then libadwaita, then a two-layer fallback so a
+     * CSD window never loses its shadow entirely. The outline is drawn as an
+     * inner 1 px band by ChromeEffect.
+     *
+     * @param {boolean} focused
+     * @returns {{key: string,
+     *   layers: Array<{shape: number[], color: number[]}>,
+     *   outlineColor: number[], outlineWidth: number, outlineCss: string}}
+     */
+    _shadowLook(focused) {
+        const settings = St.Settings.get();
+        const highContrast = Boolean(settings.highContrast);
+        const dark = settings.colorScheme === St.SystemColorScheme.PREFER_DARK;
+        let text;
+        if (highContrast) {
+            text = this._systemContrastShadow ?? this._userShadow ??
+                this._systemShadow;
+        } else if (focused) {
+            text = this._userShadow ?? this._systemShadow;
+        } else {
+            text = this._userBackdropShadow ?? this._systemBackdropShadow ??
+                this._userShadow ?? this._systemShadow;
+        }
+        if (!text) {
+            text = dark
+                ? '0 0 0 1px rgba(255, 255, 255, 0.07), ' +
+                    '0 3px 14px 3px rgba(0, 0, 0, 0.45)'
+                : '0 0 0 1px rgba(0, 0, 0, 0.10), ' +
+                    '0 3px 12px 3px rgba(0, 0, 0, 0.22)';
+        }
+        const outline = highContrast
+            ? (this._systemContrastOutline ?? '#ffffff')
+            : (this._userOutline ?? this._systemOutline ??
+                (dark ? 'rgba(255, 255, 255, 0.07)'
+                    : 'rgba(0, 0, 0, 0.10)'));
+        const layers = parseShadowText(text);
+        const outlineColor = parseShadowColor(outline) ?? [0, 0, 0, 0];
+        return {
+            key: `${focused}:${highContrast}:${dark}:${text}:${outline}`,
+            layers,
+            outlineColor,
+            outlineWidth: 1,
+            outlineCss: outline,
+        };
+    }
+
+    _watch(win) {
+        if (this._destroyed || this._windows.has(win))
+            return;
+        if (!ROUNDABLE_TYPES.has(win.get_window_type()) ||
+            win.is_override_redirect() || win.is_skip_taskbar())
+            return;
+        const actor = win.get_compositor_private();
+        if (!actor)
+            return;
+        const record = {win, actor, effect: null, map: null, chrome: null,
+            toolkit: null, probing: true};
+        this._windows.set(win, record);
+        win.connectObject(
+            'notify::tag', () => this._sync(record),
+            'size-changed', () => this._sync(record),
+            'position-changed', () => this._sync(record),
+            'notify::appears-focused', () => this._sync(record),
+            'notify::maximized-horizontally', () => this._sync(record),
+            'notify::maximized-vertically', () => this._sync(record),
+            'notify::fullscreen', () => this._sync(record),
+            'notify::minimized', () => this._sync(record),
+            'unmanaged', () => this._forget(win),
+            this);
+        actor.connectObject(
+            'notify::size', () => this._sync(record),
+            'notify::position', () => this._sync(record),
+            this);
+        this._probeToolkit(win, record);
+    }
+
+    _forget(win) {
+        const record = this._windows.get(win);
+        if (!record)
+            return;
+        this._removeEffect(record);
+        try {
+            win.disconnectObject(this);
+            record.actor?.disconnectObject(this);
+        } catch (_e) {
+            // already gone
+        }
+        this._windows.delete(win);
+    }
+
+    async _probeToolkit(win, record) {
+        const pid = win.get_pid?.() ?? 0;
+        let toolkit = this._toolkits.get(pid);
+        if (toolkit === undefined) {
+            toolkit = await probeToolkit(pid);
+            if (this._destroyed)
+                return;
+            if (pid > 0)
+                this._toolkits.set(pid, toolkit);
+        }
+        if (this._windows.get(win) !== record)
+            return;
+        record.toolkit = toolkit;
+        record.probing = false;
+        this._sync(record);
+    }
+
+    /**
+     * The per-window "fullscreen to window" record, if any. A fullscreen CSD
+     * window normally keeps square corners; in that mode it is a window again
+     * and keeps the rounding shader.
+     *
+     * @param {(win: Meta.Window) => object|null} lookup
+     */
+    setModeLookup(lookup) {
+        this._modeLookup = lookup;
+        this._syncAll();
+    }
+
+    /** Re-evaluate the windows after a mode toggle. */
+    resync() {
+        this._syncAll();
+    }
+
+    /** Periodic sync from the tracker keeps chrome visibility in step. */
+    syncAll() {
+        this._syncAll();
+    }
+
+    restackAll() {
+        for (const record of this._windows.values()) {
+            if (record.chrome?.actor.visible)
+                record.chrome.restackAbove(record.actor);
+        }
+    }
+
+    _isRoundable(record) {
+        const win = record.win;
+        if (this._destroyed || !this._enabled || this._suspendedLogged)
+            return false;
+        if (!this._rwcKnown || this._rwcEnabled)
+            return false;
+        if (record.probing)
+            return false;
+        if (record.toolkit && SELF_ROUNDING.has(record.toolkit))
+            return false;
+        if (this._tag(win) === TAG_SSD)
+            return false;
+        if (!ROUNDABLE_TYPES.has(win.get_window_type()) ||
+            win.is_override_redirect() || win.is_skip_taskbar())
+            return false;
+        if (win.minimized || win.is_maximized() ||
+            win.maximized_horizontally || win.maximized_vertically)
+            return false;
+        if (win.is_fullscreen() && !this._modeLookup?.(win)?.windowFullscreen)
+            return false;
+        // A fullscreen CSD window drops its client shadow margin, so the
+        // shadow test would reject it; the mode already proved it is CSD.
+        if (win.is_fullscreen())
+            return !win.decorated;
+        // A CSD window has a client shadow margin; a bare undecorated
+        // surface (a game, a video) has none and stays square.
+        return !win.decorated && hasClientShadow(win);
+    }
+
+    _tag(win) {
+        try {
+            return win.get_tag?.() ?? null;
+        } catch (_e) {
+            return null;
+        }
+    }
+
+    _sync(record) {
+        if (this._destroyed || this._windows.get(record.win) !== record)
+            return;
+        const actor = record.actor;
+        if (!actor || actor.is_destroyed?.()) {
+            this._removeEffect(record);
+            return;
+        }
+        if (!this._isRoundable(record)) {
+            this._removeEffect(record);
+            return;
+        }
+        const win = record.win;
+        const frame = win.get_frame_rect();
+        const actorWidth = Math.max(1, actor.width);
+        const actorHeight = Math.max(1, actor.height);
+        if (actorWidth <= 1 || actorHeight <= 1)
+            return;
+        // The frame/buffer rectangles are logical; the shader's actor
+        // coordinates are logical too, so the theme radius is used as it is.
+        // The resource scale only antialiases the mask in framebuffer pixels.
+        const radii = this._logicalRadii.map(value => Math.max(0, value));
+        const offsetX = Math.round(frame.x - actor.x);
+        const offsetY = Math.round(frame.y - actor.y);
+        const texelScale = actor.get_resource_scale() || 1;
+
+        if (!record.effect) {
+            record.effect = new RoundedContentEffect();
+            record.map = new RoundedMaskMap();
+            actor.add_effect(record.map);
+            actor.add_effect(record.effect);
+            console.log(`[ssd-frame-shell] csd round ${win.get_id()} ` +
+                `toolkit=${record.toolkit ?? 'unknown'} ` +
+                `radius=${Math.round(this._logicalRadii[0])}`);
+        }
+        record.effect.updateWindow(actorWidth, actorHeight, offsetX, offsetY,
+            frame.width, frame.height, radii, texelScale);
+        // Clip the offscreen mask to the visible frame rect so a CSD client's
+        // square shadow margin is neither rendered nor buffered.
+        const clip = [offsetX, offsetY, offsetX + frame.width,
+            offsetY + frame.height];
+        if (record.map.setClip(clip)) {
+            try {
+                actor.invalidate_paint_volume();
+            } catch (_e) {
+                // actor is closing
+            }
+        }
+
+        // One chrome actor above the window carries the theme shadow and
+        // outline for every CSD window, replacing the app's square shadow.
+        const focused = Boolean(win.appears_focused);
+        const look = this._shadowLook(focused);
+        if (!record.chrome) {
+            record.chrome = new WindowChrome('csd');
+            global.window_group.add_child(record.chrome.actor);
+            actor._ssdWindowChrome = record.chrome;
+        }
+        record.chrome.setState({
+            active: true,
+            radii,
+            outlineColor: look.outlineColor,
+            outlineCss: look.outlineCss,
+            outlineWidth: look.outlineWidth,
+            layers: look.layers,
+        });
+        record.chrome.layout({x: frame.x, y: frame.y, width: frame.width,
+            height: frame.height}, {texelScale});
+        const visible = !win.minimized && actor.visible &&
+            actor.get_parent?.() === global.window_group;
+        record.chrome.setVisible(visible);
+        if (visible)
+            record.chrome.restackAbove(actor);
+    }
+
+    _removeEffect(record) {
+        const actor = record.actor;
+        if (record.effect || record.map) {
+            try {
+                if (record.map)
+                    actor?.remove_effect(record.map);
+                if (record.effect)
+                    actor?.remove_effect(record.effect);
+            } catch (_e) {
+                // the actor is gone
+            }
+        }
+        if (record.chrome) {
+            if (actor && actor._ssdWindowChrome === record.chrome)
+                actor._ssdWindowChrome = null;
+            record.chrome.destroy();
+        }
+        record.effect = null;
+        record.map = null;
+        record.chrome = null;
+    }
+
+    _syncAll() {
+        for (const record of this._windows.values())
+            this._sync(record);
+    }
+
+    _restackAll() {
+        this.restackAll();
+    }
+
+    /**
+     * Rounded Window Corners and this tracker both clip the same actor. Ask
+     * the Shell extension service once and follow its state changes; while
+     * RWC is enabled, CSD rounding stays with it.
+     */
+    _watchExtensions() {
+        try {
+            Gio.DBus.session.call(
+                'org.gnome.Shell.Extensions',
+                '/org/gnome/Shell/Extensions',
+                'org.gnome.Shell.Extensions', 'ListExtensions',
+                null, null, Gio.DBusCallFlags.NONE, -1, null,
+                (_connection, result) => {
+                    if (this._destroyed)
+                        return;
+                    try {
+                        const [extensions] =
+                            _connection.call_finish(result).deep_unpack();
+                        this._rwcEnabled =
+                            extensions?.[RWC_UUID]?.state === 1;
+                    } catch (_e) {
+                        this._rwcEnabled = false;
+                    }
+                    this._rwcKnown = true;
+                    this._logRwcState();
+                    this._syncAll();
+                });
+            this._extensionsSignal = Gio.DBus.session.signal_subscribe(
+                'org.gnome.Shell.Extensions',
+                'org.gnome.Shell.Extensions',
+                'ExtensionStateChanged',
+                '/org/gnome/Shell/Extensions', null,
+                Gio.DBusSignalFlags.NONE,
+                (_connection, _sender, _path, _iface, _signal, params) => {
+                    if (this._destroyed)
+                        return;
+                    try {
+                        const [uuid, info] = params.deep_unpack();
+                        if (uuid !== RWC_UUID)
+                            return;
+                        this._rwcEnabled = info?.state === 1;
+                        this._rwcKnown = true;
+                        this._logRwcState();
+                        this._syncAll();
+                    } catch (_e) {
+                        // an older service with a different signature
+                    }
+                });
+        } catch (_e) {
+            this._rwcKnown = true;
+        }
+    }
+
+    _logRwcState() {
+        if (this._rwcEnabled && !this._suspendedLogged) {
+            this._suspendedLogged = true;
+            console.log('[ssd-frame-shell] csd rounding deferred to ' +
+                'Rounded Window Corners');
+        } else if (!this._rwcEnabled && this._suspendedLogged) {
+            this._suspendedLogged = false;
+            console.log('[ssd-frame-shell] csd rounding resumed');
+        }
+    }
+}

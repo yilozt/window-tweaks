@@ -7,20 +7,27 @@
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
+import Mtk from 'gi://Mtk';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {RoundedContentEffect} from './decorationEffect.js';
-import {shadowLayers} from './adwaitaStyle.js';
-import {chromeContrast, deriveChromeColors, parseCssColor}
-    from './contentColors.js';
-import {sampleWindowColor} from './windowColors.js';
+import {RoundedContentEffect} from './sharpContentEffect.js';
+import {borderShift, chromeContrast, deriveChromeColors, parseCssColor,
+    shiftColor, toHex} from './contentColors.js';
+import {confirmSampleKind, stripVerdict} from './colourSample.js';
+import {parseDecorationLayout} from './decorations.js';
+import {mergeChromeStyles} from './userStyle.js';
+import {WindowChrome, parseShadowText} from './windowChrome.js';
+import {WindowControl} from './windowControl.js';
+import {sampleWindowTop} from './windowColors.js';
 
 export const TAG_SSD = 'ssd-frame:ssd';
+export const TAG_CSD = 'ssd-frame:csd';
 export const TITLEBAR_HEIGHT = 37;
 
 const SAMPLE_DELAY_MS = 300;
@@ -37,9 +44,130 @@ const CAPSULE_MAX_WIDTH = 460;
 // titlebar padding and the spacing between them, in logical pixels.
 const BORDER_CLUSTER_WIDTH = 118;
 
+/** Read a CSS padding/margin shorthand as physical top/right/bottom/left. */
+function cssBox(value, fallback = {top: 0, right: 0, bottom: 0, left: 0}) {
+    if (!value)
+        return {...fallback};
+    const parts = String(value).trim().split(/\s+/)
+        .map(part => Number.parseFloat(part))
+        .map(number => Number.isFinite(number) ? number : 0);
+    if (parts.length === 0 || parts.length > 4)
+        return {...fallback};
+    const [top, right = top, bottom = top, left = right] = parts;
+    return {top, right, bottom, left};
+}
+
+/** One metric box from userStyle.js, or the parsed shorthand text. */
+function metricBox(text, box) {
+    if (!text || String(text).includes('-'))
+        return {top: 0, right: 0, bottom: 0, left: 0};
+    if (box && ['top', 'right', 'bottom', 'left']
+        .every(side => Number.isFinite(box[side])))
+        return box;
+    return cssBox(text);
+}
+
+function pxLength(value) {
+    if (typeof value === 'number')
+        return Number.isFinite(value) ? value : 0;
+    const match = String(value ?? '').trim().match(
+        /^(-?(?:\d+(?:\.\d+)?|\.\d+))(?:px)?$/);
+    return match ? Number(match[1]) : 0;
+}
+
+// A sampled titlebar follows the colour of the window's top edge. A new sample
+// every eight hundred milliseconds keeps a video from staling the tint while
+// staying far below a per-frame readback.
+const TOP_SAMPLE_MS = 800;
+// The sample reads the first eight window pixels of the client, not the whole
+// strip the titlebar reserves: the bar sits next to that edge, and a toolbar
+// lower down is not what it should blend with.
+const CONTENT_SAMPLE_HEIGHT = 8;
+
+// "Fullscreen to Window": a fullscreen toplevel keeps the window size it had
+// before, so the client's fullscreen content fills that window instead of the
+// monitor. The rect is clamped to the work area and never smaller than this.
+const WINDOW_FULLSCREEN_MIN_WIDTH = 200;
+const WINDOW_FULLSCREEN_MIN_HEIGHT = 120;
+const WINDOW_FULLSCREEN_SHARE = 0.7;
+const WINDOW_FULLSCREEN_RESTORE_MS = 80;
+
+function isTransparent(value) {
+    if (!value)
+        return false;
+    const text = value.trim().toLowerCase();
+    if (text === 'transparent')
+        return true;
+    const match = text.match(/^rgba\([^)]*,\s*([\d.]+)\s*\)$/);
+    return match ? Number(match[1]) === 0 : false;
+}
+
+/**
+ * The constraint that keeps a window in "fullscreen to window" mode at its
+ * window rectangle while the client is fullscreen. Mutter runs external
+ * constraints after the fullscreen constraint, so this is the supported way
+ * to give a fullscreen toplevel a size other than the monitor: the client
+ * still sees `fullscreen`, the video or page fills the window, and the frame
+ * keeps its titlebar and rounded corners.
+ *
+ * The same constraint keeps a top-edge resize from pushing the reserved
+ * titlebar above the work area. Without it the client can be resized under the
+ * panel, the frame sees no room above it, switches to the overlay bar and
+ * covers the top of the content (an editor tab bar) until it is dragged back
+ * down.
+ */
+const WindowFullscreenConstraint = GObject.registerClass({
+    Implements: [Meta.ExternalConstraint],
+}, class WindowFullscreenConstraint extends GObject.Object {
+    _init(frame) {
+        super._init();
+        this._frame = frame;
+    }
+
+    vfunc_constrain(_window, info) {
+        const frame = this._frame;
+        if (!frame || frame._destroyed)
+            return true;
+        if (frame._windowFullActive()) {
+            info.set_rect(frame._constrainWindowRect());
+            return true;
+        }
+        if (!frame._topResizeActive)
+            return true;
+        const area = frame._workArea();
+        const rect = info.new_rect;
+        if (!area || !rect) {
+            if (!frame._topResizeClamped) {
+                frame._topResizeClamped = true;
+                console.log(`[ssd-frame-shell] top-resize ` +
+                    `${frame.win.get_id()} no proposed rect`);
+            }
+            return true;
+        }
+        const bar = frame._compactMode() ? 0 : frame.height;
+        const minY = area.y + bar;
+        if (rect.y >= minY)
+            return true;
+        const bottom = rect.y + rect.height;
+        info.set_rect(new Mtk.Rectangle({
+            x: rect.x,
+            y: minY,
+            width: rect.width,
+            height: Math.max(1, bottom - minY),
+        }));
+        if (!frame._topResizeClamped) {
+            frame._topResizeClamped = true;
+            console.log(`[ssd-frame-shell] top-resize ` +
+                `${frame.win.get_id()} clamp y ${rect.y} -> ${minY}`);
+        }
+        return true;
+    }
+});
+
 /**
  * A frame is created only once a window carries the SSD tag. It owns:
- *   - the titlebar actor (input: drag, double-click, window buttons),
+ *   - the titlebar actor (input: drag, double-click, right-click menu,
+ *     window buttons),
  *   - the frame background behind the client (currently transparent),
  *   - the window-signal handlers that keep the geometry in sync.
  *
@@ -55,6 +183,7 @@ export class Frame {
         this._destroyed = false;
         this._closing = false;
         this._overlay = false;
+        this._sampledOverlay = false;
         this._snap = null;
         this._preview = null;
         this._resizeLayer = null;
@@ -65,10 +194,18 @@ export class Frame {
         this._capsuleOpen = false;
         this._capsuleClosing = false;
         this._capsuleGeometry = null;
-        this._chromeMode =
-            ['border', 'sliding', 'capsule'].includes(options.chromeMode)
+        // A CSD window has its own chrome; the extension only draws a
+        // hover capsule while "fullscreen to window" mode is on. The frame is
+        // created dormant (no actors shown, no content effect) and becomes
+        // active with the mode.
+        this._chromeOnly = Boolean(options.csdChrome);
+        this._chromeActive = !this._chromeOnly;
+        this._onModeChanged = options.onModeChanged ?? null;
+        this._chromeMode = this._chromeOnly
+            ? 'capsule'
+            : (['border', 'sliding', 'capsule'].includes(options.chromeMode)
                 ? options.chromeMode
-                : 'always';
+                : 'always');
         this._baseHeight = options.height ?? TITLEBAR_HEIGHT;
         this._scale = this._monitorScale();
         this.height = Math.round(this._baseHeight * this._scale);
@@ -79,6 +216,11 @@ export class Frame {
         this._radii = [this._settingsRadius, this._settingsRadius,
             this._settingsRadius, this._settingsRadius];
         this._userStyle = null;
+        this._baseStyle = options.baseStyle ?? null;
+        this._themeStyle = mergeChromeStyles(this._baseStyle, null);
+        this._decorationLayout = options.layout ?? '';
+        this._controlsSpacing = 3;
+        this._foreground = null;
         this._systemStyle = options.systemStyle ?? null;
         this._shadow = null;
         this._backdropShadow = null;
@@ -86,19 +228,55 @@ export class Frame {
         this._contrastBackdropShadow = null;
         this._shadowSource = null;
         this._themeMode = null;
+        // "Fullscreen to Window": the mode flag, the window rect it pins the
+        // fullscreen toplevel to, the last normal rect used as that target,
+        // and the external constraint that enforces it.
+        this._windowFullscreen = false;
+        this._windowRect = null;
+        this._normalRect = null;
+        this._windowRectDirty = false;
+        this._constraint = null;
+        this._topResizeActive = false;
+        this._topResizeClamped = false;
+        this._grabBeginId = global.display.connect('grab-op-begin',
+            (_display, win, op) => {
+                if (win === this.win)
+                    this._onGrabOpBegin(op);
+            });
+        this._grabEndId = global.display.connect('grab-op-end',
+            (_display, win) => {
+                if (win === this.win)
+                    this._onGrabOpEnd();
+            });
+        this._resizeDrag = null;
+        this._resizeGrab = null;
+        this._resizeMotionId = 0;
+        this._resizeReleaseId = 0;
+        this._restoreId = 0;
         this._square = this._squareState();
         this._titlebarStyle = null;
         this._titlebarContrast = null;
         this._titlebarInfo = null;
-        this._buttonStyle = null;
         this._accent = options.accent ?? '#3584e4';
-        this._autoColors = options.autoColors ?? false;
+        this._autoColors = !this._chromeOnly &&
+            (options.autoColors ?? false);
         this._contentColors = null;
+        // The safe first look is a reserved strip; a single sample that
+        // differs is held until the next one agrees.
+        this._sampleKind = 'uniform';
+        this._sampleVotes = 0;
         this._sampleId = 0;
         this._sampling = false;
         this._resamplePending = false;
+        this._sampleKey = null;
+        // The previous sample's cells, for the motion check between samples.
+        this._sampleCells = null;
         this._inLayout = false;
         this._layoutPending = false;
+        // The frame, its shadow host and its rim follow the client actor's
+        // allocation, not only the Meta.Window rectangle: the two can differ
+        // for one frame while the compositor moves a dragged window.
+        this._follow = [];
         this._isDialog = win.get_window_type() !== Meta.WindowType.NORMAL ||
             Boolean(win.get_transient_for?.());
 
@@ -107,19 +285,67 @@ export class Frame {
             reactive: false,
             layout_manager: new Clutter.FixedLayout(),
         });
-        // St keeps only one box-shadow per property, so each libadwaita shadow
-        // layer gets its own child actor below the titlebar. They are created
-        // on demand by _applyFrameStyle().
-        this._shadowLayers = [];
-        if (this._compactMode())
+        // One analytic chrome actor paints every shadow layer and the inner
+        // outline in a single shader pass (see windowChrome.js). It sits above
+        // this window's client/titlebar and below higher windows; its interior
+        // is masked so it never tints the content.
+        this._chrome = this._chromeOnly ? null : new WindowChrome('frame');
+        this.actor._ssdWindow = this.win;
+        // The test hook reads the frame's mode and bar height for the
+        // allocation probe that proves the chrome paints with the client.
+        this.actor._ssdFrame = this;
+        this.actor._ssdChrome = this._chrome;
+        // The test hook reads the "fullscreen to window" mode as well.
+        this.actor._ssdWindowFullscreen = false;
+        // Glue the frame and chrome to the client actor's painted position. A
+        // BindConstraint is resolved in the same allocation pass as the actor
+        // it follows, so a window moved by the compositor during a grab cannot
+        // paint its chrome one frame behind its content.
+        this._bindFollow(this.actor);
+        if (this._chrome)
+            this._bindFollow(this._chrome.actor);
+        if (this._compactMode() && !this._chromeOnly)
             this.actor.add_style_class_name('ssd-frame-border');
         // The sliding bar retracts above the content; without a clip the
         // hidden part is painted outside the window during the animation.
         this.actor.clip_to_allocation = this._sliding();
 
-        this._effect = new RoundedContentEffect();
-        this.clientActor.add_effect(this._effect);
-        this._effectAttached = true;
+        // A CSD window keeps its own rounding shader; its mode frame only
+        // provides the hover capsule, the drag and the resize strips.
+        this._effect = null;
+        this._effectAttached = false;
+        if (!this._chromeOnly) {
+            this._effect = new RoundedContentEffect();
+            this.clientActor.add_effect(this._effect);
+            this._effectAttached = true;
+        }
+
+        // Sampled sidebar + divider + content layouts paint the titlebar as
+        // the same column bands, carrying the divider up through the bar.
+        // The three plain widgets sit behind the titlebar inside the frame.
+        this._partitionBg = new St.Widget({
+            style_class: 'ssd-frame-partition',
+            reactive: false,
+            visible: false,
+            layout_manager: new Clutter.FixedLayout(),
+        });
+        this._partitionLeft = new St.Widget({
+            style_class: 'ssd-frame-partition-left',
+            reactive: false,
+        });
+        this._partitionLine = new St.Widget({
+            style_class: 'ssd-frame-partition-border',
+            reactive: false,
+        });
+        this._partitionRight = new St.Widget({
+            style_class: 'ssd-frame-partition-right',
+            reactive: false,
+        });
+        this._partitionBg.add_child(this._partitionLeft);
+        this._partitionBg.add_child(this._partitionLine);
+        this._partitionBg.add_child(this._partitionRight);
+        this._titlebarWidth = 0;
+        this.actor.add_child(this._partitionBg);
 
         this.titlebar = new St.BoxLayout({
             style_class: 'ssd-frame-titlebar',
@@ -131,22 +357,39 @@ export class Frame {
             this.titlebar.add_style_class_name('ssd-frame-floating');
         this.actor.add_child(this.titlebar);
 
-        // Only this box starts a move grab. The window controls are a sibling,
-        // so their presses never reach the drag handler.
+        // The decoration layout splits the bar into a start side, the title
+        // and an end side. St.BoxLayout mirrors the sides with the text
+        // direction, so the layout string keeps GTK's start/end meaning.
+        this.startBox = new St.BoxLayout({
+            style_class: 'ssd-frame-start',
+            reactive: true,
+            x_expand: false,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
         this.dragBox = new St.BoxLayout({
             style_class: 'ssd-frame-drag',
             reactive: true,
             x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
         });
+        this.endBox = new St.BoxLayout({
+            style_class: 'ssd-frame-end',
+            reactive: true,
+            x_expand: false,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this.titlebar.add_child(this.startBox);
         this.titlebar.add_child(this.dragBox);
+        this.titlebar.add_child(this.endBox);
 
         this.icon = this._makeIcon();
-        this.dragBox.add_child(this.icon);
-
         this.title = new St.Label({
             text: this._title(),
             style_class: 'ssd-frame-title',
             x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
         this.title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
@@ -155,10 +398,6 @@ export class Frame {
         this.title.visible = this._showTitle && !this._borderMode();
         this.dragBox.add_child(this.title);
 
-        this.controls = new St.BoxLayout({
-            style_class: 'ssd-frame-controls',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
         // Mutter decides which controls a window may use. Dialogs and
         // transient children never minimize or maximize, and a non-resizable
         // window has no maximize button; libadwaita hides them the same way.
@@ -175,15 +414,19 @@ export class Frame {
             ? this._button('window-close-symbolic', 'ssd-frame-close',
                 () => this.win.delete(global.get_current_time()), 'Close')
             : null;
-        for (const button of [this.minimizeButton, this.maximizeButton,
-            this.closeButton]) {
+        this._buttons = new Map();
+        for (const [name, button] of [['minimize', this.minimizeButton],
+            ['maximize', this.maximizeButton], ['close', this.closeButton]]) {
             if (button)
-                this.controls.add_child(button);
+                this._buttons.set(name, button);
         }
-        this.titlebar.add_child(this.controls);
+        this.controls = this.endBox;
+        this._applyControlLayout();
 
-        this.dragBox.connect('button-press-event',
-            (_actor, event) => this._onPress(event));
+        for (const actor of [this.startBox, this.dragBox, this.endBox]) {
+            actor.connect('button-press-event',
+                (_actor, event) => this._onBarPress(event));
+        }
         this._buildResizeLayer();
 
         win.connectObject(
@@ -192,7 +435,7 @@ export class Frame {
             'notify::title', () => this.title.set_text(this._title()),
             'notify::appears-focused', () => this._syncFocus(),
             'notify::minimized', () => this.sync(),
-            'notify::fullscreen', () => this.sync(),
+            'notify::fullscreen', () => this._onFullscreenChanged(),
             'notify::maximized-horizontally', () => this.sync(),
             'notify::maximized-vertically', () => this.sync(),
             'workspace-changed', () => this.sync(),
@@ -205,18 +448,23 @@ export class Frame {
             this);
 
         global.window_group.add_child(this.actor);
+        if (this._chrome)
+            global.window_group.add_child(this._chrome.actor);
         this.applyTheme();
 
         this._reserve();
         this._layout();
         this._syncFocus();
         this.sync();
-        this._startHoverTimer();
+        if (this._chromeActive)
+            this._startHoverTimer();
         if (this._autoColors)
             this._scheduleSample();
 
-        console.log(`[ssd-frame-shell] decorate ${win.get_id()} ` +
-            `"${this._title()}" tag=${TAG_SSD} dialog=${this._isDialog} ` +
+        console.log(`[ssd-frame-shell] ${this._chromeOnly ? 'csd frame' : 'decorate'} ` +
+            `${win.get_id()} ` +
+            `"${this._title()}" tag=${win.get_tag?.() ?? TAG_SSD} ` +
+            `dialog=${this._isDialog} ` +
             `chrome=${this._chromeMode} scale=${this._scale} bar=${this.height}`);
 
         // The titlebar mirrors with Clutter's text direction. Log the
@@ -229,40 +477,582 @@ export class Frame {
                 Clutter.TextDirection.RTL;
             console.log(`[ssd-frame-shell] direction ${win.get_id()} ` +
                 `${rtl ? 'rtl' : 'ltr'} controls-x=${Math.round(this.controls.x)} ` +
-                `drag-x=${Math.round(this.dragBox.x)} width=${this.titlebar.width}`);
+                `drag-x=${Math.round(this.dragBox.x)} width=${this.titlebar.width} ` +
+                `start=${this.startBox.width} drag=${this.dragBox.width} ` +
+                `end=${this.endBox.width} title=${this.title.width} ` +
+                `title-x=${Math.round(this.title.x)} icon=${this.icon.width}`);
             return GLib.SOURCE_REMOVE;
         });
     }
 
+    /** Whether the window menu's "Fullscreen to Window" mode is on. */
+    get windowFullscreen() {
+        return this._windowFullscreen;
+    }
+
+    /** Whether the mode is on and the client is actually fullscreen. */
+    _windowFullActive() {
+        if (!this._windowFullscreen || this._destroyed || this._closing)
+            return false;
+        return Boolean(this.win?.is_fullscreen?.());
+    }
+
     /**
-     * Colours and radius from the user's gtk.css, when it has any. A user
-     * background also takes over the focused/backdrop variants for now.
+     * Switch "fullscreen to window" for this window. The client is not
+     * unfullscreened: the mode only decides whether the fullscreen rectangle
+     * is the monitor or the window. Enabling it while the window is already
+     * fullscreen shrinks the window immediately; disabling it expands the
+     * fullscreen window to the monitor again.
+     */
+    setWindowFullscreen(enabled) {
+        if (this._destroyed || Boolean(enabled) === this._windowFullscreen)
+            return;
+        this._windowFullscreen = Boolean(enabled);
+        if (this._chromeOnly && this._chromeActive !== this._windowFullscreen) {
+            this._chromeActive = this._windowFullscreen;
+            if (this._chromeActive) {
+                this._startHoverTimer();
+            } else {
+                this._closeCapsule(true);
+                this._stopHoverTimer();
+            }
+        }
+        if (this._windowFullscreen) {
+            this._windowRect = {...(this._normalRect ?
+                this._normalRect : this._defaultWindowRect())};
+            this._windowRectDirty = false;
+            this._registerConstraint();
+            if (this.win.is_fullscreen())
+                this._applyWindowRect();
+        } else {
+            this._unregisterConstraint();
+        }
+        if (this.actor)
+            this.actor._ssdWindowFullscreen = this._windowFullscreen;
+        this._square = this._squareState();
+        this._titlebarStyle = null;
+        this._shadowSource = null;
+        this._lastLayout = null;
+        this.sync();
+        this._applyTitlebarStyle();
+        this._applyFrameStyle();
+        this._layout();
+        this.restack();
+        this._onModeChanged?.();
+        console.log(`[ssd-frame-shell] window-fullscreen ` +
+            `${this.win.get_id()} ${this._windowFullscreen ? 'on' : 'off'}`);
+    }
+
+    _registerConstraint() {
+        if (this._constraint || !this.win)
+            return;
+        this._constraint = new WindowFullscreenConstraint(this);
+        try {
+            this.win.add_external_constraint(this._constraint);
+        } catch (e) {
+            console.log(`[ssd-frame-shell] constraint failed: ${e}`);
+            this._constraint = null;
+        }
+    }
+
+    _unregisterConstraint() {
+        const constraint = this._constraint;
+        if (!constraint)
+            return;
+        this._constraint = null;
+        try {
+            this.win.remove_external_constraint(constraint);
+        } catch (_e) {
+            // the window is closing
+        }
+        // Without the constraint, fullscreen owns the monitor again; the next
+        // move applies that, so the client is not left at the old window rect.
+        if (!this._destroyed && !this._closing && this.win.is_fullscreen())
+            this._applyWindowRect();
+    }
+
+    /**
+     * A top-edge resize of a reserved window must stop where the titlebar
+     * reaches the work area. Mutter only knows the client rectangle, so
+     * without the constraint it resizes the client under the panel; the frame
+     * then has no room above it, switches to the overlay bar and covers the
+     * top of the content (a tab bar) until the window is dragged down again.
+     */
+    _onGrabOpBegin(op) {
+        if (!this.reserved || this._overlay || this._compactMode() ||
+            this._sampledOverlay || this._squareState())
+            return;
+        if (op !== Meta.GrabOp.RESIZING_N &&
+            op !== Meta.GrabOp.RESIZING_NW &&
+            op !== Meta.GrabOp.RESIZING_NE)
+            return;
+        this._topResizeActive = true;
+        this._topResizeClamped = false;
+        this._registerConstraint();
+        console.log(`[ssd-frame-shell] top-resize ` +
+            `${this.win.get_id()} begin`);
+    }
+
+    _onGrabOpEnd() {
+        if (!this._topResizeActive)
+            return;
+        this._topResizeActive = false;
+        this._topResizeClamped = false;
+        if (!this._windowFullActive())
+            this._unregisterConstraint();
+    }
+
+    _applyWindowRect() {
+        const rect = this._windowRect;
+        if (!rect || this._destroyed || this._closing)
+            return;
+        this.win.move_resize_frame(true, rect.x, rect.y,
+            rect.width, rect.height);
+    }
+
+    /** The rect the constraint enforces, clamped to the window's work area. */
+    _constrainWindowRect() {
+        const source = this._windowRect ?? this._normalRect ??
+            this._defaultWindowRect();
+        const area = this._workAreaForRect(source);
+        const minWidth = Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * this._scale);
+        const minHeight =
+            Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * this._scale);
+        let width = Math.max(minWidth, Math.round(source.width));
+        let height = Math.max(minHeight, Math.round(source.height));
+        if (!area) {
+            return new Mtk.Rectangle({x: Math.round(source.x),
+                y: Math.round(source.y), width, height});
+        }
+        // The reserved titlebar lies above the client and has to stay on the
+        // work area too; a compact chrome floats over the client and needs
+        // no room above it.
+        const bar = this._compactMode() ? 0 : this.height;
+        width = Math.min(width, area.width);
+        height = Math.min(height, Math.max(minHeight, area.height - bar));
+        const x = Math.min(Math.max(Math.round(source.x), area.x),
+            area.x + area.width - width);
+        const y = Math.min(Math.max(Math.round(source.y), area.y + bar),
+            area.y + area.height - height);
+        return new Mtk.Rectangle({x, y, width, height});
+    }
+
+    _workAreaForRect(rect) {
+        const monitor = this._monitorAt(
+            rect.x + Math.round(rect.width / 2),
+            rect.y + Math.round(rect.height / 2));
+        return monitor === null ? this._workArea() : this._workArea(monitor);
+    }
+
+    /** A fallback window rect for a window that never had a normal one. */
+    _defaultWindowRect() {
+        const area = this._workArea();
+        if (!area)
+            return {x: 0, y: 0, width: 800, height: 600};
+        const width = Math.max(
+            Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * this._scale),
+            Math.round(area.width * WINDOW_FULLSCREEN_SHARE));
+        const height = Math.max(
+            Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * this._scale),
+            Math.round(area.height * WINDOW_FULLSCREEN_SHARE));
+        return {
+            x: area.x + Math.round((area.width - width) / 2),
+            y: area.y + Math.round((area.height - height) / 2),
+            width,
+            height,
+        };
+    }
+
+    /**
+     * The fullscreen state changed. Entering the state with the mode on
+     * needs the window rect the constraint pins; leaving it gives the window
+     * back to Mutter, which restores the rect it saved when fullscreen
+     * began. A user move or resize during window mode is restored after that.
+     */
+    _onFullscreenChanged() {
+        if (this._destroyed)
+            return;
+        if (this.win.is_fullscreen()) {
+            if (this._windowFullscreen && !this._windowRect) {
+                this._windowRect = {...(this._normalRect ?
+                    this._normalRect : this._defaultWindowRect())};
+                this._windowRectDirty = false;
+            }
+        } else if (this._windowFullscreen) {
+            const target = this._windowRectDirty && this._windowRect
+                ? {...this._windowRect} : null;
+            this._windowRect = null;
+            this._windowRectDirty = false;
+            if (target)
+                this._scheduleWindowRestore(target);
+        }
+        this.sync();
+    }
+
+    _scheduleWindowRestore(rect) {
+        if (this._restoreId)
+            GLib.source_remove(this._restoreId);
+        this._restoreId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            WINDOW_FULLSCREEN_RESTORE_MS, () => {
+                this._restoreId = 0;
+                if (this._destroyed || this._closing ||
+                    this.win.is_fullscreen() || this.win.minimized)
+                    return GLib.SOURCE_REMOVE;
+                this._normalRect = {...rect};
+                this.win.move_resize_frame(true, rect.x, rect.y,
+                    rect.width, rect.height);
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    /**
+     * Move the client. In window-fullscreen mode the constraint owns the
+     * rect, so the target has to move first or the constraint would undo the
+     * move on the same frame.
+     */
+    _moveFrame(x, y) {
+        if (this._windowFullActive() && this._windowRect) {
+            this._windowRect.x = x;
+            this._windowRect.y = y;
+            this._windowRectDirty = true;
+        }
+        this.win.move_frame(true, x, y);
+    }
+
+    _resizeFrame(x, y, width, height) {
+        if (this._windowFullActive()) {
+            this._windowRect = {x, y, width, height};
+            this._windowRectDirty = true;
+        }
+        this.win.move_resize_frame(true, x, y, width, height);
+    }
+
+    /**
+     * A press on the icon, the title or an empty part of the bar starts a
+     * move grab; a press on a window control must reach the button instead.
+     * A right click opens the Shell's window menu, as on a GTK titlebar.
+     */
+    _onBarPress(event) {
+        if (event.get_button() === 3) {
+            this._showWindowMenu(event);
+            return Clutter.EVENT_STOP;
+        }
+        const source = event.get_source?.();
+        const [x, y] = event.get_coords();
+        for (const button of this._buttons?.values() ?? []) {
+            if (source && (button === source || button.contains(source)))
+                return Clutter.EVENT_PROPAGATE;
+            // A press whose source is the box but whose point is inside a
+            // control must not start a move grab over the button.
+            const [bx, by] = button.get_transformed_position();
+            const [bw, bh] = button.get_transformed_size();
+            if (x >= bx && x < bx + bw && y >= by && y < by + bh)
+                return Clutter.EVENT_PROPAGATE;
+        }
+        return this._onPress(event);
+    }
+
+    _controlSpacing() {
+        const spacing = this._themeStyle?.controlsSpacing;
+        return Number.isFinite(spacing) ? Math.max(0, Math.round(spacing)) : 3;
+    }
+
+
+
+    /**
+     * Put the icon and the controls on the sides the user's decoration layout
+     * names. A control the window cannot use is dropped by the layout parser;
+     * the icon takes the side opposite the controls when the layout does not
+     * name an icon position, so the two common orders are icon/title/controls
+     * and controls/title/icon.
+     */
+    _applyControlLayout() {
+        if (!this.titlebar || !this._buttons)
+            return;
+        const layout = parseDecorationLayout(this._decorationLayout,
+            this._buttons.keys());
+        for (const button of this._buttons.values()) {
+            const parent = button.get_parent();
+            if (parent)
+                parent.remove_child(button);
+        }
+        if (this.icon?.get_parent())
+            this.icon.get_parent().remove_child(this.icon);
+
+        const start = [];
+        const end = [];
+        const place = (token, list) => {
+            if (token.type === 'control') {
+                const button = this._buttons.get(token.name);
+                if (button && !start.includes(button) && !end.includes(button))
+                    list.push(button);
+            } else if (token.type === 'icon' && this.icon &&
+                !start.includes(this.icon) && !end.includes(this.icon)) {
+                list.push(this.icon);
+            }
+        };
+        for (const token of layout.start)
+            place(token, start);
+        for (const token of layout.end)
+            place(token, end);
+        for (const child of start) {
+            child._ssdSide = 'start';
+            this.startBox.add_child(child);
+        }
+        for (const child of end) {
+            child._ssdSide = 'end';
+            this.endBox.add_child(child);
+        }
+
+        this._setControlsBox();
+        this._applyControlStyles();
+        this._titlebarStyle = null;
+        this._lastLayout = null;
+    }
+
+    /** The side with more buttons is the test hook's and the pill's anchor. */
+    _setControlsBox() {
+        const count = box => box.get_children()
+            .filter(child => child instanceof WindowControl).length;
+        const startCount = count(this.startBox);
+        const endCount = count(this.endBox);
+        const primary = endCount > startCount ? this.endBox : this.startBox;
+        this.startBox.remove_style_class_name('ssd-frame-controls');
+        this.endBox.remove_style_class_name('ssd-frame-controls');
+        primary.add_style_class_name('ssd-frame-controls');
+        this.controls = primary;
+    }
+
+    /** The logical side the controls cluster belongs to. */
+    _controlsSide() {
+        const count = box => box.get_children()
+            .filter(child => child instanceof WindowControl).length;
+        return count(this.startBox) > count(this.endBox) ? 'start' : 'end';
+    }
+
+    /**
+     * The cluster's natural width. The titlebar is already allocated the full
+     * window width, so its own preferred width cannot be used; sum the three
+     * boxes instead and add the titlebar padding.
+     */
+    _clusterWidth() {
+        const spacing = this._controlSpacing();
+        let width = 0;
+        let count = 0;
+        for (const box of [this.startBox, this.dragBox, this.endBox]) {
+            if (!box?.visible)
+                continue;
+            // St reports these in logical pixels; the actor geometry is in
+            // device pixels, so the whole cluster takes the monitor scale.
+            const [, natural] = box.get_preferred_width(-1);
+            width += Math.max(0, natural);
+            count++;
+        }
+        width += Math.max(0, count - 1) * spacing;
+        // The titlebar's padding is part of the pill's width; the boxes only
+        // supply their natural width. Without this the contents spill out of
+        // the pill once the theme adds window or headerbar padding.
+        const padding = this._themeStyle?.metrics?.titlebarPadding ??
+            '0 6px';
+        const parts = padding.trim().split(/\s+/)
+            .map(value => Number.parseFloat(value) || 0);
+        const horizontal = parts.length > 1 ? parts[1] : (parts[0] ?? 0);
+        const left = parts.length === 4 ? parts[3] : horizontal;
+        width += Math.max(0, horizontal) + Math.max(0, left);
+        return Math.ceil(width * this._scale);
+    }
+
+    _effectiveForeground() {
+        const sampled = this._themeMode === 'hc'
+            ? null : this._contentColors?.titlebarFg;
+        return sampled ?? this._themeStyle?.headerbarFg ??
+            this._libadwaitaPalette()?.headerbarFg ?? null;
+    }
+
+    /** The theme's window-controls container inset and margin. */
+    _applyControlBoxStyle() {
+        const metrics = this._themeStyle?.metrics;
+        // St's box layout does not stay stable with a negative outer margin,
+        // and a negative padding is invalid CSS. Keep the usable part.
+        const padding = metrics?.controlsPadding?.includes('-')
+            ? null : metrics?.controlsPadding;
+        const margin = metrics?.controlsMargin?.includes('-')
+            ? null : metrics?.controlsMargin;
+        const spacing = `spacing: ${this._controlSpacing()}px;`;
+        // The theme's `windowcontrols` inset belongs to the box that carries
+        // the buttons; an icon-only box must not inherit its negative margin.
+        for (const box of [this.startBox, this.endBox]) {
+            if (!box)
+                continue;
+            const value = spacing +
+                (box === this.controls
+                    ? (padding ? `padding: ${padding};` : '') +
+                        (margin ? `margin: ${margin};` : '')
+                    : '');
+            if (box._ssdBoxStyle === value)
+                continue;
+            box._ssdBoxStyle = value;
+            box.set_style(value);
+        }
+    }
+
+    _applyControlStyles() {
+        if (this._destroyed || !this._buttons)
+            return;
+        this._applyControlBoxStyle();
+        const styles = this._themeMode === 'hc'
+            ? null : this._themeStyle?.controls;
+        const opacity = this._themeStyle?.contentOpacity ?? 0.5;
+        const foreground = this._effectiveForeground();
+        const focused = Boolean(this.win.appears_focused);
+        for (const [name, button] of this._buttons) {
+            const controlStyle = styles?.[name] ?? null;
+            const sideStyle = controlStyle?.sides?.[button._ssdSide] ??
+                controlStyle;
+            button.setThemeStyle(sideStyle);
+            button.setContentOpacity(opacity);
+            button.setScale(this._scale);
+            button.setForeground(foreground);
+            button.setBackdrop(!focused);
+            button.setMaximized(name === 'maximize'
+                ? this.win.is_maximized() : false);
+        }
+        this._applyIconStyle(styles);
+    }
+
+    /**
+     * The icon's outer edge lines up with the outer window control: the theme
+     * pads and margins the controls box and its buttons, so the icon carries
+     * the same inset on its own side instead of sitting on the window edge.
+     * The titlebar padding is already on both sides, so only the difference
+     * goes onto the icon.
+     */
+    _applyIconStyle(styles) {
+        const icon = this.icon;
+        if (!icon)
+            return;
+        const metrics = this._themeStyle?.metrics;
+        const padding = cssBox(metrics?.titlebarPadding ?? '0 6px');
+        let marginLeft = 0;
+        let marginRight = 0;
+        const iconSide = icon._ssdSide;
+        const parent = icon.get_parent();
+        const controlsSide = this._controlsSide();
+        const controls = this.controls;
+        const isRtl = this.titlebar?.get_text_direction() ===
+            Clutter.TextDirection.RTL;
+        const physicalLeft = side => (side === 'start') !== isRtl;
+        if (parent && iconSide && controlsSide &&
+            iconSide !== controlsSide && controls) {
+            const children = parent.get_children();
+            const outer = iconSide === 'start' ? children[0]
+                : children[children.length - 1];
+            if (outer === icon) {
+                const controlsPad = metricBox(metrics?.controlsPadding,
+                    metrics?.controlsPaddingBox);
+                const controlsMargin = metricBox(metrics?.controlsMargin,
+                    metrics?.controlsMarginBox);
+                const controlsOuter = physicalLeft(controlsSide)
+                    ? 'left' : 'right';
+                const iconOuter = physicalLeft(iconSide) ? 'left' : 'right';
+                let buttonMargin = 0;
+                const buttons = controls.get_children().filter(child =>
+                    child instanceof WindowControl);
+                const outerButton = controlsSide === 'start'
+                    ? buttons[0] : buttons[buttons.length - 1];
+                if (outerButton) {
+                    const controlStyle = styles?.[outerButton._control] ?? null;
+                    const sideStyle = controlStyle?.sides?.[
+                        outerButton._ssdSide] ?? controlStyle;
+                    const button = sideStyle?.normal?.normal?.button;
+                    buttonMargin = pxLength(controlsOuter === 'left'
+                        ? button?.marginLeft : button?.marginRight);
+                }
+                const controlsInset = padding[controlsOuter] +
+                    controlsMargin[controlsOuter] +
+                    controlsPad[controlsOuter] + buttonMargin;
+                const extra = controlsInset - padding[iconOuter];
+                if (extra > 0) {
+                    if (iconOuter === 'left')
+                        marginLeft = extra;
+                    else
+                        marginRight = extra;
+                }
+            }
+        }
+        const style = `margin-left: ${marginLeft}px; ` +
+            `margin-right: ${marginRight}px;`;
+        if (this._iconStyle === style)
+            return;
+        this._iconStyle = style;
+        icon.set_style(style);
+    }
+
+    /**
+     * Colours, radius, shadow and controls from libadwaita's stylesheet and
+     * the user's gtk.css. The user layer wins; sampled colours, when enabled,
+     * win over both for the titlebar and the rim.
      */
     applyUserStyle(style) {
         if (this._destroyed)
             return;
         this._userStyle = style;
-        const radius = style?.radius;
+        this._themeStyle = mergeChromeStyles(this._baseStyle, style);
+        const theme = this._themeStyle;
+        const radius = theme?.radius;
         this._radius = radius !== null && radius !== undefined
-            ? Math.min(Math.max(radius, 0), 32)
+            ? Math.min(Math.max(radius, 0), 64)
             : this._settingsRadius;
-        this._radii = (style?.radii ?? [this._radius, this._radius,
+        this._radii = (theme?.radii ?? [this._radius, this._radius,
             this._radius, this._radius])
-            .map(value => Math.min(Math.max(value, 0), 32));
+            .map(value => Math.min(Math.max(value, 0), 64));
+        this._controlsSpacing = this._controlSpacing();
 
         // libadwaita gives message dialogs a lighter shadow of their own.
         const systemShadow = this._isDialog
             ? (this._systemStyle?.dialogShadow ?? this._systemStyle?.shadow)
             : this._systemStyle?.shadow;
-        this._shadow = style?.shadow ?? systemShadow ?? null;
-        this._backdropShadow = style?.backdropShadow ??
+        this._shadow = theme?.shadow ?? systemShadow ?? null;
+        this._backdropShadow = theme?.backdropShadow ??
             this._systemStyle?.backdropShadow ?? null;
         this._contrastShadow = this._systemStyle?.contrastShadow ?? null;
         this._contrastBackdropShadow =
             this._systemStyle?.contrastBackdropShadow ?? null;
+
+        this._applyControlStyles();
         this._applyTitlebarStyle();
         this._applyFrameStyle();
         this._layout();
+    }
+
+    /** libadwaita's stylesheet, re-read after a light/dark switch. */
+    setBaseStyle(style) {
+        this._baseStyle = style ?? null;
+        this.applyUserStyle(this._userStyle);
+    }
+
+    /**
+     * The installed libadwaita stylesheet, re-read after a package update or
+     * a theme change. It supplies the palette fallback, the separator and the
+     * shadow variants, so the chrome is laid out again with the new values.
+     */
+    setSystemStyle(style) {
+        if (this._destroyed || style === this._systemStyle)
+            return;
+        this._systemStyle = style ?? null;
+        this.applyUserStyle(this._userStyle);
+    }
+
+    /** The user's `button-layout`; re-place the controls when it changes. */
+    setLayout(layout) {
+        if (this._destroyed || layout === this._decorationLayout)
+            return;
+        this._decorationLayout = layout ?? '';
+        this._applyControlLayout();
+        this._layout();
+        this.restack();
+        console.log(`[ssd-frame-shell] layout ${this.win.get_id()} ` +
+            `"${this._decorationLayout}"`);
     }
 
     /**
@@ -278,6 +1068,98 @@ export class Frame {
     }
 
     /**
+     * The sampled sidebar + divider + content layout when it can drive the
+     * titlebar. High contrast keeps its palette; a floating pill is narrower
+     * than the window and does not align with the content columns.
+     */
+    _partitionData() {
+        if (this._themeMode === 'hc')
+            return null;
+        const sampled = this._contentColors;
+        if (!sampled?.partition || !sampled.uniform ||
+            this._sampledOverlay || this._floatingBar())
+            return null;
+        return sampled.partition;
+    }
+
+    /** Paint the titlebar column bands and carry the divider through them. */
+    _applyPartitionStyle() {
+        if (!this._partitionBg)
+            return;
+        const data = this._partitionData();
+        if (!data) {
+            this._partitionBg.hide();
+            return;
+        }
+        const segments = data.segments;
+        const left = segments[0];
+        const right = segments[segments.length - 1];
+        const line = segments.length > 2 ? segments[1] : null;
+        const radii = this._flatTitlebar() ? [0, 0]
+            : [this._radii[0], this._radii[1]];
+        const rgb = colour =>
+            `rgb(${colour.r}, ${colour.g}, ${colour.b})`;
+        const leftStyle = `background-color: ${rgb(left.color)}; ` +
+            `border-radius: ${radii[0]}px 0 0 0;`;
+        const rightStyle = `background-color: ${rgb(right.color)}; ` +
+            `border-radius: 0 ${radii[1]}px 0 0;`;
+        const lineStyle = line
+            ? `background-color: ${rgb(line.color)};` : '';
+        if (this._partitionLeft._ssdStyle !== leftStyle) {
+            this._partitionLeft._ssdStyle = leftStyle;
+            this._partitionLeft.set_style(leftStyle);
+        }
+        if (this._partitionRight._ssdStyle !== rightStyle) {
+            this._partitionRight._ssdStyle = rightStyle;
+            this._partitionRight.set_style(rightStyle);
+        }
+        if (this._partitionLine._ssdStyle !== lineStyle) {
+            this._partitionLine._ssdStyle = lineStyle;
+            this._partitionLine.set_style(lineStyle);
+        }
+        this._partitionLine.visible = Boolean(line);
+        this._layoutPartition();
+    }
+
+    /** Place the titlebar colour bands inside the frame's full title strip. */
+    _layoutPartition() {
+        const bg = this._partitionBg;
+        if (!bg)
+            return;
+        const data = this._partitionData();
+        const width = Math.max(0, Math.round(this._titlebarWidth ?? 0));
+        if (!data || width < 2) {
+            bg.hide();
+            return;
+        }
+        const height = Math.max(1, this.height);
+        const segments = data.segments;
+        const left = segments[0];
+        const right = segments[segments.length - 1];
+        const line = segments.length > 2 ? segments[1] : null;
+        const leftEnd = Math.max(1, Math.min(width - 1,
+            Math.round(left.end * width)));
+        let rightStart = Math.max(leftEnd, Math.min(width - 1,
+            Math.round(right.start * width)));
+        if (line && rightStart <= leftEnd)
+            rightStart = Math.min(width - 1, leftEnd + 1);
+        bg.set_position(0, 0);
+        bg.set_size(width, height);
+        this._partitionLeft.set_position(0, 0);
+        this._partitionLeft.set_size(leftEnd, height);
+        this._partitionRight.set_position(rightStart, 0);
+        this._partitionRight.set_size(Math.max(1, width - rightStart),
+            height);
+        if (line) {
+            this._partitionLine.set_position(leftEnd, 0);
+            this._partitionLine.set_size(Math.max(1, rightStart - leftEnd),
+                height);
+        }
+        bg.visible = Boolean(this.titlebar?.visible) &&
+            !this._sampledOverlay && !this._floatingBar();
+    }
+
+    /**
      * Headerbar colours, radius and the libadwaita separator. The capsule
      * floats over the content, so it always uses a full pill radius and keeps
      * its own CSS shadow instead of the headerbar shade.
@@ -287,32 +1169,56 @@ export class Frame {
             return;
         // High contrast owns the titlebar palette; a user gtk.css must not
         // override the accessible colours.
-        const style = this._themeMode === 'hc' ? null : this._userStyle;
+        const style = this._themeMode === 'hc' ? null : this._themeStyle;
         // Sampled content colours are an explicit choice, so they win over
-        // the gtk.css headerbar colours. High contrast keeps its own palette.
+        // the theme colours. High contrast keeps its own palette.
         const sampled = this._themeMode === 'hc' ? null : this._contentColors;
         // A backdrop window uses libadwaita's headerbar backdrop colour,
         // which is the window background rather than the headerbar colour.
         const focused = Boolean(this.win.appears_focused);
-        const userBg = focused ? style?.headerbarBg
+        const themeBg = focused ? style?.headerbarBg
             : (style?.headerbarBackdrop ?? style?.headerbarBg);
         const system = this._libadwaitaPalette();
         const systemBg = focused ? system?.headerbarBg
             : (system?.headerbarBackdrop ?? system?.headerbarBg);
-        const bg = sampled?.titlebarBg ?? userBg ?? systemBg;
+        const partition = this._partitionData();
+        let bg = sampled?.titlebarBg ?? themeBg ?? systemBg;
+        // A transparent headerbar means "let the window background show", as
+        // GTK does. A reserved strip has no client under it, so it takes the
+        // window colour; a sampled floating bar really shows the content.
+        if (partition) {
+            // The partition background widgets paint the column bands.
+            bg = 'transparent';
+        } else if (!this._sampledOverlay &&
+            (bg === 'transparent' || isTransparent(bg))) {
+            bg = style?.windowBg ?? system?.windowBg ??
+                this._systemStyle?.palette?.[this._themeMode === 'dark'
+                    ? 'dark' : 'light']?.windowBg ?? bg;
+        }
         const fg = sampled?.titlebarFg ?? style?.headerbarFg ??
             system?.headerbarFg;
+        this._foreground = fg ?? null;
+        const metrics = style?.metrics;
+        // The bar is the top edge of the window, so its corners must match the
+        // window radius the content shader clips below. A headerbar's own
+        // radius (a MacTahoe theme keeps it square, for instance) belongs to
+        // an inner headerbar, not to the frame.
         const radius = this._floatingBar()
             ? `border-radius: ${Math.round(this.height / 2)}px;`
             : this._flatTitlebar()
                 ? 'border-radius: 0;'
-                : `border-radius: ${this._radii[0]}px ${this._radii[1]}px 0 0;`;
-        const shade = this._floatingBar() ? null : this._titlebarShade();
+                : `border-radius: ${this._radii[0]}px ` +
+                    `${this._radii[1]}px 0 0;`;
+        const padding = `padding: ${metrics?.titlebarPadding ?? '0 6px'};`;
+        // A sampled bar takes the colour of the content's top edge, so the
+        // seam is invisible and no separator is drawn.
+        const shade = this._floatingBar() || this._autoColors
+            ? null : this._titlebarShade();
         // High contrast draws its own separator as a border, so the controls
         // keep the CSS palette there.
         const contrast = this._themeMode === 'hc' ? null : chromeContrast(fg);
         this._setTitlebarContrast(contrast);
-        const text = radius +
+        const text = `spacing: ${this._controlSpacing()}px;` + padding + radius +
             (bg ? ` background-color: ${bg};` : '') +
             (fg ? ` color: ${fg};` : '') +
             (shade ? ` box-shadow: inset 0 -1px ${shade};` : '');
@@ -320,15 +1226,9 @@ export class Frame {
             this._titlebarStyle = text;
             this.titlebar.set_style(text);
         }
-        const buttonStyle = fg ? `color: ${fg};` : null;
-        if (this._buttonStyle !== buttonStyle) {
-            this._buttonStyle = buttonStyle;
-            for (const button of [this.minimizeButton, this.maximizeButton,
-                this.closeButton]) {
-                if (button)
-                    button.set_style(buttonStyle);
-            }
-        }
+        this._applyTitleStyle(style);
+        this._applyControlStyles();
+        this._applyPartitionStyle();
         const info = `bg=${bg ?? 'theme'} fg=${fg ?? 'theme'} ` +
             `shade=${shade ?? 'none'} controls=${contrast ?? 'theme'}`;
         if (this._titlebarInfo !== info) {
@@ -338,6 +1238,31 @@ export class Frame {
         }
     }
 
+    _applyTitleStyle(style) {
+        if (!this.title)
+            return;
+        const title = style?.title;
+        const parts = [];
+        if (title?.padding)
+            parts.push(`padding: ${title.padding};`);
+        else {
+            for (const [name, value] of [
+                ['padding-left', title?.paddingLeft],
+                ['padding-right', title?.paddingRight],
+                ['padding-top', title?.paddingTop],
+                ['padding-bottom', title?.paddingBottom],
+            ]) {
+                if (value)
+                    parts.push(`${name}: ${value};`);
+            }
+        }
+        if (title?.fontSize)
+            parts.push(`font-size: ${title.fontSize};`);
+        if (title?.fontWeight)
+            parts.push(`font-weight: ${title.fontWeight};`);
+        this.title.set_style(parts.join(' '));
+    }
+
     /**
      * libadwaita's 1 px headerbar separator for the current theme. High
      * contrast uses the CSS border instead.
@@ -345,12 +1270,8 @@ export class Frame {
     _titlebarShade() {
         if (this._themeMode === 'hc')
             return null;
-        const style = this._systemStyle;
-        if (!style)
-            return null;
-        return this._themeMode === 'dark'
-            ? (style.headerbarShadeDark ?? style.headerbarShade)
-            : style.headerbarShade;
+        return this._themeStyle?.headerbarShade ??
+            this._systemStyle?.headerbarShade ?? null;
     }
 
     /**
@@ -390,8 +1311,12 @@ export class Frame {
      * A maximized, fullscreen or natively tiled window is square in
      * libadwaita: `window.csd.maximized` and the `.tiled-*` classes drop the
      * radius. Mutter reports edge tiling through the half-maximized flags.
+     * A window in "fullscreen to window" mode is not square: its content
+     * still fills a normal window and keeps the rounded corners.
      */
     _squareState() {
+        if (this._windowFullActive())
+            return false;
         const win = this.win;
         return win.is_maximized() || win.is_fullscreen() ||
             Boolean(win.maximized_horizontally) ||
@@ -425,6 +1350,9 @@ export class Frame {
         if (this._square)
             return [0, 0, 0, 0];
         const flush = this._flushBottom();
+        if (this._sampledOverlay)
+            return [this._radii[0], this._radii[1],
+                flush ? 0 : this._radii[2], flush ? 0 : this._radii[3]];
         if (this._compactMode())
             return [this._radii[0], this._radii[1],
                 flush ? 0 : this._radii[2], flush ? 0 : this._radii[3]];
@@ -434,7 +1362,11 @@ export class Frame {
 
     /** The titlebar is drawn above the client and can change height. */
     _barAbove() {
+        if (this._windowFullActive())
+            return !this._compactMode() && !this._overlay &&
+                !this._sampledOverlay && !this.win.minimized;
         return !this._compactMode() && !this._overlay &&
+            !this._sampledOverlay &&
             !this.win.is_maximized() && !this.win.is_fullscreen() &&
             !this.win.minimized;
     }
@@ -488,7 +1420,9 @@ export class Frame {
     }
 
     _borderWidth() {
-        return Math.max(1, Math.round(BORDER_WIDTH * this._scale));
+        const width = Number(this._themeStyle?.outlineWidth ?? BORDER_WIDTH);
+        return Math.max(1, Math.round((Number.isFinite(width) ? width
+            : BORDER_WIDTH) * this._scale));
     }
 
     /**
@@ -505,6 +1439,7 @@ export class Frame {
             return;
         // A drag or snap owning the hidden titlebar must not outlive the mode.
         this._endDrag();
+        this._endWindowResize();
         this._closeSlide(true);
         this._closeCapsule(true);
         this._chromeMode = next;
@@ -517,20 +1452,24 @@ export class Frame {
         if (this._compactMode()) {
             this.actor.add_style_class_name('ssd-frame-border');
             this.titlebar.visible = false;
-            if (this.reserved && !this._overlay &&
-                !this.win.is_maximized() && !this.win.is_fullscreen() &&
+            if (this.reserved && !this._overlay && !this._squareState() &&
                 !this.win.minimized) {
                 const r = this.win.get_frame_rect();
-                this.win.move_frame(true, r.x, r.y - this.height);
+                this._moveFrame(r.x, r.y - this.height);
             }
             this.reserved = false;
         } else {
             this.actor.remove_style_class_name('ssd-frame-border');
             this.titlebar.visible = true;
-            this._reserve();
+            // A sampled floating bar owns the whole client; reserving first
+            // would move the window down and straight back up.
+            if (!this._wantSampledOverlay())
+                this._reserve();
         }
         this.titlebar.translation_y = 0;
         this.titlebar.opacity = 255;
+        if (this._partitionBg)
+            this._partitionBg.translation_y = 0;
         this._titlebarStyle = null;
         this._applyTitlebarStyle();
         this._lastLayout = null;
@@ -572,6 +1511,8 @@ export class Frame {
             // by the difference so the strip stays exact.
             const newHeight = Math.round(height * this._scale);
             const delta = newHeight - this.height;
+            console.log(`[ssd-frame-shell] height ${this.win.get_id()} ` +
+                `${this._baseHeight} -> ${height} delta=${delta}`);
             this._baseHeight = height;
             this.height = newHeight;
             if (this._barAbove()) {
@@ -580,7 +1521,7 @@ export class Frame {
                 // moves with the strip as well.
                 if (this._drag)
                     this._drag.winY += delta;
-                this.win.move_frame(true, r.x, r.y + delta);
+                this._moveFrame(r.x, r.y + delta);
             }
             this._lastLayout = null;
             this._layout();
@@ -591,21 +1532,41 @@ export class Frame {
         if (this._destroyed || enabled === this._autoColors)
             return;
         this._autoColors = enabled;
+        this._sampleKind = 'uniform';
+        this._sampleVotes = 0;
+        this._sampleCells = null;
+        console.log(`[ssd-frame-shell] sampling ${this.win.get_id()} ` +
+            `${enabled ? 'on' : 'off'}`);
         if (enabled) {
-            if (this._contentColors) {
-                this._applyTitlebarStyle();
-                this._applyFrameStyle();
-            } else {
-                this._scheduleSample(0);
-            }
+            // Start reserved until the first sample says whether the top edge
+            // is a fixed colour; that keeps an app's header visible.
+            this._syncSampledOverlay();
+            this._reserve();
+            this._titlebarStyle = null;
+            this._shadowSource = null;
+            this._lastLayout = null;
+            this._applyTitlebarStyle();
+            this._applyFrameStyle();
+            this._layout();
+            this.restack();
+            this._scheduleSample(0);
             return;
         }
         this._cancelSample();
         this._contentColors = null;
         this._resamplePending = false;
+        this._sampleKey = null;
+        // A floating sampled bar goes back to the reserved strip.
+        this._syncSampledOverlay();
         console.log(`[ssd-frame-shell] colours ${this.win.get_id()} off`);
+        this._titlebarStyle = null;
+        this._shadowSource = null;
         this._applyTitlebarStyle();
         this._applyFrameStyle();
+        this._reserve();
+        this._lastLayout = null;
+        this._layout();
+        this.restack();
     }
 
     /**
@@ -615,6 +1576,10 @@ export class Frame {
     resampleColors() {
         if (this._destroyed || !this._autoColors)
             return;
+        this._sampleKey = null;
+        // A refresh starts a new motion baseline; the content may have
+        // changed a lot since the previous timer sample.
+        this._sampleCells = null;
         if (this._sampling) {
             this._resamplePending = true;
             return;
@@ -629,10 +1594,12 @@ export class Frame {
         this._sampleId = 0;
     }
 
+    /** Keep exactly one sample timer alive while sampling is on. */
     _scheduleSample(delay = SAMPLE_DELAY_MS, retried = false) {
         if (this._destroyed || !this._autoColors)
             return;
-        this._cancelSample();
+        if (this._sampleId || this._sampling)
+            return;
         this._sampleId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
             this._sampleId = 0;
             this._sampleContent(retried);
@@ -640,18 +1607,39 @@ export class Frame {
         });
     }
 
+    _ensureSample() {
+        if (!this._autoColors || this._destroyed || !this.actor?.visible)
+            return;
+        this._scheduleSample(this._nextSampleDelay());
+    }
+
+    _nextSampleDelay() {
+        return this.win.appears_focused ? TOP_SAMPLE_MS : TOP_SAMPLE_MS * 3;
+    }
+
     /**
-     * Sample the client content once and derive the chrome palette from it.
-     * The first attempt can run before the client committed a texture; a
-     * single retry covers that without polling the content.
+     * Read the window's top edge and derive the titlebar palette. A uniform
+     * strip tints the bar with its exact colour; a photo or a video keeps the
+     * bar transparent so the theme background shows. The sample is repeated
+     * while the window is visible, because the content can change.
      */
     async _sampleContent(retried = false) {
         if (this._destroyed || !this._autoColors || this._sampling)
             return;
+        if (!this.actor?.visible) {
+            this._scheduleSample(TOP_SAMPLE_MS * 2);
+            return;
+        }
         this._sampling = true;
-        let colour = null;
+        let sample = null;
+        // The content texture is allocated at the actor's resource scale (the
+        // ceil of the monitor scale), so eight window pixels is that many
+        // times the scale.
+        const strip = Math.max(1, Math.round(CONTENT_SAMPLE_HEIGHT *
+            (this.clientActor.get_resource_scale() || 1)));
         try {
-            colour = await sampleWindowColor(this.clientActor);
+            sample = await sampleWindowTop(this.clientActor, strip,
+                [this._effect]);
         } finally {
             this._sampling = false;
         }
@@ -660,21 +1648,88 @@ export class Frame {
         // A refresh request that arrived during the sample is not lost.
         const resample = this._resamplePending;
         this._resamplePending = false;
-        if (!colour) {
+        if (!sample?.color) {
             if (resample || !retried)
                 this._scheduleSample(SAMPLE_RETRY_MS, !resample);
+            else
+                this._scheduleSample(this._nextSampleDelay());
             return;
         }
-        this._contentColors = deriveChromeColors(colour);
-        const {dark, titlebarBg, titlebarFg, border} = this._contentColors;
-        console.log(`[ssd-frame-shell] colours ${this.win.get_id()} ` +
-            `${titlebarBg} ${dark ? 'dark' : 'light'} ` +
-            `rgb=${colour.r},${colour.g},${colour.b} border=${border} ` +
-            `fg=${titlebarFg}`);
-        this._applyTitlebarStyle();
-        this._applyFrameStyle();
-        if (resample)
-            this._scheduleSample(0);
+        // A lone different frame is a menu, a blink or a repaint, not a new
+        // look. Hold it until the next sample agrees, so the bar does not
+        // jump between a reserved and a floating strip. A playing video can
+        // look like a fixed band in one frame; comparing the cells with the
+        // previous sample tells it apart from a titlebar.
+        const verdict = stripVerdict(sample, this._sampleCells);
+        const confirmed = confirmSampleKind(this._sampleKind,
+            this._sampleVotes, sample.uniform, verdict.stable);
+        this._sampleKind = confirmed.kind;
+        this._sampleVotes = confirmed.votes;
+        if (!confirmed.accept) {
+            this._scheduleSample(this._nextSampleDelay());
+            return;
+        }
+        // The rejected frame does not become the motion baseline: an odd
+        // animation followed by the normal band must not look like two moving
+        // samples in a row and flip the bar.
+        this._sampleCells = sample.cells ?? null;
+        // The accepted look, not the raw sample, decides the geometry and the
+        // bar: an unclear sample only refreshes the colour of the current
+        // reserved or floating bar.
+        const uniform = confirmed.kind === 'uniform';
+        const partition = uniform && sample.partition
+            ? sample.partition : null;
+        const derived = deriveChromeColors(sample.color);
+        const titlebarBg = uniform
+            ? toHex(sample.color) : 'transparent';
+        const titlebarFg = derived.dark ? '#ffffff' : '#1e1e1e';
+        this._contentColors = {
+            ...derived,
+            titlebarBg,
+            titlebarFg,
+            uniform,
+            partition,
+            coverage: sample.coverage,
+            average: sample.average,
+        };
+        // A fixed top edge keeps the strip; a picture moves the bar over it.
+        this._syncSampledOverlay();
+        const {dark, border} = this._contentColors;
+        const partitionKey = partition
+            ? partition.segments.map(segment =>
+                `${segment.role}:${segment.start.toFixed(4)}:` +
+                `${segment.end.toFixed(4)}:` +
+                `${segment.color.r},${segment.color.g},${segment.color.b}`)
+                .join('|')
+            : '';
+        const partitionLog = partition
+            ? ` partition=${partition.sidebarOnLeft ? 'left' : 'right'} ` +
+              `sidebar=${toHex(partition.sidebar.color)} ` +
+              `content=${toHex(partition.content.color)} ` +
+              `border=${partition.border
+                  ? toHex(partition.border.color) : 'none'} ` +
+              `segments=${partition.segments.map(segment =>
+                  `${segment.start.toFixed(4)}-${segment.end.toFixed(4)}`)
+                  .join('/')}`
+            : '';
+        const key = `${titlebarBg}:${titlebarFg}:${border}:${dark}:${partitionKey}`;
+        if (resample || key !== this._sampleKey) {
+            this._sampleKey = key;
+            console.log(`[ssd-frame-shell] colours ${this.win.get_id()} ` +
+                `${titlebarBg} ${dark ? 'dark' : 'light'} ` +
+                `rgb=${sample.color.r},${sample.color.g},${sample.color.b} ` +
+                `border=${border} fg=${titlebarFg} ` +
+                `uniform=${uniform ? 'yes' : 'no'} ` +
+                `coverage=${sample.coverage.toFixed(2)} ` +
+                `colors=${sample.colors ?? '?'} ` +
+                `transitions=${sample.transitions ?? '?'} ` +
+                `motion=${verdict.motion.toFixed(2)} ` +
+                `alpha=${Number(sample.alpha ?? 1).toFixed(2)} ` +
+                `strip=${strip}${partitionLog}`);
+            this._applyTitlebarStyle();
+            this._applyFrameStyle();
+        }
+        this._scheduleSample(this._nextSampleDelay());
     }
 
     /**
@@ -700,6 +1755,9 @@ export class Frame {
             this._themeMode = mode;
             console.log(`[ssd-frame-shell] theme ${this.win.get_id()} ${mode}`);
         }
+        // A high-contrast switch must also give a floating sampled bar its
+        // reserved strip back, before the colours are applied.
+        this._syncSampledOverlay();
         // The sampled palette is skipped in high contrast, so a theme switch
         // has to reapply the titlebar colours as well.
         this._applyTitlebarStyle();
@@ -719,8 +1777,8 @@ export class Frame {
         // The capsule floats over the content while it is out, so the whole
         // frame (outline included) stays above the client there; the compact
         // border does the same while its hover cluster is out.
-        const above = this._overlay || this._capsuleMode() ||
-            this._borderRevealed();
+        const above = this._overlay || this._sampledOverlay ||
+            this._capsuleMode() || this._borderRevealed();
         // The poll calls this every 150 ms; reordering an already correct
         // stack would still move the actor and queue a relayout, so check the
         // neighbours first.
@@ -729,16 +1787,23 @@ export class Frame {
         const clientIndex = children.indexOf(actor);
         if (frameIndex < 0 || clientIndex < 0)
             return;
-        if (above ? frameIndex === clientIndex + 1
-            : frameIndex === clientIndex - 1)
-            return;
-        try {
-            if (above)
-                parent.set_child_above_sibling(this.actor, actor);
-            else
-                parent.set_child_below_sibling(this.actor, actor);
-        } catch (_e) {
-            // Window actors move between groups during overview transitions.
+        if (!(above ? frameIndex === clientIndex + 1
+            : frameIndex === clientIndex - 1)) {
+            try {
+                if (above)
+                    parent.set_child_above_sibling(this.actor, actor);
+                else
+                    parent.set_child_below_sibling(this.actor, actor);
+            } catch (_e) {
+                // Window actors move between groups during overview transitions.
+            }
+        }
+        // The chrome actor paints the shadow outside and the outline inside
+        // the window edge, so it sits directly above the upper of the frame
+        // and the client, and below any higher window in the stack.
+        if (this._chrome) {
+            const anchor = above ? this.actor : actor;
+            this._chrome.restackAbove(anchor);
         }
     }
 
@@ -747,12 +1812,33 @@ export class Frame {
             return;
         this._destroyed = true;
         this._endDrag();
+        this._endWindowResize();
         this._stopHoverTimer();
         this._cancelSample();
+        if (this._restoreId) {
+            GLib.source_remove(this._restoreId);
+            this._restoreId = 0;
+        }
+        if (this._constraint) {
+            try {
+                this.win.remove_external_constraint(this._constraint);
+            } catch (_e) {
+                // the window is already gone
+            }
+            this._constraint = null;
+        }
         try {
             this.win.disconnectObject(this);
         } catch (_e) {
             // already gone
+        }
+        if (this._grabBeginId) {
+            global.display.disconnect(this._grabBeginId);
+            this._grabBeginId = 0;
+        }
+        if (this._grabEndId) {
+            global.display.disconnect(this._grabEndId);
+            this._grabEndId = 0;
         }
         this._preview?.destroy();
         this._preview = null;
@@ -769,9 +1855,15 @@ export class Frame {
             this._effectAttached = false;
             this._effect = null;
         }
+        this._chrome?.destroy();
+        this._chrome = null;
         this.actor?.destroy();
         this.actor = null;
-        this._shadowLayers = [];
+        this._partitionBg = null;
+        this._partitionLeft = null;
+        this._partitionLine = null;
+        this._partitionRight = null;
+        this._follow = [];
         this.titlebar = null;
         this.title = null;
         this.controls = null;
@@ -783,13 +1875,15 @@ export class Frame {
     release() {
         if (this._destroyed)
             return;
+        if (this._windowFullActive())
+            this._unregisterConstraint();
         // An overlay window (tiled or at the work-area top) keeps the rect
         // Mutter gave it, even when an earlier reserved state set the flag:
         // only a client we moved down ourselves may be moved back up.
-        if (this.reserved && !this._overlay && !this.win.is_maximized() &&
-            !this.win.is_fullscreen() && !this.win.minimized) {
+        if (this.reserved && !this._overlay && !this._squareState() &&
+            !this.win.minimized && !this.win.is_fullscreen()) {
             const r = this.win.get_frame_rect();
-            this.win.move_frame(true, r.x, r.y - this.height);
+            this._moveFrame(r.x, r.y - this.height);
             console.log(`[ssd-frame-shell] release ${this.win.get_id()} ` +
                 `y ${r.y} -> ${r.y - this.height}`);
         }
@@ -797,17 +1891,19 @@ export class Frame {
     }
 
     _reserve() {
-        if (this.reserved || this._compactMode())
+        if (this.reserved || this._compactMode() || this._sampledOverlay ||
+            this._windowFullActive())
             return;
-        if (this.win.is_maximized() || this.win.is_fullscreen() ||
-            this.win.minimized)
+        // A maximized, fullscreen or half-tiled window owns the rect Mutter
+        // gave it; its chrome must not move it out of that rect.
+        if (this._squareState() || this.win.minimized)
             return;
         // A tiled or top-edge window has no room above it; keep the content
         // where Mutter put it and draw the bar over the first strip instead.
         if (this._overlayMode())
             return;
         const r = this.win.get_frame_rect();
-        this.win.move_frame(true, r.x, r.y + this.height);
+        this._moveFrame(r.x, r.y + this.height);
         this.reserved = true;
         console.log(`[ssd-frame-shell] reserve ${this.win.get_id()} ` +
             `y ${r.y} -> ${r.y + this.height}`);
@@ -815,6 +1911,7 @@ export class Frame {
 
     _panelEligible() {
         return this._panelMerge &&
+            !this._windowFullActive() &&
             this.win.is_maximized() &&
             this._monitor() === Main.layoutManager.primaryIndex &&
             this.win === global.display.focus_window &&
@@ -858,8 +1955,82 @@ export class Frame {
         }
     }
 
+    /**
+     * A sampled window whose top has no fixed colour has nothing to sit above:
+     * a photo or a video has no edge the bar can match. That bar floats over
+     * the content and stays transparent, so the picture shows through. A
+     * solid top edge keeps the reserved strip, so an app's own header is
+     * never covered.
+     */
+    _wantSampledOverlay() {
+        // High contrast drops the sampled palette, so a floating bar would be
+        // an opaque accessibility background over the content. Keep the
+        // reserved strip there.
+        return this._autoColors && this._themeMode !== 'hc' &&
+            !this._compactMode() && !this.win.is_fullscreen() &&
+            this._sampleKind === 'pattern';
+    }
+
+    /**
+     * Switch between the reserved strip and the transparent floating bar.
+     * The client moves by the bar height, so the bar always sits next to the
+     * same content: above it when the top is a fixed colour, over it when it
+     * is a picture.
+     */
+    _setSampledOverlay(overlay) {
+        if (this._destroyed || overlay === this._sampledOverlay)
+            return;
+        const before = this.win.get_frame_rect();
+        this._sampledOverlay = overlay;
+        if (overlay) {
+            // A tiled/maximized window keeps the reserved flag: Mutter's
+            // saved normal rect still contains the strip, and clearing it
+            // would reserve a second strip on unmaximize/un-tile. Only a
+            // window we actually move up gives the flag up.
+            if (this.reserved && !this._squareState() &&
+                !this.win.is_fullscreen() && !this.win.minimized) {
+                const r = this.win.get_frame_rect();
+                this._moveFrame(r.x, r.y - this.height);
+                this.reserved = false;
+                console.log(`[ssd-frame-shell] immerse ` +
+                    `${this.win.get_id()} y ${r.y} -> ` +
+                    `${r.y - this.height}`);
+            }
+        } else {
+            this._reserve();
+        }
+        // A sample can flip the geometry while the bar is being dragged; keep
+        // the grab baseline on the moved window so the next motion does not
+        // pull it back by a bar height.
+        if (this._drag) {
+            const after = this.win.get_frame_rect();
+            this._drag.winY += after.y - before.y;
+        }
+        this._titlebarStyle = null;
+        this._shadowSource = null;
+        this._lastLayout = null;
+        this.restack();
+        this._applyTitlebarStyle();
+        this._applyFrameStyle();
+        this._layout();
+        if (this._drag) {
+            this._drag.overlay = this._overlay;
+            this._drag.immersive = overlay;
+        }
+        console.log(`[ssd-frame-shell] sampled ${this.win.get_id()} ` +
+            `${overlay ? 'overlay' : 'reserved'}`);
+    }
+
+    _syncSampledOverlay() {
+        this._setSampledOverlay(this._wantSampledOverlay());
+    }
+
     _overlayMode() {
         if (this.win.is_fullscreen())
+            return false;
+        // A sampled floating bar covers the whole client; it is not the
+        // strip-sized overlay of a tiled or top-edge window.
+        if (this._sampledOverlay)
             return false;
         // The sliding bar has no reserved strip; it floats over the content
         // while it is out (or still retracting).
@@ -872,11 +2043,53 @@ export class Frame {
             return false;
         if (this.win.is_maximized())
             return !this._panelEligible();
+        // A half-tiled window keeps Mutter's rect; draw the bar over the
+        // content like any other tiled window.
+        if (this.win.maximized_horizontally || this.win.maximized_vertically)
+            return true;
         const rect = this.win.get_frame_rect();
         const area = this._workArea();
         if (!area)
             return false;
         return rect.y - this.height < area.y;
+    }
+
+    /**
+     * Bind an actor's origin to the client actor. The frame and its chrome
+     * actor are plain window-group actors next to the client, not children
+     * of it, so they need their own copy of the client's position; a
+     * constraint keeps that copy in the same allocation the client paints
+     * with. Offsets are set per layout, because the titlebar height, the
+     * compact border and the shadow pads change the decorated rectangle.
+     */
+    _bindFollow(actor) {
+        const x = Clutter.BindConstraint.new(this.clientActor,
+            Clutter.BindCoordinate.X, 0);
+        const y = Clutter.BindConstraint.new(this.clientActor,
+            Clutter.BindCoordinate.Y, 0);
+        actor.add_constraint(x);
+        actor.add_constraint(y);
+        this._follow.push({actor, x, y});
+    }
+
+    _followActor(actor, offsetX, offsetY) {
+        for (const entry of this._follow) {
+            if (entry.actor !== actor)
+                continue;
+            entry.x.offset = offsetX;
+            entry.y.offset = offsetY;
+        }
+    }
+
+    _syncChromeFollow() {
+        if (!this._chrome || !this._lastLayoutFrame)
+            return;
+        const {chrome, buffer} = this._lastLayoutFrame;
+        const pads = this._chrome.pads;
+        const chromeX = Math.round(chrome.x) - pads.left;
+        const chromeY = Math.round(chrome.y) - pads.top;
+        this._followActor(this._chrome.actor,
+            chromeX - buffer.x, chromeY - buffer.y);
     }
 
     _layout() {
@@ -908,6 +2121,17 @@ export class Frame {
         const width = Math.max(1, r.width);
         const height = Math.max(1, r.height);
 
+        // Remember the last normal rect; it is the window a later fullscreen
+        // is pinned to.
+        if (!this.win.is_fullscreen() && !this.win.minimized &&
+            !this.win.is_maximized() &&
+            !this.win.maximized_horizontally &&
+            !this.win.maximized_vertically) {
+            this._normalRect = {x: r.x, y: r.y, width, height};
+            if (this._windowFullscreen)
+                this._windowRect = {...this._normalRect};
+        }
+
         // The titlebar height is configured in logical pixels; the stage is in
         // device pixels, so a fractional monitor scale changes both the bar and
         // the reserved strip.
@@ -926,7 +2150,7 @@ export class Frame {
                 // without this the next motion would undo the strip move.
                 if (this._drag)
                     this._drag.winY += delta;
-                this.win.move_frame(true, current.x, current.y + delta);
+                this._moveFrame(current.x, current.y + delta);
             }
         }
 
@@ -946,24 +2170,68 @@ export class Frame {
                 `${overlay ? 'overlay' : 'reserved'}`);
         }
 
-        if (overlay) {
+        let frameX;
+        let frameY;
+        let frameWidth;
+        let frameHeight;
+        if (this._sampledOverlay) {
+            // A sampled floating bar: the frame follows the whole client, so
+            // the transparent bar shows the picture underneath.
+            frameX = r.x;
+            frameY = r.y;
+            frameWidth = width;
+            frameHeight = height;
+        } else if (overlay) {
             // No room above the client: draw the bar over the content and put
             // it above the window actor so it stays clickable.
-            this.actor.set_position(r.x, r.y);
-            this.actor.set_size(width, this.height);
-            this._layoutShadowLayers(width, this.height);
+            frameX = r.x;
+            frameY = r.y;
+            frameWidth = width;
+            frameHeight = this.height;
         } else if (this._compactMode()) {
             // Compact border: a thin frame just outside the client, with no
             // reserved strip and no titlebar.
             const border = this._borderWidth();
-            this.actor.set_position(r.x - border, r.y - border);
-            this.actor.set_size(width + 2 * border, height + 2 * border);
-            this._layoutShadowLayers(width + 2 * border,
-                height + 2 * border);
+            frameX = r.x - border;
+            frameY = r.y - border;
+            frameWidth = width + 2 * border;
+            frameHeight = height + 2 * border;
         } else {
-            this.actor.set_position(r.x, r.y - this.height);
-            this.actor.set_size(width, height + this.height);
-            this._layoutShadowLayers(width, height + this.height);
+            frameX = r.x;
+            frameY = r.y - this.height;
+            frameWidth = width;
+            frameHeight = height + this.height;
+        }
+        // The fixed origin keeps get_x()/get_transformed_position() and the
+        // CSS-visible geometry sane while a relayout is pending; the
+        // BindConstraint replaces it during allocation with the position the
+        // client actor is actually painted at.
+        this.actor.set_position(frameX, frameY);
+        this.actor.set_size(frameWidth, frameHeight);
+        // The compact chrome always outlines the whole decorated client,
+        // even when the frame actor itself is only the floating title strip
+        // of an open sliding bar (overlay branch above).
+        const chromeRect = this._compactMode()
+            ? (() => {
+                const border = this._borderWidth();
+                return {x: r.x - border, y: r.y - border,
+                    width: width + 2 * border,
+                    height: height + 2 * border};
+            })()
+            : {x: frameX, y: frameY, width: frameWidth, height: frameHeight};
+        // The client actor paints at its buffer rectangle; the decorated
+        // origin is that rectangle plus the mode offset. Taking the offset
+        // from the buffer rectangle, not from the actor's current allocation,
+        // keeps it stable while a move is still queued for the next frame.
+        const buffer = this.win.get_buffer_rect();
+        this._titlebarWidth = width;
+        this._lastLayoutFrame = {x: frameX, y: frameY, buffer,
+            chrome: chromeRect};
+        this._followActor(this.actor, frameX - buffer.x, frameY - buffer.y);
+        if (this._chrome) {
+            const texelScale = this.clientActor.get_resource_scale() || 1;
+            this._chrome.layout(chromeRect, {texelScale});
+            this._syncChromeFollow();
         }
         if (this._floatingBar()) {
             // A pill floating over the top of the content, inside the outline:
@@ -979,13 +2247,18 @@ export class Frame {
                     maxWidth));
                 x = Math.round((width + 2 * border - pillWidth) / 2);
             } else {
-                // The cluster keeps the icon and the controls; its width is
-                // fixed in logical pixels, so it grows with the monitor scale.
+                // The cluster keeps the icon and the controls. Its width comes
+                // from the theme's button sizes and spacing; the constant is
+                // only a fallback before the first allocation.
+                const natural = this._clusterWidth();
                 pillWidth = Math.max(1, Math.min(width - 2 * inset,
-                    Math.round(BORDER_CLUSTER_WIDTH * this._scale)));
+                    natural > 0
+                        ? natural
+                        : Math.round(BORDER_CLUSTER_WIDTH * this._scale)));
                 const rtl = this.titlebar.get_text_direction() ===
                     Clutter.TextDirection.RTL;
-                x = rtl ? border + inset
+                const physicalLeft = (this._controlsSide() === 'start') !== rtl;
+                x = physicalLeft ? border + inset
                     : width + border - inset - pillWidth;
             }
             this._capsuleGeometry = {x, y: border + inset,
@@ -1000,20 +2273,30 @@ export class Frame {
             this.titlebar.set_position(0, 0);
             this.titlebar.set_size(width, this.height);
         }
+        this._layoutPartition();
         this._layoutResizeLayer();
 
         if (this._effect) {
-            // Radii are logical pixels; the shader still antialiases at the
-            // actor's (possibly larger) resource scale.
-            const scale = this._scale;
+            // Radii are actor pixels, like the frame and buffer rectangles; the
+            // theme radius is logical, so it is not multiplied by the monitor
+            // scale. The shader antialiases at the actor's resource scale.
             const texelScale = this.clientActor.get_resource_scale() || 1;
             // The titlebar hides the top corners; clip only the bottom ones.
             // Compact modes have no fixed titlebar above the content, so all
             // four corners are rounded; a window on the work-area bottom keeps
             // a square bottom edge.
             const radii = this._effectRadii()
-                .map(value => Math.round(value * scale));
-            this._effect.update(width, height, radii, texelScale);
+                .map(value => Math.max(0, value));
+            // The window actor can be larger than its frame when the client
+            // still paints a CSD shadow; mask the visible frame, not the
+            // shadow margins. The buffer rectangle is where the actor paints,
+            // so the offset does not depend on a queued allocation.
+            const actorWidth = Math.max(1, buffer.width);
+            const actorHeight = Math.max(1, buffer.height);
+            const offsetX = Math.round(r.x - buffer.x);
+            const offsetY = Math.round(r.y - buffer.y);
+            this._effect.updateWindow(actorWidth, actorHeight, offsetX,
+                offsetY, width, height, radii, texelScale);
             const effectEnabled = !this._square;
             if (this._effectAttached !== effectEnabled) {
                 // Fullscreen and square states keep the actor effect-free, so
@@ -1055,9 +2338,45 @@ export class Frame {
         }
     }
 
+    /**
+     * The compact border's colour. The compact stroke sits outside the client
+     * over the desktop, so a raw translucent outline would be composited on
+     * the wrong surface; composite it over the theme background (or over the
+     * sampled titlebar colour under `auto-colors`) instead. High contrast
+     * keeps its own opaque ring.
+     */
+    _shiftedRingColor(background) {
+        if (this._themeMode === 'hc')
+            return null;
+        const outline = this._themeStyle?.outline ??
+            this._themeStyle?.borderColor ?? this._systemStyle?.outline;
+        const base = background ?? this._themeStyle?.windowBg ??
+            this._systemStyle?.windowBg;
+        const shift = borderShift(base, outline);
+        const colour = shiftColor(base, shift);
+        return colour
+            ? `rgb(${colour.r}, ${colour.g}, ${colour.b})`
+            : null;
+    }
+
+    /** The rim in sampling mode: the theme outline over the sampled bar. */
+    _sampledRingColor() {
+        if (!this._contentColors)
+            return null;
+        return this._shiftedRingColor(this._contentColors.titlebarBg);
+    }
+
     _applyFrameStyle() {
         if (this._destroyed)
             return;
+        // The CSD mode frame draws no border and no shadow: the app's own
+        // chrome is rounded by the CSD shader, and only the hover capsule is
+        // ours.
+        if (this._chromeOnly) {
+            this.actor.set_style('');
+            this._chrome?.setVisible(false);
+            return;
+        }
         const focused = Boolean(this.win.appears_focused);
         const highContrast = Boolean(St.Settings.get().highContrast);
         const shadow = highContrast
@@ -1078,64 +2397,82 @@ export class Frame {
         // `window.csd.maximized`; the content effect is off for it too. A
         // window on the work-area bottom gets a square bottom edge.
         const radii = this._frameRadii();
-        const border = this._compactMode() ? BORDER_WIDTH : 0;
+        const outlineWidth = Math.max(1, this._themeStyle?.outlineWidth ?? 1);
+        const compactBorder = this._compactMode() ? this._borderWidth() : 0;
+        const border = this._compactMode() ? outlineWidth : 0;
         const cssRadii = radii.map(value => `${value + border}px`).join(' ');
-        let style = `border-radius: ${cssRadii};`;
-        // libadwaita draws a 1 px rim with `outline`. The frame has no
-        // outline property in St, so the rim becomes a shadow layer; a
-        // sampled content colour replaces it in the non-compact modes, which
-        // otherwise only tint the titlebar.
+        // The frame actor stays a transparent container for the titlebar;
+        // geometry and the CSS radius remain visible to the test hook. All
+        // shadow layers and the inner outline are painted by the one chrome
+        // actor through ChromeEffect.
+        let style = `border-radius: ${cssRadii}; box-shadow: none;`;
+        const sampledRing = this._sampledRingColor();
+        const themeRing = this._shiftedRingColor(null);
+        const rimColor = this._rimColor();
         let ring = null;
-        if (!this._compactMode() && !this._overlay) {
-            const sampled = this._themeMode === 'hc'
-                ? null
-                : this._contentColors;
-            ring = sampled
-                ? this._ringColor(sampled.border)
-                : (this._themeMode === 'hc'
-                    ? (this._systemStyle?.contrastOutline ??
-                        this._systemStyle?.outline)
-                    : this._systemStyle?.outline);
-        }
         let layerCount = 0;
+        let state;
         if (this._compactMode()) {
-            const sampled = this._themeMode === 'hc'
-                ? null
-                : this._contentColors;
-            const color = sampled?.border ??
+            // The compact border is painted outside the client, so it keeps
+            // the composited colour: a raw translucent outline would land on
+            // the desktop instead of on a window surface. High contrast keeps
+            // its own opaque ring.
+            const color = sampledRing ?? themeRing ??
                 (this._themeMode === 'hc' ? '#ffffff'
-                    : (this._themeMode === 'dark'
-                        ? 'rgba(255, 255, 255, 0.14)'
-                        : 'rgba(0, 0, 0, 0.20)'));
-            this._ensureShadowLayers(0);
-            style += ` border: ${border}px solid ${color}; box-shadow: none;`;
-        } else if (this._overlay) {
-            this._ensureShadowLayers(0);
-            style += ' box-shadow: none;';
-        } else {
-            // One actor per libadwaita layer, because St drops extra shadows
-            // from a single box-shadow value.
-            const layers = [];
-            if (ring)
-                layers.push(`0 0 0 1px ${ring}`);
-            const shadowText = shadow ?? this._fallbackShadow();
-            if (shadowText)
-                layers.push(...shadowLayers(shadowText));
-            const actors = this._ensureShadowLayers(layers.length);
-            for (let i = 0; i < layers.length; i++) {
-                const text =
-                    `border-radius: ${cssRadii}; box-shadow: ${layers[i]};`;
-                const layer = actors[i];
-                if (layer._ssdStyle !== text) {
-                    layer._ssdStyle = text;
-                    layer.set_style(text);
-                }
-                layer.visible = true;
-            }
+                    : (this._themeStyle?.outline ??
+                        this._themeStyle?.borderColor ??
+                        (this._themeMode === 'dark'
+                            ? 'rgba(255, 255, 255, 0.14)'
+                            : 'rgba(0, 0, 0, 0.20)')));
+            ring = color;
+            const parsed = parseCssColor(color);
+            // The compact chrome carries the same theme shadow as the
+            // reserved one; only the strip above the content is gone. Its
+            // border is the outer outline band, measured in actor pixels so
+            // it fills the frame expansion on scaled monitors.
+            const layers = parseShadowText(shadow ?? this._fallbackShadow());
+            state = {
+                active: true,
+                radii: radii.map(value => value + compactBorder),
+                outlineColor: parsed ? [parsed.r / 255, parsed.g / 255,
+                    parsed.b / 255, parsed.a] : [0, 0, 0, 0],
+                outlineCss: color,
+                outlineWidth: compactBorder,
+                layers,
+            };
             layerCount = layers.length;
-            style += ' box-shadow: none;';
+        } else if (this._overlay) {
+            state = {
+                active: false,
+                radii,
+                outlineColor: [0, 0, 0, 0],
+                outlineCss: '',
+                outlineWidth: 0,
+                layers: [],
+            };
+        } else {
+            ring = rimColor;
+            const shadowText = shadow ?? this._fallbackShadow();
+            const layers = parseShadowText(shadowText);
+            const parsed = parseCssColor(rimColor);
+            state = {
+                active: Boolean(parsed || layers.length),
+                radii,
+                outlineColor: parsed ? [parsed.r / 255, parsed.g / 255,
+                    parsed.b / 255, parsed.a] : [0, 0, 0, 0],
+                outlineCss: rimColor ?? '',
+                outlineWidth: parsed ? outlineWidth : 0,
+                layers,
+            };
+            layerCount = layers.length;
         }
         this.actor.set_style(style);
+        if (this._chrome) {
+            this._chrome.setState(state);
+            this._syncChromeFollow();
+            this._chrome.setVisible(Boolean(this.actor.visible) &&
+                this._chrome.active);
+        }
         const source = this._compactMode()
             ? 'border'
             : (this._overlay ? 'flat' : (focused ? 'focus' : 'backdrop'));
@@ -1147,41 +2484,14 @@ export class Frame {
         }
     }
 
-    /**
-     * One child actor per shadow layer, inserted below the titlebar. They are
-     * allocated to the decorated rect like the frame itself.
-     */
-    _ensureShadowLayers(count) {
-        if (!this.actor)
-            return [];
-        while (this._shadowLayers.length < count) {
-            const layer = new St.Widget({
-                style_class: 'ssd-frame-shadow',
-                reactive: false,
-                visible: false,
-            });
-            this.actor.insert_child_at_index(layer,
-                this._shadowLayers.length);
-            this._shadowLayers.push(layer);
+    /** The theme outline the rim paints inside the window edge. */
+    _rimColor() {
+        if (this._themeMode === 'hc') {
+            return this._systemStyle?.contrastOutline ??
+                this._systemStyle?.outline;
         }
-        for (let i = count; i < this._shadowLayers.length; i++)
-            this._shadowLayers[i].visible = false;
-        return this._shadowLayers.slice(0, count);
-    }
-
-    _layoutShadowLayers(width, height) {
-        for (const layer of this._shadowLayers) {
-            layer.set_position(0, 0);
-            layer.set_size(Math.max(1, width), Math.max(1, height));
-        }
-    }
-
-    /** The sampled border as a subtle 1 px rim over the theme hairline. */
-    _ringColor(value) {
-        const colour = parseCssColor(value);
-        return colour
-            ? `rgba(${colour.r}, ${colour.g}, ${colour.b}, 0.55)`
-            : value;
+        return this._themeStyle?.outline ?? this._themeStyle?.borderColor ??
+            this._systemStyle?.outline;
     }
 
     /**
@@ -1214,17 +2524,28 @@ export class Frame {
         else
             this.titlebar.add_style_class_name('ssd-frame-backdrop');
         // libadwaita fades the headerbar's contents to 50 % in the backdrop,
-        // while the background keeps the backdrop colour. Dim the handle and
-        // the controls, not the titlebar itself.
-        const opacity = focused ? 255 : 128;
+        // while the background keeps the backdrop colour. The buttons carry
+        // the theme's own :backdrop opacity and art.
+        const contentOpacity = this._themeStyle?.contentOpacity ?? 0.5;
+        const opacity = focused ? 255
+            : Math.round(255 * contentOpacity);
         if (this.dragBox)
             this.dragBox.opacity = opacity;
-        if (this.controls)
-            this.controls.opacity = opacity;
+        if (this.icon)
+            this.icon.opacity = opacity;
+        for (const box of [this.startBox, this.endBox]) {
+            if (box)
+                box.opacity = 255;
+        }
+        for (const button of this._buttons?.values() ?? [])
+            button.setBackdrop(!focused);
         if (this._focused !== focused) {
             this._focused = focused;
             console.log(`[ssd-frame-shell] focus ${this.win.get_id()} ` +
                 `${focused ? 'true' : 'false'} handle=${opacity}`);
+            // A video behind a focused window should update the tint soon.
+            if (focused && this._autoColors && this.actor?.visible)
+                this._scheduleSample(0);
         }
         // The headerbar background follows focused/backdrop as well.
         this._applyTitlebarStyle();
@@ -1287,6 +2608,16 @@ export class Frame {
         this._layout();
         const animated = this._animationsEnabled();
         this.titlebar.translation_y = animated ? -this.height : 0;
+        if (this._partitionBg) {
+            this._partitionBg.translation_y = this.titlebar.translation_y;
+            if (animated) {
+                this._partitionBg.ease({
+                    translation_y: 0,
+                    duration: 140,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                });
+            }
+        }
         if (animated) {
             this.titlebar.ease({
                 translation_y: 0,
@@ -1310,6 +2641,8 @@ export class Frame {
         if (immediate || !this._animationsEnabled()) {
             this._slideClosing = false;
             this.titlebar.translation_y = 0;
+            if (this._partitionBg)
+                this._partitionBg.translation_y = 0;
             this._lastLayout = null;
             this._layout();
             if (!immediate) {
@@ -1319,6 +2652,14 @@ export class Frame {
             return;
         }
         this._slideClosing = true;
+        if (this._partitionBg) {
+            this._partitionBg.translation_y = this.titlebar.translation_y;
+            this._partitionBg.ease({
+                translation_y: -this.height,
+                duration: 120,
+                mode: Clutter.AnimationMode.EASE_IN_QUAD,
+            });
+        }
         this.titlebar.ease({
             translation_y: -this.height,
             duration: 120,
@@ -1328,6 +2669,8 @@ export class Frame {
                     return;
                 this._slideClosing = false;
                 this.titlebar.translation_y = 0;
+                if (this._partitionBg)
+                    this._partitionBg.translation_y = 0;
                 this._lastLayout = null;
                 this._layout();
                 console.log(`[ssd-frame-shell] slide ${this.win.get_id()} close`);
@@ -1441,26 +2784,33 @@ export class Frame {
             layout_manager: new Clutter.FixedLayout(),
         });
         const specs = [
-            ['nw', Meta.GrabOp.RESIZING_NW],
-            ['n', Meta.GrabOp.RESIZING_N],
-            ['ne', Meta.GrabOp.RESIZING_NE],
-            ['w', Meta.GrabOp.RESIZING_W],
-            ['e', Meta.GrabOp.RESIZING_E],
-            ['sw', Meta.GrabOp.RESIZING_SW],
-            ['s', Meta.GrabOp.RESIZING_S],
-            ['se', Meta.GrabOp.RESIZING_SE],
+            ['nw', Meta.GrabOp.RESIZING_NW, Clutter.CursorType.NW_RESIZE],
+            ['n', Meta.GrabOp.RESIZING_N, Clutter.CursorType.N_RESIZE],
+            ['ne', Meta.GrabOp.RESIZING_NE, Clutter.CursorType.NE_RESIZE],
+            ['w', Meta.GrabOp.RESIZING_W, Clutter.CursorType.W_RESIZE],
+            ['e', Meta.GrabOp.RESIZING_E, Clutter.CursorType.E_RESIZE],
+            ['sw', Meta.GrabOp.RESIZING_SW, Clutter.CursorType.SW_RESIZE],
+            ['s', Meta.GrabOp.RESIZING_S, Clutter.CursorType.S_RESIZE],
+            ['se', Meta.GrabOp.RESIZING_SE, Clutter.CursorType.SE_RESIZE],
         ];
         this._resizeHandles = new Map();
-        for (const [kind, op] of specs) {
+        for (const [kind, op, cursor] of specs) {
             const handle = new St.Widget({
                 style_class: 'ssd-resize-handle',
                 reactive: true,
             });
+            // The handle is invisible and sits above the window, so it also
+            // owns the resize cursor; without it the pointer keeps the
+            // default arrow over every edge.
+            handle.set_cursor_type(cursor);
             handle.connect('button-press-event', (_actor, event) => {
                 if (event.get_button() !== 1)
                     return Clutter.EVENT_PROPAGATE;
                 this.win.activate(global.get_current_time());
-                this._beginResize(op, event);
+                if (this._windowFullActive())
+                    this._startWindowResize(op, event, handle);
+                else
+                    this._beginResize(op, event);
                 return Clutter.EVENT_STOP;
             });
             layer.add_child(handle);
@@ -1468,6 +2818,8 @@ export class Frame {
         }
         Main.uiGroup.add_child(layer);
         this._resizeLayer = layer;
+        // The test hook reads the handles' cursors through the frame actor.
+        this.actor._ssdResizeLayer = layer;
     }
 
     _beginResize(op, event) {
@@ -1481,15 +2833,121 @@ export class Frame {
         this.win.begin_grab_op(op, sprite, event.get_time(), null);
     }
 
+    /**
+     * Resize a window that is fullscreen into its own rect. Mutter's resize
+     * grab cannot be used: the fullscreen constraint would replace the
+     * grabbed size with the monitor before the external constraint runs.
+     * The frame tracks the pointer itself and moves the window, exactly as
+     * the titlebar drag does.
+     */
+    _startWindowResize(op, event, handle) {
+        if (!this._windowRect || this._resizeDrag)
+            return;
+        const [x, y] = event.get_coords();
+        this._resizeDrag = {op, x, y, rect: {...this._windowRect}, handle};
+        this._resizeGrab = null;
+        try {
+            this._resizeGrab = global.stage.grab(handle);
+        } catch (_e) {
+            this._resizeGrab = null;
+        }
+        if (!this._resizeGrab) {
+            this._resizeDrag = null;
+            return;
+        }
+        this._resizeMotionId = handle.connect('motion-event',
+            (_actor, motion) => this._onWindowResizeMotion(motion));
+        this._resizeReleaseId = handle.connect('button-release-event',
+            () => this._endWindowResize());
+    }
+
+    _onWindowResizeMotion(event) {
+        const drag = this._resizeDrag;
+        if (!drag || this._destroyed)
+            return Clutter.EVENT_PROPAGATE;
+        const [px, py] = event.get_coords();
+        const dx = Math.round(px - drag.x);
+        const dy = Math.round(py - drag.y);
+        const op = drag.op;
+        const west = op === Meta.GrabOp.RESIZING_W ||
+            op === Meta.GrabOp.RESIZING_NW || op === Meta.GrabOp.RESIZING_SW;
+        const east = op === Meta.GrabOp.RESIZING_E ||
+            op === Meta.GrabOp.RESIZING_NE || op === Meta.GrabOp.RESIZING_SE;
+        const north = op === Meta.GrabOp.RESIZING_N ||
+            op === Meta.GrabOp.RESIZING_NW || op === Meta.GrabOp.RESIZING_NE;
+        const south = op === Meta.GrabOp.RESIZING_S ||
+            op === Meta.GrabOp.RESIZING_SW || op === Meta.GrabOp.RESIZING_SE;
+        const minWidth = Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * this._scale);
+        const minHeight =
+            Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * this._scale);
+        const start = drag.rect;
+        let x = start.x;
+        let y = start.y;
+        let width = start.width;
+        let height = start.height;
+        if (west) {
+            const left = Math.min(start.x + dx,
+                start.x + start.width - minWidth);
+            width = start.width + (start.x - left);
+            x = left;
+        } else if (east) {
+            width = Math.max(minWidth, start.width + dx);
+        }
+        if (north) {
+            const top = Math.min(start.y + dy,
+                start.y + start.height - minHeight);
+            height = start.height + (start.y - top);
+            y = top;
+        } else if (south) {
+            height = Math.max(minHeight, start.height + dy);
+        }
+        // Keep the grown window inside the monitor it is resized on without
+        // moving the edge the pointer is not dragging.
+        const area = this._workAreaForRect({x, y, width, height});
+        if (area) {
+            if (x < area.x) {
+                width += x - area.x;
+                x = area.x;
+            }
+            if (y < area.y) {
+                height += y - area.y;
+                y = area.y;
+            }
+            width = Math.min(width, area.x + area.width - x);
+            height = Math.min(height, area.y + area.height - y);
+        }
+        this._resizeFrame(x, y, Math.max(minWidth, width),
+            Math.max(minHeight, height));
+        return Clutter.EVENT_STOP;
+    }
+
+    _endWindowResize() {
+        const drag = this._resizeDrag;
+        if (!drag)
+            return;
+        this._resizeDrag = null;
+        if (this._resizeMotionId) {
+            drag.handle?.disconnect(this._resizeMotionId);
+            this._resizeMotionId = 0;
+        }
+        if (this._resizeReleaseId) {
+            drag.handle?.disconnect(this._resizeReleaseId);
+            this._resizeReleaseId = 0;
+        }
+        this._resizeGrab?.dismiss();
+        this._resizeGrab = null;
+    }
+
     _layoutResizeLayer() {
         if (!this._resizeLayer || this._destroyed)
             return;
         const r = this.win.get_frame_rect();
         const border = this._compactMode() ? this._borderWidth() : 0;
-        const top = this._overlay
+        const floating = this._overlay || this._sampledOverlay;
+        const top = floating
             ? r.y
             : (this._compactMode() ? r.y - border : r.y - this.height);
-        const height = this._overlay
+        const height = floating
             ? r.height
             : (this._compactMode() ? r.height + 2 * border
                 : r.height + this.height);
@@ -1518,6 +2976,18 @@ export class Frame {
     sync() {
         if (this._destroyed || this._closing)
             return;
+        // A CSD mode frame is dormant until its menu entry turns the mode
+        // on: no actor, no effects, no geometry.
+        if (this._chromeOnly && !this._chromeActive) {
+            if (this.actor)
+                this.actor.visible = false;
+            this._chrome?.setVisible(false);
+            if (this._resizeLayer)
+                this._resizeLayer.visible = false;
+            this._closeCapsule(true);
+            return;
+        }
+        this._syncSampledOverlay();
         const win = this.win;
         // Do not call showing_on_its_workspace(): Mutter asserts when the
         // window is being unmanaged and its workspace list is already gone.
@@ -1528,7 +2998,8 @@ export class Frame {
         // primary monitor) keeps an overlay strip; only the focused primary
         // maximized window gives up its frame to the panel.
         const panel = this._panelEligible();
-        const visible = !win.minimized && !win.is_fullscreen() && !panel &&
+        const visible = !win.minimized &&
+            (!win.is_fullscreen() || this._windowFullscreen) && !panel &&
             !Main.overview.visible && onScreen;
         if (!visible) {
             this._closeSlide(true);
@@ -1542,8 +3013,10 @@ export class Frame {
                 `min=${win.minimized}`);
         }
         this.actor.visible = visible;
+        this._chrome?.setVisible(visible && this._chrome.active);
         if (this.maximizeButton) {
-            this.maximizeButton.child.icon_name = this._maximizeIcon();
+            this.maximizeButton.setFallbackIcon(this._maximizeIcon());
+            this.maximizeButton.setMaximized(win.is_maximized());
             this.maximizeButton.accessible_name =
                 win.is_maximized() ? 'Restore' : 'Maximize';
         }
@@ -1553,6 +3026,22 @@ export class Frame {
         const squareChanged = square !== this._square;
         this._square = square;
         this._layout();
+        // A window that was floating (sampled) or created maximized has no
+        // strip; once it leaves maximize/fullscreen it must get one, or the
+        // reserved titlebar would sit above Mutter's frame rect. A window
+        // fullscreened into its own rect keeps the strip it already had.
+        if (!this._square && !win.minimized && !this.reserved &&
+            !this._sampledOverlay && !this._compactMode() && !this._overlay &&
+            !this._windowFullActive()) {
+            const before = this.win.get_frame_rect();
+            this._reserve();
+            // A reserve during a drag moves the window; keep the grab
+            // baseline on the moved frame so the next motion does not undo it.
+            if (this._drag) {
+                const after = this.win.get_frame_rect();
+                this._drag.winY += after.y - before.y;
+            }
+        }
         if (squareChanged) {
             this._titlebarStyle = null;
             this._applyTitlebarStyle();
@@ -1560,12 +3049,48 @@ export class Frame {
             this._applyFrameStyle();
         }
         if (this._resizeLayer) {
+            // A fullscreen window normally has no chrome to resize; in
+            // window-fullscreen mode the frame is a normal window again and
+            // its edge strips must stay usable.
             const resizeVisible = visible &&
                 win === global.display.focus_window &&
-                !win.is_maximized() && !win.is_fullscreen() &&
+                (this._windowFullActive() ||
+                    (!win.is_maximized() && !win.is_fullscreen())) &&
                 !Main.overview.visible;
             this._resizeLayer.visible = resizeVisible;
         }
+        if (visible)
+            this._ensureSample();
+    }
+
+    /**
+     * The Shell's window menu for this window, at the pointer. The Shell
+     * builds the same menu for a GTK headerbar's right click: the Frame
+     * (mutter) asks the compositor for `show-window-menu`, and the Shell's
+     * `WindowMenuManager` owns the popup, its grab and its item states. The
+     * zero-sized rectangle is the anchor Mutter hands the Shell for a
+     * client-requested menu, so the popup opens under the pointer.
+     */
+    _showWindowMenu(event) {
+        if (this._destroyed || !this.win)
+            return;
+        try {
+            this.win.activate(global.get_current_time());
+        } catch (_e) {
+            // A closing window can refuse the activation.
+        }
+        const [x, y] = event.get_coords();
+        const rect = new Mtk.Rectangle({x: Math.round(x), y: Math.round(y),
+            width: 0, height: 0});
+        try {
+            global.window_manager.emit('show-window-menu', this.win,
+                Meta.WindowMenuType.WM, rect);
+        } catch (e) {
+            console.log(`[ssd-frame-shell] menu failed: ${e}`);
+            return;
+        }
+        console.log(`[ssd-frame-shell] menu ${this.win.get_id()} ` +
+            `x=${rect.x} y=${rect.y}`);
     }
 
     _onPress(event) {
@@ -1613,7 +3138,7 @@ export class Frame {
         const [x, y] = event.get_coords();
         const rect = this.win.get_frame_rect();
         this._drag = {x, y, winX: rect.x, winY: rect.y, winW: rect.width,
-            overlay: this._overlay};
+            overlay: this._overlay, immersive: this._sampledOverlay};
         if (!this._preview) {
             this._preview = new St.Widget({
                 style_class: 'ssd-snap-preview',
@@ -1667,9 +3192,9 @@ export class Frame {
         // sits above the client rect and a top-edge overlay bar over the
         // content, so the client clamp differs by the bar height. The compact
         // modes draw their bar over the content and keep the plain clamp.
-        const barOffset = this._compactMode() || this._drag.overlay
-            ? 0
-            : this.height;
+        const barOffset = this._compactMode() ||
+            this._drag.overlay || this._drag.immersive
+            ? 0 : this.height;
         winY = Math.min(Math.max(winY, area.y + barOffset),
             area.y + area.height - this.height * 2);
 
@@ -1687,9 +3212,11 @@ export class Frame {
             console.log(`[ssd-frame-shell] reserve ${this.win.get_id()} ` +
                 `y ${oldY} -> ${winY} drag`);
         }
-        this.win.move_frame(true, winX, winY);
+        this._moveFrame(winX, winY);
 
-        this._snap = this._snapTarget(x, y);
+        // Snapping a window that is fullscreen into its own rect would fight
+        // the window rect every pointer motion, so it stays a plain move.
+        this._snap = this._windowFullActive() ? null : this._snapTarget(x, y);
         if (this._snap) {
             this._preview.set_position(this._snap.rect.x, this._snap.rect.y);
             this._preview.set_size(this._snap.rect.width, this._snap.rect.height);
@@ -1743,8 +3270,7 @@ export class Frame {
             if (kind === 'maximize') {
                 this.win.maximize();
             } else {
-                this.win.move_resize_frame(true,
-                    rect.x, rect.y, rect.width, rect.height);
+                this._resizeFrame(rect.x, rect.y, rect.width, rect.height);
             }
             console.log(`[ssd-frame-shell] snap ${kind} ` +
                 `${rect.x},${rect.y} ${rect.width}x${rect.height}`);
@@ -1766,6 +3292,10 @@ export class Frame {
     }
 
     _toggleMaximize() {
+        // A fullscreen window cannot be maximized; window mode is the way to
+        // size it, so a double click leaves it alone until it is unfullscreened.
+        if (this._windowFullActive())
+            return;
         if (this.win.is_maximized())
             this.win.unmaximize();
         else
@@ -1793,16 +3323,12 @@ export class Frame {
     }
 
     _button(iconName, styleClass, callback, accessibleName) {
-        const button = new St.Button({
-            style_class: `ssd-frame-button ${styleClass}`,
-            reactive: true,
-            track_hover: true,
-            can_focus: false,
-            accessible_name: accessibleName,
-            child: new St.Icon({icon_name: iconName, icon_size: 14}),
+        return new WindowControl({
+            control: styleClass.replace('ssd-frame-', ''),
+            iconName,
+            accessibleName,
+            onActivate: callback,
         });
-        button.connect('clicked', callback);
-        return button;
     }
 
     _makeIcon() {

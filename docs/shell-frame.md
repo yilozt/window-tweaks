@@ -374,7 +374,13 @@ The frame is an St actor, not a window:
   only strips around the shadow reach and outline band so the content is never
   shaded. It follows the decorated rect and the same stacking rules;
 - the frame has no window identity: no alt-tab, overview or focus entry;
-- hide it in overview/fullscreen/minimized/off-workspace states;
+- hide it in overview/fullscreen/minimized/off-workspace states. The frame
+  and chrome also follow the client actor's `notify::visible` in the same
+  turn: the workspace slide clones only the window actor and hides the
+  originals when the animation ends, so waiting for the next 150 ms poll
+  left a ghost frame (titlebar, outline and shadow) on the destination
+  workspace. `active-workspace-changed` syncs and restacks every frame and
+  the panel title immediately too;
 - in overlay mode (tiled windows and windows at the work-area top) insert it
   directly above the client actor instead, so its strip paints over the
   content and stays clickable.
@@ -1055,9 +1061,11 @@ Acceptance:
   panel/overlay policy avoids moving maximized windows, and the remaining
   risk is real multi-monitor edge cases.
 - Overview/workspace animations: the frame follows the client actor and
-  hides with the overview; the stacking re-insert runs on `restacked` and the
-  poll. Monitor unplug and re-plug are covered on the virtual shell;
-  real-hardware hotplug remains untested.
+  hides with the overview and in the same turn as the workspace slide hides
+  the window actor, so no ghost frame lingers at the old place; the stacking
+  re-insert runs on `restacked`, workspace changes and the poll. Monitor
+  unplug and re-plug are covered on the virtual shell; real-hardware hotplug
+  remains untested.
 - Input on window-group actors works when the actors are reactive and
   allocated; no `Main.uiGroup` input layer is used.
 - Double decoration with libadwaita/GTK CSD clients: toolkit detection and

@@ -248,6 +248,7 @@ export class Frame {
                 if (win === this.win)
                     this._onGrabOpEnd();
             });
+        this._clientVisibleId = 0;
         this._resizeDrag = null;
         this._resizeGrab = null;
         this._resizeMotionId = 0;
@@ -447,6 +448,16 @@ export class Frame {
             },
             this);
 
+        // The Shell hides a window actor when its workspace leaves the
+        // active set or the window is otherwise not shown. The frame and its
+        // chrome are separate actors in window_group, so they must follow the
+        // client's visibility in the same turn instead of waiting for the
+        // next poll: the workspace slide only clones the window actor, and a
+        // frame left visible would ghost at the old place when it ends.
+        this._clientVisibleId = actor.connect('notify::visible', () => {
+            if (!this._destroyed && !this._closing)
+                this.sync();
+        });
         global.window_group.add_child(this.actor);
         if (this._chrome)
             global.window_group.add_child(this._chrome.actor);
@@ -1831,6 +1842,14 @@ export class Frame {
             this.win.disconnectObject(this);
         } catch (_e) {
             // already gone
+        }
+        if (this._clientVisibleId) {
+            try {
+                this.clientActor?.disconnect(this._clientVisibleId);
+            } catch (_e) {
+                // the actor is already gone
+            }
+            this._clientVisibleId = 0;
         }
         if (this._grabBeginId) {
             global.display.disconnect(this._grabBeginId);

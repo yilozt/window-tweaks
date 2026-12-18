@@ -86,8 +86,11 @@ Current behaviour:
   the top strip sits on the titlebar's outer edge, so the whole decorated
   window resizes like one surface;
 - frame follows the window on move/resize, hides in the overview, when
-  minimized, fullscreen, off the active workspace, and when the client actor
-  is hidden; a monitor unplug or re-plug re-lays the frames and clamps the
+  minimized, fullscreen, off the active workspace, and in the same turn the
+  client actor is hidden or shown (the workspace slide clones only the window
+  actor, so waiting for the poll would leave a ghost frame at the old place
+  when the slide ends); active workspace changes also re-sync and restack
+  every frame. A monitor unplug or re-plug re-lays the frames and clamps the
   window's old monitor number before it reaches Mutter's scale and work-area
   getters;
 - chrome follows the user's theme, not a built-in palette. A short gjs probe

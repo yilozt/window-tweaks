@@ -1906,10 +1906,16 @@ call "$HOOK.SwitchWorkspace" 1 true
 sleep 0.9
 check 'the frame hides on another workspace' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false' && echo 1 || echo 0)"
+WV_HIDE=$(field '(lambda v: 1 if v and v.get("hidden") and all(not f["frame_visible"] and not f["chrome_visible"] and not f["resize_visible"] for f in v["hidden"]) else 0)(d.get("workspace_visibility"))')
+check 'the frame and chrome hide with the client at the slide end' \
+    "$WV_HIDE" "hidden=$(field 'str((d.get("workspace_visibility") or {}).get("hidden"))')"
 call "$HOOK.SwitchWorkspace" 0 false
 sleep 0.9
 check 'the frame returns on the original workspace' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
+WV_SHOW=$(field '(lambda v: 1 if v and v.get("shown") and all(f["frame_visible"] and f["chrome_visible"] for f in v["shown"]) else 0)(d.get("workspace_visibility"))')
+check 'the frame and chrome show with the client on return' \
+    "$WV_SHOW" "shown=$(field 'str((d.get("workspace_visibility") or {}).get("shown"))')"
 
 echo "== disabling and re-enabling the extension =="
 CURRENT_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')

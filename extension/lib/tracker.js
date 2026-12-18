@@ -277,6 +277,13 @@ export class FrameTracker {
             // signal lives on the monitor manager, not on the display.
             [monitorManager, monitorManager.connect('monitors-changed',
                 () => this._syncAll())],
+            // The active workspace changes before the switch animation and
+            // again the window actors flip their visibility as it ends; sync
+            // the frames and the panel title in the same turn instead of
+            // waiting for the poll.
+            [global.workspace_manager,
+                global.workspace_manager.connect('active-workspace-changed',
+                    () => this._syncAll())],
             [Main.overview, Main.overview.connect('showing', () => {
                 this._overviewVisible = true;
                 this._syncAll();

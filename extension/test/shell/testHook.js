@@ -276,6 +276,8 @@ export class TestHook {
         this._deviceErrorLogged = false;
         this._alignmentId = 0;
         this._alignment = null;
+        this._workspaceWatches = [];
+        this._workspaceVisibility = null;
     }
 
     // ------------------------------------------------------------------
@@ -330,6 +332,7 @@ export class TestHook {
         }
         this._exported = null;
 
+        this._clearWorkspaceWatches();
         if (this._alignmentId) {
             global.stage.disconnect(this._alignmentId);
             this._alignmentId = 0;
@@ -476,6 +479,7 @@ export class TestHook {
             windows,
             frames: this._frames(),
             window_menus: this._windowMenus(),
+            workspace_visibility: this._workspaceVisibility,
         };
     }
 
@@ -944,6 +948,63 @@ export class TestHook {
         return true;
     }
 
+    _clearWorkspaceWatches() {
+        for (const {actor, id} of this._workspaceWatches) {
+            try {
+                actor.disconnect(id);
+            } catch (_e) {
+                // the actor is gone
+            }
+        }
+        this._workspaceWatches = [];
+    }
+
+    /**
+     * Record whether an SSD frame and its chrome follow their client actor
+     * when the workspace switch animation hides or shows that actor. A frame
+     * left visible after the client hides is the workspace-switch ghost; a
+     * frame still hidden when the client shows leaves a bare window.
+     */
+    _watchWorkspaceVisibility() {
+        this._clearWorkspaceWatches();
+        const probe = {hidden: [], shown: []};
+        this._workspaceVisibility = probe;
+        const tops = new Map();
+        for (const top of global.window_group.get_children()) {
+            if (hasStyleClass(top, 'ssd-frame') && top._ssdWindow)
+                tops.set(top._ssdWindow, top);
+        }
+        for (const actor of global.get_window_actors()) {
+            const win = actor.meta_window;
+            const top = win && tops.get(win);
+            if (!top)
+                continue;
+            let last = Boolean(actor.visible);
+            let id = 0;
+            id = actor.connect('notify::visible', () => {
+                const visible = Boolean(actor.visible);
+                if (visible === last)
+                    return;
+                last = visible;
+                const entry = {
+                    window: win.get_id(),
+                    frame_visible: Boolean(top.visible),
+                    chrome_visible: Boolean(top._ssdChrome?.actor?.visible),
+                    resize_visible: Boolean(top._ssdResizeLayer?.visible),
+                };
+                (visible ? probe.shown : probe.hidden).push(entry);
+                try {
+                    actor.disconnect(id);
+                } catch (_e) {
+                    // the actor is gone
+                }
+                this._workspaceWatches = this._workspaceWatches
+                    .filter(watch => watch.id !== id);
+            });
+            this._workspaceWatches.push({actor, id});
+        }
+    }
+
     SwitchWorkspace(index, create) {
         if (!this._enabled)
             return false;
@@ -958,6 +1019,7 @@ export class TestHook {
         const workspace = manager.get_workspace_by_index(index);
         if (!workspace)
             return false;
+        this._watchWorkspaceVisibility();
         workspace.activate(global.get_current_time());
         return true;
     }

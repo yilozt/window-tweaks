@@ -2396,6 +2396,14 @@ for POINT in "$((CSD_X + CSD_W - 1)) $((CSD_Y + CSD_H - 1))" \
         "$(shot_check avoid "$STATE/csd-square.png" "$1" "$2" 255 85 102 40 &&
             echo 1 || echo 0)"
 done
+# The corner square outside the rounded curve must be covered by the chrome
+# shadow, not left as bare background (the ring strips used to stop at the
+# outline band, leaving a rectangular cutout there).
+CORNER_X=$((CSD_X + 3))
+CORNER_Y=$((CSD_Y + CSD_H - 3))
+check 'the CSD shadow fills the rounded corner square' \
+    "$(shot_check avoid "$STATE/csd-square.png" "$CORNER_X" "$CORNER_Y" \
+        255 255 255 6 && echo 1 || echo 0)" "pixel=$CORNER_X,$CORNER_Y"
 call "$HOOK.WindowClose" probe-custom
 sleep 0.3
 kill "$CSD_SQUARE_PID" 2>/dev/null || true

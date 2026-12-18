@@ -522,8 +522,16 @@ export class WindowChrome {
             return [];
         const pads = this.pads;
         const outline = Math.ceil(state.outlineWidth) + 1;
-        let topH = Math.min(height, pads.top + outline);
-        const bottomH = Math.min(height - topH, pads.bottom + outline);
+        // A rounded corner's cutout lies inside the window's corner square,
+        // up to the corner radius deep on both sides. The top/bottom strips
+        // span the full width, so they must reach that deep inside or the
+        // corner square outside the curve gets no shadow or outline at all.
+        const radii = state.radii ?? [];
+        const topInside = Math.max(outline, radii[0] ?? 0, radii[1] ?? 0);
+        const bottomInside = Math.max(outline, radii[2] ?? 0,
+            radii[3] ?? 0);
+        let topH = Math.min(height, pads.top + topInside);
+        const bottomH = Math.min(height - topH, pads.bottom + bottomInside);
         const middleTop = topH;
         const middleBottom = height - bottomH;
         const middleHeight = middleBottom - middleTop;

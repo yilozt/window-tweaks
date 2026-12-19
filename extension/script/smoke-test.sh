@@ -1010,11 +1010,61 @@ sleep 0.5
 check 'leaving the capsule closes it' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'capsule .* close' && echo 1 || echo 0)"
 
+echo "== hover transparent mode =="
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode hover-transparent
+sleep 0.7
+NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'the transparent chrome drops the reserved strip' \
+    "$([ "$NEW_Y" = "$SLID_Y" ] && echo 1 || echo 0)" \
+    "y=$NEW_Y expected=$SLID_Y"
+check 'the frame switches to the hover transparent chrome' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'chrome .* hover-transparent' && echo 1 || echo 0)"
+HT_BELOW=$(field 'next((f.get("below") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'the transparent frame sits above its client' \
+    "$([ "$HT_BELOW" = probe-default ] && echo 1 || echo 0)" \
+    "below=${HT_BELOW:-none}"
+HT_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'the hover transparent titlebar starts hidden' \
+    "$([ "$HT_BAR" = False ] && echo 1 || echo 0)" \
+    "titlebar_visible=${HT_BAR:-unknown}"
+
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 2))"
+sleep 0.5
+check 'hovering the top edge opens the transparent titlebar' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'transparent .* open' && echo 1 || echo 0)"
+HT_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+HT_X=$(field 'next((f.get("titlebar_x") for f in d.get("frames", []) if f.get("title") == "probe-default"), -1)')
+HT_W=$(field 'next((f.get("titlebar_width") for f in d.get("frames", []) if f.get("title") == "probe-default"), 0)')
+HT_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d.get("frames", []) if f.get("title") == "probe-default"), "")')
+check 'the transparent titlebar covers the window width' \
+    "$([ "$HT_BAR" = True ] && [ "$HT_X" = "$SLID_X" ] &&
+        [ "$HT_W" = "$SLID_W" ] && echo 1 || echo 0)" \
+    "visible=${HT_BAR:-none} x=$HT_X width=$HT_W window=$SLID_X,$SLID_W"
+check 'the transparent titlebar has a transparent background' \
+    "$(printf '%s' "$HT_STYLE" | grep -qF 'background-color: transparent' &&
+        echo 1 || echo 0)" "$HT_STYLE"
+call "$HOOK.CaptureStage" "$STATE/chrome-hover-transparent.png"
+
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 200))"
+sleep 0.5
+check 'leaving the transparent titlebar hides it' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'transparent .* close' && echo 1 || echo 0)"
+HT_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'the transparent titlebar is hidden after leaving' \
+    "$([ "$HT_BAR" = False ] && echo 1 || echo 0)" \
+    "titlebar_visible=${HT_BAR:-unknown}"
+
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode always
 sleep 0.7
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'switching back from the capsule reserves the titlebar strip' \
+check 'switching back from the transparent bar reserves the titlebar strip' \
     "$([ "$NEW_Y" = $((SLID_Y + 37)) ] && echo 1 || echo 0)" "y=$NEW_Y"
 check 'the always chrome is back' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* always' && echo 1 || echo 0)"
@@ -1209,107 +1259,69 @@ check 'the window outline is visible over the client' \
     "visible=${RIM_VISIBLE:-none}"
 PHOTO_WIN=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
 read -r PHOTO_X PHOTO_Y PHOTO_W PHOTO_H <<<"$PHOTO_WIN"
-PHOTO_FRAME=$(field 'next("%d %d %d %d %d %s" % (f["x"], f["y"], f["width"], f["height"], f["titlebar_height"], f["below"] or "") for f in d["frames"] if f["title"] == "probe-photo")')
-read -r _PHOTO_FX PHOTO_FY _PHOTO_FW PHOTO_FH PHOTO_BAR PHOTO_BELOW <<<"$PHOTO_FRAME"
-check 'a photo top floats the bar over the content' \
-    "$([ "$PHOTO_FH" = "$PHOTO_H" ] && [ "$PHOTO_FY" = "$PHOTO_Y" ] &&
-        echo 1 || echo 0)" \
-    "frame=$PHOTO_FY+$PHOTO_FH window=$PHOTO_Y+$PHOTO_H"
-check 'the floating photo bar stays above its client' \
-    "$([ "$PHOTO_BELOW" = "probe-photo" ] && echo 1 || echo 0)" \
-    "below=$PHOTO_BELOW"
+PHOTO_FRAME=$(field 'next("%d %d %d %d %d" % (f["x"], f["y"], f["width"], f["height"], f["titlebar_height"]) for f in d["frames"] if f["title"] == "probe-photo")')
+read -r _PHOTO_FX PHOTO_FY _PHOTO_FW PHOTO_FH PHOTO_BAR <<<"$PHOTO_FRAME"
+check 'a photo top keeps the reserved titlebar strip' \
+    "$([ "$PHOTO_FY" = $((PHOTO_Y - PHOTO_BAR)) ] &&
+        [ "$PHOTO_FH" = $((PHOTO_H + PHOTO_BAR)) ] && echo 1 || echo 0)" \
+    "frame=$PHOTO_FY+$PHOTO_FH window=$PHOTO_Y+$PHOTO_H bar=$PHOTO_BAR"
 check 'the photo top is sampled as non-uniform' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q 'colours .* uniform=no' && echo 1 || echo 0)"
 check 'only the photo top edge is sampled' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q 'colours .* strip=6' && echo 1 || echo 0)"
-call "$HOOK.CaptureStage" "$STATE/photo.png"
-PHOTO_BAR_X=$((PHOTO_X + PHOTO_W / 4))
-check 'the transparent bar shows the photo through' \
-    "$(shot_check same "$STATE/photo.png" "$PHOTO_BAR_X" \
-        $((PHOTO_Y + PHOTO_BAR / 2)) "$PHOTO_BAR_X" \
-        $((PHOTO_Y + PHOTO_BAR + PHOTO_H / 4)) 8 && echo 1 || echo 0)" \
-    "pixel=$PHOTO_BAR_X"
+PHOTO_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f["title"] == "probe-photo"), "")')
+check 'a non-uniform photo top keeps the theme titlebar' \
+    "$(printf '%s' "$PHOTO_STYLE" | grep -qF 'background-color: #' &&
+        ! printf '%s' "$PHOTO_STYLE" | grep -qF 'background-color: transparent' &&
+        echo 1 || echo 0)" "$PHOTO_STYLE"
 
-# High contrast drops the sampled palette; a floating transparent bar would
-# become an opaque accessibility background over the picture. The strip must
-# come back.
-gsettings set org.gnome.desktop.a11y.interface high-contrast true
-sleep 0.9
-PHOTO_WIN_HC=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
-read -r _PHOTO_X_HC PHOTO_Y_HC _PHOTO_W_HC PHOTO_H_HC <<<"$PHOTO_WIN_HC"
-PHOTO_FRAME_HC=$(field 'next("%d %d %d %d %d %s" % (f["x"], f["y"], f["width"], f["height"], f["titlebar_height"], f["below"] or "") for f in d["frames"] if f["title"] == "probe-photo")')
-read -r _PHOTO_FX_HC PHOTO_FY_HC _PHOTO_FW_HC PHOTO_FH_HC PHOTO_BAR_HC _PHOTO_BELOW_HC <<<"$PHOTO_FRAME_HC"
-check 'high contrast keeps the photo strip reserved' \
-    "$([ "$PHOTO_Y_HC" = $((PHOTO_Y + PHOTO_BAR)) ] &&
-        [ "$PHOTO_FY_HC" = $((PHOTO_Y_HC - PHOTO_BAR_HC)) ] &&
-        [ "$PHOTO_FH_HC" = $((PHOTO_H_HC + PHOTO_BAR_HC)) ] &&
-        echo 1 || echo 0)" \
-    "window=$PHOTO_Y_HC frame=$PHOTO_FY_HC+$PHOTO_FH_HC bar=$PHOTO_BAR_HC"
-gsettings set org.gnome.desktop.a11y.interface high-contrast false
-sleep 0.9
-PHOTO_WIN_FC=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
-read -r _PHOTO_X_FC PHOTO_Y_FC _PHOTO_W_FC PHOTO_H_FC <<<"$PHOTO_WIN_FC"
-PHOTO_FRAME_FC=$(field 'next("%d %d %d %d %d %s" % (f["x"], f["y"], f["width"], f["height"], f["titlebar_height"], f["below"] or "") for f in d["frames"] if f["title"] == "probe-photo")')
-read -r _PHOTO_FX_FC PHOTO_FY_FC _PHOTO_FW_FC PHOTO_FH_FC PHOTO_BAR_FC _PHOTO_BELOW_FC <<<"$PHOTO_FRAME_FC"
-check 'leaving high contrast floats the photo again' \
-    "$([ "$PHOTO_FY_FC" = "$PHOTO_Y_FC" ] &&
-        [ "$PHOTO_FH_FC" = "$PHOTO_H_FC" ] && echo 1 || echo 0)" \
-    "frame=$PHOTO_FY_FC+$PHOTO_FH_FC window=$PHOTO_Y_FC+$PHOTO_H_FC"
+MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
 sleep 0.7
-PHOTO_WIN2=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
-read -r _PHOTO_X2 PHOTO_Y2 _PHOTO_W2 PHOTO_H2 <<<"$PHOTO_WIN2"
-PHOTO_FRAME2=$(field 'next("%d %d %d %d %d %s" % (f["x"], f["y"], f["width"], f["height"], f["titlebar_height"], f["below"] or "") for f in d["frames"] if f["title"] == "probe-photo")')
-read -r _PHOTO_FX2 PHOTO_FY2 _PHOTO_FW2 PHOTO_FH2 PHOTO_BAR2 _PHOTO_BELOW2 <<<"$PHOTO_FRAME2"
-check 'turning sampling off reserves the photo strip' \
-    "$([ "$PHOTO_Y2" = $((PHOTO_Y + PHOTO_BAR)) ] &&
-        [ "$PHOTO_FY2" = $((PHOTO_Y2 - PHOTO_BAR2)) ] &&
-        [ "$PHOTO_FH2" = $((PHOTO_H2 + PHOTO_BAR2)) ] &&
+PHOTO_WIN_OFF=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
+PHOTO_FRAME_OFF=$(field 'next("%d %d %d %d" % (f["x"], f["y"], f["width"], f["height"]) for f in d["frames"] if f["title"] == "probe-photo")')
+check 'turning sampling off keeps the photo window in place' \
+    "$([ "$PHOTO_WIN_OFF" = "$PHOTO_WIN" ] && [ "$PHOTO_FRAME_OFF" = "$_PHOTO_FX $PHOTO_FY $_PHOTO_FW $PHOTO_FH" ] &&
         echo 1 || echo 0)" \
-    "window=$PHOTO_Y2 frame=$PHOTO_FY2+$PHOTO_FH2 bar=$PHOTO_BAR2"
+    "window=$PHOTO_WIN_OFF frame=$PHOTO_FRAME_OFF before=$PHOTO_WIN"
 
-# A half-tiled window owns Mutter's rect. Turning sampling on for its photo
-# top must float the bar over that rect, never move the client up a bar.
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
+sleep 0.7
+PHOTO_WIN_ON=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
+PHOTO_FRAME_ON=$(field 'next("%d %d %d %d" % (f["x"], f["y"], f["width"], f["height"]) for f in d["frames"] if f["title"] == "probe-photo")')
+check 'turning sampling on keeps the photo window in place' \
+    "$([ "$PHOTO_WIN_ON" = "$PHOTO_WIN" ] && [ "$PHOTO_FRAME_ON" = "$_PHOTO_FX $PHOTO_FY $_PHOTO_FW $PHOTO_FH" ] &&
+        echo 1 || echo 0)" \
+    "window=$PHOTO_WIN_ON frame=$PHOTO_FRAME_ON before=$PHOTO_WIN"
+
+# A half-tiled window owns Mutter's rect and hides its titlebar; sampling
+# must not move it or bring a floating bar back.
 call "$HOOK.SetMaximizeFlags" probe-photo true false
 sleep 0.8
 PHOTO_TILE=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
 MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
+sleep 0.5
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
-for _ in $(seq 1 80); do
-    tail -n +$((MARK + 1)) "$LOG" | grep -q 'sampled .* overlay' && break
-    sleep 0.1
-done
-PHOTO_FLOAT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
-PHOTO_FRAME_FLOAT=$(field 'next("%d %d %d %d %d" % (f["x"], f["y"], f["width"], f["height"], f["titlebar_height"]) for f in d["frames"] if f["title"] == "probe-photo")')
-read -r _PHOTO_FFX PHOTO_FFY _PHOTO_FFW PHOTO_FFH _PHOTO_FBAR <<<"$PHOTO_FRAME_FLOAT"
-read -r _PHOTO_TX PHOTO_TY _PHOTO_TW PHOTO_TH <<<"$PHOTO_TILE"
-check 'sampling does not move a half-tiled window' \
-    "$([ "$PHOTO_FLOAT" = "$PHOTO_TILE" ] && echo 1 || echo 0)" \
-    "tile=$PHOTO_TILE sampled=$PHOTO_FLOAT"
-check 'a half-tiled sampled bar follows the tile rect' \
-    "$([ "$PHOTO_FFY" = "$PHOTO_TY" ] && [ "$PHOTO_FFH" = "$PHOTO_TH" ] &&
-        echo 1 || echo 0)" \
-    "frame=$PHOTO_FFY+$PHOTO_FFH tile=$PHOTO_TY+$PHOTO_TH"
+sleep 0.7
+PHOTO_TILE_ON=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
+check 'sampling does not move a half-tiled photo window' \
+    "$([ "$PHOTO_TILE_ON" = "$PHOTO_TILE" ] && echo 1 || echo 0)" \
+    "tile=$PHOTO_TILE sampled=$PHOTO_TILE_ON"
 PHOTO_TILE_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-photo"), None)')
 check 'a sampled half-tiled window hides its titlebar' \
     "$([ "$PHOTO_TILE_BAR" = False ] && echo 1 || echo 0)" \
     "titlebar_visible=${PHOTO_TILE_BAR:-unknown}"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
-sleep 0.7
-PHOTO_AFTER=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
-check 'turning sampling off keeps the half-tiled rect' \
-    "$([ "$PHOTO_AFTER" = "$PHOTO_TILE" ] && echo 1 || echo 0)" \
-    "tile=$PHOTO_TILE after=$PHOTO_AFTER"
-# The reserved flag must survive the tile: Mutter's normal rect already
-# contains the strip, so un-tiling must not reserve a second one.
+sleep 0.5
 call "$HOOK.SetMaximizeFlags" probe-photo false false
 sleep 0.8
 PHOTO_RESTORED=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
 check 'un-tiling keeps the reserved photo position' \
-    "$([ "$PHOTO_RESTORED" = "$PHOTO_WIN2" ] && echo 1 || echo 0)" \
-    "reserved=$PHOTO_WIN2 restored=$PHOTO_RESTORED"
+    "$([ "$PHOTO_RESTORED" = "$PHOTO_WIN" ] && echo 1 || echo 0)" \
+    "reserved=$PHOTO_WIN restored=$PHOTO_RESTORED"
 call "$HOOK.WindowClose" probe-photo
 sleep 0.4
 kill -- "-$PHOTO_PROXY_PID" 2>/dev/null || true
@@ -1699,9 +1711,24 @@ W2W_BAR=$((W2W_FH - FH))
 check 'the frame stays visible in fullscreen to window' \
     "$([ "$W2W_VISIBLE" = yes ] && echo 1 || echo 0)" \
     "visible=${W2W_VISIBLE:-unknown}"
-check 'fullscreen to window keeps the titlebar strip' \
-    "$([ "$W2W_BAR" -ge 30 ] && [ "$W2W_BAR" -le 50 ] && echo 1 || echo 0)" \
+check 'fullscreen to window drops the reserved titlebar strip' \
+    "$([ "$W2W_BAR" = 0 ] && echo 1 || echo 0)" \
     "bar=$W2W_BAR"
+W2W_TBAR=$(field 'next((f.get("titlebar_height") for f in d["frames"] if f.get("title") == "probe-default"), 0)')
+W2W_HIDDEN=$(field 'next((f.get("titlebar_visible") for f in d["frames"] if f.get("title") == "probe-default"), None)')
+check 'fullscreen to window starts with the transparent titlebar hidden' \
+    "$([ "$W2W_HIDDEN" = False ] && echo 1 || echo 0)" \
+    "titlebar_visible=${W2W_HIDDEN:-unknown}"
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((FX + FW / 2))" "$((FY + 2))"
+sleep 0.5
+check 'hovering the top edge opens the fullscreen titlebar' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'transparent .* open' && echo 1 || echo 0)"
+W2W_BAR_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+check 'the fullscreen titlebar is transparent' \
+    "$(printf '%s' "$W2W_BAR_STYLE" | grep -qF 'background-color: transparent' &&
+        echo 1 || echo 0)" "$W2W_BAR_STYLE"
+call "$HOOK.CaptureStage" "$STATE/w2w-overlay.png"
 W2W_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
 check 'fullscreen to window keeps the content effect' \
     "$([ "${W2W_EFFECTS:-0}" -ge 1 ] && echo 1 || echo 0)" \
@@ -1719,11 +1746,12 @@ check 'the panel stays visible for a window-sized fullscreen' \
 
 DX=60
 DY=30
-call "$HOOK.PointerMove" "$((FX + FW / 2))" "$((FY - 19))"
+W2W_BAR_Y=$((FY + W2W_TBAR / 2))
+call "$HOOK.PointerMove" "$((FX + FW / 2))" "$W2W_BAR_Y"
 sleep 0.1
 call "$HOOK.PointerButton" 1 true
 sleep 0.2
-call "$HOOK.PointerMove" $((FX + FW / 2 + DX)) $((FY - 19 + DY))
+call "$HOOK.PointerMove" $((FX + FW / 2 + DX)) $((W2W_BAR_Y + DY))
 sleep 0.2
 call "$HOOK.PointerButton" 1 false
 sleep 0.5
@@ -1778,8 +1806,10 @@ check 'leaving fullscreen keeps the mode armed' \
 call "$HOOK.SetFullscreen" probe-default true
 sleep 0.7
 MARK=$(wc -l < "$LOG")
-call "$HOOK.PointerMove" "$((NX + NW / 2))" "$((NY - 19))"
-call "$HOOK.PointerClick" "$((NX + NW / 2))" "$((NY - 19))" 3
+call "$HOOK.PointerMove" "$((NX + NW / 2))" "$((NY + 2))"
+sleep 0.5
+call "$HOOK.PointerMove" "$((NX + NW / 2))" "$((NY + W2W_TBAR / 2))"
+call "$HOOK.PointerClick" "$((NX + NW / 2))" "$((NY + W2W_TBAR / 2))" 3
 sleep 0.5
 call "$HOOK.ActivateWindowMenuItem" 'Fullscreen to Window'
 sleep 0.8
@@ -1874,14 +1904,21 @@ check 'the panel stays visible for a CSD window-sized fullscreen' \
     "panel=${C_PANEL:-unknown}"
 call "$HOOK.CaptureStage" "$STATE/csd-w2w-fullscreen.png"
 
-# The CSD window has no titlebar of its own in fullscreen; the frame's hover
-# capsule appears at the top edge and is the drag handle.
+# The CSD window has no titlebar of its own in fullscreen; the frame's
+# transparent hover bar appears at the top edge and is the drag handle.
+MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((CX + CW / 2))" "$((CY + 3))"
 sleep 0.6
 call "$HOOK.CaptureStage" "$STATE/csd-w2w-capsule.png"
+check 'hovering the top edge opens the CSD fullscreen titlebar' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'transparent .* open' && echo 1 || echo 0)"
 C_BAR=$(field 'next(("yes" if f.get("titlebar_visible") else "no") for f in d.get("frames", []) if f.get("title") == "probe-custom")')
-check 'the CSD mode capsule opens on the top edge' \
+check 'the CSD mode transparent bar opens on the top edge' \
     "$([ "$C_BAR" = yes ] && echo 1 || echo 0)" "bar=${C_BAR:-unknown}"
+C_BAR_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d.get("frames", []) if f.get("title") == "probe-custom"), "")')
+check 'the CSD fullscreen titlebar is transparent' \
+    "$(printf '%s' "$C_BAR_STYLE" | grep -qF 'background-color: transparent' &&
+        echo 1 || echo 0)" "$C_BAR_STYLE"
 C_BAR_Y=$((CY + 24))
 call "$HOOK.PointerMove" "$((CX + CW / 2))" "$C_BAR_Y"
 call "$HOOK.PointerButton" 1 true

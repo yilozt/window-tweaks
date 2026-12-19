@@ -192,7 +192,6 @@ export class Frame {
         this._destroyed = false;
         this._closing = false;
         this._overlay = false;
-        this._sampledOverlay = false;
         this._snap = null;
         this._preview = null;
         this._resizeLayer = null;
@@ -211,8 +210,9 @@ export class Frame {
         this._chromeActive = !this._chromeOnly;
         this._onModeChanged = options.onModeChanged ?? null;
         this._chromeMode = this._chromeOnly
-            ? 'capsule'
-            : (['border', 'sliding', 'capsule'].includes(options.chromeMode)
+            ? 'hover-transparent'
+            : (['border', 'sliding', 'capsule', 'hover-transparent']
+                .includes(options.chromeMode)
                 ? options.chromeMode
                 : 'always');
         this._baseHeight = options.height ?? TITLEBAR_HEIGHT;
@@ -240,6 +240,7 @@ export class Frame {
         // fullscreen toplevel to, the last normal rect used as that target,
         // and the external constraint that enforces it.
         this._windowFullscreen = false;
+        this._overlayTitlebar = false;
         this._windowRect = null;
         this._normalRect = null;
         this._windowRectDirty = false;
@@ -614,7 +615,7 @@ export class Frame {
      */
     _onGrabOpBegin(op) {
         if (!this.reserved || this._overlay || this._compactMode() ||
-            this._sampledOverlay || this._squareState())
+            this._titlebarOverlayActive() || this._squareState())
             return;
         if (op !== Meta.GrabOp.RESIZING_N &&
             op !== Meta.GrabOp.RESIZING_NW &&
@@ -659,9 +660,10 @@ export class Frame {
                 y: Math.round(source.y), width, height});
         }
         // The reserved titlebar lies above the client and has to stay on the
-        // work area too; a compact chrome floats over the client and needs
-        // no room above it.
-        const bar = this._compactMode() ? 0 : this.height;
+        // work area too; a compact or transparent-overlay chrome floats over
+        // the client and needs no room above it.
+        const bar = this._compactMode() || this._titlebarOverlayActive()
+            ? 0 : this.height;
         width = Math.min(width, area.width);
         height = Math.min(height, Math.max(minHeight, area.height - bar));
         const x = Math.min(Math.max(Math.round(source.x), area.x),
@@ -1111,7 +1113,7 @@ export class Frame {
             return null;
         const sampled = this._contentColors;
         if (!sampled?.partition || !sampled.uniform ||
-            this._sampledOverlay || this._floatingBar())
+            this._titlebarOverlayActive() || this._floatingBar())
             return null;
         return sampled.partition;
     }
@@ -1160,7 +1162,8 @@ export class Frame {
      * covers the top of the client content with its own background.
      */
     _titlebarOverlap() {
-        if (this._compactMode() || this._sampledOverlay || this._overlay)
+        if (this._compactMode() || this._titlebarOverlayActive() ||
+            this._overlay)
             return 0;
         return TITLEBAR_OVERLAP;
     }
@@ -1200,7 +1203,7 @@ export class Frame {
                 height);
         }
         bg.visible = Boolean(this.titlebar?.visible) &&
-            !this._sampledOverlay && !this._floatingBar();
+            !this._titlebarOverlayActive() && !this._floatingBar();
     }
 
     /**
@@ -1226,15 +1229,17 @@ export class Frame {
         const systemBg = focused ? system?.headerbarBg
             : (system?.headerbarBackdrop ?? system?.headerbarBg);
         const partition = this._partitionData();
+        const overlayTitlebar = this._titlebarOverlayActive();
         let bg = sampled?.titlebarBg ?? themeBg ?? systemBg;
         // A transparent headerbar means "let the window background show", as
         // GTK does. A reserved strip has no client under it, so it takes the
-        // window colour; a sampled floating bar really shows the content.
-        if (partition) {
+        // window colour; the overlay titlebar really shows the content.
+        if (overlayTitlebar) {
+            bg = 'transparent';
+        } else if (partition) {
             // The partition background widgets paint the column bands.
             bg = 'transparent';
-        } else if (!this._sampledOverlay &&
-            (bg === 'transparent' || isTransparent(bg))) {
+        } else if (bg === 'transparent' || isTransparent(bg)) {
             bg = style?.windowBg ?? system?.windowBg ??
                 this._systemStyle?.palette?.[this._themeMode === 'dark'
                     ? 'dark' : 'light']?.windowBg ?? bg;
@@ -1256,8 +1261,8 @@ export class Frame {
         const padding = `padding: ${metrics?.titlebarPadding ?? '0 6px'};`;
         // A sampled bar takes the colour of the content's top edge, so the
         // seam is invisible and no separator is drawn.
-        const shade = this._floatingBar() || this._autoColors
-            ? null : this._titlebarShade();
+        const shade = this._floatingBar() || this._autoColors ||
+            this._titlebarOverlayActive() ? null : this._titlebarShade();
         // High contrast draws its own separator as a border, so the controls
         // keep the CSS palette there.
         const contrast = this._themeMode === 'hc' ? null : chromeContrast(fg);
@@ -1432,7 +1437,7 @@ export class Frame {
         if (this._square)
             return [0, 0, 0, 0];
         const flush = this._flushBottom();
-        if (this._sampledOverlay)
+        if (this._titlebarOverlayActive())
             return [this._radii[0], this._radii[1],
                 flush ? 0 : this._radii[2], flush ? 0 : this._radii[3]];
         if (this._compactMode())
@@ -1446,9 +1451,9 @@ export class Frame {
     _barAbove() {
         if (this._windowFullActive())
             return !this._compactMode() && !this._overlay &&
-                !this._sampledOverlay && !this.win.minimized;
+                !this._titlebarOverlayActive() && !this.win.minimized;
         return !this._compactMode() && !this._overlay &&
-            !this._sampledOverlay &&
+            !this._titlebarOverlayActive() &&
             !this.win.is_maximized() && !this.win.is_fullscreen() &&
             !this.win.minimized;
     }
@@ -1459,6 +1464,19 @@ export class Frame {
 
     _capsuleMode() {
         return this._chromeMode === 'capsule';
+    }
+
+    _transparentHoverMode() {
+        return this._chromeMode === 'hover-transparent';
+    }
+
+    /**
+     * Whether the titlebar floats transparently over the full client rect:
+     * the hover-transparent chrome mode and the fullscreen-to-window mode
+     * both use this geometry.
+     */
+    _titlebarOverlayActive() {
+        return this._transparentHoverMode() || this._windowFullActive();
     }
 
     /**
@@ -1486,7 +1504,8 @@ export class Frame {
     }
 
     _hoverPollMode() {
-        return this._sliding() || this._capsuleMode() || this._borderMode();
+        return this._sliding() || this._capsuleMode() ||
+            this._borderMode() || this._titlebarOverlayActive();
     }
 
     /**
@@ -1514,9 +1533,8 @@ export class Frame {
      * geometry.
      */
     _setChromeMode(mode) {
-        const next = ['border', 'sliding', 'capsule'].includes(mode)
-            ? mode
-            : 'always';
+        const next = ['border', 'sliding', 'capsule', 'hover-transparent']
+            .includes(mode) ? mode : 'always';
         if (next === this._chromeMode)
             return;
         // A drag or snap owning the hidden titlebar must not outlive the mode.
@@ -1531,22 +1549,22 @@ export class Frame {
         else
             this.titlebar.remove_style_class_name('ssd-frame-floating');
         this.title.visible = this._showTitle && !this._borderMode();
-        if (this._compactMode()) {
+        const noStrip = this._compactMode() || this._titlebarOverlayActive();
+        if (this._compactMode())
             this.actor.add_style_class_name('ssd-frame-border');
+        else
+            this.actor.remove_style_class_name('ssd-frame-border');
+        if (noStrip) {
             this.titlebar.visible = false;
             if (this.reserved && !this._overlay && !this._squareState() &&
-                !this.win.minimized) {
+                !this._windowFullActive() && !this.win.minimized) {
                 const r = this.win.get_frame_rect();
                 this._moveFrame(r.x, r.y - this.height);
             }
             this.reserved = false;
         } else {
-            this.actor.remove_style_class_name('ssd-frame-border');
             this.titlebar.visible = !this._titlebarHidden();
-            // A sampled floating bar owns the whole client; reserving first
-            // would move the window down and straight back up.
-            if (!this._wantSampledOverlay())
-                this._reserve();
+            this._reserve();
         }
         this.titlebar.translation_y = 0;
         this.titlebar.opacity = 255;
@@ -1615,9 +1633,6 @@ export class Frame {
         console.log(`[ssd-frame-shell] sampling ${this.win.get_id()} ` +
             `${enabled ? 'on' : 'off'}`);
         if (enabled) {
-            // Start reserved until the first sample says whether the top edge
-            // is a fixed colour; that keeps an app's header visible.
-            this._syncSampledOverlay();
             this._reserve();
             this._titlebarStyle = null;
             this._shadowSource = null;
@@ -1633,8 +1648,6 @@ export class Frame {
         this._contentColors = null;
         this._resamplePending = false;
         this._sampleKey = null;
-        // A floating sampled bar goes back to the reserved strip.
-        this._syncSampledOverlay();
         console.log(`[ssd-frame-shell] colours ${this.win.get_id()} off`);
         this._titlebarStyle = null;
         this._shadowSource = null;
@@ -1770,9 +1783,9 @@ export class Frame {
 
     /**
      * Read the window's top edge and derive the titlebar palette. A uniform
-     * strip tints the bar with its exact colour; a photo or a video keeps the
-     * bar transparent so the theme background shows. The sample is repeated
-     * while the window is visible, because the content can change.
+     * strip tints the reserved bar with its exact colour; a photo, video or
+     * translucent strip keeps the theme titlebar. The sample is repeated while
+     * the window is visible, because the content can change.
      */
     async _sampleContent(retried = false, fromDamage = false) {
         if (this._destroyed || !this._autoColors || this._sampling)
@@ -1808,7 +1821,7 @@ export class Frame {
         }
         // A lone different frame is a menu, a blink or a repaint, not a new
         // look. Hold it until the next sample agrees, so the bar does not
-        // jump between a reserved and a floating strip. A playing video can
+        // jump between a sampled and a theme palette. A playing video can
         // look like a fixed band in one frame; comparing the cells with the
         // previous sample tells it apart from a titlebar.
         const verdict = stripVerdict(sample, this._sampleCells);
@@ -1832,17 +1845,19 @@ export class Frame {
         // animation followed by the normal band must not look like two moving
         // samples in a row and flip the bar.
         this._sampleCells = sample.cells ?? null;
-        // The accepted look, not the raw sample, decides the geometry and the
-        // bar: an unclear sample only refreshes the colour of the current
-        // reserved or floating bar.
+        // The accepted look, not the raw sample, decides the palette: an
+        // unclear sample only refreshes the current colour.
         const uniform = confirmed.kind === 'uniform';
         const partition = uniform && sample.partition
             ? sample.partition : null;
         const derived = deriveChromeColors(sample.color);
         const titlebarBg = uniform
-            ? toHex(sample.color) : 'transparent';
+            ? toHex(sample.color) : 'theme';
         const titlebarFg = derived.dark ? '#ffffff' : '#1e1e1e';
-        this._contentColors = {
+        // A fixed top edge tints the reserved bar. A picture, video or
+        // translucent strip keeps the reserved bar and the theme palette;
+        // only the explicit hover-transparent mode floats it over content.
+        this._contentColors = uniform ? {
             ...derived,
             titlebarBg,
             titlebarFg,
@@ -1850,10 +1865,8 @@ export class Frame {
             partition,
             coverage: sample.coverage,
             average: sample.average,
-        };
-        // A fixed top edge keeps the strip; a picture moves the bar over it.
-        this._syncSampledOverlay();
-        const {dark, border} = this._contentColors;
+        } : null;
+        const {dark, border} = uniform ? this._contentColors : derived;
         const partitionKey = partition
             ? partition.segments.map(segment =>
                 `${segment.role}:${segment.start.toFixed(4)}:` +
@@ -1914,9 +1927,6 @@ export class Frame {
             this._themeMode = mode;
             console.log(`[ssd-frame-shell] theme ${this.win.get_id()} ${mode}`);
         }
-        // A high-contrast switch must also give a floating sampled bar its
-        // reserved strip back, before the colours are applied.
-        this._syncSampledOverlay();
         // The sampled palette is skipped in high contrast, so a theme switch
         // has to reapply the titlebar colours as well.
         this._applyTitlebarStyle();
@@ -1926,7 +1936,7 @@ export class Frame {
     /** Whether the frame actor paints above its client actor. */
     _frameAboveClient() {
         return !this._compactMode() || this._overlay ||
-            this._sampledOverlay || this._capsuleMode() ||
+            this._titlebarOverlayActive() || this._capsuleMode() ||
             this._borderRevealed();
     }
 
@@ -2074,8 +2084,8 @@ export class Frame {
     }
 
     _reserve() {
-        if (this.reserved || this._compactMode() || this._sampledOverlay ||
-            this._windowFullActive())
+        if (this.reserved || this._compactMode() ||
+            this._titlebarOverlayActive() || this._windowFullActive())
             return;
         // A maximized, fullscreen or half-tiled window owns the rect Mutter
         // gave it; its chrome must not move it out of that rect.
@@ -2129,82 +2139,12 @@ export class Frame {
         }
     }
 
-    /**
-     * A sampled window whose top has no fixed colour has nothing to sit above:
-     * a photo or a video has no edge the bar can match. That bar floats over
-     * the content and stays transparent, so the picture shows through. A
-     * solid top edge keeps the reserved strip, so an app's own header is
-     * never covered.
-     */
-    _wantSampledOverlay() {
-        // High contrast drops the sampled palette, so a floating bar would be
-        // an opaque accessibility background over the content. Keep the
-        // reserved strip there.
-        return this._autoColors && this._themeMode !== 'hc' &&
-            !this._compactMode() && !this.win.is_fullscreen() &&
-            this._sampleKind === 'pattern';
-    }
-
-    /**
-     * Switch between the reserved strip and the transparent floating bar.
-     * The client moves by the bar height, so the bar always sits next to the
-     * same content: above it when the top is a fixed colour, over it when it
-     * is a picture.
-     */
-    _setSampledOverlay(overlay) {
-        if (this._destroyed || overlay === this._sampledOverlay)
-            return;
-        const before = this.win.get_frame_rect();
-        this._sampledOverlay = overlay;
-        if (overlay) {
-            // A tiled/maximized window keeps the reserved flag: Mutter's
-            // saved normal rect still contains the strip, and clearing it
-            // would reserve a second strip on unmaximize/un-tile. Only a
-            // window we actually move up gives the flag up.
-            if (this.reserved && !this._squareState() &&
-                !this.win.is_fullscreen() && !this.win.minimized) {
-                const r = this.win.get_frame_rect();
-                this._moveFrame(r.x, r.y - this.height);
-                this.reserved = false;
-                console.log(`[ssd-frame-shell] immerse ` +
-                    `${this.win.get_id()} y ${r.y} -> ` +
-                    `${r.y - this.height}`);
-            }
-        } else {
-            this._reserve();
-        }
-        // A sample can flip the geometry while the bar is being dragged; keep
-        // the grab baseline on the moved window so the next motion does not
-        // pull it back by a bar height.
-        if (this._drag) {
-            const after = this.win.get_frame_rect();
-            this._drag.winY += after.y - before.y;
-        }
-        this._titlebarStyle = null;
-        this._shadowSource = null;
-        this._lastLayout = null;
-        this.restack();
-        this._applyTitlebarStyle();
-        this._applyFrameStyle();
-        this._layout();
-        if (this._drag) {
-            this._drag.overlay = this._overlay;
-            this._drag.immersive = overlay;
-        }
-        console.log(`[ssd-frame-shell] sampled ${this.win.get_id()} ` +
-            `${overlay ? 'overlay' : 'reserved'}`);
-    }
-
-    _syncSampledOverlay() {
-        this._setSampledOverlay(this._wantSampledOverlay());
-    }
-
     _overlayMode() {
         if (this.win.is_fullscreen())
             return false;
-        // A sampled floating bar covers the whole client; it is not the
-        // strip-sized overlay of a tiled or top-edge window.
-        if (this._sampledOverlay)
+        // A transparent overlay titlebar owns the whole client rect; it is
+        // not the strip-sized overlay of a tiled or top-edge window.
+        if (this._titlebarOverlayActive())
             return false;
         // The sliding bar has no reserved strip; it floats over the content
         // while it is out (or still retracting).
@@ -2352,9 +2292,9 @@ export class Frame {
         let frameY;
         let frameWidth;
         let frameHeight;
-        if (this._sampledOverlay) {
-            // A sampled floating bar: the frame follows the whole client, so
-            // the transparent bar shows the picture underneath.
+        if (this._titlebarOverlayActive()) {
+            // A transparent overlay titlebar: the frame follows the whole
+            // client rect so the bar shows the content underneath.
             frameX = r.x;
             frameY = r.y;
             frameWidth = width;
@@ -2411,7 +2351,14 @@ export class Frame {
             this._chrome.layout(chromeRect, {texelScale});
             this._syncChromeFollow();
         }
-        if (this._floatingBar()) {
+        if (this._titlebarOverlayActive()) {
+            this._capsuleGeometry = {x: 0, y: 0, width,
+                height: this.height};
+            this.titlebar.visible = !titlebarHidden &&
+                (this._capsuleOpen || this._capsuleClosing);
+            this.titlebar.set_position(0, 0);
+            this.titlebar.set_size(width, this.height);
+        } else if (this._floatingBar()) {
             // A pill floating over the top of the content, inside the outline:
             // the capsule centres the title pill, the compact border keeps a
             // small controls cluster against the top-right (top-left in RTL).
@@ -2882,8 +2829,10 @@ export class Frame {
      * costs the client any geometry.
      */
     _updateCapsule(x, y) {
-        if (this._destroyed || this._closing || !this._floatingBar() ||
-            this._drag || this._capsuleClosing)
+        if (this._destroyed || this._closing || this._drag ||
+            this._capsuleClosing)
+            return;
+        if (!this._floatingBar() && !this._titlebarOverlayActive())
             return;
         if (this._titlebarHidden()) {
             this._closeCapsule(true);
@@ -2974,9 +2923,11 @@ export class Frame {
         });
     }
 
-    /** The log name of the floating pill for the current chrome mode. */
+    /** The log name of the floating pill or transparent overlay bar. */
     _pillName() {
-        return this._borderMode() ? 'cluster' : 'capsule';
+        if (this._borderMode())
+            return 'cluster';
+        return this._capsuleMode() ? 'capsule' : 'transparent';
     }
 
     _buildResizeLayer() {
@@ -3145,7 +3096,7 @@ export class Frame {
             return;
         const r = this.win.get_frame_rect();
         const border = this._compactMode() ? this._borderWidth() : 0;
-        const floating = this._overlay || this._sampledOverlay;
+        const floating = this._overlay || this._titlebarOverlayActive();
         const top = floating
             ? r.y
             : (this._compactMode() ? r.y - border : r.y - this.height);
@@ -3282,7 +3233,17 @@ export class Frame {
             this._closeCapsule(true);
             return;
         }
-        this._syncSampledOverlay();
+        const overlayTitlebar = this._titlebarOverlayActive();
+        if (overlayTitlebar !== this._overlayTitlebar) {
+            this._overlayTitlebar = overlayTitlebar;
+            this._closeCapsule(true);
+            this._closeSlide(true);
+            this._titlebarStyle = null;
+            this._shadowSource = null;
+            this._applyTitlebarStyle();
+            this._applyFrameStyle();
+            this.restack();
+        }
         const win = this.win;
         // Do not call showing_on_its_workspace(): Mutter asserts when the
         // window is being unmanaged and its workspace list is already gone.
@@ -3323,13 +3284,13 @@ export class Frame {
             this._closeCapsule(true);
         }
         this._layout();
-        // A window that was floating (sampled) or created maximized has no
-        // strip; once it leaves maximize/fullscreen it must get one, or the
+        // A window created maximized or in an overlay/no-strip mode has no
+        // strip; once it leaves that state it must get one, or the
         // reserved titlebar would sit above Mutter's frame rect. A window
         // fullscreened into its own rect keeps the strip it already had.
         if (!this._square && !win.minimized && !this.reserved &&
-            !this._sampledOverlay && !this._compactMode() && !this._overlay &&
-            !this._windowFullActive()) {
+            !this._titlebarOverlayActive() && !this._compactMode() &&
+            !this._overlay && !this._windowFullActive()) {
             const before = this.win.get_frame_rect();
             this._reserve();
             // A reserve during a drag moves the window; keep the grab
@@ -3358,6 +3319,10 @@ export class Frame {
         }
         if (visible)
             this._ensureSample();
+        if (this._hoverPollMode() && this.actor.visible)
+            this._startHoverTimer();
+        else
+            this._stopHoverTimer();
     }
 
     /**
@@ -3435,7 +3400,7 @@ export class Frame {
         const [x, y] = event.get_coords();
         const rect = this.win.get_frame_rect();
         this._drag = {x, y, winX: rect.x, winY: rect.y, winW: rect.width,
-            overlay: this._overlay, immersive: this._sampledOverlay};
+            overlay: this._overlay, immersive: this._titlebarOverlayActive()};
         if (!this._preview) {
             this._preview = new St.Widget({
                 style_class: 'ssd-snap-preview',

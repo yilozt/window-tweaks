@@ -554,7 +554,7 @@ export class TestHook {
                 continue;
             let offsetX = 0;
             let offsetY = 0;
-            if (frame._sampledOverlay || frame._overlay) {
+            if (frame._titlebarOverlayActive() || frame._overlay) {
                 offsetX = 0;
                 offsetY = 0;
             } else if (frame._compactMode()) {

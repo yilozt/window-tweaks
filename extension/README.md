@@ -28,15 +28,16 @@ Current behaviour:
   titlebar drawn as a centred pill floating over the top of the content; it
   fades in when the pointer reaches the top edge or the pill and fades out
   when it leaves both (at once with the Shell's animations off);
+- `chrome-mode=hover-transparent`: reserves no strip and overlays a
+  transparent full-width titlebar on the content; it appears when the pointer
+  reaches the top edge or the bar and hides when the pointer leaves;
 - `auto-colors`: sample the window's first six pixels while it is visible
   and follow the top edge. A fixed colour keeps the reserved strip and tints
-  the titlebar; a photo, a video or a translucent strip moves the bar over the
-  top of the content, where it stays transparent and shows the picture
-  through. A leading colour that is clearly ahead of the rest counts as fixed
-  even when it is only about 40 % of the strip, and one odd sample is held
-  until the next one agrees, so a single repaint cannot flip the bar. A strip
-  whose cells move between samples is a playing video even when one frame
-  looks like a dark fixed band, so it floats too. Either
+  the titlebar; a leading colour that is clearly ahead of the rest counts as
+  fixed even when it is only about 40 % of the strip, and one odd sample is
+  held until the next sample agrees, so a single repaint cannot change it. A
+  photo, a video or a translucent strip keeps the reserved strip and the
+  theme titlebar. Either
   way no headerbar separator is drawn. A flat application layout of
   sidebar + divider + content (sidebar on either physical side, so LTR and
   RTL both work) is recognized even when the columns use close dark shades:
@@ -81,16 +82,17 @@ Current behaviour:
   their sensitivity and the grab;
 - the window menu's "Fullscreen to Window" entry pins a fullscreen toplevel to
   its window instead of the monitor: the client keeps the fullscreen state,
-  so a fullscreen video or page fills the client area, while the titlebar,
-  the rounded corners, dragging and edge resizing stay, and the top panel
-  stays visible. The frame enforces the window rect with a
+  so a fullscreen video or page fills the window rect, while a transparent
+  full-width titlebar overlays it on top-edge hover for dragging and controls,
+  the rounded corners and edge resizing stay, and the top panel stays
+  visible. The frame enforces the window rect with a
   `Meta.ExternalConstraint`, which runs after Mutter's fullscreen constraint;
   toggling the entry while the client is already fullscreen takes effect at
   once, and leaving fullscreen restores the moved and resized window. CSD
   windows are covered too: the first menu open gives them a dormant mode
-  frame, and the mode activates only a hover capsule for dragging, the
-  controls and the edge strips, while the CSD rounding shader keeps their
-  corners and theme shadow;
+  frame, and the mode activates the same transparent hover titlebar for
+  dragging, the controls and the edge strips, while the CSD rounding shader
+  keeps their corners and theme shadow;
 - invisible strips on all four edges and corners start a native resize grab;
   the top strip sits on the titlebar's outer edge, so the whole decorated
   window resizes like one surface;
@@ -184,7 +186,7 @@ Current behaviour:
 - settings: chrome mode, titlebar height, corner radius, show
   title, content colour sampling, launch routing and a JSON per-app rule list
   (`{"glob": "*app*", "chrome": "border", "colors": false}`; `chrome` can be
-  `full`/`none` or one of the four modes, and `colors: false` keeps the theme
+  `full`/`none` or one of the five modes, and `colors: false` keeps the theme
   colours for that app) update the live chrome; the extension's preferences
   window (`prefs.js`, built by `lib/prefsWindow.js`) edits all of them, shows
   a short mode picker with a live drawing of the selected chrome (it
@@ -282,25 +284,26 @@ decoration proxy around the bundled GTK client and checks:
 - the client is moved down by the titlebar height;
 - a right click on the titlebar opens the Shell's window menu at the pointer,
   and its "Fullscreen to Window" entry keeps the fullscreen client at the
-  window rect with the frame, rounded corners and the top panel, still lets
-  the bar drag it and the edge strips resize it, expands it back to the
-  monitor when the entry is turned off, and restores the moved window when
-  the client leaves fullscreen; the same entry works for a CSD window (a
-  dormant mode frame, the hover capsule as the drag handle and the CSD
-  rounding shader kept in fullscreen);
+  window rect with the frame, rounded corners and the top panel, overlays a
+  transparent hover titlebar for dragging and keeps the edge strips for
+  resizing, expands it back to the monitor when the entry is turned off, and
+  restores the moved window when the client leaves fullscreen; the same entry
+  works for a CSD window (a dormant mode frame, the transparent hover bar as
+  the drag handle and the CSD rounding shader kept in fullscreen);
 - switching `chrome-mode` to border gives the strip back to the client and
   opens a small icon-and-controls cluster on a top-edge hover, which drags
   the window;
   switching to sliding keeps the strip free and slides the titlebar out on a
   top-edge hover; switching to capsule keeps it free and fades the pill in on
-  a top-edge hover; switching back reserves it again;
+  a top-edge hover; switching to hover-transparent overlays a transparent
+  full-width titlebar revealed on a top-edge hover; switching back reserves
+  it again;
 - turning on `auto-colors` keeps the reserved strip for the client's dark blue
   fixed top edge, picks that colour, draws no separator, re-samples when the
   refresh token increases and restores the theme colours when turned off; a
   tab-bar top with a 44 % leading colour still counts as fixed, a lone odd
-  sample is held until the next one agrees, a photo-like top floats a
-  transparent bar over the content and a strip that changes between samples
-  floats even when one frame looks uniform; an app
+  sample is held until the next one agrees, and a photo-like or moving top
+  keeps the reserved strip and theme titlebar; an app
   rule with `colors: false` keeps the theme colours, ignores a refresh and
   samples again when the rule is removed;
 - the titlebar keeps the window radius instead of a theme headerbar radius,

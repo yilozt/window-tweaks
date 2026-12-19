@@ -114,7 +114,7 @@ export class FrameTracker {
         const frame = new Frame(win, actor, {
             ...this._config,
             height: this._effectiveHeight(),
-            chromeMode: 'capsule',
+            chromeMode: 'hover-transparent',
             csdChrome: true,
             autoColors: false,
             systemStyle: this._systemStyle,
@@ -178,7 +178,7 @@ export class FrameTracker {
         }
         const mode = this._settings.get_string('chrome-mode');
         this._config = {
-            chromeMode: ['border', 'sliding', 'capsule'].includes(mode)
+            chromeMode: ['border', 'sliding', 'capsule', 'hover-transparent'].includes(mode)
                 ? mode
                 : 'always',
             height: this._effectiveHeight(),

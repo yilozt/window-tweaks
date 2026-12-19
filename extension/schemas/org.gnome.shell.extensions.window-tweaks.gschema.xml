@@ -9,9 +9,10 @@
         <choice value="border"/>
         <choice value="sliding"/>
         <choice value="capsule"/>
+        <choice value="hover-transparent"/>
       </choices>
       <summary>Window chrome mode</summary>
-      <description>always reserves a titlebar strip above the client; border draws only a thin frame around the content and reserves no space, and shows a small icon-and-controls cluster when the pointer reaches the top edge; sliding reserves no space either and slides a titlebar out when the pointer reaches the top edge; capsule keeps a floating pill over the top of the content and shows it on hover.</description>
+      <description>always reserves a titlebar strip above the client; border draws only a thin frame around the content and reserves no space, and shows a small icon-and-controls cluster when the pointer reaches the top edge; sliding reserves no space either and slides a titlebar out when the pointer reaches the top edge; capsule keeps a floating pill over the top of the content and shows it on hover; hover-transparent overlays a transparent full-width titlebar on the content and reveals it when the pointer reaches the top edge.</description>
     </key>
     <key name="titlebar-height" type="i">
       <default>37</default>
@@ -32,7 +33,7 @@
     <key name="auto-colors" type="b">
       <default>false</default>
       <summary>Sample the window colours</summary>
-      <description>Sample the window's top edge and tint the titlebar with it. A fixed opaque colour keeps the reserved strip, so an app's own header is never covered; a leading colour that is clearly ahead of the rest also counts, while a photo, a video or a translucent strip floats the transparent bar over the content. Only the first 8 window pixels are sampled, while the window is visible, and one odd sample is confirmed by the next before the bar moves. The sampled colours replace the theme's titlebar and rim colours; geometry, spacing and control art still come from the theme. resample-colors asks for an immediate sample.</description>
+      <description>Sample the window's top edge and tint the reserved titlebar with it. A fixed opaque colour, including a leading colour clearly ahead of the rest, tints the bar; a photo, a video or a translucent strip keeps the reserved strip and the theme titlebar. Only the first 6 window pixels are sampled while the window is visible, and one odd sample is confirmed by the next before the colour changes. The sampled colours replace the theme's titlebar and rim colours; geometry, spacing and control art still come from the theme. resample-colors asks for an immediate sample.</description>
     </key>
     <key name="resample-colors" type="i">
       <default>0</default>
@@ -53,7 +54,7 @@
     <key name="app-rules" type="s">
       <default>'[]'</default>
       <summary>Per-app rules</summary>
-      <description>JSON array of {"glob": "*app*", "chrome": "none"|"full"|"always"|"border"|"sliding"|"capsule", "colors": false} entries, matched against wm_class, instance and application ids. A mode overrides the global chrome mode for that application; full follows the global mode and none drops the chrome. colors=false keeps the theme colours for that app when window colour sampling is on.</description>
+      <description>JSON array of {"glob": "*app*", "chrome": "none"|"full"|"always"|"border"|"sliding"|"capsule"|"hover-transparent", "colors": false} entries, matched against wm_class, instance and application ids. A mode overrides the global chrome mode for that application; full follows the global mode and none drops the chrome. colors=false keeps the theme colours for that app when window colour sampling is on.</description>
     </key>
   </schema>
 </schemalist>

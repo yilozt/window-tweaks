@@ -136,7 +136,7 @@ lib/tracker.js               tag/poll ↔ Frame lifecycle, stacking, settings,
                              readiness marker, theme and gtk.css reload
 lib/frame.js                 titlebar, buttons, reserved/overlay strip, drag,
                              snapping, resize strips, the fullscreen-to-window
-                             external constraint, the dormant CSD mode capsule
+                             external constraint, the dormant CSD mode overlay bar
 lib/windowFullscreen.js      the window menu entry and the panel guard for
                              fullscreen-to-window, SSD and CSD
 lib/windowControl.js         one themed window control (states and images)
@@ -303,6 +303,14 @@ in this mode so the pill stays clickable, while its outline stays a 1 px
 border and the content keeps the exact rect Mutter gave it. A maximized,
 tiled or snapped window keeps the compact outline but draws no hover pill.
 
+`chrome-mode=hover-transparent` reserves no strip: the frame follows the full
+client rect with the normal rounded window outline and shadow, and the
+titlebar is a transparent full-width overlay at the top of the content. It is
+hidden until the pointer reaches the window's top edge or the bar, then fades
+in over the content and hides again when the pointer leaves; the bar drags
+and carries the window controls. Fullscreen to Window uses the same overlay
+geometry and transparent bar for both SSD and CSD windows.
+
 `auto-colors` tints the titlebar with the colour of the window's top edge.
 The reader paints the window actor to an offscreen pixbuf (the same call the
 Shell's screenshot UI uses) and reads only the first six window pixels,
@@ -344,32 +352,29 @@ a family of close UI shades both pick one main colour, while a photo with a
 dominant sky still keeps a mask because its clouds are a different family and
 change the colour along x, and a 50/50 split has no leader. The bar then
 takes that exact colour and
-keeps the reserved strip, so an app's own header is never covered. A photo or
-a video (or a translucent window with no opaque colour) floats the bar over
-the top of the content and stays transparent, showing the picture through: the
-client moves up by the bar height and keeps the rect Mutter gave it. A single
-sample that disagrees with the accepted look is held until the next sample
-agrees, so a menu, a blink or a frame caught mid-repaint cannot make the bar
-jump between the two geometries. A single frame cannot tell a fixed band from
-a video whose top edge is a dark scene, so consecutive samples also compare
-their cells: when at least a fifth of the 16x4 cells moved by more than 12
-levels per channel, the strip is a moving picture and votes for the floating
-bar. A titlebar that repaints a label or a spinner changes only a few cells;
-the same two-sample confirmation keeps a one-off animation from moving the
-bar. A sample that only sits near the edges of the
-structural rule (40 % family coverage, four families, five changes along x)
-does not even vote: the accepted geometry stays put and only its colour is
-refreshed, so a tab bar whose cluster shares move by a fraction between
-samples cannot oscillate. Either way no headerbar separator is drawn.
-The sample repeats
-while the window is visible: every 800 ms while it has focus and every 2.4 s
-otherwise, and a coalesced damage-driven sample runs about 50 ms after a
-burst of surface damage settles. A fixed-strip look that has only changed
-colour (a headerbar or tab recolour) is applied in that sample immediately,
-without waiting for the periodic fallback; a change between fixed and moving
-looks still keeps the two-sample confirmation. A continuously repainting
-window (a playing video) keeps the periodic cadence instead of being sampled
-after every frame.
+keeps the reserved strip, so an app's own header is never covered. A photo,
+a video or a translucent window with no opaque colour keeps the reserved
+strip and the theme titlebar; sampling never changes the window geometry. A
+single sample that disagrees with the accepted look is held until the next
+sample agrees, so a menu, a blink or a frame caught mid-repaint cannot make
+the colour jump. A single frame cannot tell a fixed band from a video whose
+top edge is a dark scene, so consecutive samples also compare their cells:
+when at least a fifth of the 16x4 cells moved by more than 12 levels per
+channel, the strip is a moving picture and keeps the theme titlebar. A
+titlebar that repaints a label or a spinner changes only a few cells; the
+same two-sample confirmation keeps a one-off animation from moving the bar.
+A sample that only sits near the edges of the structural rule (40 % family
+coverage, four families, five changes along x) does not even vote: the
+accepted look stays put and only its colour is refreshed, so a tab bar whose
+cluster shares move by a fraction between samples cannot oscillate. Either
+way no headerbar separator is drawn. The sample repeats while the window is
+visible: every 800 ms while it has focus and every 2.4 s otherwise, and a
+coalesced damage-driven sample runs about 50 ms after a burst of surface
+damage settles. A fixed-strip look that has only changed colour (a headerbar
+or tab recolour) is applied in that sample immediately, without waiting for
+the periodic fallback; a change between fixed and moving looks still keeps
+the two-sample confirmation. A continuously repainting window (a playing
+video) keeps the periodic cadence instead of being sampled after every frame.
 `paint_to_content()` forces a client repaint; the cadence is the compromise
 between following the content and not sampling every frame.
 The preferences window's Refresh button increases the `resample-colors` token,
@@ -377,8 +382,8 @@ which samples every open window again at once. The strip luminance picks the
 text colour (white on dark, dark on light). The rim keeps the theme's
 outline/background shift, applied to the sampled bar, so its contrast still
 follows the theme; geometry, spacing and control art also stay the theme's.
-High contrast never floats: the sampled palette is off there, so the reserved
-strip stays instead of an opaque accessibility bar over a picture.
+The transparent overlay is an explicit chrome mode (`hover-transparent`), not
+an automatic response to a picture.
 
 ## 7. Stacking
 
@@ -632,20 +637,15 @@ Implemented for the SSD frame:
   the titlebar background, foreground and border, and picks white or dark text
   by sRGB luminance;
 - sampled geometry: a fixed top edge keeps the reserved strip and only tints
-  the bar; a photo or a video moves the bar over the top of the content, the
-  content effect rounds all four corners, and the frame stacks above the
-  client so the transparent bar stays clickable. A video with a dark, uniform
-  top band is recognized because its cells move between samples, not because
-  one frame has many colours. The sample reads the first
+  the bar; a photo, a video or a translucent top keeps the reserved strip and
+  the theme titlebar, so sampling never changes the window geometry. A video
+  with a dark, uniform top band is recognized because its cells move between
+  samples, not because one frame has many colours. The sample reads the first
   six window pixels (the texture's resource scale converts them), so the
   decision is made on the exact edge and not on a header or toolbar further
-  down. A sample that flips the geometry during a drag moves the grab baseline
-  with the window, a half-tiled window keeps Mutter's rect when the sample
-  flips to the floating bar, a half-tiled window still hides its titlebar, its
-  reserved flag survives the tile so un-tiling does not reserve
-  a second strip, and a window leaving maximize/fullscreen
-  takes the reserved strip it could not take while it was floating. A
-  separator is not drawn;
+  down. A half-tiled window still hides its titlebar, its reserved flag
+  survives the tile so un-tiling does not reserve a second strip, and leaving
+  maximize/fullscreen restores the reserved strip. A separator is not drawn;
 - the content effect is disabled in fullscreen and for maximized windows
   (square corners, no effect), so fullscreen keeps the scanout path;
 - CSD rounding: `lib/csdRounder.js` watches untagged client-side decorated
@@ -718,9 +718,10 @@ needs the colour, length, shadow and image grammar themes use.
   as a GTK headerbar does; the control only reacts to the primary button.
 - Fullscreen to Window (window menu, after maximize/restore) pins a fullscreen
   toplevel to the window instead of the monitor. The client keeps the
-  fullscreen state, so its fullscreen video or page fills the client area; the
-  frame keeps its titlebar and rounded corners, the window can still be
-  dragged by the bar and resized by the edge strips, and the top panel stays
+  fullscreen state, so its fullscreen video or page fills the window rect;
+  the frame keeps its rounded corners, and a transparent full-width titlebar
+  overlays the content on top-edge hover so the window can still be dragged
+  by the bar and resized by the edge strips, while the top panel stays
   visible while the only fullscreen window on the monitor is in this mode.
   The frame registers a `Meta.ExternalConstraint`: Mutter's fullscreen
   constraint runs first and sets the monitor rect, then the external
@@ -736,7 +737,7 @@ needs the colour, length, shadow and image grammar themes use.
   Mutter marks the monitor in-fullscreen only for one of these windows.
   CSD windows use the entry too. Their first menu open gives them a dormant
   mode frame (no actor, no effect, no geometry), and turning the mode on
-  activates only the capsule chrome: a hover pill for dragging and the window
+  activates the transparent hover titlebar for dragging and the window
   controls, plus the eight edge strips. The frame draws no border, no shadow
   and no content effect there; the existing CSD rounding shader keeps the
   corners and the theme shadow, and it is allowed to stay on in fullscreen
@@ -814,7 +815,7 @@ Acceptance:
   fallback.
 - Settings: the Shell extension has its own schema
   (`org.gnome.shell.extensions.window-tweaks`): `chrome-mode`
-  (`always`|`border`|`sliding`|`capsule`), `titlebar-height`,
+  (`always`|`border`|`sliding`|`capsule`|`hover-transparent`), `titlebar-height`,
   `corner-radius`, `show-title`, `auto-colors`,
   `resample-colors` and a JSON `app-rules` list
   matched against wm_class/instance/application ids, where an entry can drop
@@ -913,7 +914,7 @@ Acceptance:
   out of the top-edge overlay and back, a chrome release that leaves a tiled
   overlay window in place, the compact border's hover cluster and its drag,
   and the preferences window driven row by row with
-  all four chrome previews rendered offscreen),
+  all five chrome previews rendered offscreen),
   Qt client,
   two-monitor test,
   fractional-scale test, monitor unplug/re-plug test, fullscreen/overview
@@ -930,12 +931,15 @@ Acceptance:
   top-edge hover), `sliding` (the same compact outline and shadow, with a
   titlebar that slides
   out over the content when the pointer reaches the top edge and retracts when
-  it leaves) or `capsule` (the same compact outline with a centred titlebar
-  pill that floats over the content and fades in on hover). An app rule can
-  select one of those modes for that application alone. The preferences
-  window has the mode row, and the smoke test
-  switches all four ways, checks the strip, the re-reservation, the
-  sliding open/close and the capsule open/close. `auto-colors` samples the
+  it leaves), `capsule` (the same compact outline with a centred titlebar
+  pill that floats over the content and fades in on hover) or
+  `hover-transparent` (a transparent full-width titlebar over the full client
+  rect, revealed on top-edge hover). An app rule can select one of those
+  modes for that application alone. The preferences window has the mode row,
+  and the smoke test switches all five ways, checks the strip, the
+  re-reservation, the sliding, capsule and transparent open/close. The
+  fullscreen-to-window mode uses the same transparent overlay bar.
+  `auto-colors` samples the
   window content once and tints the titlebar and compact border from it,
   picking the dark or light chrome by luminance; the preferences window has
   the switch and the smoke test checks the sampled RGB, the dark choice, a
@@ -974,7 +978,7 @@ Acceptance:
 ## 13. Tests
 
 - `extension/script/smoke-test.sh`: private headless Shell on a plain white
-  test background; 663 checks across
+  test background; 676 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, the workspace-slide decoration
   group aligned and stacked with the window clone, the overview previews
@@ -993,14 +997,15 @@ Acceptance:
   still keeps the strip, the two-sample confirmation that holds a lone odd
   sample, the deadband that ignores a sample sitting on the threshold, a
   top-edge resize that stops at the work area instead of covering the tab bar,
-  a photo-like top that floats the transparent bar over the content, a
+  a photo-like top that keeps the reserved strip and theme titlebar, a
   sampled frame that leaves the content unshaded, the titlebar radius matching
   the window radius against a theme headerbar radius, the theme outline's
   background shift applied to a sampled rim, a themed glyph circle, the
   window side padding added to the titlebar, a compact cluster whose controls
   stay inside the pill, a high-contrast photo window that stays reserved, a
-  half-tiled photo whose sampled and reserved bars both follow the tile rect
-  and whose un-tile keeps the reserved position, and the eight resize cursors,
+  half-tiled photo that keeps its tile rect, hides its titlebar and keeps the
+  reserved position on un-tile, the hover-transparent mode open/close, and the
+  fullscreen-to-window transparent overlay bar, and the eight resize cursors,
   the libadwaita rim and its
   high-contrast
   colour, one chrome actor compiling every shadow layer and the absence of
@@ -1057,7 +1062,7 @@ Acceptance:
   its live preview description and its height and radius metrics, the
   compatibility conflict check, the colour sampling switch, the per-app rule
   editor with its per-rule mode choice and its open-window picker, renders
-  all four chrome previews offscreen and compares their pixels; the smoke test
+  all five chrome previews offscreen and compares their pixels; the smoke test
   runs it and then opens the installed window through
   `gnome-extensions prefs`.
 - `extension/script/smoke-monitors.sh`: two virtual monitors; the frame
@@ -1097,7 +1102,7 @@ Acceptance:
 - Real session: fullscreen 4K playback and scanout on hardware are still an
   opt-in manual check. A devkit Shell inside the live session at scale 1.3333
   (host GPU) rendered the reserved titlebar, its controls and corners and all
-  four chrome modes; it is still a nested Shell, so direct scanout and a real
+  five chrome modes; it is still a nested Shell, so direct scanout and a real
   monitor hotplug remain open.
 
 ## 14. Risks and open questions

@@ -96,6 +96,11 @@ check('the chrome mode offers the hover capsule',
     settings.get_string('chrome-mode') === 'capsule');
 check('the capsule description mentions the hover pill',
     chromeGroup?.description?.includes('pill') === true);
+chromeMode.selected = 4;
+check('the chrome mode offers the hover transparent bar',
+    settings.get_string('chrome-mode') === 'hover-transparent');
+check('the transparent description mentions the transparent bar',
+    chromeGroup?.description?.includes('transparent') === true);
 
 // The mode preview must draw every mode, and differently: render each one to
 // an offscreen surface and compare the pixels. The optional metrics have to
@@ -141,7 +146,8 @@ function checksum(pixbuf) {
 
 const rendered = {};
 let renderError = null;
-for (const mode of ['always', 'border', 'sliding', 'capsule']) {
+for (const mode of ['always', 'border', 'sliding', 'capsule',
+    'hover-transparent']) {
     try {
         rendered[mode] = renderPreview(mode);
     } catch (e) {
@@ -150,10 +156,10 @@ for (const mode of ['always', 'border', 'sliding', 'capsule']) {
 }
 check('every chrome mode preview renders', renderError === null,
     renderError ?? '');
-check('the preview draws all four modes',
-    Object.keys(rendered).length === 4);
+check('the preview draws all five modes',
+    Object.keys(rendered).length === 5);
 const sums = new Set(Object.values(rendered).map(checksum));
-check('the four chrome mode previews differ', sums.size === 4,
+check('the five chrome mode previews differ', sums.size === 5,
     `distinct=${sums.size}`);
 const alwaysShot = rendered.always;
 const borderShot = rendered.border;
@@ -258,6 +264,9 @@ check('a rule can choose the compact border',
 chrome[0].selected = 5;
 check('a rule can choose the hover capsule',
     readRules()[0]?.chrome === 'capsule');
+chrome[0].selected = 6;
+check('a rule can choose the hover transparent bar',
+    readRules()[0]?.chrome === 'hover-transparent');
 chrome[0].selected = 0;
 check('changing the chrome updates the stored rule',
     readRules()[0]?.chrome === 'full');

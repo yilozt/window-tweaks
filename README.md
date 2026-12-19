@@ -12,7 +12,7 @@ the shared Wayland proxy library:
 | Component | Purpose |
 | --- | --- |
 | [`apps/ssd-decoration-proxy`](apps/ssd-decoration-proxy) | Advertises the decoration protocols Mutter lacks, answers server-side decoration, tags toplevels `ssd-frame:ssd`, and forwards everything else to Mutter unchanged. Supports one program and a listening session mode. |
-| [`extension/`](extension) | GNOME Shell extension that draws the chrome for tagged windows. Reserved/overlay titlebar, rounded content, shadow, four chrome modes, the user's theme (gtk.css borders, control art, spacing and button layout), top-edge colour sampling, rounded corners for non-libadwaita CSD windows, a preferences window with a chrome preview and an open-window rule picker, and launch routing through the proxy. |
+| [`extension/`](extension) | GNOME Shell extension that draws the chrome for tagged windows. Reserved/overlay titlebar, rounded content, shadow, five chrome modes, the user's theme (gtk.css borders, control art, spacing and button layout), top-edge colour sampling, rounded corners for non-libadwaita CSD windows, a preferences window with a chrome preview and an open-window rule picker, and launch routing through the proxy. |
 | [`wl-proxy`](wl-proxy) | Wayland proxy library used by the decoration proxy. |
 
 ```
@@ -97,14 +97,14 @@ gnome-extensions prefs window-tweaks@yilozt
   that slides out over the content when the pointer reaches the top edge;
 - `chrome-mode=capsule`: the same compact outline and shadow, with a centred
   titlebar pill that fades in on hover;
+- `chrome-mode=hover-transparent`: no reserved strip; a transparent full-width
+  titlebar overlays the content and is revealed from the top edge on hover;
+  Fullscreen to Window uses the same transparent overlay titlebar;
 - `auto-colors`: sample the window's first six pixels while it is visible
-  and follow the top edge: a fixed colour keeps the reserved strip and tints
-  the titlebar, while a photo, a video or a translucent strip floats the
-  transparent bar over the content. A video whose top edge is a uniform dark
-  band in one frame still floats when its cells move between samples. A
-  leading colour counts when it is clear
-  of the rest (a tab bar with labels and a lighter active tab), and one odd
-  sample is confirmed by the next before the bar moves; no headerbar
+  and follow the top edge: only a fixed colour (including a leading colour
+  clearly ahead of the rest) tints the reserved titlebar; a photo, a video or
+  a translucent strip keeps the theme titlebar and reserved strip. One odd
+  sample is confirmed by the next before the colour changes; no headerbar
   separator is drawn. A flat sidebar + divider + content top edge (either
   physical side, so LTR and RTL) partitions the titlebar into the sampled
   sidebar and content bands and carries the divider through it as a border;
@@ -127,7 +127,7 @@ for the proxy contract.
 ## Tests
 
 ```sh
-extension/script/smoke-test.sh       # 663 checks, private headless Shell
+extension/script/smoke-test.sh       # 676 checks, private headless Shell
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 20 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks

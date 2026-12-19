@@ -29,14 +29,15 @@ export function conflictingExtensions(uuids) {
 }
 
 const RULE_CHROME_VALUES = ['full', 'none', 'always', 'border', 'sliding',
-    'capsule'];
+    'capsule', 'hover-transparent'];
 const RULE_CHROME_LABELS = ['Default', 'No chrome', 'Always', 'Border',
-    'Sliding', 'Capsule'];
+    'Sliding', 'Capsule', 'Transparent'];
 const COLOR_LABELS = ['Sampled', 'Theme'];
 
-export const CHROME_MODES = ['always', 'border', 'sliding', 'capsule'];
+export const CHROME_MODES = ['always', 'border', 'sliding', 'capsule',
+    'hover-transparent'];
 const CHROME_MODE_LABELS = ['Always', 'Compact border', 'Sliding titlebar',
-    'Hover capsule'];
+    'Hover capsule', 'Hover transparent'];
 
 // The mode row keeps its labels short so the selected value never ellipsizes;
 // the group description explains the mode the combo currently shows.
@@ -54,6 +55,9 @@ const MODE_HELP = {
     capsule: 'Draws the compact frame and floats a centred titlebar pill ' +
         'over the top of the content on hover, so the window keeps its full ' +
         'content area.',
+    'hover-transparent': 'Reserves no strip and overlays a transparent ' +
+        'full-width titlebar on the content. It appears when the pointer ' +
+        'reaches the top edge or the bar and hides again when it leaves.',
 };
 
 // Colours for the mode preview, in cairo components. They only have to read
@@ -270,6 +274,15 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
             drawTitlebar(barY, [radius, radius, 0, 0]);
             drawTitlebarContent(x, barY, winWidth);
             cr.restore();
+            drawPointer(cr, Math.round(x + winWidth / 2) + 14, y - 2,
+                palette);
+        } else if (mode === 'hover-transparent') {
+            // The strip is transparent: the content shows through, with only
+            // the title content and a faint bottom edge over it.
+            drawTitlebarContent(x, y, winWidth);
+            setColour(cr, palette.hairline);
+            cr.rectangle(x, y + barHeight - 1, winWidth, 1);
+            cr.fill();
             drawPointer(cr, Math.round(x + winWidth / 2) + 14, y - 2,
                 palette);
         }
@@ -792,10 +805,11 @@ export function buildPreferencesWindow(window, settings) {
 
     const colorsRow = new Adw.SwitchRow({
         title: 'Sample the window colours',
-        subtitle: 'Follow the window\'s top edge. A fixed colour keeps the ' +
-            'titlebar strip above the content; a photo, a video or a ' +
-            'translucent strip floats a transparent bar over it. The theme ' +
-            'still owns the geometry, spacing and control art.',
+        subtitle: 'Follow the window\'s top edge. A fixed colour tints the ' +
+            'reserved titlebar strip; a photo, a video or a translucent ' +
+            'strip keeps the theme titlebar. Use the hover transparent ' +
+            'chrome mode for a bar over the content. The theme still owns ' +
+            'the geometry, spacing and control art.',
     });
     colorsRow.set_name('ssd-prefs-auto-colors');
     settings.bind('auto-colors', colorsRow, 'active',

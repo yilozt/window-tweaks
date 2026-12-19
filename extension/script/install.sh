@@ -110,9 +110,47 @@ stage() {
     printf '%s%s\n' "$DESTDIR" "$1"
 }
 
+# gnome-extensions cannot enable a directory the already-running Shell did not
+# scan at startup. Update the enabled-extensions key so the next Shell login
+# loads it; the same key is kept clean on uninstall.
+gsettings_add_enabled() {
+    command -v gsettings >/dev/null 2>&1 || return 0
+    local current new
+    current=$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null) ||
+        return 0
+    case "$current" in
+        *"'$UUID'"*) return 0 ;;
+    esac
+    if [ "$current" = "[]" ] || [ -z "$current" ]; then
+        new="['$UUID']"
+    else
+        new=$(printf '%s' "$current" | sed "s/]$/, '$UUID']/")
+    fi
+    gsettings set org.gnome.shell enabled-extensions "$new" 2>/dev/null || true
+}
+
+gsettings_remove_enabled() {
+    command -v gsettings >/dev/null 2>&1 || return 0
+    local current new
+    current=$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null) ||
+        return 0
+    case "$current" in
+        *"'$UUID'"*) ;;
+        *) return 0 ;;
+    esac
+    new=$(printf '%s\n' "$current" |
+        sed -E "s/'$UUID'[[:space:]]*,?[[:space:]]*//; s/,[[:space:]]*'$UUID'//")
+    new=$(printf '%s\n' "$new" |
+        sed -E 's/\[[[:space:]]*,[[:space:]]*/[/; s/,[[:space:]]*\]/]/')
+    gsettings set org.gnome.shell enabled-extensions "$new" 2>/dev/null || true
+}
+
 if [ "$ACTION" = uninstall ]; then
-    if [ "$SYSTEM" = 0 ] && command -v gnome-extensions >/dev/null 2>&1; then
-        gnome-extensions disable "$UUID" >/dev/null 2>&1 || true
+    if [ "$SYSTEM" = 0 ]; then
+        if command -v gnome-extensions >/dev/null 2>&1; then
+            gnome-extensions disable "$UUID" >/dev/null 2>&1 || true
+        fi
+        gsettings_remove_enabled
     fi
     rm -rf "$(stage "$DEST")"
     if [ "$SYSTEM" = 1 ]; then
@@ -184,10 +222,15 @@ glib-compile-schemas "$DEST/schemas"
 
 echo "installed $DEST"
 if [ "$ENABLE" = 1 ]; then
-    command -v gnome-extensions >/dev/null 2>&1 ||
-        die "gnome-extensions is required for --enable"
-    gnome-extensions enable "$UUID"
-    echo "enabled $UUID (log out and back in if the Shell was already running)"
+    if command -v gnome-extensions >/dev/null 2>&1 &&
+        gnome-extensions enable "$UUID" >/dev/null 2>&1; then
+        echo "enabled $UUID (log out and back in if the Shell was already running)"
+    else
+        gsettings_add_enabled
+        echo "enabled $UUID for the next Shell login (a running Shell does not scan a new extension directory)"
+        command -v gnome-extensions >/dev/null 2>&1 ||
+            echo "note: gnome-extensions was not found; install gnome-shell tools if needed" >&2
+    fi
 else
     echo "enable it with: gnome-extensions enable $UUID"
 fi

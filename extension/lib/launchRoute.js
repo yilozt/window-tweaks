@@ -14,14 +14,16 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-const DEFAULT_DISPLAY = 'wayland-ssd';
+import {proxyBinary, proxyDisplay} from './proxyProcess.js';
+
 const POLL_SECONDS = 1;
 const PROBE_INTERVAL_MS = 3000;
 const REVALIDATE_MS = 30_000;
 
 export class LaunchRoute {
-    constructor(settings) {
+    constructor(settings, extensionPath) {
         this._settings = settings;
+        this._extensionPath = extensionPath;
         this._saved = null;
         this._ready = false;
         this._probing = false;
@@ -50,14 +52,11 @@ export class LaunchRoute {
     }
 
     _display() {
-        return GLib.getenv('SSD_FRAME_SESSION_DISPLAY') || DEFAULT_DISPLAY;
+        return proxyDisplay();
     }
 
     _binary() {
-        const configured = GLib.getenv('SSD_DECORATION_BIN');
-        if (configured && configured.length)
-            return configured;
-        return GLib.find_program_in_path('ssd-decoration-proxy');
+        return proxyBinary(this._extensionPath);
     }
 
     /** Re-evaluate the socket; safe to call on every settings change. */

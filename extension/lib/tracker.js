@@ -18,6 +18,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Frame, TAG_CSD, TAG_SSD, TITLEBAR_HEIGHT} from './frame.js';
 import {LaunchRoute} from './launchRoute.js';
+import {SessionProxy} from './proxyProcess.js';
 import {readyFile, windowListFile} from './sessionStatus.js';
 import {WindowFullscreenFeature} from './windowFullscreen.js';
 import {computeChromeStyle, readUserCss} from './userStyle.js';
@@ -263,6 +264,7 @@ export class FrameTracker {
     }
 
     enable() {
+        const upstreamDisplay = GLib.getenv('WAYLAND_DISPLAY');
         this._loadSettings();
         this._colorToken = this._settings?.get_int('resample-colors') ?? 0;
         this._windowFullscreen.enable();
@@ -327,7 +329,7 @@ export class FrameTracker {
             () => this._onSettingsChanged());
 
         // Route new Shell launches at the decoration proxy once it answers.
-        this._launchRoute = new LaunchRoute(this._settings);
+        this._launchRoute = new LaunchRoute(this._settings, this._extensionPath);
 
         this._themeSettings = St.Settings.get();
         this._themeIds = [
@@ -360,6 +362,10 @@ export class FrameTracker {
 
         // The decoration proxy only advertises SSD while this file is fresh.
         this._writeReady();
+        // The extension owns the proxy process and starts it with this Shell.
+        this._sessionProxy = new SessionProxy(this._extensionPath,
+            upstreamDisplay);
+        this._sessionProxy.start();
         this._readyId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
             READY_REFRESH_SECONDS, () => {
                 this._writeReady();
@@ -641,6 +647,8 @@ export class FrameTracker {
         this._csdRounder = null;
         this._launchRoute?.destroy();
         this._launchRoute = null;
+        this._sessionProxy?.destroy();
+        this._sessionProxy = null;
         if (this._readyId) {
             GLib.source_remove(this._readyId);
             this._readyId = 0;

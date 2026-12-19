@@ -974,7 +974,7 @@ Acceptance:
 ## 13. Tests
 
 - `extension/script/smoke-test.sh`: private headless Shell on a plain white
-  test background; 660 checks across
+  test background; 663 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, the workspace-slide decoration
   group aligned and stacked with the window clone, the overview previews
@@ -1006,7 +1006,8 @@ Acceptance:
   colour, one chrome actor compiling every shadow layer and the absence of
   St shadow warnings,
   a square CSD window whose shader draws the theme shadow and clips its
-  corner text, with corner pixels read from the captured stage,
+  corner text, with corner pixels read from the captured stage, and its chrome
+  hiding and returning with the client on a workspace switch,
   the published window list for the rules picker, a half-maximized (natively
   tiled) window that turns square and gets its radius back and hides its
   titlebar for both split directions, the headerbar

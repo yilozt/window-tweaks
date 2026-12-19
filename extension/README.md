@@ -335,7 +335,8 @@ decoration proxy around the bundled GTK client and checks:
 - a square CSD window gets the rounded mask and a single chrome actor with the
   theme shadow, its content stays inside the radius, and the captured corner
   pixels keep neither the content nor the corner text or a square shadow
-  block;
+  block; its chrome hides and returns in the same turn as the client actor
+  across a workspace switch;
 - a left/right or top/bottom half-tiled window, a maximized window and a
   snapped window all hide their titlebar; tiled and maximized windows draw a
   square frame and restore the radius when the flags clear;

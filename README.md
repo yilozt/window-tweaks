@@ -127,7 +127,7 @@ for the proxy contract.
 ## Tests
 
 ```sh
-extension/script/smoke-test.sh       # 661 checks, private headless Shell
+extension/script/smoke-test.sh       # 663 checks, private headless Shell
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 20 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks

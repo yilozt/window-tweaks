@@ -278,6 +278,7 @@ export class TestHook {
         this._alignment = null;
         this._workspaceWatches = [];
         this._workspaceVisibility = null;
+        this._workspaceCsdVisibility = null;
         this._workspaceAnimation = null;
         this._workspaceAnimationWatchId = 0;
     }
@@ -480,6 +481,7 @@ export class TestHook {
             frames: this._frames(),
             window_menus: this._windowMenus(),
             workspace_visibility: this._workspaceVisibility,
+            workspace_csd_visibility: this._workspaceCsdVisibility,
             workspace_animation: this._workspaceAnimation,
             overview: this._overview(),
         };
@@ -1210,7 +1212,9 @@ export class TestHook {
     _watchWorkspaceVisibility() {
         this._clearWorkspaceWatches();
         const probe = {hidden: [], shown: []};
+        const csdProbe = {hidden: [], shown: []};
         this._workspaceVisibility = probe;
+        this._workspaceCsdVisibility = csdProbe;
         this._workspaceAnimation = {samples: 0, groups_seen: 0, windows: []};
         this._workspaceAnimationWatchId = global.stage.connect('after-update',
             () => this._checkWorkspaceAnimation());
@@ -1222,7 +1226,8 @@ export class TestHook {
         for (const actor of global.get_window_actors()) {
             const win = actor.meta_window;
             const top = win && tops.get(win);
-            if (!top)
+            const csd = !top ? actor._ssdWindowChrome ?? null : null;
+            if (!win || (!top && !csd))
                 continue;
             let last = Boolean(actor.visible);
             let id = 0;
@@ -1231,13 +1236,21 @@ export class TestHook {
                 if (visible === last)
                     return;
                 last = visible;
-                const entry = {
-                    window: win.get_id(),
-                    frame_visible: Boolean(top.visible),
-                    chrome_visible: Boolean(top._ssdChrome?.actor?.visible),
-                    resize_visible: Boolean(top._ssdResizeLayer?.visible),
-                };
-                (visible ? probe.shown : probe.hidden).push(entry);
+                if (top) {
+                    const entry = {
+                        window: win.get_id(),
+                        frame_visible: Boolean(top.visible),
+                        chrome_visible: Boolean(top._ssdChrome?.actor?.visible),
+                        resize_visible: Boolean(top._ssdResizeLayer?.visible),
+                    };
+                    (visible ? probe.shown : probe.hidden).push(entry);
+                } else {
+                    const entry = {
+                        window: win.get_id(),
+                        chrome_visible: Boolean(csd?.actor?.visible),
+                    };
+                    (visible ? csdProbe.shown : csdProbe.hidden).push(entry);
+                }
                 try {
                     actor.disconnect(id);
                 } catch (_e) {

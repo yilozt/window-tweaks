@@ -275,6 +275,10 @@ export class CsdRounder {
         actor.connectObject(
             'notify::size', () => this._sync(record),
             'notify::position', () => this._sync(record),
+            // The Shell hides a window actor at the end of a workspace slide
+            // or when it leaves the active workspace; the chrome must follow
+            // in the same turn instead of waiting for the tracker poll.
+            'notify::visible', () => this._sync(record),
             this);
         this._probeToolkit(win, record);
     }

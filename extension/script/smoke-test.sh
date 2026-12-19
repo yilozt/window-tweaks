@@ -2506,6 +2506,19 @@ CORNER_Y=$((CSD_Y + CSD_H - 3))
 check 'the CSD shadow fills the rounded corner square' \
     "$(shot_check avoid "$STATE/csd-square.png" "$CORNER_X" "$CORNER_Y" \
         255 255 255 6 && echo 1 || echo 0)" "pixel=$CORNER_X,$CORNER_Y"
+MARK=$(wc -l < "$LOG")
+call "$HOOK.SwitchWorkspace" 1 true
+sleep 0.9
+CSD_WV_HIDE=$(field '(lambda v: 1 if v and v.get("hidden") and all(not c["chrome_visible"] for c in v["hidden"]) else 0)(d.get("workspace_csd_visibility"))')
+check 'the CSD chrome hides with its client on workspace switch' \
+    "$([ "$CSD_WV_HIDE" = 1 ] && echo 1 || echo 0)" \
+    "hidden=$(field 'str((d.get("workspace_csd_visibility") or {}).get("hidden"))')"
+call "$HOOK.SwitchWorkspace" 0 false
+sleep 0.9
+CSD_WV_SHOW=$(field '(lambda v: 1 if v and v.get("shown") and all(c["chrome_visible"] for c in v["shown"]) else 0)(d.get("workspace_csd_visibility"))')
+check 'the CSD chrome returns with its client on workspace switch' \
+    "$([ "$CSD_WV_SHOW" = 1 ] && echo 1 || echo 0)" \
+    "shown=$(field 'str((d.get("workspace_csd_visibility") or {}).get("shown"))')"
 call "$HOOK.WindowClose" probe-custom
 sleep 0.3
 kill "$CSD_SQUARE_PID" 2>/dev/null || true

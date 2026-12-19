@@ -269,18 +269,16 @@ overlay state and hides its titlebar over the content until the window is
 moved down again. Dragging the whole window to the top edge still enters the
 overlay state; only the resize is clamped.
 
-`chrome-mode=border` skips the titlebar reservation entirely: the client keeps
-the rect Mutter gave it and the chrome actor draws the compact outline and the
-theme window shadow around the content, with all four corners rounded by the
-content shader.
-The titlebar actor stays hidden until the pointer reaches the top edge; then a
-small centred pill with three drag dots fades in over the top of the content,
-with no title, icon or window controls, and fades out when the pointer leaves
-it. The pill drags the window; right click opens the window menu and double
-click maximizes, so the compact mode stays usable with a mouse; Super+drag
-still works too.
+`chrome-mode=border` reserves a slim 16 px titlebar strip above the client,
+just like `always` but much shorter, and moves the client down by that strip.
+The titlebar is always visible and carries only three centred drag dots: no
+title, icon or window controls. It keeps the normal reserved-titlebar shadow,
+outline and theme colours. The strip drags the window; right click opens the
+window menu and double click maximizes, so the compact titlebar stays usable
+with a mouse; Super+drag still works too.
 
-`chrome-mode=sliding` also reserves no strip and keeps the same outline. Its
+`chrome-mode=sliding` reserves no strip and draws a compact outline and theme
+shadow around the content. Its
 titlebar stays hidden until the pointer reaches the top edge of the content:
 the frame polls the pointer every 50 ms, re-inserts itself above the client
 and slides the bar down over the top strip (a 140 ms ease-out), then retracts
@@ -288,20 +286,31 @@ it (120 ms) when the pointer leaves the bar. With the Shell's animations
 disabled (the reduced-motion setting) the bar appears and retracts at once.
 The frame clips its children to
 the window allocation, so the part of the bar that is still above the window
-is not painted. The revealed bar drags, maximizes and closes like the reserved
+is not painted; during the slide the strip is also masked to the titlebar's
+top corner radii, so the partially revealed bar keeps rounded top corners
+instead of square clipped corners. The revealed bar drags, maximizes and closes like the reserved
 one; the window keeps its rect while the bar is out. Overview, minimize and
 fullscreen close the bar.
 
-`chrome-mode=capsule` keeps the compact outline too but splits the floating
-titlebar into two pills over the top of the content, capped at 460 logical
-pixels together and inset from the outline: one carries the application icon
-and title, the other the window controls. They are hidden until the pointer
-reaches the window's top edge or either pill; they fade in (120 ms) and fade
-out once the pointer leaves both, or appear at once when the Shell's
-animations are disabled. The frame actor sits above the client in this mode so
-the pills stay clickable, while its outline stays a 1 px border and the
-content keeps the exact rect Mutter gave it. A maximized, tiled or snapped
-window keeps the compact outline but draws no hover pills.
+`chrome-mode=capsule` draws the compact outline too but splits the floating
+titlebar into two pills pinned to the left and right sides of the content
+(mirrored in RTL), inset by 10 logical pixels from the outline. The title
+pill carries the application icon and a two-line text stack with the title
+above the application name; its label width is capped at 280 logical pixels
+and both lines ellipsize. The controls pill carries the window controls. Both
+pills follow the theme's window corner radius (or the user's corner-radius
+adjustment), use fixed capsule padding independent of the theme titlebar
+padding, and are sized to their own content: their width and height come from
+the content plus capsule padding, independent of the theme's titlebar height,
+and convert St's theme-scaled preferred widths back to logical pixels before
+adding padding and spacing and scaling the result by the St theme scale
+again. They
+are hidden until the pointer reaches the window's top edge or either pill;
+they fade in (120 ms) and fade out once the pointer leaves both, or appear at
+once when the Shell's animations are disabled. The frame actor sits above the
+client in this mode so the pills stay clickable, while its outline stays a
+1 px border and the content keeps the exact rect Mutter gave it. A maximized,
+tiled or snapped window keeps the compact outline but draws no hover pills.
 
 `chrome-mode=hover-transparent` reserves no strip: the frame follows the full
 client rect with the normal rounded window outline and shadow, and the
@@ -452,7 +461,7 @@ already sits over the content or reserves no strip.
 
 The frame and its chrome actor are positioned with a
 `Clutter.BindConstraint` to the client `Meta.WindowActor`, with the decorated
-origin (titlebar height, compact border, shadow pads) as the offset. A constraint is
+origin (titlebar height, compact outline, shadow pads) as the offset. A constraint is
 resolved in the same allocation pass as the actor it follows, so when the
 compositor moves a dragged window the chrome paints with the content instead
 of one frame behind it: the `Meta.Window` rectangle can lead or trail the
@@ -503,8 +512,8 @@ Implemented for the SSD frame:
   top corners stay square (the titlebar sits above them) and the bottom corners
   follow the resolved radius, antialiased at the buffer's density; radii,
   offsets and sizes are actor pixels (logical), and the shader maps its own
-  buffer (`fboMap`) exactly to the frame rect; compact border mode has no
-  titlebar, so all four corners are rounded;
+  buffer (`fboMap`) exactly to the frame rect; sliding and capsule compact
+  modes have no fixed titlebar, so all four corners are rounded;
 - shadow and outline: one non-reactive `WindowChrome` actor per window with a
   non-offscreen `Clutter.Effect` (`lib/windowChrome.js`). Its Cogl fragment
   snippet evaluates every libadwaita `box-shadow` layer with GTK's
@@ -537,7 +546,7 @@ Implemented for the SSD frame:
   overlay state even when the tile is not at the work-area top; the reserve
   path treats it as square and never moves it. A left/right or top/bottom
   half-tiled window, a maximized window and our own snapped window draw no
-  titlebar (including the compact hover bar). A titlebar that sits at the
+  titlebar (including the sliding bar and hover pills). A titlebar that sits at the
   work-area
   top is flush with the panel edge; a window the frame snapped to the work-area
   bottom keeps square bottom corners even though Mutter has no tile state for
@@ -797,7 +806,8 @@ Acceptance:
   manual disable through a guard on the Shell extension settings (Shell
   applies the setting on an idle callback, so the change can be reverted
   synchronously): it restores the enabled state and shows a modal dialog
-  listing the managed applications and their window titles. The dialog asks
+  showing the managed applications in a scrollable list with each app's icon,
+  window title and executable path. The dialog asks
   the user to save work first and offers Cancel, Close and Disable, and
   Reopen and Disable. Cancel keeps the extension and proxy untouched. The two
   confirm choices hand a pending stop to the tracker, which sends SIGTERM to
@@ -918,7 +928,7 @@ Acceptance:
   the extension with its bundled proxy, schema and docs below a prefix and
   never touches the caller's home; `check-install.sh` covers the user and
   `--system` layouts.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (695 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (696 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   theme-derived sampled rims, a proxy started before the extension, a
@@ -938,8 +948,8 @@ Acceptance:
   libadwaita style parsing checks, the headerbar shade and control contrast
   of a decorated window and its high-contrast fallback, a drag
   out of the top-edge overlay and back, a chrome release that leaves a tiled
-  overlay window in place, the compact border's three-dot hover capsule and
-  its drag, the split hover capsule's title and control pills, and the
+  overlay window in place, the compact 16 px titlebar strip's centred drag
+  dots and its drag, the split hover capsule's title and control pills, and the
   preferences window driven row by row with
   all five chrome previews rendered offscreen),
   Qt client,
@@ -952,14 +962,15 @@ Acceptance:
   remaining real-session items are visual hardware checks (scanout,
   fractional scale, RTL and hotplug).
 - **P6 — chrome modes and window colours. Done.** `chrome-mode`
-  selects `always` (the reserved titlebar), `border` (a compact outline and
-  theme window shadow around the content with no reserved strip, all four
-  content corners rounded, and a small centred three-dot drag capsule on a
-  top-edge hover), `sliding` (the same compact outline and shadow, with a
-  titlebar that slides
+  selects `always` (the reserved titlebar), `border` (a slim 16 px reserved
+  titlebar strip, always visible, showing only three centred drag dots and no
+  title, icon or controls), `sliding` (a compact outline and shadow with no
+  reserved strip, with a titlebar that slides
   out over the content when the pointer reaches the top edge and retracts when
-  it leaves), `capsule` (the same compact outline with two floating pills that
-  carry the icon and title and the window controls, revealed on hover) or
+  it leaves), `capsule` (the same compact outline and shadow with no reserved
+  strip, with two floating pills that carry the icon and title over the
+  application name and the window
+  controls, revealed on hover) or
   `hover-transparent` (a transparent full-width titlebar over the full client
   rect, revealed on top-edge hover). An app rule can select one of those
   modes for that application alone. The preferences window has the mode row,
@@ -967,7 +978,7 @@ Acceptance:
   re-reservation, the sliding, capsule and transparent open/close. The
   fullscreen-to-window mode uses the same transparent overlay bar.
   `auto-colors` samples the
-  window content once and tints the titlebar and compact border from it,
+  window content once and tints the titlebar and rim from it,
   picking the dark or light chrome by luminance; the preferences window has
   the switch and the smoke test checks the sampled RGB, the dark choice, a
   refresh of the sample and the restore. A per-app rule can set
@@ -990,9 +1001,9 @@ Acceptance:
   use short labels too, and a picker expands the applications that are open
   now so a rule starts from a real window. Maximized, fullscreen and natively
   tiled frames lose their rounded corners, and maximized/tiled/snapped
-  windows draw no titlebar; the compact chrome outline fills the scaled border
-  on scaled monitors and
-  compact border, sliding and capsule draw the theme window shadow too. The dialog controls, the theme and
+  windows draw no titlebar; the compact titlebar strip scales its height on
+  scaled monitors and sliding and capsule draw the compact outline and theme
+  window shadow too. The dialog controls, the theme and
   theme-derived sampled rims, the split shadow
   layers, the square states, the published window list and its removal, and
   the preview drawing are covered by the smoke and preferences checks. The
@@ -1005,8 +1016,8 @@ Acceptance:
 ## 13. Tests
 
 - `extension/script/smoke-test.sh`: private headless Shell on a plain white
-  test background; 695 checks across
-  the tag, reserved strip, compact border, sliding and capsule switches, a
+  test background; 696 checks across
+  the tag, reserved strip, compact titlebar, sliding and capsule switches, a
   per-app rule that selects one of the modes, the workspace-slide decoration
   group aligned and stacked with the window clone, the overview previews
   replacing the plain clone with the aligned client + frame + chrome composite
@@ -1028,8 +1039,8 @@ Acceptance:
   sampled frame that leaves the content unshaded, the titlebar radius matching
   the window radius against a theme headerbar radius, the theme outline's
   background shift applied to a sampled rim, a themed glyph circle, the
-  window side padding added to the titlebar, the compact three-dot drag capsule whose dots
-  stay inside the pill, and the split hover-capsule pills, a high-contrast photo window that stays reserved, a
+  window side padding added to the titlebar, the compact titlebar strip whose
+  three dots stay centred and inside it, and the split hover-capsule pills, a high-contrast photo window that stays reserved, a
   half-tiled photo that keeps its tile rect, hides its titlebar and keeps the
   reserved position on un-tile, the hover-transparent mode open/close, and the
   fullscreen-to-window transparent overlay bar, and the eight resize cursors,
@@ -1048,10 +1059,11 @@ Acceptance:
   imported palette file, drag,
   maximize/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, a chrome
-  release on a tiled overlay window, the compact border's three-dot drag capsule and
-  its drag, the split hover capsule's title and control pills, the square bottom corners of a snapped window, settings,
+  release on a tiled overlay window, the compact titlebar's three centred drag
+  dots and its drag, the split hover capsule's title and control pills, the
+  square bottom corners of a snapped window, settings,
   app rule, dialog controls, close, Qt client, backdrop,
-  a disable confirmation dialog listing managed clients, Cancel keeping the
+  a disable confirmation dialog showing a scrollable icon/title/path list, Cancel keeping the
   proxy and client alive, Close and Disable stopping the proxy and killing
   the client, Reopen and Disable relaunching the app as CSD, a fresh proxy on
   re-enable with a bypassing disable keeping the proxy alive, dialog
@@ -1104,12 +1116,12 @@ Acceptance:
   supported scale above 1.6 (1.6667); the titlebar and reserved strip become
   round(37 * scale) stage pixels, moving a window between the monitors and
   changing the scale under it updates both and back, a titlebar drag across
-  the scale boundary keeps its grab point, the compact chrome outline fills
-  the scaled border while the frame grows by the scaled width per side, the
-  content radii stay logical actor pixels while only the mask antialiases at
-  the resource scale, a sidebar + divider + content top edge stays partitioned
+  the scale boundary keeps its grab point, the compact titlebar reserves a
+  scaled 16 px strip while the frame follows the client width, the content
+  radii stay logical actor pixels while only the mask antialiases at the
+  resource scale, a sidebar + divider + content top edge stays partitioned
   after moving to the fractional monitor at resource scale 2, and the compact
-  three-dot hover capsule (20 checks). The sharp
+  titlebar spans the window with three dots (19 checks). The sharp
   content buffer is measured separately at 1.25 and 1.6667: text sharpness
   matches the same window with the effect off.
 - `extension/script/smoke-hotplug.sh`: unplugs the second virtual monitor
@@ -1119,7 +1131,8 @@ Acceptance:
   (13 checks). `set-monitor-layout.gjs` applies the kept monitor subset.
 - `extension/script/smoke-rtl.sh`: forces Clutter's text direction to RTL
   (no RTL locale needed); the controls move to the left and the title/icon to
-  the right; the compact capsule opens centred and the split capsule mirrors controls left and title right (8 checks).
+  the right; the compact titlebar is always visible full width with centred dots
+  and the split capsule mirrors controls left and title right (8 checks).
 - `extension/script/check-session.sh`: the live-session acceptance check —
   GNOME Shell 51+, the installed and enabled extension, a fresh readiness
   marker, the published window list with a decorated window and the bundled

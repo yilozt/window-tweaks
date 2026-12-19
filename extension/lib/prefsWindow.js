@@ -30,13 +30,13 @@ export function conflictingExtensions(uuids) {
 
 const RULE_CHROME_VALUES = ['full', 'none', 'always', 'border', 'sliding',
     'capsule', 'hover-transparent'];
-const RULE_CHROME_LABELS = ['Default', 'No chrome', 'Always', 'Border',
+const RULE_CHROME_LABELS = ['Default', 'No chrome', 'Always', 'Compact',
     'Sliding', 'Capsule', 'Transparent'];
 const COLOR_LABELS = ['Sampled', 'Theme'];
 
 export const CHROME_MODES = ['always', 'border', 'sliding', 'capsule',
     'hover-transparent'];
-const CHROME_MODE_LABELS = ['Always', 'Compact border', 'Sliding titlebar',
+const CHROME_MODE_LABELS = ['Always', 'Compact titlebar', 'Sliding titlebar',
     'Hover capsule', 'Hover transparent'];
 
 // The mode row keeps its labels short so the selected value never ellipsizes;
@@ -44,18 +44,18 @@ const CHROME_MODE_LABELS = ['Always', 'Compact border', 'Sliding titlebar',
 const MODE_HELP = {
     always: 'Reserves a titlebar strip above the content, with the icon, ' +
         'title and window controls. The client sits below it as one window.',
-    border: 'Draws only a thin frame around the content and reserves no ' +
-        'space, like a compact tablet window. A small centred capsule with ' +
-        'three drag dots appears when the pointer reaches the top edge; ' +
-        'drag it or use Super+drag to move the window, and the invisible ' +
-        'edge strips still resize it.',
+    border: 'Reserves a slim titlebar strip above the content, like the ' +
+        'always mode but much shorter. It shows no title, icon or window ' +
+        'controls; only three centred drag dots, always visible. Drag it or ' +
+        'use Super+drag to move the window, and the edge strips resize it.',
     sliding: 'Draws the same compact frame and slides a titlebar out over ' +
         'the content when the pointer reaches the top edge. It retracts by ' +
         'itself when the pointer leaves.',
     capsule: 'Draws the compact frame and splits the floating titlebar into ' +
-        'two pills over the top of the content on hover: one with the icon ' +
-        'and title, one with the window controls, so the window keeps its ' +
-        'full content area.',
+        'two pills pinned to the left and right sides of the content on ' +
+        'hover: one with the application icon and the title over the ' +
+        'application name; the other with the window controls, so ' +
+        'the window keeps its full content area.',
     'hover-transparent': 'Reserves no strip and overlays a transparent ' +
         'full-width titlebar on the content. It appears when the pointer ' +
         'reaches the top edge or the bar and hides again when it leaves.',
@@ -167,12 +167,12 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
     roundedPath(cr, x, y, winWidth, winHeight, bodyRadii);
     cr.fill();
 
-    const drawTitlebar = (barY, barRadius) => {
+    const drawTitlebar = (barY, barRadius, height = barHeight) => {
         cr.save();
-        roundedPath(cr, x, barY, winWidth, barHeight, barRadius);
+        roundedPath(cr, x, barY, winWidth, height, barRadius);
         cr.clip();
         setColour(cr, palette.titlebar);
-        cr.rectangle(x, barY, winWidth, barHeight);
+        cr.rectangle(x, barY, winWidth, height);
         cr.fill();
         cr.restore();
     };
@@ -197,11 +197,28 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
         }
     };
 
-    if (mode === 'always') {
-        drawTitlebar(y, [radius, radius, 0, 0]);
-        drawTitlebarContent(x, y, winWidth);
+    if (mode === 'always' || mode === 'border') {
+        // Compact titlebar mode reserves a slim strip like always, with only
+        // three centred drag dots instead of the title, icon and controls.
+        const compact = mode === 'border';
+        const stripHeight = compact
+            ? clamp(Math.round(16 * 0.72), 10, 20)
+            : barHeight;
+        drawTitlebar(y, [radius, radius, 0, 0], stripHeight);
+        if (compact) {
+            const mid = y + stripHeight / 2;
+            setColour(cr, palette.text);
+            for (let i = -1; i <= 1; i++) {
+                cr.newSubPath();
+                cr.arc(x + winWidth / 2 + i * 6.5, mid, 2.1,
+                    0, Math.PI * 2);
+                cr.fill();
+            }
+        } else {
+            drawTitlebarContent(x, y, winWidth);
+        }
         setColour(cr, palette.hairline);
-        cr.rectangle(x, y + barHeight - 1, winWidth, 1);
+        cr.rectangle(x, y + stripHeight - 1, winWidth, 1);
         cr.fill();
     } else {
         // The compact modes keep the whole content area and draw a 1 px rim
@@ -213,25 +230,26 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
         cr.stroke();
 
         if (mode === 'capsule') {
-            // The hover capsule splits into two pills: the icon and title on
-            // the left, the window controls on the right, with a small gap.
-            const titleWidth = Math.round(Math.min(winWidth * 0.36, 108));
+            // The hover capsule splits into two pills against the two sides
+            // of the window: icon | title over application name on the left,
+            // controls on the right.
+            const titleWidth = Math.round(Math.min(winWidth * 0.46, 140));
             const controlsWidth = Math.round(Math.min(winWidth * 0.26, 76));
-            const gap = 8;
-            const total = titleWidth + gap + controlsWidth;
-            const startX = Math.round(x + (winWidth - total) / 2);
+            const inset = 10;
+            const startX = x + inset;
             const pillY = y + 9;
             const mid = pillY + pillHeight / 2;
+            const capsuleRadius = Math.min(radius, pillHeight / 2);
             const drawPillBody = (pillX, pillWidth) => {
                 cr.save();
                 setColour(cr, palette.shadow);
                 roundedPath(cr, pillX + 1, pillY + 3, pillWidth, pillHeight,
-                    pillHeight / 2);
+                    capsuleRadius);
                 cr.fill();
                 cr.restore();
                 setColour(cr, palette.titlebar);
                 roundedPath(cr, pillX, pillY, pillWidth, pillHeight,
-                    pillHeight / 2);
+                    capsuleRadius);
                 cr.fill();
             };
             drawPillBody(startX, titleWidth);
@@ -240,13 +258,16 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
             cr.arc(startX + 14, mid, 4.2, 0, Math.PI * 2);
             cr.fill();
             setColour(cr, palette.text);
+            roundedPath(cr, startX + 26, mid - 7,
+                Math.max(16, titleWidth - 38), 4.5, 2);
+            cr.fill();
             cr.save();
-            cr.globalAlpha = 0.55;
-            roundedPath(cr, startX + 24, mid - 2.5,
-                Math.max(16, titleWidth - 38), 5, 2.5);
+            cr.globalAlpha = 0.5;
+            roundedPath(cr, startX + 26, mid + 2,
+                Math.max(12, titleWidth * 0.5), 4, 2);
             cr.fill();
             cr.restore();
-            const controlsX = startX + titleWidth + gap;
+            const controlsX = x + winWidth - inset - controlsWidth;
             drawPillBody(controlsX, controlsWidth);
             setColour(cr, palette.text);
             for (let i = 0; i < 3; i++) {
@@ -256,32 +277,6 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
                 cr.fill();
             }
             drawPointer(cr, Math.round(x + winWidth / 2) - 20, y - 2,
-                palette);
-        } else if (mode === 'border') {
-            // The compact border shows one small centred pill with only the
-            // three drag dots while the pointer is at the top edge.
-            const pillWidth = Math.round(Math.min(winWidth * 0.25, 52));
-            const pillX = Math.round(x + (winWidth - pillWidth) / 2);
-            const pillY = y + 9;
-            const mid = pillY + pillHeight / 2;
-            cr.save();
-            setColour(cr, palette.shadow);
-            roundedPath(cr, pillX + 1, pillY + 3, pillWidth, pillHeight,
-                pillHeight / 2);
-            cr.fill();
-            cr.restore();
-            setColour(cr, palette.titlebar);
-            roundedPath(cr, pillX, pillY, pillWidth, pillHeight,
-                pillHeight / 2);
-            cr.fill();
-            setColour(cr, palette.text);
-            for (let i = -1; i <= 1; i++) {
-                cr.newSubPath();
-                cr.arc(pillX + pillWidth / 2 + i * 7.5, mid, 2.2,
-                    0, Math.PI * 2);
-                cr.fill();
-            }
-            drawPointer(cr, Math.round(pillX + pillWidth / 2) + 28, y - 2,
                 palette);
         } else if (mode === 'sliding') {
             // Show the bar halfway out so the slide reads as motion.
@@ -804,7 +799,7 @@ export function buildPreferencesWindow(window, settings) {
     const titleRow = new Adw.SwitchRow({
         title: 'Show the window title',
         subtitle: 'Off keeps only the icon and the window controls. The ' +
-            'compact border always uses a three-dot drag capsule.',
+            'compact titlebar mode always hides the title.',
     });
     titleRow.set_name('ssd-prefs-show-title');
     settings.bind('show-title', titleRow, 'active',

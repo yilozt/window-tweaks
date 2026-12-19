@@ -123,6 +123,16 @@
     padding: 0 4px;
 }
 
+/* Hover capsule's title pill: icon + title over application name. */
+.ssd-frame-capsule-text {
+    spacing: 0;
+}
+
+.ssd-frame-app {
+    font-size: 10px;
+    font-weight: 500;
+}
+
 /* The icon's outer margin mirrors the themed controls inset, so it comes from
  * the frame's inline style rather than a fixed CSS margin. */
 .ssd-frame-controls {
@@ -253,4 +263,80 @@
 /* Invisible edge strips for native resize grabs. */
 .ssd-resize-handle {
     background-color: transparent;
+}
+
+/* Disable confirmation dialog: scrollable list of managed applications. */
+.window-tweaks-disable-dialog .wt-disable-apps {
+    spacing: 8px;
+}
+
+.window-tweaks-disable-dialog .wt-disable-apps-heading {
+    font-weight: 600;
+    padding-left: 4px;
+}
+
+.window-tweaks-disable-dialog .wt-disable-list-scroll {
+    max-height: 220px;
+    border-radius: 12px;
+    background-color: rgba(127, 127, 127, 0.10);
+}
+
+.window-tweaks-disable-dialog .wt-disable-list {
+    padding: 6px;
+    spacing: 4px;
+}
+
+.window-tweaks-disable-dialog .wt-disable-app-row {
+    padding: 8px 10px;
+    spacing: 12px;
+    border-radius: 8px;
+}
+
+.window-tweaks-disable-dialog .wt-disable-app-icon {
+    min-width: 32px;
+    min-height: 32px;
+}
+
+.window-tweaks-disable-dialog .wt-disable-app-text {
+    spacing: 2px;
+}
+
+.window-tweaks-disable-dialog .wt-disable-app-title {
+    font-weight: 600;
+}
+
+.window-tweaks-disable-dialog .wt-disable-app-path {
+    font-size: 0.9em;
+    opacity: 0.45;
+}
+
+.window-tweaks-disable-dialog .modal-dialog-button-box .modal-dialog-button.wt-disable-danger {
+    color: #ffffff;
+    background-color: #c01c28;
+}
+
+.window-tweaks-disable-dialog .modal-dialog-button-box .modal-dialog-button.wt-disable-danger:focus {
+    color: #ffffff;
+    background-color: #c01c28;
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.75) !important;
+}
+
+.window-tweaks-disable-dialog .modal-dialog-button-box .modal-dialog-button.wt-disable-danger:hover {
+    color: #ffffff;
+    background-color: #d62d32;
+}
+
+.window-tweaks-disable-dialog .modal-dialog-button-box .modal-dialog-button.wt-disable-danger:focus:hover {
+    color: #ffffff;
+    background-color: #d62d32;
+}
+
+.window-tweaks-disable-dialog .modal-dialog-button-box .modal-dialog-button.wt-disable-danger:active {
+    color: #ffffff;
+    background-color: #a51d2d;
+}
+
+.window-tweaks-disable-dialog .modal-dialog-button-box .modal-dialog-button.wt-disable-danger:active:hover {
+    color: #ffffff;
+    background-color: #a51d2d;
 }

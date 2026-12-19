@@ -11,24 +11,27 @@ Current behaviour:
 
 - normal windows: the titlebar reserves a 37 px strip, and the client is
   moved down once when the tag appears;
-- `chrome-mode=border`: no strip and no titlebar; a compact outline and the
-  theme window shadow follow the client rect, and all four content corners are
-  rounded; hovering the top edge fades in a small centred pill with three drag
-  dots and nothing else, which drags the window (right click opens the window
-  menu and double click maximizes), so the compact mode needs no keyboard
-  (Super+drag still works, and the edge strips resize it);
-- `chrome-mode=sliding`: the same compact outline and theme shadow, with a
+- `chrome-mode=border`: reserves a slim 16 px titlebar strip above the client
+  like always, always visible, but shows only three centred drag dots: no
+  title, icon or window controls. The strip drags the window (right click
+  opens the window menu and double click maximizes), so the compact mode needs
+  no keyboard (Super+drag still works, and the edge strips resize it);
+- `chrome-mode=sliding`: a compact outline and theme shadow with no reserved
+  strip, with a
   hidden titlebar that slides down over the content when the pointer reaches
   the top edge and retracts when the pointer leaves the bar; the frame clips
-  the bar to the window while it retracts, so the hidden part is never painted
-  outside the window; the revealed bar drags, maximizes and closes like the
+  the bar to the window while it retracts, masking the sliding strip to the
+  titlebar's top corner radii so the visible slice never shows square clipped
+  corners; the revealed bar drags, maximizes and closes like the
   reserved one; with the Shell's animations off it appears and retracts at
   once;
-- `chrome-mode=capsule`: the same compact outline and theme shadow, with the
-  floating titlebar split into two pills over the top of the content: one
-  carries the application icon and title, the other the window controls; they
-  fade in together when the pointer reaches the top edge or either pill and
-  fade out when it leaves both (at once with the Shell's animations off);
+- `chrome-mode=capsule`: the same compact outline and theme shadow with no
+  reserved strip, with the floating titlebar split into two pills pinned to
+  the left and right sides of the content: one carries the application icon
+  and the title above the application name, the other the window controls;
+  they fade in together when the pointer reaches the top
+  edge or either pill and fade out when it leaves both (at once with the
+  Shell's animations off);
 - `chrome-mode=hover-transparent`: reserves no strip and overlays a
   transparent full-width titlebar on the content; it appears when the pointer
   reaches the top edge or the bar and hides when the pointer leaves;
@@ -223,8 +226,8 @@ extension is disabled.
 Every SSD client is connected to the proxy socket and would lose its Wayland
 display if the proxy exited. A user-initiated disable while SSD windows are
 open is therefore intercepted before Shell disables the extension: a modal
-dialog lists the managed applications with their window titles and warns that
-they will be closed. Save work before continuing. Cancel keeps the extension
+dialog shows the managed applications in a scrollable list with each app's
+icon, window title and executable path, and warns that they will be closed. Save work before continuing. Cancel keeps the extension
 enabled; Close and Disable stops the proxy cleanly and closes the connected
 clients; Reopen and Disable does the same and then relaunches the desktop
 applications (through their desktop entries) on Mutter with client-side
@@ -290,9 +293,9 @@ GLib trigger compiles the directory.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 695 checks
+extension/script/smoke-test.sh       # 696 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 8 checks
-extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 20 checks
+extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 19 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 8 checks
 extension/script/latency-check.sh    # native vs the proxy route
@@ -314,15 +317,15 @@ decoration proxy around the bundled GTK client and checks:
   restores the moved window when the client leaves fullscreen; the same entry
   works for a CSD window (a dormant mode frame, the transparent hover bar as
   the drag handle and the CSD rounding shader kept in fullscreen);
-- switching `chrome-mode` to border gives the strip back to the client and
-  opens a small centred three-dot capsule on a top-edge hover, which drags
+- switching `chrome-mode` to border keeps a slim 16 px titlebar strip
+  always visible above the client with three centred drag dots, which drags
   the window;
   switching to sliding keeps the strip free and slides the titlebar out on a
   top-edge hover; switching to capsule keeps it free and fades in the two
-  split pills (icon and title, window controls) on a top-edge hover; switching
+  split pills (icon with title over app name, window controls) on a top-edge hover; switching
   to hover-transparent overlays a transparent
   full-width titlebar revealed on a top-edge hover; switching back reserves
-  it again;
+  the 37 px strip again;
 - turning on `auto-colors` keeps the reserved strip for the client's dark blue
   fixed top edge, picks that colour, draws no separator, re-samples when the
   refresh token increases and restores the theme colours when turned off; a
@@ -333,7 +336,7 @@ decoration proxy around the bundled GTK client and checks:
   samples again when the rule is removed;
 - the titlebar keeps the window radius instead of a theme headerbar radius,
   its left and right padding adds the theme's `window` padding, the compact
-  border's three-dot capsule stays small and centred, the glyph
+  titlebar stays 16 px tall and full width with centred dots, the glyph
   image keeps the theme's circle radius, the sampled rim keeps the theme
   outline's background shift, high contrast keeps a photo window reserved, and
   the eight resize handles carry the edge cursors;
@@ -376,8 +379,8 @@ decoration proxy around the bundled GTK client and checks:
   (including an imported palette and a `var()` shadow), high contrast keeps
   its own palette, and an edit to gtk.css, an imported file or the libadwaita
   sheet itself is applied live;
-- the same frame sits directly below its client, the revealed sliding bar and
-  the compact drag capsule above it, and the frame returns under the client
+- the same frame sits directly below its client; the revealed sliding bar and
+  hover capsule pills stack above it, and the frame returns under the client
   when the capsule closes;
 - the real-session check accepts the private shell (version, enabled
   extension, fresh marker, decorated window) and sees the extension's bundled

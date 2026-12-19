@@ -603,6 +603,7 @@ export class TestHook {
                 buttons: [],
                 clip: Boolean(top.clip_to_allocation),
                 titlebar_y: 0,
+                titlebar_stage_y: 0,
                 titlebar_visible: false,
                 titlebar_width: 0,
                 titlebar_height: 0,
@@ -611,6 +612,7 @@ export class TestHook {
                 titlebar_x: 0,
                 drag_x: 0,
                 title_x: 0,
+                title_y: 0,
                 controls_x: 0,
                 icon_x: 0,
                 button_rects: [],
@@ -622,6 +624,7 @@ export class TestHook {
                 dot_rects: [],
                 title_pill: null,
                 controls_pill: null,
+                app: null,
                 visible: Boolean(top.visible),
                 window_fullscreen: Boolean(top._ssdWindowFullscreen),
                 style: top.get_style() ?? '',
@@ -765,6 +768,7 @@ export class TestHook {
                     frame.title = actor.text ?? '';
                 if (hasStyleClass(actor, 'ssd-frame-title')) {
                     frame.title_x = Math.round(stageX);
+                    frame.title_y = Math.round(stageYOf(actor));
                     frame.title_width = Math.round(actor.width);
                     frame.title_height = Math.round(actor.height);
                     frame.title_visible = Boolean(actor.visible);
@@ -787,6 +791,7 @@ export class TestHook {
                 }
                 if (hasStyleClass(actor, 'ssd-frame-titlebar')) {
                     frame.titlebar_y = actor.translation_y;
+                    frame.titlebar_stage_y = Math.round(stageYOf(actor));
                     frame.titlebar_visible = actor.visible;
                     frame.titlebar_width = Math.round(actor.width);
                     frame.titlebar_height = Math.round(
@@ -814,6 +819,16 @@ export class TestHook {
                             visible: Boolean(dot.visible),
                         };
                     });
+                }
+                if (hasStyleClass(actor, 'ssd-frame-app')) {
+                    frame.app = {
+                        text: actor.text ?? '',
+                        x: Math.round(stageX),
+                        y: Math.round(stageYOf(actor)),
+                        width: Math.round(actor.width),
+                        height: Math.round(actor.height),
+                        visible: Boolean(actor.visible),
+                    };
                 }
                 if (hasStyleClass(actor, 'ssd-frame-pill')) {
                     const pill = {
@@ -874,10 +889,17 @@ export class TestHook {
         const group = Main.layoutManager.modalDialogGroup;
         const labels = [];
         const buttons = [];
+        let rows = 0;
+        let icons = 0;
         for (const actor of group.get_children()) {
             if (!actor.visible)
                 continue;
             const visit = node => {
+                if (hasStyleClass(node, 'wt-disable-app-row'))
+                    rows++;
+                if (hasStyleClass(node, 'wt-disable-app-icon') &&
+                    node.get_child?.())
+                    icons++;
                 if (node instanceof St.Button) {
                     const text = node.label ?? node.get_label?.() ?? '';
                     if (text)
@@ -897,6 +919,8 @@ export class TestHook {
             visible: buttons.length > 0 || labels.length > 0,
             labels,
             buttons,
+            rows,
+            icons,
         };
     }
 

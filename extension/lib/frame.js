@@ -48,12 +48,17 @@ const DOUBLE_CLICK_MS = 300;
 const SNAP_THRESHOLD = 16;
 const BORDER_WIDTH = 1;
 const HOVER_POLL_MS = 50;
-const CAPSULE_MAX_WIDTH = 460;
 const CAPSULE_GAP = 6;
-// The compact border's hover capsule: a small centred pill carrying only
-// the three drag dots, sized in logical pixels.
-const COMPACT_CAPSULE_WIDTH = 52;
-const DOT_SIZE = 4;
+const CAPSULE_SIDE_MARGIN = 10;
+const CAPSULE_PAD_X = 12;
+const CAPSULE_PAD_Y = 6;
+const CAPSULE_CONTENT_GAP = 6;
+// Maximum logical width of the title label inside its hover-capsule pill.
+const CAPSULE_TITLE_MAX_WIDTH = 280;
+// The compact chrome mode behaves like the reserved titlebar but with a
+// slim strip carrying only the three drag dots, in logical pixels.
+const COMPACT_TITLEBAR_HEIGHT = 16;
+const DOT_SIZE = 3;
 const DOT_GAP = 3;
 
 /** Read a CSS padding/margin shorthand as physical top/right/bottom/left. */
@@ -205,6 +210,7 @@ export class Frame {
         this._capsuleOpen = false;
         this._capsuleClosing = false;
         this._capsuleGeometry = null;
+        this._capsuleHitRects = null;
         // A CSD window has its own chrome; the extension only draws a
         // hover capsule while "fullscreen to window" mode is on. The frame is
         // created dormant (no actors shown, no content effect) and becomes
@@ -220,7 +226,8 @@ export class Frame {
                 : 'always');
         this._baseHeight = options.height ?? TITLEBAR_HEIGHT;
         this._scale = this._monitorScale();
-        this.height = Math.round(this._baseHeight * this._scale);
+        this.height = Math.round((this._borderMode()
+            ? COMPACT_TITLEBAR_HEIGHT : this._baseHeight) * this._scale);
         this._settingsRadius = options.radius ?? CORNER_RADIUS;
         this._showTitle = options.showTitle ?? true;
         this._radius = this._settingsRadius;
@@ -331,6 +338,9 @@ export class Frame {
         // provides the hover capsule, the drag and the resize strips.
         this._effect = null;
         this._effectAttached = false;
+        // Masks the sliding titlebar strip to rounded top corners while it
+        // animates; created lazily because only sliding mode needs it.
+        this._slideClip = null;
         if (!this._chromeOnly) {
             this._effect = new RoundedContentEffect();
             this.clientActor.add_effect(this._effect);
@@ -370,8 +380,6 @@ export class Frame {
             x_expand: true,
             visible: !this._compactMode() && !this._sideTiled(),
         });
-        if (this._borderMode())
-            this.titlebar.add_style_class_name('ssd-frame-floating');
         this.actor.add_child(this.titlebar);
 
         // The decoration layout splits the bar into a start side, the title
@@ -402,15 +410,23 @@ export class Frame {
         this.titlebar.add_child(this.endBox);
 
         // Hover capsule mode splits the floating titlebar into two separate
-        // pills: one carries the icon and title, the other the window
-        // controls. They stay hidden in the other chrome modes.
+        // pills placed against the two sides of the window: one carries the
+        // icon and title, the other the window controls. A fixed-layout layer
+        // positions them manually so each pill keeps its natural width.
+        this._capsuleLayer = new St.Widget({
+            reactive: false,
+            visible: false,
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.FILL,
+            layout_manager: new Clutter.FixedLayout(),
+        });
         this._titlePill = new St.BoxLayout({
             style_class: 'ssd-frame-pill ssd-frame-pill-title ' +
                 'ssd-frame-floating',
             reactive: true,
             visible: false,
-            x_expand: true,
-            y_expand: true,
             x_align: Clutter.ActorAlign.FILL,
             y_align: Clutter.ActorAlign.FILL,
         });
@@ -419,12 +435,11 @@ export class Frame {
                 'ssd-frame-floating',
             reactive: true,
             visible: false,
-            x_expand: false,
-            y_expand: true,
             y_align: Clutter.ActorAlign.FILL,
         });
-        this.titlebar.add_child(this._titlePill);
-        this.titlebar.add_child(this._controlsPill);
+        this._capsuleLayer.add_child(this._titlePill);
+        this._capsuleLayer.add_child(this._controlsPill);
+        this.titlebar.add_child(this._capsuleLayer);
 
         this.icon = this._makeIcon();
         this.title = new St.Label({
@@ -438,6 +453,28 @@ export class Frame {
         // Compact border mode has no title, icon or controls in its hover
         // capsule; only the three-dot drag handle is shown.
         this.title.visible = this._showTitle && !this._borderMode();
+
+        // Hover capsule's title pill: icon + two-line text stack (title over
+        // the application name). The stack is only attached in capsule mode;
+        // the title returns to dragBox in every other mode.
+        this._appLabel = new St.Label({
+            text: this._appName(),
+            style_class: 'ssd-frame-app',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._appLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._appLabel.visible = false;
+        this._capsuleText = new St.BoxLayout({
+            style_class: 'ssd-frame-capsule-text',
+            reactive: false,
+            visible: false,
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
         this.dragBox.add_child(this.title);
 
         // The compact border's drag handle: three dots inside the small pill.
@@ -864,10 +901,11 @@ export class Frame {
             if (button.get_parent())
                 button.get_parent().remove_child(button);
         }
-        if (this.icon?.get_parent())
-            this.icon.get_parent().remove_child(this.icon);
-        if (this.title?.get_parent())
-            this.title.get_parent().remove_child(this.title);
+        for (const actor of [this.icon, this.title, this._appLabel,
+            this._capsuleText]) {
+            if (actor?.get_parent())
+                actor.get_parent().remove_child(actor);
+        }
 
         const start = [];
         const end = [];
@@ -912,15 +950,14 @@ export class Frame {
             }
             if (this.icon?.get_parent())
                 this.icon.get_parent().remove_child(this.icon);
-            // Default layouts keep icon, title. A control-first layout puts
-            // the icon at the end of the title pill, matching the reserved
-            // bar's start/end order.
-            const iconFirst = this.icon?._ssdSide !== 'end';
-            if (this.icon && iconFirst)
+            // Title pill: icon + two-line stack of title and app name. The
+            // vertical box mirrors its labels in RTL with the outer box.
+            this._capsuleText.add_child(this.title);
+            if (this._appLabel?.text)
+                this._capsuleText.add_child(this._appLabel);
+            if (this.icon)
                 this._titlePill.add_child(this.icon);
-            this._titlePill.add_child(this.title);
-            if (this.icon && !iconFirst)
-                this._titlePill.add_child(this.icon);
+            this._titlePill.add_child(this._capsuleText);
         } else {
             this.dragBox.add_child(this.title);
         }
@@ -941,13 +978,17 @@ export class Frame {
         this.startBox.visible = !border && !capsule;
         this.endBox.visible = !border && !capsule;
         this.dragBox.visible = !capsule;
+        this._capsuleLayer.visible = capsule;
         this._titlePill.visible = capsule;
         this._controlsPill.visible = capsule;
+        this._capsuleText.visible = capsule;
+        this._appLabel.visible = capsule && Boolean(this._appLabel.text);
         if (this.icon)
             this.icon.visible = !border;
         this.title.visible = this._showTitle && !border;
         this.title.x_align = capsule
             ? Clutter.ActorAlign.START : Clutter.ActorAlign.CENTER;
+        this._appLabel.x_align = Clutter.ActorAlign.START;
         for (const button of this._buttons?.values() ?? [])
             button.visible = !border;
         if (this._dragDots)
@@ -983,6 +1024,96 @@ export class Frame {
         return count(this.startBox) > count(this.endBox) ? 'start' : 'end';
     }
 
+    /**
+     * The St theme scale: preferred widths from St are reported in stage
+     * pixels with the St theme scale already applied, so divide it out before
+     * adding logical CSS padding/spacing (and applying the title cap), then
+     * scale the result back by the same St theme scale so the pill matches
+     * the children St lays out inside it.
+     */
+    _themeScale() {
+        try {
+            const scale = St.ThemeContext.get_for_stage(global.stage)
+                .scale_factor;
+            return Number.isFinite(scale) && scale > 0 ? scale : 1;
+        } catch (_e) {
+            return 1;
+        }
+    }
+
+    /**
+     * Natural metrics of the two hover-capsule pills. Measure the children
+     * rather than the pills: a pill already given a manual size reports that
+     * size back from get_preferred_width(), which would freeze a stale width.
+     * The title pill is icon + title over application name, with the text
+     * stack capped at CAPSULE_TITLE_MAX_WIDTH and its own fixed padding.
+     */
+    _capsuleWidths() {
+        const padH = CAPSULE_PAD_X * 2;
+        const padV = CAPSULE_PAD_Y * 2;
+        const buttonGap = this._controlSpacing();
+        const prefScale = this._themeScale();
+
+        let controls = padH + 1;
+        let controlsH = 0;
+        let buttonCount = 0;
+        for (const button of this._buttons?.values() ?? []) {
+            if (!button.visible)
+                continue;
+            const [, natural] = button.get_preferred_width(-1);
+            const [, height] = button.get_preferred_height(-1);
+            controls += Math.max(0, natural) / prefScale;
+            controlsH = Math.max(controlsH,
+                Math.max(0, height) / prefScale);
+            buttonCount++;
+        }
+        if (buttonCount > 1)
+            controls += (buttonCount - 1) * buttonGap;
+
+        let titleContent = 0;
+        let parts = 0;
+        let iconH = 0;
+        if (this.icon?.visible) {
+            const [, width] = this.icon.get_preferred_width(-1);
+            const [, height] = this.icon.get_preferred_height(-1);
+            titleContent += Math.max(0, width) / prefScale;
+            iconH = Math.max(0, height) / prefScale;
+            parts++;
+        }
+        let label = 0;
+        let stackH = 0;
+        if (this.title?.visible) {
+            const [, natural] = this.title.get_preferred_width(-1);
+            const [, height] = this.title.get_preferred_height(-1);
+            label = Math.max(label, Math.max(0, natural) / prefScale);
+            stackH += Math.max(0, height) / prefScale;
+        }
+        if (this._appLabel?.visible && this._appLabel.text) {
+            const [, natural] = this._appLabel.get_preferred_width(-1);
+            const [, height] = this._appLabel.get_preferred_height(-1);
+            label = Math.max(label, Math.max(0, natural) / prefScale);
+            stackH += Math.max(0, height) / prefScale;
+        }
+        if (label > 0) {
+            if (parts)
+                titleContent += CAPSULE_CONTENT_GAP;
+            titleContent += Math.min(label, CAPSULE_TITLE_MAX_WIDTH);
+            parts++;
+        }
+        const title = padH + titleContent + 2;
+        const contentH = Math.max(stackH, controlsH, iconH);
+        const desiredH = padV + contentH;
+        // Hover capsules size their height from their own content and padding,
+        // independent of the theme's titlebar strip height.
+        const height = Math.ceil(Math.max(1, desiredH) * prefScale);
+
+        return {
+            titleWidth: Math.ceil(Math.max(1, title) * prefScale),
+            controlsWidth: Math.ceil(Math.max(1, controls) * prefScale),
+            height,
+        };
+    }
+
     /** Keep the three drag dots round and evenly spaced at the monitor scale. */
     _sizeDragDots() {
         if (!this._dragDots)
@@ -991,6 +1122,32 @@ export class Frame {
         for (const dot of this._dots)
             dot.set_size(size, size);
         this._dragDots.set_style(`spacing: ${DOT_GAP}px;`);
+    }
+
+    /**
+     * The sliding titlebar translates in from above the frame actor's strip,
+     * which clips it rectangularly. Mask the strip with the titlebar's top
+     * radii so the visible slice keeps rounded top corners during the slide
+     * instead of showing square corners at the clip edge.
+     */
+    _syncSlideClip(width, height) {
+        const active = this._sliding() &&
+            (this._slidingOpen || this._slideClosing) &&
+            !this._squareState();
+        if (!active) {
+            if (this._slideClip)
+                this._slideClip.enabled = false;
+            return;
+        }
+        if (!this._slideClip) {
+            this._slideClip = new RoundedContentEffect();
+            this.actor.add_effect(this._slideClip);
+        }
+        const texelScale = this.clientActor.get_resource_scale() || 1;
+        const radii = [this._radii[0], this._radii[1], 0, 0];
+        this._slideClip.updateWindow(width, height, 0, 0, width, height,
+            radii, texelScale);
+        this._slideClip.enabled = true;
     }
 
     _effectiveForeground() {
@@ -1375,19 +1532,23 @@ export class Frame {
                 this._titlebarStyle = text;
                 this.titlebar.set_style(text);
             }
-            const pillRadius =
-                `border-radius: ${Math.round(this.height / 2)}px;`;
-            const pill = `spacing: ${this._controlSpacing()}px;` +
-                padding + pillRadius +
+            const pillRadius = `border-radius: ` +
+                `${Math.max(0, Math.round(this._radius))}px;`;
+            const pillPadding =
+                `padding: ${CAPSULE_PAD_Y}px ${CAPSULE_PAD_X}px;`;
+            const pill = pillPadding + pillRadius +
                 (bg ? ` background-color: ${bg};` : '') +
                 (fg ? ` color: ${fg};` : '');
-            if (this._titlePillStyle !== pill) {
-                this._titlePillStyle = pill;
-                this._titlePill.set_style(pill);
+            const titlePill = `spacing: ${CAPSULE_CONTENT_GAP}px;` + pill;
+            const controlsPill =
+                `spacing: ${this._controlSpacing()}px;` + pill;
+            if (this._titlePillStyle !== titlePill) {
+                this._titlePillStyle = titlePill;
+                this._titlePill.set_style(titlePill);
             }
-            if (this._controlsPillStyle !== pill) {
-                this._controlsPillStyle = pill;
-                this._controlsPill.set_style(pill);
+            if (this._controlsPillStyle !== controlsPill) {
+                this._controlsPillStyle = controlsPill;
+                this._controlsPill.set_style(controlsPill);
             }
         } else {
             // The bar is the top edge of the window, so its corners must
@@ -1428,10 +1589,12 @@ export class Frame {
         if (!this.title)
             return;
         const title = style?.title;
-        const parts = [];
-        if (title?.padding)
-            parts.push(`padding: ${title.padding};`);
-        else {
+        const padding = [];
+        if (this._capsuleMode()) {
+            padding.push('padding: 0;');
+        } else if (title?.padding) {
+            padding.push(`padding: ${title.padding};`);
+        } else {
             for (const [name, value] of [
                 ['padding-left', title?.paddingLeft],
                 ['padding-right', title?.paddingRight],
@@ -1439,14 +1602,20 @@ export class Frame {
                 ['padding-bottom', title?.paddingBottom],
             ]) {
                 if (value)
-                    parts.push(`${name}: ${value};`);
+                    padding.push(`${name}: ${value};`);
             }
         }
+        const parts = [...padding];
         if (title?.fontSize)
             parts.push(`font-size: ${title.fontSize};`);
         if (title?.fontWeight)
             parts.push(`font-weight: ${title.fontWeight};`);
         this.title.set_style(parts.join(' '));
+        if (this._appLabel) {
+            const appParts = ['padding: 0;',
+                'font-size: 10px;', 'font-weight: 500;'];
+            this._appLabel.set_style(appParts.join(' '));
+        }
     }
 
     /**
@@ -1615,32 +1784,25 @@ export class Frame {
     }
 
     /**
-     * A pill that floats over the content: the capsule's two split pills, and
-     * the compact border's three-dot drag capsule. Both need the pill radius
-     * and the floating edge instead of the titlebar corners.
+     * A pill that floats over the content: hover capsule mode splits the
+     * titlebar into two floating pills with their own edge and radius.
      */
     _floatingBar() {
-        return this._capsuleMode() || this._borderMode();
-    }
-
-    /** The compact border reveals its three-dot drag capsule only on hover. */
-    _borderRevealed() {
-        return this._borderMode() &&
-            (this._capsuleOpen || this._capsuleClosing);
+        return this._capsuleMode();
     }
 
     /**
-     * Border, sliding and capsule chrome reserve no strip: the client keeps
-     * the rect Mutter gave it and the frame follows it (with an outline)
-     * instead.
+     * Sliding and capsule chrome reserve no strip: the client keeps the rect
+     * Mutter gave it and the frame follows it (with an outline) instead.
+     * Compact border mode reserves a slim titlebar strip like always.
      */
     _compactMode() {
-        return this._borderMode() || this._sliding() || this._capsuleMode();
+        return this._sliding() || this._capsuleMode();
     }
 
     _hoverPollMode() {
         return this._sliding() || this._capsuleMode() ||
-            this._borderMode() || this._titlebarOverlayActive();
+            this._titlebarOverlayActive();
     }
 
     /**
@@ -1662,10 +1824,10 @@ export class Frame {
     }
 
     /**
-     * Switch the chrome mode live. Border and sliding give the reserved strip
-     * back to the client; always reserves it again. Maximized, fullscreen and
-     * tiled windows stay where Mutter put them; their own policy owns the
-     * geometry.
+     * Switch the chrome mode live. Sliding and capsule give the reserved
+     * strip back to the client; compact border reserves a slim strip and
+     * always reserves the full height. Maximized, fullscreen and tiled
+     * windows stay where Mutter put them; their own policy owns the geometry.
      */
     _setChromeMode(mode) {
         const next = ['border', 'sliding', 'capsule', 'hover-transparent']
@@ -1677,12 +1839,13 @@ export class Frame {
         this._endWindowResize();
         this._closeSlide(true);
         this._closeCapsule(true);
+        const oldHeight = this.height;
         this._chromeMode = next;
         this.actor.clip_to_allocation = this._sliding();
-        if (this._borderMode())
-            this.titlebar.add_style_class_name('ssd-frame-floating');
-        else
-            this.titlebar.remove_style_class_name('ssd-frame-floating');
+        const newHeight = Math.round((this._borderMode()
+            ? COMPACT_TITLEBAR_HEIGHT : this._baseHeight) * this._scale);
+        const deltaHeight = newHeight - oldHeight;
+        this.height = newHeight;
         this._applyControlLayout();
         this.title.visible = this._showTitle && !this._borderMode();
         const noStrip = this._compactMode() || this._titlebarOverlayActive();
@@ -1695,12 +1858,20 @@ export class Frame {
             if (this.reserved && !this._overlay && !this._squareState() &&
                 !this._windowFullActive() && !this.win.minimized) {
                 const r = this.win.get_frame_rect();
-                this._moveFrame(r.x, r.y - this.height);
+                this._moveFrame(r.x, r.y - oldHeight);
             }
             this.reserved = false;
         } else {
             this.titlebar.visible = !this._titlebarHidden();
-            this._reserve();
+            if (this.reserved) {
+                if (deltaHeight !== 0 && this._barAbove() &&
+                    !this.win.minimized) {
+                    const r = this.win.get_frame_rect();
+                    this._moveFrame(r.x, r.y + deltaHeight);
+                }
+            } else {
+                this._reserve();
+            }
         }
         this.titlebar.translation_y = 0;
         this.titlebar.opacity = 255;
@@ -1742,13 +1913,14 @@ export class Frame {
         if (height !== undefined && height !== this._baseHeight) {
             // Reserved mode moved the client down by the old height; move it
             // by the difference so the strip stays exact.
-            const newHeight = Math.round(height * this._scale);
+            const newHeight = Math.round((this._borderMode()
+                ? COMPACT_TITLEBAR_HEIGHT : height) * this._scale);
             const delta = newHeight - this.height;
             console.log(`[ssd-frame-shell] height ${this.win.get_id()} ` +
                 `${this._baseHeight} -> ${height} delta=${delta}`);
             this._baseHeight = height;
             this.height = newHeight;
-            if (this._barAbove()) {
+            if (this._barAbove() && delta !== 0) {
                 const r = this.win.get_frame_rect();
                 // A drag keeps its grab point on the bar, so its baseline
                 // moves with the strip as well.
@@ -1756,6 +1928,7 @@ export class Frame {
                     this._drag.winY += delta;
                 this._moveFrame(r.x, r.y + delta);
             }
+            this._titlebarStyle = null;
             this._lastLayout = null;
             this._layout();
         }
@@ -2074,8 +2247,7 @@ export class Frame {
     /** Whether the frame actor paints above its client actor. */
     _frameAboveClient() {
         return !this._compactMode() || this._overlay ||
-            this._titlebarOverlayActive() || this._capsuleMode() ||
-            this._borderRevealed();
+            this._titlebarOverlayActive() || this._capsuleMode();
     }
 
     /** Keep the frame above the client, or below it for closed compact chrome. */
@@ -2186,6 +2358,7 @@ export class Frame {
             this._effectAttached = false;
             this._effect = null;
         }
+        this._slideClip = null;
         this._chrome?.destroy();
         this._chrome = null;
         this.actor?.destroy();
@@ -2290,8 +2463,8 @@ export class Frame {
             return this._slidingOpen || this._slideClosing;
         // Border and capsule modes own no strip; the frame just follows the
         // client rect. The capsule is always drawn as a compact frame and
-        // floats its pill on top while it is out.
-        if (this._borderMode() || this._capsuleMode())
+        // floats its pills on top while it is out.
+        if (this._capsuleMode())
             return false;
         // A maximized window has no room above it: keep its rect and draw
         // the titlebar as an overlay strip over the top of the content.
@@ -2393,7 +2566,8 @@ export class Frame {
         if (scale !== this._scale) {
             const oldScale = this._scale;
             this._scale = scale;
-            const newHeight = Math.round(this._baseHeight * scale);
+            const newHeight = Math.round((this._borderMode()
+                ? COMPACT_TITLEBAR_HEIGHT : this._baseHeight) * scale);
             const delta = newHeight - this.height;
             this.height = newHeight;
             console.log(`[ssd-frame-shell] scale ${this.win.get_id()} ` +
@@ -2465,6 +2639,7 @@ export class Frame {
         // client actor is actually painted at.
         this.actor.set_position(frameX, frameY);
         this.actor.set_size(frameWidth, frameHeight);
+        this._syncSlideClip(frameWidth, frameHeight);
         // The compact chrome always outlines the whole decorated client,
         // even when the frame actor itself is only the floating title strip
         // of an open sliding bar (overlay branch above).
@@ -2498,59 +2673,49 @@ export class Frame {
             this.titlebar.set_position(0, 0);
             this.titlebar.set_size(width, this.height);
         } else if (this._floatingBar()) {
-            // The floating chrome floats over the top of the content inside
-            // the outline. Compact border mode shows one small centred pill
-            // with only the three drag dots; hover capsule mode splits the
-            // island into two pills around a gap.
+            // Hover capsule mode floats two pills over the top of the content:
+            // the title pill against the left side and the controls pill
+            // against the right side (mirrored in RTL), inset from the
+            // outline by CAPSULE_SIDE_MARGIN on every side.
             const border = this._borderWidth();
-            const inset = Math.max(2, Math.round(6 * this._scale));
+            const margin = Math.max(2,
+                Math.round(CAPSULE_SIDE_MARGIN * this._scale));
             this._applyTitlebarStyle();
-            let pillWidth;
-            let x;
-            if (this._borderMode()) {
-                pillWidth = Math.max(1, Math.min(width - 2 * inset,
-                    Math.round(COMPACT_CAPSULE_WIDTH * this._scale)));
-                x = Math.round((width + 2 * border - pillWidth) / 2);
-            } else {
-                const available = Math.max(1,
-                    width + 2 * border - 2 * inset);
-                const maxTotal = Math.max(1,
-                    Math.min(available, Math.round(CAPSULE_MAX_WIDTH *
-                        this._scale)));
-                const gap = Math.round(CAPSULE_GAP * this._scale);
-                const titleNatural = Math.ceil(Math.max(0,
-                    this._titlePill.get_preferred_width(-1)[1]) *
-                    this._scale);
-                const controlsNatural = Math.ceil(Math.max(0,
-                    this._controlsPill.get_preferred_width(-1)[1]) *
-                    this._scale);
-                let titleWidth;
-                let controlsWidth;
-                if (titleNatural + gap + controlsNatural <= maxTotal) {
-                    titleWidth = titleNatural;
-                    controlsWidth = controlsNatural;
-                } else {
-                    const minTitle = Math.min(titleNatural,
-                        Math.max(1, Math.round(28 * this._scale)));
-                    controlsWidth = Math.min(controlsNatural,
-                        Math.max(1, maxTotal - gap - minTitle));
-                    titleWidth = Math.max(1,
-                        maxTotal - gap - controlsWidth);
-                    if (titleWidth + gap + controlsWidth > maxTotal) {
-                        controlsWidth = Math.max(1,
-                            maxTotal - gap - titleWidth);
-                    }
-                }
-                pillWidth = Math.min(maxTotal,
-                    titleWidth + gap + controlsWidth);
-                x = Math.round((width + 2 * border - pillWidth) / 2);
-            }
-            this._capsuleGeometry = {x, y: border + inset,
-                width: pillWidth, height: this.height};
+            const metrics = this._capsuleWidths();
+            const pillHeight = metrics.height;
+            const available = Math.max(1, width - 2 * margin);
+            const gap = Math.round(CAPSULE_GAP * this._scale);
+            const titleNatural = metrics.titleWidth;
+            const controlsNatural = metrics.controlsWidth;
+            const controlsWidth = Math.min(controlsNatural,
+                Math.max(1, available));
+            const titleLimit = Math.max(1,
+                available - controlsWidth - gap);
+            let titleWidth = Math.max(1,
+                Math.min(titleNatural, titleLimit));
+            if (titleWidth + controlsWidth > available)
+                titleWidth = Math.max(1, available - controlsWidth);
+            const x = border + margin;
+            const y = border + margin;
+            const rtl = this.titlebar.get_text_direction() ===
+                Clutter.TextDirection.RTL;
+            const titleX = rtl ? available - titleWidth : 0;
+            const controlsX = rtl ? 0 : available - controlsWidth;
+            this._capsuleGeometry = {x, y, width: available,
+                height: pillHeight};
+            this._capsuleHitRects = [
+                {x: x + titleX, y, width: titleWidth, height: pillHeight},
+                {x: x + controlsX, y, width: controlsWidth,
+                    height: pillHeight},
+            ];
             this.titlebar.visible = !titlebarHidden &&
                 (this._capsuleOpen || this._capsuleClosing);
-            this.titlebar.set_position(x, border + inset);
-            this.titlebar.set_size(pillWidth, this.height);
+            this.titlebar.set_position(x, y);
+            this.titlebar.set_size(available, pillHeight);
+            this._titlePill.set_position(titleX, 0);
+            this._titlePill.set_size(titleWidth, pillHeight);
+            this._controlsPill.set_position(controlsX, 0);
+            this._controlsPill.set_size(controlsWidth, pillHeight);
         } else {
             this.titlebar.visible = !titlebarHidden &&
                 (!this._compactMode() ||
@@ -2836,6 +3001,8 @@ export class Frame {
                 this.icon.opacity = opacity;
             if (this.title)
                 this.title.opacity = opacity;
+            if (this._appLabel)
+                this._appLabel.opacity = Math.round(opacity * 0.72);
         } else {
             if (this.dragBox)
                 this.dragBox.opacity = opacity;
@@ -2843,6 +3010,8 @@ export class Frame {
                 this.icon.opacity = opacity;
             if (this.title)
                 this.title.opacity = 255;
+            if (this._appLabel)
+                this._appLabel.opacity = 255;
         }
         for (const box of [this.startBox, this.endBox]) {
             if (box)
@@ -3015,9 +3184,13 @@ export class Frame {
         const inside = x >= r.x && x < r.x + Math.max(1, r.width);
         if (this._capsuleOpen) {
             const g = this._capsuleGeometry;
-            const overCapsule = g && this.actor &&
-                x >= this.actor.x + g.x && x < this.actor.x + g.x + g.width &&
-                y >= this.actor.y + g.y && y < this.actor.y + g.y + g.height;
+            const rects = this._capsuleMode() && this._capsuleHitRects?.length
+                ? this._capsuleHitRects : (g ? [g] : []);
+            const overCapsule = Boolean(this.actor) && rects.some(rect =>
+                x >= this.actor.x + rect.x &&
+                x < this.actor.x + rect.x + rect.width &&
+                y >= this.actor.y + rect.y &&
+                y < this.actor.y + rect.y + rect.height);
             const band = Math.max(3, Math.round(8 * this._scale));
             if (!inside || (!overCapsule && !(y >= r.y && y < r.y + band)))
                 this._closeCapsule();
@@ -3789,5 +3962,18 @@ export class Frame {
 
     _title() {
         return this.win.get_title() || this.win.get_wm_class() || '';
+    }
+
+    _appName() {
+        try {
+            const app = Shell.WindowTracker.get_default()
+                .get_window_app(this.win);
+            const name = app?.get_name?.();
+            if (name)
+                return name;
+        } catch (_e) {
+            // no tracker or app not resolved
+        }
+        return this.win.get_wm_class?.() ?? '';
     }
 }

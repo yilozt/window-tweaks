@@ -87,7 +87,7 @@ check('changing the chrome mode writes the setting',
 check('the preview follows the chrome mode',
     preview?.getMode?.() === 'border');
 check('the group description explains the selected mode',
-    chromeGroup?.description?.includes('reserves no space') === true);
+    chromeGroup?.description?.includes('slim titlebar strip') === true);
 chromeMode.selected = 2;
 check('the chrome mode offers the sliding titlebar',
     settings.get_string('chrome-mode') === 'sliding');
@@ -169,10 +169,10 @@ check('the preview shows a window', alwaysShot
     ? pixelAt(alwaysShot, 160, 90).a === 255
     : false);
 check('the always preview draws a titlebar strip', alwaysShot && borderShot
-    ? pixelAt(alwaysShot, 160, 26).r < pixelAt(borderShot, 160, 26).r
+    ? pixelAt(alwaysShot, 160, 40).r < pixelAt(borderShot, 160, 40).r
     : false);
-check('the border preview draws the compact three-dot capsule', borderShot
-    ? pixelAt(borderShot, 160, 40).r < 120
+check('the border preview draws the slim three-dot titlebar', borderShot
+    ? pixelAt(borderShot, 160, 24).r < 120
     : false);
 const lowMetrics = renderPreview('always', false,
     {titlebarHeight: 24, radius: 2});

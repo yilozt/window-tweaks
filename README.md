@@ -48,7 +48,8 @@ The installer puts the extension, its schema and its bundled
 service, socket, preset or login autostart entry: while the extension is
 enabled it starts the proxy on `$XDG_RUNTIME_DIR/wayland-ssd` and restarts it
 if it exits. Disabling while SSD windows are open is intercepted with a
-confirmation dialog listing the managed applications: Cancel keeps the
+confirmation dialog with a scrollable list of the managed applications
+(application icon, window title and executable path): Cancel keeps the
 extension enabled, Close and Disable stops the proxy cleanly (closing the
 connected SSD clients), and Reopen and Disable stops it and relaunches the
 applications as CSD clients. With no managed SSD windows the disable proceeds
@@ -99,14 +100,16 @@ gnome-extensions prefs window-tweaks@yilozt
 ```
 
 - `chrome-mode=always`: a reserved titlebar above the content;
-- `chrome-mode=border`: a compact outline and the theme window shadow around
-  the content with rounded corners and no reserved strip; a small centred
-  three-dot drag capsule appears on top-edge hover;
-- `chrome-mode=sliding`: the same compact outline and shadow, with a titlebar
+- `chrome-mode=border`: a slim 16 px titlebar strip always visible above the
+  content, like always but with no title, icon or buttons; only three centred
+  drag dots;
+- `chrome-mode=sliding`: a compact outline and theme shadow with no reserved
+  strip, with a titlebar
   that slides out over the content when the pointer reaches the top edge;
-- `chrome-mode=capsule`: the same compact outline and shadow, with two floating
-  pills that fade in on hover: one with the icon and title, one with the
-  window controls;
+- `chrome-mode=capsule`: the same compact outline and shadow with no reserved
+  strip, with two floating pills at the left and right sides of the window
+  that fade in on hover: one with the application icon and the title above
+  the application name, and one with the window controls;
 - `chrome-mode=hover-transparent`: no reserved strip; a transparent full-width
   titlebar overlays the content and is revealed from the top edge on hover;
   Fullscreen to Window uses the same transparent overlay titlebar;
@@ -137,9 +140,9 @@ for the proxy contract.
 ## Tests
 
 ```sh
-extension/script/smoke-test.sh       # 695 checks, private headless Shell
+extension/script/smoke-test.sh       # 696 checks, private headless Shell
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
-extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 20 checks
+extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 19 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 8 checks
 extension/script/latency-check.sh    # native vs the proxy route

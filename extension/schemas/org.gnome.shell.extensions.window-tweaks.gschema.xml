@@ -12,7 +12,7 @@
         <choice value="hover-transparent"/>
       </choices>
       <summary>Window chrome mode</summary>
-      <description>always reserves a titlebar strip above the client; border draws only a thin frame around the content and reserves no space, and shows a small centred three-dot drag capsule when the pointer reaches the top edge; sliding reserves no space either and slides a titlebar out when the pointer reaches the top edge; capsule keeps a floating titlebar over the top of the content split into two pills (icon and title, window controls) on hover; hover-transparent overlays a transparent full-width titlebar on the content and reveals it when the pointer reaches the top edge.</description>
+      <description>always reserves a titlebar strip above the client; border reserves a slim 16 px titlebar strip above the client and shows only three centred drag dots instead of the title, icon and window controls; sliding reserves no space and slides a titlebar out when the pointer reaches the top edge; capsule keeps a floating titlebar over the top of the content split into two pills pinned to the left and right sides (application icon, title over application name, and window controls) on hover; hover-transparent overlays a transparent full-width titlebar on the content and reveals it when the pointer reaches the top edge.</description>
     </key>
     <key name="titlebar-height" type="i">
       <default>37</default>

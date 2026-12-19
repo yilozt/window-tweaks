@@ -832,9 +832,9 @@ check 'an app rule can switch the chrome mode' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* border' &&
         echo 1 || echo 0)"
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'the per-app border releases the reserved strip' \
-    "$([ "$NEW_Y" = "$OLD_Y" ] && echo 1 || echo 0)" \
-    "y=$NEW_Y expected=$OLD_Y"
+check 'the per-app border reserves the slim titlebar strip' \
+    "$([ "$NEW_Y" = $((OLD_Y + 16)) ] && echo 1 || echo 0)" \
+    "y=$NEW_Y expected=$((OLD_Y + 16))"
 
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules '[]'
@@ -843,77 +843,67 @@ NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'removing the per-app mode reserves the strip again' \
     "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
 
-echo "== compact border mode =="
+echo "== compact titlebar mode =="
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode border
 sleep 0.7
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'the compact border drops the reserved strip' \
-    "$([ -n "$OLD_Y" ] && [ "$NEW_Y" = "$OLD_Y" ] && echo 1 || echo 0)" \
-    "y=$NEW_Y expected=${OLD_Y:-unknown}"
+check 'the compact titlebar reserves a 16 px strip' \
+    "$([ -n "$OLD_Y" ] && [ "$NEW_Y" = $((OLD_Y + 16)) ] &&
+        echo 1 || echo 0)" \
+    "y=$NEW_Y expected=$((OLD_Y + 16))"
 check 'the frame switches to the border chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* border' && echo 1 || echo 0)"
-check 'the compact border draws the theme shadow' \
+check 'the compact titlebar draws the theme shadow' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -qE 'shadow [0-9]+ border .* layers=[1-9]' && echo 1 || echo 0)"
+        grep -qE 'shadow [0-9]+ (focus|backdrop) .* layers=[1-9]' && echo 1 || echo 0)"
 BORDER_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", [])), None)')
-check 'the compact border keeps its capsule hidden' \
-    "$([ "$BORDER_BAR" = False ] && echo 1 || echo 0)" "visible=$BORDER_BAR"
-call "$HOOK.CaptureStage" "$STATE/chrome-border.png"
-
+BORDER_H=$(field 'next((f.get("titlebar_height") for f in d.get("frames", [])), 0)')
+BORDER_W=$(field 'next((f.get("titlebar_width") for f in d.get("frames", [])), 0)')
+BORDER_X=$(field 'next((f.get("titlebar_x") for f in d.get("frames", [])), -1)')
 BX=$(field 'd["windows"][0]["frame_rect"]["x"]')
 BY=$(field 'd["windows"][0]["frame_rect"]["y"]')
 BW=$(field 'd["windows"][0]["frame_rect"]["width"]')
-MARK=$(wc -l < "$LOG")
-call "$HOOK.PointerMove" "$((BX + BW / 2))" "$((BY + 2))"
-sleep 0.5
-check 'hovering the top edge opens the compact capsule' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'cluster .* open' && echo 1 || echo 0)"
-BORDER_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", [])), None)')
-BC_X=$(field 'next((f.get("titlebar_x") for f in d.get("frames", [])), -1)')
-BC_W=$(field 'next((f.get("titlebar_width") for f in d.get("frames", [])), 0)')
-DOTS_STATE=$(field 'next("%s %s %d %d %d" % (f.get("dots_visible"), f.get("dot_count", 0), f.get("dots_x", 0), f.get("dots_width", 0), f.get("dots_height", 0)) for f in d["frames"] if f["title"] == "probe-default")')
-read -r DOTS_VIS DOT_COUNT DOT_X DOT_W DOT_H <<<"$DOTS_STATE"
-check 'the opened compact capsule is visible and small' \
-    "$([ "$BORDER_BAR" = True ] && [ "$BC_W" -gt 0 ] &&
-        [ "$BC_W" -lt $((BW / 4)) ] && echo 1 || echo 0)" \
-    "visible=$BORDER_BAR width=$BC_W"
-check 'the compact capsule is centred in the window' \
-    "$([ $((BC_X + BC_W / 2 - (BX + BW / 2))) -ge -2 ] &&
-        [ $((BC_X + BC_W / 2 - (BX + BW / 2))) -le 2 ] && echo 1 || echo 0)" \
-    "x=$BC_X width=$BC_W window=$BX,$BW"
-COMPACT_HIDDEN=$(field 'next(("yes" if not f.get("title_visible", False) and not f.get("icon_visible", False) and all(b.get("visible") is False for b in f.get("button_rects", [])) else "no") for f in d["frames"] if f["title"] == "probe-default")')
-check 'the compact capsule hides the title, icon and window buttons' \
+check 'the compact titlebar is always visible, full width and 16 px tall' \
+    "$([ "$BORDER_BAR" = True ] && [ "$BORDER_H" = 16 ] &&
+        [ "$BORDER_W" -gt 0 ] && echo 1 || echo 0)" \
+    "visible=$BORDER_BAR height=$BORDER_H width=$BORDER_W"
+check 'the compact titlebar sits at the top of the window' \
+    "$([ "$BORDER_X" = "$BX" ] && [ "$BORDER_W" = "$BW" ] &&
+        echo 1 || echo 0)" \
+    "x=$BORDER_X width=$BORDER_W window=$BX,$BW"
+COMPACT_HIDDEN=$(field 'next(("yes" if not f.get("title_visible", False) and not f.get("icon_visible", False) and all(b.get("visible") is False for b in f.get("button_rects", [])) and f.get("dots_visible") and f.get("dot_count") == 3 else "no") for f in d["frames"] if f["title"] == "probe-default")')
+check 'the compact titlebar hides the title, icon and buttons and shows three dots' \
     "$([ "$COMPACT_HIDDEN" = yes ] && echo 1 || echo 0)" \
     "hidden=$COMPACT_HIDDEN"
-COMPACT_DOTS=$(field 'next(("yes" if f.get("dots_visible") and f.get("dot_count") == 3 and abs((f.get("dots_x", 0) + f.get("dots_width", 0) / 2) - (f["titlebar_x"] + f["titlebar_width"] / 2)) <= 2 and all(r["x"] >= f["titlebar_x"] and r["x"] + r["width"] <= f["titlebar_x"] + f["titlebar_width"] for r in f.get("dot_rects", [])) else "no") for f in d["frames"] if f["title"] == "probe-default")')
-check 'the compact capsule draws three centred drag dots inside it' \
+COMPACT_DOTS=$(field 'next(("yes" if f.get("dots_visible") and f.get("dot_count") == 3 and abs((f.get("dots_x", 0) + f.get("dots_width", 0) / 2) - (f["titlebar_x"] + f["titlebar_width"] / 2)) <= 2 and all(r["x"] >= f["titlebar_x"] and r["x"] + r["width"] <= f["titlebar_x"] + f["titlebar_width"] and r["y"] >= f.get("titlebar_stage_y", 0) and r["y"] + r["height"] <= f.get("titlebar_stage_y", 0) + f["titlebar_height"] for r in f.get("dot_rects", [])) else "no") for f in d["frames"] if f["title"] == "probe-default")')
+check 'the compact titlebar draws three centred drag dots inside it' \
     "$([ "$COMPACT_DOTS" = yes ] && echo 1 || echo 0)" \
     "dots=$COMPACT_DOTS"
-call "$HOOK.CaptureStage" "$STATE/chrome-border-hover.png"
+call "$HOOK.CaptureStage" "$STATE/chrome-border.png"
 
+call "$HOOK.PointerMove" "$((BX + BW / 2))" "$((BY + 200))"
+sleep 0.4
+BORDER_STILL=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", [])), None)')
+check 'the compact titlebar stays visible with the pointer away' \
+    "$([ "$BORDER_STILL" = True ] && echo 1 || echo 0)" \
+    "visible=$BORDER_STILL"
 MARK=$(wc -l < "$LOG")
-call "$HOOK.PointerMove" "$((BC_X + BC_W / 2))" "$((BY + 20))"
+call "$HOOK.PointerMove" "$((BX + BW / 2))" "$((BY - 8))"
 call "$HOOK.PointerButton" 1 true
 sleep 0.2
-call "$HOOK.PointerMove" "$((BC_X + BC_W / 2 + 60))" "$((BY + 20))"
+call "$HOOK.PointerMove" "$((BX + BW / 2 + 60))" "$((BY - 8))"
 sleep 0.2
 call "$HOOK.PointerButton" 1 false
 sleep 0.5
 MOVED_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
-check 'dragging the compact capsule moves the window' \
+check 'dragging the compact titlebar moves the window' \
     "$([ $((MOVED_X - BX)) -ge 50 ] && [ $((MOVED_X - BX)) -le 70 ] &&
        echo 1 || echo 0)" "dx=$((MOVED_X - BX))"
-
-MARK=$(wc -l < "$LOG")
-call "$HOOK.PointerMove" "$((MOVED_X + BW / 2))" "$((BY + 200))"
-sleep 0.6
-check 'leaving the compact capsule closes it' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'cluster .* close' && echo 1 || echo 0)"
-CLUSTER_ABOVE=$(field 'next((f.get("above") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
-check 'the closed frame returns under its client' \
-    "$([ "$CLUSTER_ABOVE" = probe-default ] && echo 1 || echo 0)" \
-    "above=${CLUSTER_ABOVE:-none}"
+BORDER_STILL=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", [])), None)')
+check 'the compact titlebar remains visible after dragging' \
+    "$([ "$BORDER_STILL" = True ] && echo 1 || echo 0)" \
+    "visible=$BORDER_STILL"
 
 echo "== sliding titlebar mode =="
 MARK=$(wc -l < "$LOG")
@@ -1016,10 +1006,18 @@ CAPSULE_SPLIT=$(field 'next(("yes" if f.get("title_pill") and f.get("controls_pi
 check 'the capsule splits into a title pill and a window-controls pill' \
     "$([ "$CAPSULE_SPLIT" = yes ] && echo 1 || echo 0)" \
     "split=$CAPSULE_SPLIT"
-CAPSULE_CENTER=$(field 'next(("yes" if f.get("title_pill") and f.get("controls_pill") and abs((f["title_pill"]["x"] + f["controls_pill"]["x"] + f["controls_pill"]["width"]) / 2 - (d["windows"][0]["frame_rect"]["x"] + d["windows"][0]["frame_rect"]["width"] / 2)) <= 2 else "no") for f in d["frames"] if f["title"] == "probe-default")')
-check 'the two capsule pills are centred together over the window' \
-    "$([ "$CAPSULE_CENTER" = yes ] && echo 1 || echo 0)" \
-    "centred=$CAPSULE_CENTER"
+CAPSULE_SIDES=$(field 'next(("yes" if f.get("title_pill") and f.get("controls_pill") and 8 <= f["title_pill"]["x"] - w["frame_rect"]["x"] <= 12 and 8 <= (w["frame_rect"]["x"] + w["frame_rect"]["width"]) - (f["controls_pill"]["x"] + f["controls_pill"]["width"]) <= 12 and f["controls_pill"]["x"] - (f["title_pill"]["x"] + f["title_pill"]["width"]) >= 24 else "no") for f in d["frames"] if f["title"] == "probe-default" for w in d["windows"] if w.get("title") == "probe-default")')
+check 'the title and controls pills sit against the two sides of the window' \
+    "$([ "$CAPSULE_SIDES" = yes ] && echo 1 || echo 0)" \
+    "sides=$CAPSULE_SIDES"
+CAPSULE_TITLE=$(field 'next(("yes" if f.get("title_pill") and f.get("app") and f["app"]["visible"] and f["app"]["text"] and f["app"]["x"] >= f["title_pill"]["x"] and f["app"]["x"] + f["app"]["width"] <= f["title_pill"]["x"] + f["title_pill"]["width"] and f["app"]["y"] > f.get("title_y", 0) and f["app"]["x"] >= f["icon_x"] + f["icon_width"] else "no") for f in d["frames"] if f["title"] == "probe-default")')
+check 'the title pill shows the icon beside the title over the application name' \
+    "$([ "$CAPSULE_TITLE" = yes ] && echo 1 || echo 0)" \
+    "content=$CAPSULE_TITLE"
+CAPSULE_SIZED=$(field 'next(("yes" if f.get("title_pill") and f.get("controls_pill") and f["title_pill"]["width"] < w["frame_rect"]["width"] // 2 and f["controls_pill"]["width"] < w["frame_rect"]["width"] // 2 else "no") for f in d["frames"] if f["title"] == "probe-default" for w in d["windows"] if w.get("title") == "probe-default")')
+check 'the capsule pills are sized to their own contents' \
+    "$([ "$CAPSULE_SIZED" = yes ] && echo 1 || echo 0)" \
+    "sized=$CAPSULE_SIZED"
 call "$HOOK.CaptureStage" "$STATE/chrome-capsule.png"
 
 MARK=$(wc -l < "$LOG")
@@ -2843,11 +2841,19 @@ STARTED_LATE=0
 
 echo "== disable confirmation with connected SSD clients =="
 mkdir -p "$DISABLE_STATE/data/applications" || die "cannot stage the desktop entry"
+cat > "$DISABLE_STATE/probe-client" <<EOF
+#!/bin/sh
+export SSD_DECORATION_TEST_SINGLE=1
+export SSD_DECORATION_TEST_STAY=1
+export SSD_DECORATION_TEST_NAME=probe-reopen
+exec "$CLIENT" "\$@"
+EOF
+chmod +x "$DISABLE_STATE/probe-client"
 cat > "$DISABLE_STATE/data/applications/org.example.SsdProbeTest.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Probe Client
-Exec=env SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 SSD_DECORATION_TEST_NAME=probe-reopen $CLIENT
+Exec=$DISABLE_STATE/probe-client
 Terminal=false
 EOF
 SSD_FRAME_TEST_HOOK=1 \
@@ -2918,9 +2924,15 @@ check 'the dialog warns that managed SSD apps will be closed' \
             grep -qF 'Applications using the Shell frame' &&
         printf '%s' "$D_LABELS" | grep -qF 'Save your work' &&
         echo 1 || echo 0)" "$D_LABELS"
-check 'the dialog lists the managed application' \
-    "$(printf '%s' "$D_LABELS" | grep -qF 'probe-ssd' && echo 1 || echo 0)" \
-    "$D_LABELS"
+check 'the dialog lists the managed application title and path' \
+    "$(printf '%s' "$D_LABELS" | grep -qF 'probe-ssd' &&
+        printf '%s' "$D_LABELS" | grep -qF 'probe-client' &&
+        echo 1 || echo 0)" "$D_LABELS"
+check 'the dialog shows a list row with the application icon' \
+    "$([ "$(field 'd.get("dialog", {}).get("rows", 0)')" = 1 ] &&
+        [ "$(field 'd.get("dialog", {}).get("icons", 0)')" = 1 ] &&
+        echo 1 || echo 0)" \
+    "rows=$(field 'd.get("dialog", {}).get("rows", 0)') icons=$(field 'd.get("dialog", {}).get("icons", 0)')"
 check 'the dialog offers cancel, close and reopen choices' \
     "$(printf '%s' "$D_BUTTONS" | grep -qF 'Cancel' &&
         printf '%s' "$D_BUTTONS" | grep -qF 'Close and Disable' &&

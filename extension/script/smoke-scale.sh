@@ -220,7 +220,7 @@ check 'the content radii stay logical after a live scale change' \
     "$([ "$RADII" = "$EXPECTED_RADII" ] && echo 1 || echo 0)" \
     "radii=${RADII:-none} expected=$EXPECTED_RADII"
 
-echo "== compact border under the fractional scale =="
+echo "== compact titlebar under the fractional scale =="
 SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
 MARK=$(wc -l < "$LOG")
 gsettings --schemadir "$SCHEMA" set \
@@ -231,32 +231,28 @@ for _ in $(seq 1 50); do
 done
 sleep 0.3
 WIN_WIDTH=$(field 'd["windows"][0]["frame_rect"]["width"]')
+WIN_HEIGHT=$(field 'd["windows"][0]["frame_rect"]["height"]')
 FRAME_WIDTH=$(field 'next((f.get("width", 0) for f in d["frames"] if f.get("title") == "probe-default"), 0)')
-BORDER=$(python3 -c "print(round(1 * $SCALE3))")
-check 'the compact frame adds one scaled border per side' \
-    "$([ "$FRAME_WIDTH" = $((WIN_WIDTH + 2 * BORDER)) ] && echo 1 || echo 0)" \
-    "frame=$FRAME_WIDTH window=$WIN_WIDTH border=$BORDER"
-CHROME_OUTLINE=$(field 'next((f["chrome"]["outline_width"] for f in d["frames"] if f.get("title") == "probe-default" and f.get("chrome")), 0)')
-check 'the chrome outline fills the scaled compact border' \
-    "$([ "$CHROME_OUTLINE" = "$BORDER" ] && echo 1 || echo 0)" \
-    "outline=${CHROME_OUTLINE:-none} expected=$BORDER"
-FRAME_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
-check 'the compact radius stays logical in CSS' \
-    "$(printf '%s\n' "$FRAME_STYLE" |
-        grep -qF 'border-radius: 16px 16px 16px 16px' && echo 1 || echo 0)" \
-    "$FRAME_STYLE"
+FRAME_HEIGHT=$(field 'next((f.get("height", 0) for f in d["frames"] if f.get("title") == "probe-default"), 0)')
+COMPACT=$(python3 -c "print(round(16 * $SCALE3))")
+check 'the compact frame follows the client width and adds the scaled strip' \
+    "$([ "$FRAME_WIDTH" = "$WIN_WIDTH" ] &&
+        [ "$FRAME_HEIGHT" = $((WIN_HEIGHT + COMPACT)) ] && echo 1 || echo 0)" \
+    "frame=$FRAME_WIDTH,$FRAME_HEIGHT window=$WIN_WIDTH,$WIN_HEIGHT bar=$COMPACT"
+TITLE_H=$(field 'next((f.get("titlebar_height", 0) for f in d.get("frames", []) if f.get("title") == "probe-default"), 0)')
+TITLE_VIS=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'the compact titlebar is always visible at the scaled height' \
+    "$([ "$TITLE_H" = "$COMPACT" ] && [ "$TITLE_VIS" = True ] &&
+        echo 1 || echo 0)" \
+    "height=$TITLE_H expected=$COMPACT visible=$TITLE_VIS"
+DOTS=$(field 'next(("yes" if f.get("dots_visible") and f.get("dot_count") == 3 and f.get("titlebar_width") == d["windows"][0]["frame_rect"]["width"] else "no") for f in d["frames"] if f.get("title") == "probe-default")')
+check 'the compact titlebar spans the window and shows three dots' \
+    "$([ "$DOTS" = yes ] && echo 1 || echo 0)" "dots=$DOTS"
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
-EXPECTED_RADII="15 15 15 15"
+EXPECTED_RADII="0 0 15 15"
 check 'the compact content radii stay logical under the fractional scale' \
     "$([ "$RADII" = "$EXPECTED_RADII" ] && echo 1 || echo 0)" \
     "radii=${RADII:-none} expected=$EXPECTED_RADII"
-CLUSTER=$(field 'next((f.get("titlebar_width") for f in d["frames"] if f.get("title") == "probe-default"), 0)')
-# The compact drag capsule has a fixed logical width, scaled by the monitor.
-CLUSTER_LOGICAL=$(python3 -c "print(round($CLUSTER / $SCALE3))")
-check 'the compact drag capsule follows the monitor scale' \
-    "$([ "$CLUSTER_LOGICAL" -ge 50 ] && [ "$CLUSTER_LOGICAL" -le 54 ] &&
-       echo 1 || echo 0)" \
-    "width=$CLUSTER logical=$CLUSTER_LOGICAL"
 gsettings --schemadir "$SCHEMA" set \
     org.gnome.shell.extensions.window-tweaks chrome-mode always
 sleep 0.4

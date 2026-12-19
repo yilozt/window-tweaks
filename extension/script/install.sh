@@ -2,7 +2,7 @@
 # Install the Shell frame extension.
 #
 # A user install copies the extension (not the test scripts) into
-# $XDG_DATA_HOME/gnome-shell/extensions/ssd-frame@local and compiles the
+# $XDG_DATA_HOME/gnome-shell/extensions/window-tweaks@yilozt and compiles the
 # GSettings schema next to it in schemas/. Enabling it is a separate, explicit
 # step; this never touches the running session otherwise.
 #
@@ -25,8 +25,8 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
-UUID=ssd-frame@local
-SCHEMA_ID=org.gnome.shell.extensions.ssd-frame
+UUID=window-tweaks@yilozt
+SCHEMA_ID=org.gnome.shell.extensions.window-tweaks
 SYSTEM=0
 PREFIX=
 DESTDIR=

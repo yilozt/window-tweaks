@@ -16,7 +16,7 @@
 
 set -u
 
-UUID=ssd-frame@local
+UUID=window-tweaks@yilozt
 READY_MAX_AGE=90
 STRICT=0
 CHECKS=0

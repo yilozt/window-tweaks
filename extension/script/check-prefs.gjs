@@ -44,8 +44,7 @@ function find(widget, name) {
 
 const settings = new Gio.Settings({schema_id: SCHEMA_ID});
 for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',
-    'show-title', 'panel-merge', 'auto-colors', 'resample-colors',
-    'route-launches'])
+    'show-title', 'auto-colors', 'resample-colors', 'route-launches'])
     settings.reset(key);
 settings.set_string('app-rules',
     '[{"glob":"*Foo*","chrome":"none","colors":false}]');
@@ -208,12 +207,6 @@ showTitle.active = false;
 check('turning the title off writes the setting',
     settings.get_boolean('show-title') === false);
 
-const panelMerge = find(window, 'ssd-prefs-panel-merge');
-check('the panel switch mirrors the setting', panelMerge?.active === true);
-panelMerge.active = false;
-check('turning the panel merge off writes the setting',
-    settings.get_boolean('panel-merge') === false);
-
 const roundCsd = find(window, 'ssd-prefs-round-csd');
 check('the window has a CSD rounding switch', roundCsd !== null);
 check('the CSD rounding switch mirrors the setting',
@@ -340,8 +333,7 @@ try {
 
 settings.set_string('app-rules', '[]');
 for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',
-    'show-title', 'panel-merge', 'auto-colors', 'resample-colors',
-    'route-launches'])
+    'show-title', 'auto-colors', 'resample-colors', 'route-launches'])
     settings.reset(key);
 
 if (failures > 0) {

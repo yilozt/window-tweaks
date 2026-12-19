@@ -16,9 +16,10 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {CloneSourceGroup} from './cloneSource.js';
 import {RoundedContentEffect} from './sharpContentEffect.js';
 import {borderShift, chromeContrast, deriveChromeColors, parseCssColor,
-    shiftColor, toHex} from './contentColors.js';
+    recolourSampledRings, shiftColor, toHex} from './contentColors.js';
 import {confirmSampleKind, stripVerdict} from './colourSample.js';
 import {parseDecorationLayout} from './decorations.js';
 import {mergeChromeStyles} from './userStyle.js';
@@ -29,9 +30,17 @@ import {sampleWindowTop} from './windowColors.js';
 export const TAG_SSD = 'ssd-frame:ssd';
 export const TAG_CSD = 'ssd-frame:csd';
 export const TITLEBAR_HEIGHT = 37;
+// A few stage pixels of overlap into the content column, so a fractional
+// scale/allocation rounding seam cannot leave a 1 px desktop gap between the
+// titlebar and the client below it.
+const TITLEBAR_OVERLAP = 2;
 
 const SAMPLE_DELAY_MS = 300;
 const SAMPLE_RETRY_MS = 600;
+// Coalesce damage bursts into one top-edge readback; a titlebar/tab colour
+// change lands within a frame or two instead of waiting for the periodic
+// sample, while a playing video does not trigger a readback per frame.
+const DAMAGE_SAMPLE_DELAY_MS = 50;
 const ICON_SIZE = 16;
 const CORNER_RADIUS = 12;
 const CLICK_DISTANCE = 12;
@@ -79,10 +88,10 @@ function pxLength(value) {
 // every eight hundred milliseconds keeps a video from staling the tint while
 // staying far below a per-frame readback.
 const TOP_SAMPLE_MS = 800;
-// The sample reads the first eight window pixels of the client, not the whole
+// The sample reads the first six window pixels of the client, not the whole
 // strip the titlebar reserves: the bar sits next to that edge, and a toolbar
 // lower down is not what it should blend with.
-const CONTENT_SAMPLE_HEIGHT = 8;
+const CONTENT_SAMPLE_HEIGHT = 6;
 
 // "Fullscreen to Window": a fullscreen toplevel keeps the window size it had
 // before, so the client's fullscreen content fills that window instead of the
@@ -211,7 +220,6 @@ export class Frame {
         this.height = Math.round(this._baseHeight * this._scale);
         this._settingsRadius = options.radius ?? CORNER_RADIUS;
         this._showTitle = options.showTitle ?? true;
-        this._panelMerge = options.panelMerge ?? true;
         this._radius = this._settingsRadius;
         this._radii = [this._settingsRadius, this._settingsRadius,
             this._settingsRadius, this._settingsRadius];
@@ -249,6 +257,7 @@ export class Frame {
                     this._onGrabOpEnd();
             });
         this._clientVisibleId = 0;
+        this._damagedId = 0;
         this._resizeDrag = null;
         this._resizeGrab = null;
         this._resizeMotionId = 0;
@@ -267,6 +276,8 @@ export class Frame {
         this._sampleKind = 'uniform';
         this._sampleVotes = 0;
         this._sampleId = 0;
+        this._dirtySampleId = 0;
+        this._dirtyPending = false;
         this._sampling = false;
         this._resamplePending = false;
         this._sampleKey = null;
@@ -278,6 +289,7 @@ export class Frame {
         // allocation, not only the Meta.Window rectangle: the two can differ
         // for one frame while the compositor moves a dragged window.
         this._follow = [];
+        this._overviewCloneGroup = null;
         this._isDialog = win.get_window_type() !== Meta.WindowType.NORMAL ||
             Boolean(win.get_transient_for?.());
 
@@ -346,13 +358,19 @@ export class Frame {
         this._partitionBg.add_child(this._partitionLine);
         this._partitionBg.add_child(this._partitionRight);
         this._titlebarWidth = 0;
+        this._titlebarBg = null;
+        this._titlebarOverlapBg = new St.Widget({
+            reactive: false,
+            visible: false,
+        });
         this.actor.add_child(this._partitionBg);
+        this.actor.add_child(this._titlebarOverlapBg);
 
         this.titlebar = new St.BoxLayout({
             style_class: 'ssd-frame-titlebar',
             reactive: true,
             x_expand: true,
-            visible: !this._compactMode(),
+            visible: !this._compactMode() && !this._sideTiled(),
         });
         if (this._floatingBar())
             this.titlebar.add_style_class_name('ssd-frame-floating');
@@ -458,6 +476,17 @@ export class Frame {
             if (!this._destroyed && !this._closing)
                 this.sync();
         });
+        // The actor reports surface damage without a region; a coalesced
+        // sample after damage keeps the titlebar colour in step with the top
+        // edge when a headerbar or tab changes.
+        try {
+            this._damagedId = actor.connect('damaged', () => {
+                if (!this._destroyed && !this._closing)
+                    this._onWindowDamaged();
+            });
+        } catch (_e) {
+            this._damagedId = 0;
+        }
         global.window_group.add_child(this.actor);
         if (this._chrome)
             global.window_group.add_child(this._chrome.actor);
@@ -1132,6 +1161,33 @@ export class Frame {
         this._layoutPartition();
     }
 
+    /**
+     * Extra titlebar height under the reserved strip in the normal shape.
+     * The client actor sits above the frame, so the overlap is hidden except
+     * where rounding leaves a seam at the content's top edge.
+     */
+    _titlebarOverlap() {
+        if (this._compactMode() || this._sampledOverlay || this._overlay)
+            return 0;
+        return TITLEBAR_OVERLAP;
+    }
+
+    /** Paint the titlebar colour in the few pixels below the reserved strip. */
+    _layoutTitlebarOverlap(width) {
+        const bg = this._titlebarOverlapBg;
+        if (!bg)
+            return;
+        const overlap = this._titlebarOverlap();
+        const show = overlap > 0 && !this._partitionData() &&
+            Boolean(this.titlebar?.visible) && this._titlebarBg &&
+            !isTransparent(this._titlebarBg);
+        bg.visible = show;
+        if (!show)
+            return;
+        bg.set_position(0, this.height);
+        bg.set_size(Math.max(1, width), overlap);
+    }
+
     /** Place the titlebar colour bands inside the frame's full title strip. */
     _layoutPartition() {
         const bg = this._partitionBg;
@@ -1143,7 +1199,7 @@ export class Frame {
             bg.hide();
             return;
         }
-        const height = Math.max(1, this.height);
+        const height = Math.max(1, this.height + this._titlebarOverlap());
         const segments = data.segments;
         const left = segments[0];
         const right = segments[segments.length - 1];
@@ -1236,6 +1292,16 @@ export class Frame {
         if (this._titlebarStyle !== text) {
             this._titlebarStyle = text;
             this.titlebar.set_style(text);
+        }
+        this._titlebarBg = bg ?? null;
+        if (this._titlebarOverlapBg) {
+            const overlapStyle = this._partitionData() ? '' :
+                (this._titlebarBg && !isTransparent(this._titlebarBg)
+                    ? `background-color: ${this._titlebarBg};` : '');
+            if (this._titlebarOverlapBg._ssdStyle !== overlapStyle) {
+                this._titlebarOverlapBg._ssdStyle = overlapStyle;
+                this._titlebarOverlapBg.set_style(overlapStyle);
+            }
         }
         this._applyTitleStyle(style);
         this._applyControlStyles();
@@ -1332,6 +1398,18 @@ export class Frame {
         return win.is_maximized() || win.is_fullscreen() ||
             Boolean(win.maximized_horizontally) ||
             Boolean(win.maximized_vertically);
+    }
+
+    /**
+     * A window tiled to the left or right half. Mutter reports the split
+     * through the horizontal maximize flag alone; the tile fills the
+     * work-area height next to its neighbour, so the frame draws no titlebar
+     * over it. A top/bottom split keeps the vertical flag and its bar.
+     */
+    _sideTiled() {
+        const win = this.win;
+        return Boolean(win.maximized_horizontally) &&
+            !Boolean(win.maximized_vertically);
     }
 
     /**
@@ -1471,7 +1549,7 @@ export class Frame {
             this.reserved = false;
         } else {
             this.actor.remove_style_class_name('ssd-frame-border');
-            this.titlebar.visible = true;
+            this.titlebar.visible = !this._sideTiled();
             // A sampled floating bar owns the whole client; reserving first
             // would move the window down and straight back up.
             if (!this._wantSampledOverlay())
@@ -1497,18 +1575,13 @@ export class Frame {
             `${this._chromeMode} reserved=${this.reserved}`);
     }
 
-    setSettings({height, radius, showTitle, panelMerge, chromeMode,
-        autoColors}) {
+    setSettings({height, radius, showTitle, chromeMode, autoColors}) {
         if (this._destroyed)
             return;
         if (chromeMode !== undefined && chromeMode !== this._chromeMode)
             this._setChromeMode(chromeMode);
         if (autoColors !== undefined && autoColors !== this._autoColors)
             this._setAutoColors(autoColors);
-        if (panelMerge !== undefined && panelMerge !== this._panelMerge) {
-            this._panelMerge = panelMerge;
-            this.sync();
-        }
         if (radius !== undefined && radius !== this._settingsRadius) {
             this._settingsRadius = radius;
             this.applyUserStyle(this._userStyle);
@@ -1593,27 +1666,101 @@ export class Frame {
         this._sampleCells = null;
         if (this._sampling) {
             this._resamplePending = true;
+            this._dirtyPending = true;
             return;
         }
-        this._scheduleSample(0);
+        this._requestSample(0);
     }
 
     _cancelSample() {
+        if (this._dirtySampleId) {
+            GLib.source_remove(this._dirtySampleId);
+            this._dirtySampleId = 0;
+        }
+        this._dirtyPending = false;
         if (!this._sampleId)
             return;
         GLib.source_remove(this._sampleId);
         this._sampleId = 0;
     }
 
+    /** Run a sample soon, replacing any longer pending timer. */
+    _requestSample(delay, fromDamage = false) {
+        if (this._destroyed || !this._autoColors)
+            return;
+        if (this._sampling) {
+            this._dirtyPending = true;
+            return;
+        }
+        if (this._dirtySampleId) {
+            GLib.source_remove(this._dirtySampleId);
+            this._dirtySampleId = 0;
+        }
+        this._dirtyPending = false;
+        if (this._sampleId) {
+            GLib.source_remove(this._sampleId);
+            this._sampleId = 0;
+        }
+        this._scheduleSample(delay, false, fromDamage);
+    }
+
+    /**
+     * Coalesce a burst of surface damage into one top-edge readback. Reset
+     * the timer on every damage event so a continuously repainting window
+     * (a playing video) keeps its periodic cadence instead of being sampled
+     * after every frame; a single headerbar or tab change settles in 50 ms.
+     */
+    _armDirtySample() {
+        if (this._destroyed || this._closing || !this._autoColors ||
+            !this.actor?.visible)
+            return;
+        if (this._dirtySampleId)
+            GLib.source_remove(this._dirtySampleId);
+        this._dirtySampleId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            DAMAGE_SAMPLE_DELAY_MS, () => {
+                this._dirtySampleId = 0;
+                if (this._destroyed || this._closing || !this._autoColors ||
+                    !this.actor?.visible)
+                    return GLib.SOURCE_REMOVE;
+                if (this._sampling) {
+                    this._dirtyPending = true;
+                    return GLib.SOURCE_REMOVE;
+                }
+                this._dirtyPending = false;
+                this._requestSample(0, true);
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    /** A coalesced sample request from actor surface damage. */
+    _onWindowDamaged() {
+        if (this._destroyed || this._closing || !this._autoColors ||
+            !this.actor?.visible)
+            return;
+        if (this._sampling) {
+            this._dirtyPending = true;
+            return;
+        }
+        this._armDirtySample();
+    }
+
+    /** Schedule the periodic fallback and any coalesced damage sample. */
+    _scheduleNextSample(delay, retried = false) {
+        this._scheduleSample(delay, retried);
+        if (this._dirtyPending)
+            this._armDirtySample();
+    }
+
     /** Keep exactly one sample timer alive while sampling is on. */
-    _scheduleSample(delay = SAMPLE_DELAY_MS, retried = false) {
+    _scheduleSample(delay = SAMPLE_DELAY_MS, retried = false,
+        fromDamage = false) {
         if (this._destroyed || !this._autoColors)
             return;
         if (this._sampleId || this._sampling)
             return;
         this._sampleId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
             this._sampleId = 0;
-            this._sampleContent(retried);
+            this._sampleContent(retried, fromDamage);
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -1634,7 +1781,7 @@ export class Frame {
      * bar transparent so the theme background shows. The sample is repeated
      * while the window is visible, because the content can change.
      */
-    async _sampleContent(retried = false) {
+    async _sampleContent(retried = false, fromDamage = false) {
         if (this._destroyed || !this._autoColors || this._sampling)
             return;
         if (!this.actor?.visible) {
@@ -1644,7 +1791,7 @@ export class Frame {
         this._sampling = true;
         let sample = null;
         // The content texture is allocated at the actor's resource scale (the
-        // ceil of the monitor scale), so eight window pixels is that many
+        // ceil of the monitor scale), so six window pixels is that many
         // times the scale.
         const strip = Math.max(1, Math.round(CONTENT_SAMPLE_HEIGHT *
             (this.clientActor.get_resource_scale() || 1)));
@@ -1661,9 +1808,9 @@ export class Frame {
         this._resamplePending = false;
         if (!sample?.color) {
             if (resample || !retried)
-                this._scheduleSample(SAMPLE_RETRY_MS, !resample);
+                this._scheduleNextSample(SAMPLE_RETRY_MS, !resample);
             else
-                this._scheduleSample(this._nextSampleDelay());
+                this._scheduleNextSample(this._nextSampleDelay());
             return;
         }
         // A lone different frame is a menu, a blink or a repaint, not a new
@@ -1672,12 +1819,20 @@ export class Frame {
         // look like a fixed band in one frame; comparing the cells with the
         // previous sample tells it apart from a titlebar.
         const verdict = stripVerdict(sample, this._sampleCells);
-        const confirmed = confirmSampleKind(this._sampleKind,
+        let confirmed = confirmSampleKind(this._sampleKind,
             this._sampleVotes, sample.uniform, verdict.stable);
+        // A damage-driven readback that still has the accepted fixed-strip
+        // look is a titlebar/tab colour refresh, not a moving picture: the
+        // whole strip colour changing moved every cell, but the bar must
+        // follow it in real time rather than wait for the periodic fallback
+        // to confirm. Geometry changes and periodic samples keep the usual
+        // two-sample confirmation.
+        if (fromDamage && sample.uniform && this._sampleKind === 'uniform')
+            confirmed = {kind: 'uniform', votes: 0, accept: true};
         this._sampleKind = confirmed.kind;
         this._sampleVotes = confirmed.votes;
         if (!confirmed.accept) {
-            this._scheduleSample(this._nextSampleDelay());
+            this._scheduleNextSample(this._nextSampleDelay());
             return;
         }
         // The rejected frame does not become the motion baseline: an odd
@@ -1740,7 +1895,7 @@ export class Frame {
             this._applyTitlebarStyle();
             this._applyFrameStyle();
         }
-        this._scheduleSample(this._nextSampleDelay());
+        this._scheduleNextSample(this._nextSampleDelay());
     }
 
     /**
@@ -1822,6 +1977,7 @@ export class Frame {
         if (this._destroyed)
             return;
         this._destroyed = true;
+        this._destroyOverviewCloneSource();
         this._endDrag();
         this._endWindowResize();
         this._stopHoverTimer();
@@ -1851,6 +2007,14 @@ export class Frame {
             }
             this._clientVisibleId = 0;
         }
+        if (this._damagedId) {
+            try {
+                this.clientActor?.disconnect(this._damagedId);
+            } catch (_e) {
+                // the actor is already gone
+            }
+            this._damagedId = 0;
+        }
         if (this._grabBeginId) {
             global.display.disconnect(this._grabBeginId);
             this._grabBeginId = 0;
@@ -1876,6 +2040,7 @@ export class Frame {
         }
         this._chrome?.destroy();
         this._chrome = null;
+        this._titlebarOverlapBg = null;
         this.actor?.destroy();
         this.actor = null;
         this._partitionBg = null;
@@ -1926,15 +2091,6 @@ export class Frame {
         this.reserved = true;
         console.log(`[ssd-frame-shell] reserve ${this.win.get_id()} ` +
             `y ${r.y} -> ${r.y + this.height}`);
-    }
-
-    _panelEligible() {
-        return this._panelMerge &&
-            !this._windowFullActive() &&
-            this.win.is_maximized() &&
-            this._monitor() === Main.layoutManager.primaryIndex &&
-            this.win === global.display.focus_window &&
-            !Main.overview.visible;
     }
 
     // A window keeps its old monitor number for a moment when a monitor is
@@ -2060,10 +2216,12 @@ export class Frame {
         // floats its pill on top while it is out.
         if (this._borderMode() || this._capsuleMode())
             return false;
+        // A maximized window has no room above it: keep its rect and draw
+        // the titlebar as an overlay strip over the top of the content.
         if (this.win.is_maximized())
-            return !this._panelEligible();
-        // A half-tiled window keeps Mutter's rect; draw the bar over the
-        // content like any other tiled window.
+            return true;
+        // A half-tiled window keeps Mutter's rect; a top/bottom split draws
+        // the bar over the content, while a left/right split hides it.
         if (this.win.maximized_horizontally || this.win.maximized_vertically)
             return true;
         const rect = this.win.get_frame_rect();
@@ -2282,16 +2440,20 @@ export class Frame {
             }
             this._capsuleGeometry = {x, y: border + inset,
                 width: pillWidth, height: this.height};
-            this.titlebar.visible = this._capsuleOpen || this._capsuleClosing;
+            this.titlebar.visible = !this._sideTiled() &&
+                (this._capsuleOpen || this._capsuleClosing);
             this.titlebar.set_position(x, border + inset);
             this.titlebar.set_size(pillWidth, this.height);
             this._applyTitlebarStyle();
         } else {
-            this.titlebar.visible = !this._compactMode() ||
-                (this._sliding() && (this._slidingOpen || this._slideClosing));
+            this.titlebar.visible = !this._sideTiled() &&
+                (!this._compactMode() ||
+                    (this._sliding() &&
+                        (this._slidingOpen || this._slideClosing)));
             this.titlebar.set_position(0, 0);
             this.titlebar.set_size(width, this.height);
         }
+        this._layoutTitlebarOverlap(this._titlebarWidth);
         this._layoutPartition();
         this._layoutResizeLayer();
 
@@ -2355,6 +2517,7 @@ export class Frame {
                 `${this._chromeMode} ${left},${top} ` +
                 `${outerWidth}x${outerHeight}`);
         }
+        this._syncOverviewCloneSource();
     }
 
     /**
@@ -2449,7 +2612,9 @@ export class Frame {
             // reserved one; only the strip above the content is gone. Its
             // border is the outer outline band, measured in actor pixels so
             // it fills the frame expansion on scaled monitors.
-            const layers = parseShadowText(shadow ?? this._fallbackShadow());
+            const layers = recolourSampledRings(
+                parseShadowText(shadow ?? this._fallbackShadow()),
+                sampledRing);
             state = {
                 active: true,
                 radii: radii.map(value => value + compactBorder),
@@ -2470,16 +2635,23 @@ export class Frame {
                 layers: [],
             };
         } else {
-            ring = rimColor;
+            // In sampled mode the window border is computed from the sampled
+            // content colour: the theme outline's colour shift is applied to
+            // the sampled bar for the inner outline, and the theme's hard
+            // border-ring shadow layers take that colour too. Blurred drop
+            // shadows keep the theme's colours.
+            const borderColor = sampledRing ?? rimColor;
+            ring = borderColor;
             const shadowText = shadow ?? this._fallbackShadow();
-            const layers = parseShadowText(shadowText);
-            const parsed = parseCssColor(rimColor);
+            const layers = recolourSampledRings(parseShadowText(shadowText),
+                sampledRing);
+            const parsed = parseCssColor(borderColor);
             state = {
                 active: Boolean(parsed || layers.length),
                 radii,
                 outlineColor: parsed ? [parsed.r / 255, parsed.g / 255,
                     parsed.b / 255, parsed.a] : [0, 0, 0, 0],
-                outlineCss: rimColor ?? '',
+                outlineCss: borderColor ?? '',
                 outlineWidth: parsed ? outlineWidth : 0,
                 layers,
             };
@@ -2606,6 +2778,11 @@ export class Frame {
         if (this._destroyed || this._closing || !this._sliding() ||
             this._drag || this._slideClosing)
             return;
+        if (this._sideTiled()) {
+            if (this._slidingOpen)
+                this._closeSlide(true);
+            return;
+        }
         const r = this.win.get_frame_rect();
         const inside = x >= r.x && x < r.x + Math.max(1, r.width);
         if (this._slidingOpen) {
@@ -2619,7 +2796,8 @@ export class Frame {
     }
 
     _openSlide() {
-        if (this._destroyed || this._slidingOpen || this._slideClosing)
+        if (this._destroyed || this._sideTiled() || this._slidingOpen ||
+            this._slideClosing)
             return;
         const r = this.win.get_frame_rect();
         this._slidingOpen = true;
@@ -2707,6 +2885,10 @@ export class Frame {
         if (this._destroyed || this._closing || !this._floatingBar() ||
             this._drag || this._capsuleClosing)
             return;
+        if (this._sideTiled()) {
+            this._closeCapsule(true);
+            return;
+        }
         const r = this.win.get_frame_rect();
         const inside = x >= r.x && x < r.x + Math.max(1, r.width);
         if (this._capsuleOpen) {
@@ -2725,7 +2907,8 @@ export class Frame {
     }
 
     _openCapsule() {
-        if (this._destroyed || this._capsuleOpen || this._capsuleClosing)
+        if (this._destroyed || this._sideTiled() || this._capsuleOpen ||
+            this._capsuleClosing)
             return;
         const r = this.win.get_frame_rect();
         this._capsuleOpen = true;
@@ -2992,6 +3175,100 @@ export class Frame {
         }
     }
 
+    /**
+     * Whether the decoration actors belong to the window on its own
+     * workspace, leaving aside whether that workspace is the active one. A
+     * workspace slide clones windows from both sides while their client
+     * actors are hidden, so the mirror asks this instead of reading
+     * actor.visible. The overview preview also paints windows minimized or
+     * hidden by the overview itself, so it keeps their decoration too.
+     */
+    _cloneLayersShown(includeOverview = false) {
+        if (this._destroyed || this._closing)
+            return false;
+        if (this._chromeOnly && !this._chromeActive)
+            return false;
+        const win = this.win;
+        if (!includeOverview && win.minimized)
+            return false;
+        if (win.is_fullscreen() && !this._windowFullscreen)
+            return false;
+        return includeOverview || !Main.overview.visible;
+    }
+
+    /**
+     * The decoration actors that must be cloned next to the window actor in a
+     * Shell clone, with their stacking side relative to the content. The
+     * frame actor's content area is transparent, so putting its clone above
+     * the client clone matches the reserved, overlay and compact modes. The
+     * chrome actor always paints above both.
+     */
+    _decorationLayers(includeOverview = false) {
+        if (!this._cloneLayersShown(includeOverview))
+            return [];
+        const layers = [];
+        if (this.actor) {
+            const above = this._overlay || this._sampledOverlay ||
+                this._capsuleMode() || this._borderRevealed();
+            layers.push({actor: this.actor, kind: 'frame', above});
+        }
+        if (this._chrome?.actor && this._chrome.active)
+            layers.push({actor: this._chrome.actor, kind: 'chrome',
+                above: true});
+        return layers;
+    }
+
+    /** Decoration layers for a workspace slide's window clone. */
+    animationLayers() {
+        return this._decorationLayers(false);
+    }
+
+    /** Decoration layers for an overview preview's window clone. */
+    overviewLayers() {
+        return this._decorationLayers(true);
+    }
+
+    /**
+     * A temporary composite group used as the source of the Shell's overview
+     * window preview clone: a clone of the client actor plus clones of the
+     * titlebar/frame (with its border) and chrome (shadow and outline), in
+     * the client actor's local coordinates. The group has the content size as
+     * its preferred size, so the overview layout keeps the same preferred
+     * size as the plain window actor, while the decoration extends outside
+     * that box and scales with the preview. It is created only while the
+     * overview owns preview clones and destroyed on leaving the overview.
+     */
+    overviewCloneSource() {
+        if (this._destroyed || !this.clientActor || !this.actor)
+            return null;
+        if (!this._overviewCloneGroup) {
+            this._overviewCloneGroup = new CloneSourceGroup(
+                this.clientActor, {
+                    win: this.win,
+                    frame: this,
+                    layers: () => this.overviewLayers(),
+                });
+        }
+        this._syncOverviewCloneSource();
+        return this._overviewCloneGroup.group;
+    }
+
+    _syncOverviewCloneSource() {
+        if (this._destroyed || !this._overviewCloneGroup)
+            return;
+        this._overviewCloneGroup.sync();
+    }
+
+    /** Destroy the temporary overview clone-source group, if any. */
+    releaseOverviewCloneSource() {
+        this._destroyOverviewCloneSource();
+    }
+
+    _destroyOverviewCloneSource() {
+        this._overviewCloneGroup?.destroy();
+        this._overviewCloneGroup = null;
+    }
+
     sync() {
         if (this._destroyed || this._closing)
             return;
@@ -3013,12 +3290,10 @@ export class Frame {
         // The client actor is hidden for windows on other workspaces, which
         // is the same signal without touching that state.
         const onScreen = this.clientActor && this.clientActor.visible;
-        // A maximized window the panel cannot host (unfocused, or not on the
-        // primary monitor) keeps an overlay strip; only the focused primary
-        // maximized window gives up its frame to the panel.
-        const panel = this._panelEligible();
+        // A maximized window keeps an overlay strip; the titlebar is never
+        // moved into the top panel.
         const visible = !win.minimized &&
-            (!win.is_fullscreen() || this._windowFullscreen) && !panel &&
+            (!win.is_fullscreen() || this._windowFullscreen) &&
             !Main.overview.visible && onScreen;
         if (!visible) {
             this._closeSlide(true);
@@ -3044,6 +3319,10 @@ export class Frame {
         const square = this._squareState();
         const squareChanged = square !== this._square;
         this._square = square;
+        if (this._sideTiled()) {
+            this._closeSlide(true);
+            this._closeCapsule(true);
+        }
         this._layout();
         // A window that was floating (sampled) or created maximized has no
         // strip; once it leaves maximize/fullscreen it must get one, or the

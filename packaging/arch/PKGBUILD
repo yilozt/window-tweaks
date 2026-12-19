@@ -1,4 +1,4 @@
-# Maintainer: SSD Frame Maintainers <packaging@ssd-frame.invalid>
+# Maintainer: Window Tweaks Maintainers <packaging@window-tweaks.invalid>
 #
 # Build from this checkout (the default):
 #
@@ -18,7 +18,7 @@ pkgver=0.1.0
 pkgrel=1
 pkgdesc="GNOME Shell frame for server-side decorations, with a per-user decoration proxy"
 arch=('x86_64' 'aarch64')
-url="https://github.com/yilozt/gnome-ssd-proxy"
+url="https://github.com/yilozt/window-tweaks"
 license=('GPL-3.0-only' 'MIT' 'Apache-2.0')
 depends=(
     'bash'
@@ -30,7 +30,7 @@ makedepends=(
     'rust'
     'pkgconf'
 )
-optdepends=('gnome-shell: the Shell frame extension (ssd-frame@local)')
+optdepends=('gnome-shell: the Shell frame extension (window-tweaks@yilozt)')
 # Compatibility name for installs that still depend on the retired router
 # package; this package no longer ships an ssd-decoration-proxy binary.
 provides=('ssd-decoration-proxy')

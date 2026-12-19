@@ -33,6 +33,9 @@
  *                                  (test per-window SSD inside a CSD app; use
  *                                  with `ssd-frame --`, not `--auto`, because
  *                                  the CSD first toplevel would be relaunched)
+ *   SSD_DECORATION_TEST_RECOLOR_FILE=<path>
+ *                                  when <path> appears, change window A's
+ *                                  background so the client emits damage
  */
 
 #include <gtk/gtk.h>
@@ -44,6 +47,7 @@ static const char *css =
     "label.hint  { color: #9aa4b2; font-size: 14px; }\n"
     "label.corner { color: #ff5566; font-size: 16px; font-weight: 700; }\n"
     "window.a { background: #243447; }\n"
+    "window.a.recolored { background: #e8b84a; }\n"
     /* A photo-like top: every scanline of the first rows has several colours,
      * so the 8 px sample is not a fixed colour. */
     "window.a.photo { background-image: linear-gradient(90deg, #c01c28,"
@@ -106,6 +110,20 @@ static gboolean rename_cb(gpointer data)
 
 static GtkMenuButton *probe_menu_button;
 static GtkWidget *probe_dialog;
+static GtkWidget *probe_window_a;
+
+/* A test aid for the damage-driven sample: when the file appears, change
+ * window A's background so the client commits surface damage. */
+static gboolean recolor_file_cb(gpointer data)
+{
+    const char *path = g_getenv("SSD_DECORATION_TEST_RECOLOR_FILE");
+    if (!path || !probe_window_a)
+        return G_SOURCE_REMOVE;
+    if (!g_file_test(path, G_FILE_TEST_EXISTS))
+        return G_SOURCE_CONTINUE;
+    gtk_widget_add_css_class(probe_window_a, "recolored");
+    return G_SOURCE_REMOVE;
+}
 
 static GtkWidget *make_body(const char *title, const char *hint)
 {
@@ -255,7 +273,10 @@ static void on_activate(GtkApplication *app)
     GtkWidget *a = new_window(app, "probe-default", "a",
                               "A · default titlebar",
                               "GTK should drop CSD and use SSD");
+    probe_window_a = a;
     gtk_window_present(GTK_WINDOW(a));
+    if (g_getenv("SSD_DECORATION_TEST_RECOLOR_FILE"))
+        g_timeout_add(50, recolor_file_cb, NULL);
 
     if (!g_getenv("SSD_DECORATION_TEST_SINGLE")) {
         GtkWidget *b = new_csd_window(app);

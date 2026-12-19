@@ -1,7 +1,7 @@
 <services>
   <!--
     Disabled on purpose. There is no public branch or release tarball for the
-    SSD Frame fork yet, so OBS must not fetch anything. The local staging
+    Window Tweaks fork yet, so OBS must not fetch anything. The local staging
     directory gets ssd-frame-<version>.tar.gz from
     packaging/opensuse/make-obs-source.sh and `osc add`s that file.
 
@@ -10,7 +10,7 @@
     `osc service run` locally and inspect the generated tarball.
   -->
   <service name="tar_scm" mode="disabled">
-    <param name="url">https://github.com/yilozt/gnome-ssd-proxy.git</param>
+    <param name="url">https://github.com/yilozt/window-tweaks.git</param>
     <param name="scm">git</param>
     <param name="revision">main</param>
     <param name="version">0.1.0</param>

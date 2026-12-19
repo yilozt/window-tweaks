@@ -123,7 +123,7 @@ PKGVER=$(sed -n 's/^pkgver=//p' "$PKGBUILD")
 check "PKGBUILD pkgver matches Cargo.toml" \
     test "$PKGVER" = "$CARGO_VERSION"
 
-PROJECT_URL=https://github.com/yilozt/gnome-ssd-proxy
+PROJECT_URL=https://github.com/yilozt/window-tweaks
 for file in \
     packaging/arch/PKGBUILD \
     packaging/debian/control \
@@ -434,9 +434,9 @@ check "RPM spec ships no retired router extension" \
     bash -c '! grep -Fq "%{_datadir}/gnome-shell/extensions/window-tweaks@yilozt" "$1"' \
     _ "$RPM_SPEC"
 check "RPM spec ships the Shell frame extension" \
-    grep -Fq '%{_datadir}/gnome-shell/extensions/ssd-frame@local' "$RPM_SPEC"
+    grep -Fq '%{_datadir}/gnome-shell/extensions/window-tweaks@yilozt' "$RPM_SPEC"
 check "RPM spec ships the Shell frame schema" \
-    grep -Fq '%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml' "$RPM_SPEC"
+    grep -Fq '%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml' "$RPM_SPEC"
 check "RPM spec ships the proxy binary" \
     grep -Fq '%{_bindir}/ssd-decoration-proxy' "$RPM_SPEC"
 check "openSUSE notes name the proxy payload" \
@@ -502,9 +502,9 @@ check "openSUSE spec ships no nested appearance payload" \
         ! grep -Fq "org.gnome.shell.extensions.window-tweaks.Settings.desktop" "$1"' \
         _ "$OPENSUSE_SPEC"
 check "openSUSE spec ships the Shell frame extension" \
-    grep -Fq '%{_datadir}/gnome-shell/extensions/ssd-frame@local' "$OPENSUSE_SPEC"
+    grep -Fq '%{_datadir}/gnome-shell/extensions/window-tweaks@yilozt' "$OPENSUSE_SPEC"
 check "openSUSE spec ships the Shell frame schema" \
-    grep -Fq '%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml' "$OPENSUSE_SPEC"
+    grep -Fq '%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml' "$OPENSUSE_SPEC"
 check "openSUSE spec ships the proxy binary" \
     grep -Fq '%{_bindir}/ssd-decoration-proxy' "$OPENSUSE_SPEC"
 check "openSUSE spec calls the Shell frame session installer" \
@@ -530,13 +530,13 @@ check "README names the user unit directory" \
 check "README names the autostart entry" \
     grep -Fq '/etc/xdg/autostart' "$README"
 check "README names the extension path" \
-    grep -Fq '/usr/share/gnome-shell/extensions/ssd-frame@local' "$README"
+    grep -Fq '/usr/share/gnome-shell/extensions/window-tweaks@yilozt' "$README"
 check "README names the Shell frame installer" \
     grep -Fq 'apps/ssd-decoration-proxy/script/install-session.sh' "$README"
 check "README names the proxy helper" \
     grep -Fq '/usr/bin/ssd-decoration-session' "$README"
 check "README names the Shell frame schema path" \
-    grep -Fq 'org.gnome.shell.extensions.ssd-frame.gschema.xml' "$README"
+    grep -Fq 'org.gnome.shell.extensions.window-tweaks.gschema.xml' "$README"
 check "README says removal keeps dconf values" \
     grep -Fq "deletes the user's dconf values" "$README"
 check "README documents the RPM recipe" \
@@ -587,11 +587,11 @@ check "staged install writes the autostart entry" \
 check "staged install writes no retired router units" \
     test ! -e "$STAGE/usr/lib/systemd/user/ssd-decoration-proxy.socket"
 check "staged install writes the Shell frame extension" \
-    test -f "$STAGE/usr/share/gnome-shell/extensions/ssd-frame@local/metadata.json"
+    test -f "$STAGE/usr/share/gnome-shell/extensions/window-tweaks@yilozt/metadata.json"
 check "staged install writes no retired launch extension" \
     test ! -e "$STAGE/usr/share/gnome-shell/extensions/window-tweaks@yilozt"
 check "staged install writes the Shell frame schema" \
-    test -f "$STAGE/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml"
+    test -f "$STAGE/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml"
 check "staged install writes no nested appearance payload" \
     test ! -e "$STAGE/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml"
 check "staged package ships no compiled schema cache" \

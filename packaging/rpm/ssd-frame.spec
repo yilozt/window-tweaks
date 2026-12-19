@@ -6,7 +6,7 @@ Version:        0.1.0
 Release:        1%{?dist}
 Summary:        GNOME Shell frame for server-side Wayland decorations
 License:        GPL-3.0-or-later
-URL:            https://github.com/yilozt/gnome-ssd-proxy
+URL:            https://github.com/yilozt/window-tweaks
 Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  cargo
 BuildRequires:  rust
@@ -29,7 +29,7 @@ setup entry and the GNOME Shell extension under /usr/share/gnome-shell. It
 intentionally does not enable a system-manager unit; each user runs
 `ssd-decoration-session --setup` from their session. The extension's
 preferences window (GNOME Extensions app, or `gnome-extensions prefs
-ssd-frame@local`) edits the chrome settings. The retired nested router/frame
+window-tweaks@yilozt`) edits the chrome settings. The retired nested router/frame
 backend is not part of this package.
 
 %prep
@@ -57,11 +57,11 @@ install -Dm644 LICENSE %{buildroot}%{_datadir}/licenses/%{name}/LICENSE
 %{_prefix}/lib/systemd/user/ssd-decoration-proxy.socket
 %{_prefix}/lib/systemd/user-preset/80-ssd-decoration-proxy.preset
 %{_sysconfdir}/xdg/autostart/ssd-decoration-session-setup.desktop
-%{_datadir}/gnome-shell/extensions/ssd-frame@local
-%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml
+%{_datadir}/gnome-shell/extensions/window-tweaks@yilozt
+%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml
 %{_datadir}/doc/ssd-frame
 %license LICENSE
 
 %changelog
-* Mon Oct 26 2026 SSD Frame Maintainers <packaging@ssd-frame.invalid> - 0.1.0-1
+* Mon Oct 26 2026 Window Tweaks Maintainers <packaging@window-tweaks.invalid> - 0.1.0-1
 - Initial package

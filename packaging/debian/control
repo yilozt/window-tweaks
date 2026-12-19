@@ -1,14 +1,14 @@
 Source: ssd-frame
 Section: gnome
 Priority: optional
-Maintainer: SSD Frame Maintainers <packaging@ssd-frame.invalid>
+Maintainer: Window Tweaks Maintainers <packaging@window-tweaks.invalid>
 Build-Depends: debhelper-compat (= 13),
  cargo,
  rustc (>= 1.89),
  pkgconf,
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
-Homepage: https://github.com/yilozt/gnome-ssd-proxy
+Homepage: https://github.com/yilozt/window-tweaks
 
 Package: ssd-frame
 Architecture: any
@@ -21,7 +21,7 @@ Depends: ${shlibs:Depends},
 Recommends: gnome-shell (>= 45)
 Provides: ssd-decoration-proxy
 Description: GNOME Shell frame for server-side Wayland decorations
- SSD Frame tags server-side-decoration clients through a per-user decoration
+ Window Tweaks tags server-side-decoration clients through a per-user decoration
  proxy and draws their titlebar, controls, border and shadow in a GNOME Shell
  extension. The client stays a normal Mutter window, so content, input, IME,
  clipboard and drag-and-drop are native; windows that use client-side
@@ -31,6 +31,6 @@ Description: GNOME Shell frame for server-side Wayland decorations
  autostart setup entry and the Shell extension; it does not install a
  system-manager unit and does not enable or start anything at package-install
  time. The extension's preferences window (opened from the GNOME Extensions
- app or with `gnome-extensions prefs ssd-frame@local`) edits the chrome
+ app or with `gnome-extensions prefs window-tweaks@yilozt`) edits the chrome
  settings. The retired nested router/frame backend is not part of this
  package.

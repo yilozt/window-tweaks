@@ -12,7 +12,7 @@ _compile_schemas() {
 post_install() {
     _compile_schemas
     cat <<'EOF'
-SSD Frame is installed for all users, but the decoration proxy is a per-user
+Window Tweaks is installed for all users, but the decoration proxy is a per-user
 session integration. Nothing was enabled or started by the package manager.
 
 Each user opts in once, normally at the next GNOME login when
@@ -27,7 +27,7 @@ or manually:
 
 The units in /usr/lib/systemd/user are templates for each user's manager, not
 units for the system manager. The Shell extension lives in
-/usr/share/gnome-shell/extensions/ssd-frame@local and is enabled per user.
+/usr/share/gnome-shell/extensions/window-tweaks@yilozt and is enabled per user.
 A Shell reload or logout/login may be required after the first setup.
 EOF
 }
@@ -35,7 +35,7 @@ EOF
 post_upgrade() {
     _compile_schemas
     cat <<'EOF'
-SSD Frame was upgraded. User units and the Shell extension are read again when
+Window Tweaks was upgraded. User units and the Shell extension are read again when
 each user's manager/Shell reloads; run the session setup again to pick up a new
 per-user environment:
 
@@ -45,7 +45,7 @@ EOF
 
 pre_remove() {
     cat <<'EOF'
-Removing SSD Frame does not stop a running per-user proxy. Before removing it,
+Removing Window Tweaks does not stop a running per-user proxy. Before removing it,
 each user can run:
 
     /usr/bin/ssd-decoration-session --stop

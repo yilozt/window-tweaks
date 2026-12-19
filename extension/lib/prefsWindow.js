@@ -1,4 +1,4 @@
-// The preferences window of the SSD Frame extension.
+// The preferences window of the Window Tweaks extension.
 //
 // Kept apart from prefs.js so the window can be built and checked without
 // the Shell's prefs runtime: prefs.js only supplies ExtensionPreferences and
@@ -14,7 +14,7 @@ import {readyFile, readWindowList, shellReadyAt, windowListFile}
     from './sessionStatus.js';
 
 export const RULES_KEY = 'app-rules';
-export const SCHEMA_ID = 'org.gnome.shell.extensions.ssd-frame';
+export const SCHEMA_ID = 'org.gnome.shell.extensions.window-tweaks';
 export const ROUNDED_CORNERS_UUID = 'rounded-window-corners@ztrahmet.github.io';
 
 /**
@@ -620,8 +620,8 @@ export function buildPreferencesWindow(window, settings) {
                     const row = new Adw.ActionRow({
                         title: 'Rounded Window Corners is enabled',
                         subtitle: 'It adds its own corners and shadow to CSD ' +
-                            'windows, so SSD Frame leaves CSD rounding to it. ' +
-                            'Turn it off to let SSD Frame round ' +
+                            'windows, so Window Tweaks leaves CSD rounding to it. ' +
+                            'Turn it off to let Window Tweaks round ' +
                             'non-libadwaita CSD windows.',
                     });
                     row.set_name('ssd-prefs-rounded-corners-warning');
@@ -778,15 +778,6 @@ export function buildPreferencesWindow(window, settings) {
     settings.bind('show-title', titleRow, 'active',
         Gio.SettingsBindFlags.DEFAULT);
     chromeGroup.add(titleRow);
-
-    const panelRow = new Adw.SwitchRow({
-        title: 'Merge maximized titles into the panel',
-        subtitle: 'When off, a maximized window keeps an overlay titlebar.',
-    });
-    panelRow.set_name('ssd-prefs-panel-merge');
-    settings.bind('panel-merge', panelRow, 'active',
-        Gio.SettingsBindFlags.DEFAULT);
-    chromeGroup.add(panelRow);
 
     const csdRow = new Adw.SwitchRow({
         title: 'Round CSD windows',

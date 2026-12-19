@@ -18,11 +18,12 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Frame, TAG_CSD, TAG_SSD, TITLEBAR_HEIGHT} from './frame.js';
 import {LaunchRoute} from './launchRoute.js';
-import {PanelTitle} from './panelTitle.js';
 import {readyFile, windowListFile} from './sessionStatus.js';
 import {WindowFullscreenFeature} from './windowFullscreen.js';
 import {computeChromeStyle, readUserCss} from './userStyle.js';
 import {CsdRounder} from './csdRounder.js';
+import {OverviewMirror} from './overviewMirror.js';
+import {WorkspaceAnimationMirror} from './workspaceAnimation.js';
 import {readLibadwaitaStyle} from './adwaitaStyle.js';
 import {systemAccent} from './accent.js';
 
@@ -61,7 +62,6 @@ export class FrameTracker {
             chromeMode: 'always',
             height: TITLEBAR_HEIGHT,
             radius: 12,
-            panelMerge: true,
             showTitle: true,
             autoColors: false,
             rules: [],
@@ -71,6 +71,22 @@ export class FrameTracker {
     /** A frame found without creating one. */
     lookupFrame(win) {
         return this._frames?.get(win) ?? this._csdFrames?.get(win) ?? null;
+    }
+
+    /**
+     * The clone decorator for a client actor: its Frame for SSD/active CSD
+     * mode frames, otherwise the CSD rounder chrome for a CSD window. */
+    _frameForClientActor(actor) {
+        for (const frame of this._frames?.values() ?? []) {
+            if (frame.clientActor === actor && !frame._destroyed)
+                return frame;
+        }
+        for (const frame of this._csdFrames?.values() ?? []) {
+            if (frame.clientActor === actor && !frame._destroyed &&
+                frame._chromeActive)
+                return frame;
+        }
+        return this._csdRounder?.decoratorForActor?.(actor) ?? null;
     }
 
     /**
@@ -166,7 +182,6 @@ export class FrameTracker {
                 : 'always',
             height: this._effectiveHeight(),
             radius: this._effectiveRadius(),
-            panelMerge: this._settings.get_boolean('panel-merge'),
             showTitle: this._settings.get_boolean('show-title'),
             autoColors: this._settings.get_boolean('auto-colors'),
             rules,
@@ -208,7 +223,6 @@ export class FrameTracker {
         this._colorToken = token;
         this._loadSettings();
         this._launchRoute?.sync();
-        this._panelTitle?.setEnabled(this._config.panelMerge);
         this._csdRounder?.setEnabled(
             this._settings?.get_boolean('round-csd-windows') ?? true);
         for (const [win, frame] of [...this._frames]) {
@@ -236,7 +250,6 @@ export class FrameTracker {
                 height: this._config.height,
                 radius: this._config.radius,
                 showTitle: this._config.showTitle,
-                panelMerge: this._config.panelMerge,
                 autoColors: false,
             });
         }
@@ -279,8 +292,7 @@ export class FrameTracker {
                 () => this._syncAll())],
             // The active workspace changes before the switch animation and
             // again the window actors flip their visibility as it ends; sync
-            // the frames and the panel title in the same turn instead of
-            // waiting for the poll.
+            // the frames in the same turn instead of waiting for the poll.
             [global.workspace_manager,
                 global.workspace_manager.connect('active-workspace-changed',
                     () => this._syncAll())],
@@ -293,10 +305,6 @@ export class FrameTracker {
             })],
         ];
 
-        this._panelTitle = new PanelTitle();
-        this._panelTitle.enable();
-        this._panelTitle.setEnabled(this._config.panelMerge);
-
         this._userStyle = this._readChromeStyle();
         this._accent = this._userStyle?.accent ?? systemAccent();
         this._csdRounder = new CsdRounder(this._settings);
@@ -305,6 +313,12 @@ export class FrameTracker {
         this._csdRounder.setModeLookup(win => this.lookupFrame(win));
         this._csdRounder.setStyle(this._userStyle, this._systemStyle);
         this._csdRounder.enable();
+        this._workspaceAnimation = new WorkspaceAnimationMirror(
+            actor => this._frameForClientActor(actor));
+        this._workspaceAnimation.enable();
+        this._overviewMirror = new OverviewMirror(
+            actor => this._frameForClientActor(actor));
+        this._overviewMirror.enable();
         this._styleMonitors = new Map();
         this._watchStyleFiles();
         this._logStyle();
@@ -578,6 +592,10 @@ export class FrameTracker {
 
     destroy() {
         this._destroyed = true;
+        this._workspaceAnimation?.destroy();
+        this._workspaceAnimation = null;
+        this._overviewMirror?.destroy();
+        this._overviewMirror = null;
         this._windowFullscreen?.disable();
         this._windowFullscreen = null;
         // Windows outlive the extension: drop their handlers before the
@@ -641,9 +659,6 @@ export class FrameTracker {
             }
         }
         this._signals = [];
-
-        this._panelTitle?.destroy();
-        this._panelTitle = null;
 
         // A disabled extension must leave every client where Mutter had it.
         // release() also destroys the frame, unlike a bare destroy().
@@ -850,7 +865,6 @@ export class FrameTracker {
         frame.applyUserStyle(this._userStyle);
         this._frames.set(win, frame);
         frame.restack();
-        this._panelTitle?.sync();
         this._scheduleWindowsWrite();
     }
 
@@ -888,6 +902,8 @@ export class FrameTracker {
                     'no tag after 5 s');
             }
         }
+        if (Main.overview.visible || Main.overview.closing)
+            this._overviewMirror?.sync();
         this._syncAll();
     }
 
@@ -905,7 +921,6 @@ export class FrameTracker {
                 frame.restack();
         }
         this._csdRounder?.syncAll();
-        this._panelTitle?.sync();
     }
 
     _restackAll() {

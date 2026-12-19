@@ -3,7 +3,7 @@
 #
 # A user install writes, for the current user only:
 #
-#   * the ssd-frame@local GNOME Shell extension (via extension/script/install.sh),
+#   * the window-tweaks@yilozt GNOME Shell extension (via extension/script/install.sh),
 #   * the ssd-decoration-proxy binary and ssd-decoration-session helper in
 #     ~/.local/bin,
 #   * a systemd user socket and service that listen on wayland-ssd; the
@@ -51,7 +51,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 APP_DIR=$(cd "$HERE/.." && pwd)
 ROOT=$(cd "$APP_DIR/../.." && pwd)
-UUID=ssd-frame@local
+UUID=window-tweaks@yilozt
 PRESET_NAME=80-ssd-decoration-proxy.preset
 SCHEMA_ID=org.gnome.shell.extensions.window-tweaks
 SETTINGS_ID=org.gnome.shell.extensions.window-tweaks.Settings
@@ -289,7 +289,7 @@ if [ "$UNINSTALL" = 1 ]; then
         # The appearance schema and the settings launcher/icon came from the
         # transitional nested payload; remove them from older installs.
         rm -f "$(stage "$SCHEMA_DIR")/$SCHEMA_ID.gschema.xml" \
-            "$(stage "$SCHEMA_DIR")/org.gnome.shell.extensions.ssd-frame.gschema.xml" \
+            "$(stage "$SCHEMA_DIR")/org.gnome.shell.extensions.window-tweaks.gschema.xml" \
             "$(stage "$APPLICATIONS_DIR")/$SETTINGS_ID.desktop" \
             "$(stage "$ICONS_DIR")/$SETTINGS_ID.svg"
     fi

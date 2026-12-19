@@ -1,7 +1,7 @@
 # Installed by script/install-session.sh, which replaces @BIN_DIR@ with the
 # user's binary directory or the package prefix; keep the two in sync.
 [Unit]
-Description=SSD Frame decoration proxy (Shell frame backend)
+Description=Window Tweaks decoration proxy (Shell frame backend)
 PartOf=graphical-session.target
 After=graphical-session.target
 # The socket unit owns wayland-ssd and keeps it across proxy restarts, so a

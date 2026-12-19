@@ -1,0 +1,158 @@
+# Window Tweaks
+
+Window Tweaks gives Wayland applications that ask for **server-side decorations**
+an Adwaita-style frame while the application stays a normal Mutter window. A
+GNOME Shell extension draws the chrome, so content, input, IME, clipboard and
+drag-and-drop stay native and content latency stays at the native floor.
+Applications that keep client-side decorations are left alone.
+
+It consists of the Shell frame decoration proxy, the GNOME Shell extension and
+the shared Wayland proxy library:
+
+| Component | Purpose |
+| --- | --- |
+| [`apps/ssd-decoration-proxy`](apps/ssd-decoration-proxy) | Advertises the decoration protocols Mutter lacks, answers server-side decoration, tags toplevels `ssd-frame:ssd`, and forwards everything else to Mutter unchanged. Supports one program and a listening session mode. |
+| [`extension/`](extension) | GNOME Shell extension that draws the chrome for tagged windows. Reserved/overlay titlebar, rounded content, shadow, four chrome modes, the user's theme (gtk.css borders, control art, spacing and button layout), top-edge colour sampling, rounded corners for non-libadwaita CSD windows, a preferences window with a chrome preview and an open-window rule picker, and launch routing through the proxy. |
+| [`wl-proxy`](wl-proxy) | Wayland proxy library used by the decoration proxy. |
+
+```
+client (asks for SSD)
+  │  Wayland
+  ▼
+ssd-decoration-proxy ──▶ Mutter (normal Meta.Window, native content/input)
+  │  tags the toplevel ssd-frame:ssd
+  ▼
+window-tweaks@yilozt Shell extension ──▶ titlebar, controls, border, shadow
+```
+
+The extension is optional: without it the proxy withholds server-side
+decorations before the client's first commit, and the client keeps its own CSD.
+
+## Install
+
+```sh
+# once, per user: extension, proxy, helper, socket-activated user service and
+# a login entry that records Mutter's display
+apps/ssd-decoration-proxy/script/install-session.sh
+
+# the extension alone
+extension/script/install.sh --enable
+extension/script/install.sh --uninstall
+
+# a package layout below /usr (no enabling, no compiled cache in a staging root)
+extension/script/install.sh --system --prefix /usr --destdir /tmp/pkgroot
+```
+
+The session installer installs the extension and its schema, the proxy and the
+`ssd-decoration-session` helper in `~/.local/bin`, a systemd **user** socket
+and service, and a login setup entry. The installed socket owns
+`wayland-ssd` and starts the proxy on the first client; the helper's `--setup`
+records Mutter's display, and non-Shell launchers can use
+`ssd-decoration-session --run`. With the extension enabled, `route-launches`
+(on by default) points new Shell launches at the proxy once it answers a
+Wayland connectivity check and restores the previous display when it stops.
+D-Bus activated services stay on Mutter.
+
+Log out and back in once after the first extension install: a GNOME Shell that
+was already running when the extension directory appeared does not load it.
+`extension/script/check-session.sh` then reports the enabled extension, the
+fresh readiness marker, the published windows and the proxy route.
+
+## Build
+
+Requirements are the Rust toolchain (edition 2024, MSRV 1.89), pkg-config and
+the C toolchain. The proxy is a pure Rust Wayland client and links no GTK,
+libadwaita, DRM, GBM, EGL or xkbcommon library; the chrome runs in the Shell.
+
+```sh
+cargo build --release -p ssd-decoration-proxy
+```
+
+## Use
+
+```sh
+# one program on a private listening socket
+WAYLAND_DISPLAY=wayland-0 ssd-decoration-proxy --listen wayland-ssd &
+WAYLAND_DISPLAY=wayland-ssd gtk4-demo
+# or: ssd-decoration-proxy -- gtk4-demo
+```
+
+The chrome modes and colours are edited in the extension's preferences window:
+
+```sh
+gnome-extensions prefs window-tweaks@yilozt
+```
+
+- `chrome-mode=always`: a reserved titlebar above the content;
+- `chrome-mode=border`: a compact outline and the theme window shadow around
+  the content with rounded corners and no reserved strip;
+- `chrome-mode=sliding`: the same compact outline and shadow, with a titlebar
+  that slides out over the content when the pointer reaches the top edge;
+- `chrome-mode=capsule`: the same compact outline and shadow, with a centred
+  titlebar pill that fades in on hover;
+- `auto-colors`: sample the window's first six pixels while it is visible
+  and follow the top edge: a fixed colour keeps the reserved strip and tints
+  the titlebar, while a photo, a video or a translucent strip floats the
+  transparent bar over the content. A video whose top edge is a uniform dark
+  band in one frame still floats when its cells move between samples. A
+  leading colour counts when it is clear
+  of the rest (a tab bar with labels and a lighter active tab), and one odd
+  sample is confirmed by the next before the bar moves; no headerbar
+  separator is drawn. A flat sidebar + divider + content top edge (either
+  physical side, so LTR and RTL) partitions the titlebar into the sampled
+  sidebar and content bands and carries the divider through it as a border;
+- titlebar height, corner radius, title visibility, launch routing
+  and per-app rules (give one application its own mode, skip the chrome, or
+  keep the theme colours for it). The preferences window shows a short mode
+  picker with a live drawing of the selected chrome that follows the
+  height, radius and light/dark choice, and warns when Rounded Window
+  Corners is enabled next to it.
+
+Maximized, tiled and top-edge windows keep their content rect instead of a
+reserved strip: a left/right half-tiled window draws no titlebar, while other
+tiled, top-edge and maximized windows use an overlay strip. Normal windows
+follow Mutter's geometry; fullscreen and maximized windows draw no decoration
+effect.
+
+See [`extension/README.md`](extension/README.md) for the full behaviour and
+settings list, and
+[`apps/ssd-decoration-proxy/README.md`](apps/ssd-decoration-proxy/README.md)
+for the proxy contract.
+
+## Tests
+
+```sh
+extension/script/smoke-test.sh       # 660 checks, private headless Shell
+extension/script/smoke-monitors.sh   # two virtual monitors, 8 checks
+extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 20 checks
+extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
+extension/script/smoke-rtl.sh        # forced RTL direction, 8 checks
+extension/script/latency-check.sh    # native vs the proxy route
+extension/script/check-session.sh    # live session: extension, marker, route
+packaging/check-recipes.sh           # distribution recipes
+```
+
+The tests start their own headless GNOME Shell, D-Bus session, runtime dir and
+Wayland socket on a plain white test background; they never touch the running
+desktop. `check-session.sh` runs
+inside the live session (the installed extension, its readiness marker, the
+published windows and the proxy socket); fullscreen scanout and hardware
+fractional-scale/RTL checks remain opt-in manual checks, and the script
+prints that checklist.
+
+## Documentation
+
+- [`docs/shell-frame.md`](docs/shell-frame.md) — goals, topology, geometry,
+  stacking, decoration, input, settings, milestones and risks.
+- [`docs/latency.md`](docs/latency.md) — the commit → presented path, the
+  acceptance budget and the measured Shell frame numbers.
+- [`docs/system-packaging.md`](docs/system-packaging.md) — system and
+  distribution packaging.
+- [`extension/README.md`](extension/README.md) — extension behaviour,
+  settings, install and test details.
+- [`packaging/README.md`](packaging/README.md) — distribution recipes.
+
+## License
+
+`wl-proxy` is dual licensed under MIT and Apache 2.0. Everything else in this
+repository is licensed under the GNU General Public License v3.0.

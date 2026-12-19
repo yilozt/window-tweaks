@@ -1,4 +1,4 @@
-# SSD Frame — Shell extension
+# Window Tweaks — Shell extension
 
 **Status: P0-P4, P6 and P7 implemented; the real-session scanout check is open.**
 It draws a real titlebar for windows tagged
@@ -28,7 +28,7 @@ Current behaviour:
   titlebar drawn as a centred pill floating over the top of the content; it
   fades in when the pointer reaches the top edge or the pill and fades out
   when it leaves both (at once with the Shell's animations off);
-- `auto-colors`: sample the window's first eight pixels while it is visible
+- `auto-colors`: sample the window's first six pixels while it is visible
   and follow the top edge. A fixed colour keeps the reserved strip and tints
   the titlebar; a photo, a video or a translucent strip moves the bar over the
   top of the content, where it stays transparent and shows the picture
@@ -40,23 +40,34 @@ Current behaviour:
   way no headerbar separator is drawn. A flat application layout of
   sidebar + divider + content (sidebar on either physical side, so LTR and
   RTL both work) is recognized even when the columns use close dark shades:
-  the sampler measures the column bands and their dividing line, tints the
-  titlebar in the same sidebar/content bands and carries the sampled divider
-  up through the titlebar as its own border. The sampled colours replace the
-  titlebar colours. The rim keeps the theme's outline width, and its colour
-  is the theme outline's shift over the theme window background applied to
-  the sampled bar, so the border keeps the theme's contrast; geometry,
-  spacing and control art are the theme's too. The preferences window
-  refreshes the sample on demand;
+  the sampler trims non-opaque subpixel padding Clutter leaves around a
+  fractional-scale actor paint, measures the opaque column span and its
+  dividing line, tints the titlebar in the same sidebar/content bands and
+  carries the sampled divider up through the titlebar as its own border. A
+  same-colour side split by a 1 px internal separator (an editor's activity
+  bar and active tab, for instance) folds into that side, so the separator
+  stays narrow instead of stretching across the titlebar. The sampled colours replace the
+  titlebar colours. The window border is computed from the sampled colour too:
+  the inner rim keeps the theme's outline width with the theme outline shift
+  applied to the sampled bar, and the theme's hard border-ring box-shadow
+  layers take that colour while blurred drop shadows keep the theme colours,
+  so the border keeps the theme's contrast and width; geometry, spacing and
+  control art are the theme's too. The sample repeats on its timer and about
+  50 ms after a burst of surface damage settles; a same-shape colour change
+  is applied immediately from the damage sample, so a headerbar or tab
+  recolour refreshes the chrome in real time while geometry changes keep the
+  two-sample confirmation and a continuously repainting window keeps the
+  periodic cadence. The preferences window refreshes the sample on demand;
 - windows with no room above them (tiled, or moved to the work-area top): the
   frame switches to an overlay strip above the content instead of pushing it
-  under the panel; a drag that pulls such a window away from the top edge
-  reserves the strip in the same motion, so the bar stays under the pointer;
-- maximized windows: the title and window controls move into the top panel
-  (focused window, primary monitor) and the frame hides; a frame that stays
-  on a maximized window (unfocused, another monitor, or panel merging off) is
-  square, a natively tiled window is square too, and a titlebar at the
-  work-area top is flush with the panel edge;
+  under the panel; a window tiled to the left or right half draws no titlebar
+  at all, so the split keeps its content rect unobstructed; a drag that pulls
+  such a window away from the top edge reserves the strip in the same motion,
+  so the bar stays under the pointer;
+- maximized windows: the client keeps its rect and the titlebar is drawn as
+  an overlay strip, like top-edge and top/bottom-tiled windows; a maximized or
+  natively tiled frame is square, and a titlebar at the work-area top is flush
+  with the panel edge;
 - icon, title and the window controls follow
   `org.gnome.desktop.wm.preferences button-layout`; the colon splits the start
   and end sides, each side keeps its order, and `icon`/`appmenu` place the
@@ -87,12 +98,26 @@ Current behaviour:
   window resizes like one surface;
 - frame follows the window on move/resize, hides in the overview, when
   minimized, fullscreen, off the active workspace, and in the same turn the
-  client actor is hidden or shown (the workspace slide clones only the window
-  actor, so waiting for the poll would leave a ghost frame at the old place
-  when the slide ends); active workspace changes also re-sync and restack
-  every frame. A monitor unplug or re-plug re-lays the frames and clamps the
-  window's old monitor number before it reaches Mutter's scale and work-area
-  getters;
+  client actor is hidden or shown; active workspace changes also re-sync and
+  restack every frame. The normal reserved titlebar paints its colour 2 px
+  into the content top as well; the client sits above the frame, so the
+  overlap only fills a fractional-scale rounding seam between the titlebar and
+  the content. The workspace slide only clones the window actor, so the
+  extension creates a temporary decoration-only clone-source group (frame /
+  titlebar, border and chrome shadow / outline, or the CSD chrome actor for
+  CSD windows) when the animation group appears, adds one clone of it beside
+  the window clone at the same offset, and destroys the group with the Shell's
+  animation group when the switch completes: the titlebar, outline and shadow
+  move with the window through the slide instead of disappearing, while the
+  original actors hide with the client when the slide ends. Overview previews
+  and workspace thumbnails use a temporary composite clone source (client
+  content clone plus the same decoration layers, including the CSD chrome
+  actor) created on entering the overview and destroyed when leaving it,
+  instead of the bare window actor, so their frame, border and shadow are
+  drawn and scaled with the preview; the original actors hide in the overview
+  while the preview keeps the decorated window. A monitor unplug or re-plug
+  re-lays the frames and clamps the window's old monitor number before it
+  reaches Mutter's scale and work-area getters;
 - chrome follows the user's theme, not a built-in palette. A short gjs probe
   dumps the installed libadwaita stylesheet and `~/.config/gtk-4.0/gtk.css`
   (and its `@import` chain, watched file by file) is layered over it, so the
@@ -155,7 +180,7 @@ Current behaviour:
   undecorated surfaces and frameless windows stay square. While Rounded Window
   Corners is enabled, that extension owns CSD rounding and this tracker stays
   out of its way; the `round-csd-windows` switch can turn the feature off;
-- settings: chrome mode, titlebar height, corner radius, panel merge, show
+- settings: chrome mode, titlebar height, corner radius, show
   title, content colour sampling, launch routing and a JSON per-app rule list
   (`{"glob": "*app*", "chrome": "border", "colors": false}`; `chrome` can be
   `full`/`none` or one of the four modes, and `colors: false` keeps the theme
@@ -223,7 +248,7 @@ extension/script/install.sh --system --prefix /usr --destdir /tmp/pkgroot
 apps/ssd-decoration-proxy/script/install-session.sh --no-enable
 
 # the settings window:
-gnome-extensions prefs ssd-frame@local
+gnome-extensions prefs window-tweaks@yilozt
 ```
 
 `--system` puts the extension in `$PREFIX/share/gnome-shell/extensions` and
@@ -235,9 +260,9 @@ prefix and staging root through when it stages the package layout.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 650 checks
-extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
-extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 19 checks
+extension/script/smoke-test.sh       # 660 checks
+extension/script/smoke-monitors.sh   # two virtual monitors, 8 checks
+extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 20 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 8 checks
 extension/script/latency-check.sh    # native vs the proxy route
@@ -295,7 +320,11 @@ decoration proxy around the bundled GTK client and checks:
   actor and the shell logs no St "excess values in shadow definition" warning;
 - flat sidebar + divider + content top edges are sampled in both LTR and RTL
   orientation, keep the reserved strip, paint the sampled sidebar, divider and
-  content bands in the titlebar and inherit the divider colour;
+  content bands in the titlebar and inherit the divider colour; transparent
+  subpixel padding and edge columns do not lose the partition, including at a
+  fractional monitor scale after moving and resizing, and a same-colour side
+  split by an internal 1 px separator folds into the side so the divider stays
+  narrow;
 - the sampled frame leaves the content's own colours untouched (a captured
   stage pixel, not just an actor state), so the chrome shader cannot tint the
   client again;
@@ -303,8 +332,9 @@ decoration proxy around the bundled GTK client and checks:
   theme shadow, its content stays inside the radius, and the captured corner
   pixels keep neither the content nor the corner text or a square shadow
   block;
-- a half-maximized (natively tiled) window draws a square frame and restores
-  its radius when the flags clear;
+- a left/right half-tiled window (half-maximized horizontally) hides its
+  titlebar while a top/bottom half-tiled window keeps it; both draw a square
+  frame and restore the radius when the flags clear;
 - the titlebar carries the libadwaita headerbar separator and the gtk.css
   headerbar text colour drives the control circles; high contrast drops the
   separator for its border and restores it afterwards; switching the Shell
@@ -318,8 +348,7 @@ decoration proxy around the bundled GTK client and checks:
 - the real-session check accepts the private shell (version, enabled
   extension, fresh marker, decorated window) and leaves the proxy route for a
   session whose socket exists;
-- the panel title appears for a maximized focused window, clears when
-  panel-merge is turned off and comes back when it is turned on;
+- a maximized window keeps its frame as an overlay strip and stays square;
 - a normal window keeps minimize, maximize and close, while a modal dialog
   carries only the close control;
 - dragging moves the window by the same delta as the pointer;
@@ -329,8 +358,8 @@ decoration proxy around the bundled GTK client and checks:
 - the extension publishes the open windows next to the readiness marker for
   the preferences picker, marks the decorated ones and removes the list when
   it is disabled;
-- double-click maximizes, the panel title takes over and restore returns the
-  frame;
+- double-click maximizes to the overlay strip and restore returns the
+  reserved frame;
 - dragging to the left edge snaps to the left half, switches the frame to
   overlay mode and shows the preview during the drag;
 - the right edge and the top edge resize the window;

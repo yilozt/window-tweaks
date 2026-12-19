@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.window-tweaks"
+          path="/org/gnome/shell/extensions/window-tweaks/">
+    <key name="chrome-mode" type="s">
+      <default>'always'</default>
+      <choices>
+        <choice value="always"/>
+        <choice value="border"/>
+        <choice value="sliding"/>
+        <choice value="capsule"/>
+      </choices>
+      <summary>Window chrome mode</summary>
+      <description>always reserves a titlebar strip above the client; border draws only a thin frame around the content and reserves no space, and shows a small icon-and-controls cluster when the pointer reaches the top edge; sliding reserves no space either and slides a titlebar out when the pointer reaches the top edge; capsule keeps a floating pill over the top of the content and shows it on hover.</description>
+    </key>
+    <key name="titlebar-height" type="i">
+      <default>37</default>
+      <range min="24" max="64"/>
+      <summary>Reserved titlebar height</summary>
+      <description>Height of the strip reserved above the client, and of the overlay strip. Until the user changes it, the chrome follows the theme's headerbar.default-decoration/headerbar min-height and falls back to this value.</description>
+    </key>
+    <key name="corner-radius" type="i">
+      <default>15</default>
+      <range min="0" max="32"/>
+      <summary>Window corner radius</summary>
+      <description>Used when ~/.config/gtk-4.0/gtk.css does not set --window-radius.</description>
+    </key>
+    <key name="show-title" type="b">
+      <default>true</default>
+      <summary>Show the window title</summary>
+    </key>
+    <key name="auto-colors" type="b">
+      <default>false</default>
+      <summary>Sample the window colours</summary>
+      <description>Sample the window's top edge and tint the titlebar with it. A fixed opaque colour keeps the reserved strip, so an app's own header is never covered; a leading colour that is clearly ahead of the rest also counts, while a photo, a video or a translucent strip floats the transparent bar over the content. Only the first 8 window pixels are sampled, while the window is visible, and one odd sample is confirmed by the next before the bar moves. The sampled colours replace the theme's titlebar and rim colours; geometry, spacing and control art still come from the theme. resample-colors asks for an immediate sample.</description>
+    </key>
+    <key name="resample-colors" type="i">
+      <default>0</default>
+      <range min="0" max="2147483647"/>
+      <summary>Colour sampling token</summary>
+      <description>Every increase asks the open windows to sample their content colours again, for example after the content changed.</description>
+    </key>
+    <key name="round-csd-windows" type="b">
+      <default>true</default>
+      <summary>Round client-side decorated windows</summary>
+      <description>Attach the theme's rounded-corner shader to non-libadwaita client-side decorated windows, including their CSD shadow margins. libadwaita/libhandy round themselves and are left alone; maximized, tiled and fullscreen windows stay square. While Rounded Window Corners is enabled, that extension owns CSD rounding and this switch has no effect.</description>
+    </key>
+    <key name="route-launches" type="b">
+      <default>true</default>
+      <summary>Route new application launches through the decoration proxy</summary>
+      <description>When the proxy listens on the session socket, set WAYLAND_DISPLAY in the Shell process so new application launches get SSD chrome. Only the Shell process is changed; D-Bus activated services stay on Mutter. The proxy is probed before each switch, and the previous display is restored when the proxy stops or the extension is disabled.</description>
+    </key>
+    <key name="app-rules" type="s">
+      <default>'[]'</default>
+      <summary>Per-app rules</summary>
+      <description>JSON array of {"glob": "*app*", "chrome": "none"|"full"|"always"|"border"|"sliding"|"capsule", "colors": false} entries, matched against wm_class, instance and application ids. A mode overrides the global chrome mode for that application; full follows the global mode and none drops the chrome. colors=false keeps the theme colours for that app when window colour sampling is on.</description>
+    </key>
+  </schema>
+</schemalist>

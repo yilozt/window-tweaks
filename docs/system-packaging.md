@@ -7,7 +7,7 @@ apps/ssd-decoration-proxy/script/install-session.sh
 ```
 
 It writes the proxy and the session helper in `~/.local/bin`, a systemd user
-socket and service, a login setup entry and the `ssd-frame@local` Shell
+socket and service, a login setup entry and the `window-tweaks@yilozt` Shell
 extension ([`shell-frame.md`](shell-frame.md)). Packages use the same script
 with `--system`, which stages the distribution layout below an absolute
 prefix. Always stage it first:
@@ -34,8 +34,8 @@ With the default `--prefix /usr` and `--sysconfdir /etc`:
 | `/usr/lib/systemd/user/ssd-decoration-proxy.service` | **user** service unit template, activated by the socket |
 | `/usr/lib/systemd/user-preset/80-ssd-decoration-proxy.preset` | enables the socket when user presets are applied |
 | `/etc/xdg/autostart/ssd-decoration-session-setup.desktop` | records Mutter's display at GNOME login |
-| `/usr/share/gnome-shell/extensions/ssd-frame@local/` | Shell frame chrome and preferences window |
-| `/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml` | Shell frame settings schema |
+| `/usr/share/gnome-shell/extensions/window-tweaks@yilozt/` | Shell frame chrome and preferences window |
+| `/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml` | Shell frame settings schema |
 | `/usr/share/doc/ssd-frame/*.md` | Shell frame, packaging and latency docs |
 
 The recipe installs the proxy binary and its license files itself before
@@ -55,7 +55,7 @@ schema. The settings window is the extension's preferences page, opened from
 the GNOME Extensions app or with:
 
 ```sh
-gnome-extensions prefs ssd-frame@local
+gnome-extensions prefs window-tweaks@yilozt
 ```
 
 `--uninstall` removes the files the installer owns, including the extension
@@ -69,7 +69,7 @@ deletes user dconf values.
 logical locations.
 
 The extension schema is staged as
-`$PREFIX/share/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml`
+`$PREFIX/share/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml`
 by `extension/script/install.sh`. A live install runs `glib-compile-schemas`
 on that directory when the tool is available. A `--destdir` install
 deliberately does not write `gschemas.compiled`: distribution GLib triggers

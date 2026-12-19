@@ -95,21 +95,24 @@ rewrites the decoration negotiation and tags the toplevel; it does not render.
 
 ## 4. Decoration proxy
 
-The overlay prototype (`openchamber/ssd-frame-overlay`) already implemented
-the contract; P0 revived it as `apps/ssd-decoration-proxy` (it used to be the
-overlay probe):
+An earlier overlay prototype already implemented the contract; P0 revived
+it as `apps/ssd-decoration-proxy` (it used to be the overlay probe):
 
 - Advertise `zxdg_decoration_manager_v1` and
   `org_kde_kwin_server_decoration_manager` with `default_mode=SERVER` (or the
   explicit policy) and forward the client's stream to Mutter unchanged.
 - Tag each toplevel with `xdg_toplevel_tag_v1`:
   - `ssd-frame:ssd` — client requested or accepted server-side decoration;
-  - `ssd-frame:csd` — client keeps client-side decoration;
+  - `ssd-frame:csd` — client keeps client-side decoration, including
+    Wine's Wayland driver which binds no decoration protocol but paints its
+    own Win32 titlebar and border in the surface (`*.exe` app_id, origin
+    geometry);
   - `ssd-frame:none` — no decoration protocol or frameless.
 - Keep the existing classification rules: xdg-decoration `set_mode`, KDE
   `request_mode`, geometry-inset detection for KDE-only windows
-  (a client that bound xdg-decoration and created no object is frameless),
-  optional launch hint and learned per-app cache.
+  (a client that bound xdg-decoration and created no object is frameless;
+  a Wine app_id arriving after geometry reopens a provisional origin
+  inference and tags CSD), optional launch hint and learned per-app cache.
 - Pass the original PID/app id through; the Shell reads
   `Meta.Window.get_tag()`, `get_wm_class()`, `get_gtk_application_id()`.
 
@@ -132,15 +135,16 @@ lib/sessionStatus.js         the readiness marker and published window list
 lib/tracker.js               tag/poll ↔ Frame lifecycle, stacking, settings,
                              readiness marker, theme and gtk.css reload
 lib/frame.js                 titlebar, buttons, reserved/overlay strip, drag,
-                             snapping, resize strips, panel eligibility,
-                             the fullscreen-to-window external constraint,
-                             the dormant CSD mode capsule
+                             snapping, resize strips, the fullscreen-to-window
+                             external constraint, the dormant CSD mode capsule
 lib/windowFullscreen.js      the window menu entry and the panel guard for
                              fullscreen-to-window, SSD and CSD
 lib/windowControl.js         one themed window control (states and images)
 lib/decorations.js           button-layout → start/end sides and icon side
-lib/panelTitle.js            maximized title and controls in the top panel
 lib/csdRounder.js            rounded CSD window actors, toolkit/RWC aware
+lib/cloneSource.js           transient composite clone source (content + layers)
+lib/workspaceAnimation.js    temporary decoration groups in the workspace slide
+lib/overviewMirror.js        composite clone source for overview previews
 lib/toolkit.js               process-map toolkit probe (libadwaita/libhandy)
 lib/decorationEffect.js      rounded-corner shader, snippet and shadow room
 lib/sharpContentEffect.js    sharp content buffer at the shown density
@@ -211,8 +215,8 @@ Model A is the target. It requires a `FrameController` state machine:
 - `position-changed` / `size-changed`: keep the client at frame origin +
   titlebar; ignore the feedback loop caused by our own move.
 - Maximize/tile/snap: keep the client at the geometry Mutter chose and draw
-  the title as an overlay strip or in the top panel; never resize the client
-  to make room (see the state policy below).
+  the title as an overlay strip, or no titlebar for a left/right half tile;
+  never resize the client to make room (see the state policy below).
 - Fullscreen: hide the frame, restore the client to full monitor geometry, and
   disable decoration effects.
 - Workspace/overview/minimize: hide or move the frame actor with the window.
@@ -234,20 +238,23 @@ titlebar per window state:
 - **Normal / moved by the user:** move the client to `frame + H`; the frame
   actor owns the strip above it. This is the only state where the client and
   the chrome must be moved together.
-- **Maximized:** do not move the client. Draw the title merged into the top
-  panel (the overlay prototype already does this) and keep the content flush
-  with the monitor, so nothing fights Mutter's maximize geometry.
+- **Maximized:** do not move the client. Keep the content flush with the
+  monitor and draw the titlebar as an overlay strip over the top of the
+  content, so nothing fights Mutter's maximize geometry.
 - **Tiled / snapped:** prefer a compact overlay strip over the top `H` pixels
   of the content for the same reason; the client rect stays exactly the tile
-  rect, so Mutter's tile state does not need to be corrected. If a reserved
-  strip is required later, the controller moves the client after Mutter
-  settles and re-applies on `size-changed`, accepting a visible correction.
+  rect, so Mutter's tile state does not need to be corrected. A window tiled
+  to the left or right half (Mutter's horizontal maximize flag without the
+  vertical one) draws no titlebar, so the split keeps the whole tile rect. If
+  a reserved strip is required later, the controller moves the client after
+  Mutter settles and re-applies on `size-changed`, accepting a visible
+  correction.
 
-P1 implements this policy: a maximized, focused tagged window on the primary
-monitor shows its title and controls in the top panel and the frame hides; a
-window with no room above it (tiled or at the work-area top) switches the
-frame to an overlay strip above the content. The overlay strip is inserted
-above the client actor, the reserved strip below it.
+P1 implements this policy: a window with no room above it (maximized, tiled
+or at the work-area top) switches the frame to an overlay strip above the
+content, and a left/right half-tiled window hides that strip instead. The
+overlay strip is inserted above the client actor, the reserved strip below
+it.
 
 A manual drag shows a translucent preview near a monitor edge and, on release,
 applies the left/right half, a quarter, or maximize for the top edge. The
@@ -298,22 +305,37 @@ fades out once the pointer leaves both, or appears at once when the Shell's
 animations are disabled. The frame actor sits above the client
 in this mode so the pill stays clickable, while its outline stays a 1 px
 border and the content keeps the exact rect Mutter gave it. A maximized window
-still merges its title into the panel when it is focused on the primary
-monitor; otherwise the capsule keeps its outline and hover pill.
+keeps the compact outline and hover pill instead of moving its title into the
+panel.
 
 `auto-colors` tints the titlebar with the colour of the window's top edge.
 The reader paints the window actor to an offscreen pixbuf (the same call the
-Shell's screenshot UI uses) and reads only the first eight window pixels,
-scaled to 16x4. Before that reduction a column pass also looks for a flat
-sidebar + divider + content layout: each column's median colour must be
-vertically flat (ignoring a horizontal hairline or text row), a narrower
-outer band (4–45 % of the width, after ignoring a 1–3 px edge artifact) is
-the sidebar and the wider side is the content, with at most a few pixels of
-divider band between them. That layout is a fixed colour even when the two
-columns are close dark shades; the sampler keeps the reserved strip, paints
-the titlebar in the same physical sidebar/content bands (so an RTL right-hand
-sidebar works too) and draws the inherited divider through the titlebar with
-the sampled divider colour and width. Pixels within 12 levels per channel
+Shell's screenshot UI uses) and reads only the first six window pixels,
+scaled to 16x4. At fractional monitor scales Clutter paints the actor at
+ceil(size * resource scale) and can leave a transparent or antialiased
+padding column/row on the edge (more so after a move or resize changes the
+subpixel offset). The sampler therefore crops non-opaque borders, works
+on the opaque column span, ignores leading/trailing transition columns and
+tolerates half-opaque rows per column before reducing the visible strip. Before
+the 16x4 reduction a column pass also looks for a flat sidebar + divider +
+content layout: each column's median colour must be vertically flat
+(ignoring a horizontal hairline or text row), and after ignoring 1–3 px edge
+artifacts the strip must consist of two flat colour bands or three with a
+divider band between them. A 1 px separator inside one flat side (an editor's
+activity bar and active tab sharing a colour) folds that same-colour band into
+the side, so only the real transition stays a divider and never stretches
+across the titlebar. No sidebar or
+content width ratio is assumed: the band count decides, whether the sidebar
+is 10 %, 50 % or wider than the content. That layout is a fixed colour even
+when the two columns are close dark shades; the sampler keeps the reserved
+strip, paints the titlebar in the same physical left/right bands (so an RTL
+right-hand sidebar works too) and draws the inherited divider through the
+titlebar with the sampled divider colour and width. While sampling, the
+window border is computed from the sampled colour as well: the rim outline
+keeps the theme's width with the theme outline shift applied to the sampled
+bar, the hard zero-blur border-ring shadow layers are recoloured with that
+border colour (keeping their widths and alpha), and blurred drop shadows keep
+the theme colours. High contrast still keeps its own palette. Pixels within 12 levels per channel
 join one colour cluster.
 Shades within 32 levels per channel join one colour family, so a Solarized
 window's teal titlebar, active tab, sidebar and editor background are one
@@ -346,8 +368,13 @@ refreshed, so a tab bar whose cluster shares move by a fraction between
 samples cannot oscillate. Either way no headerbar separator is drawn.
 The sample repeats
 while the window is visible: every 800 ms while it has focus and every 2.4 s
-otherwise, so a moving picture is recognized and a fixed colour that changes
-is followed.
+otherwise, and a coalesced damage-driven sample runs about 50 ms after a
+burst of surface damage settles. A fixed-strip look that has only changed
+colour (a headerbar or tab recolour) is applied in that sample immediately,
+without waiting for the periodic fallback; a change between fixed and moving
+looks still keeps the two-sample confirmation. A continuously repainting
+window (a playing video) keeps the periodic cadence instead of being sampled
+after every frame.
 `paint_to_content()` forces a client repaint; the cadence is the compromise
 between following the content and not sampling every frame.
 The preferences window's Refresh button increases the `resample-colors` token,
@@ -376,14 +403,51 @@ The frame is an St actor, not a window:
 - the frame has no window identity: no alt-tab, overview or focus entry;
 - hide it in overview/fullscreen/minimized/off-workspace states. The frame
   and chrome also follow the client actor's `notify::visible` in the same
-  turn: the workspace slide clones only the window actor and hides the
-  originals when the animation ends, so waiting for the next 150 ms poll
-  left a ghost frame (titlebar, outline and shadow) on the destination
-  workspace. `active-workspace-changed` syncs and restacks every frame and
-  the panel title immediately too;
+  turn and `active-workspace-changed` syncs and restacks every frame
+  immediately, so the original actors never leave a ghost frame when the
+  slide hides their client;
+- the workspace slide only clones each `Meta.WindowActor`, so
+  `lib/workspaceAnimation.js` watches `Main.uiGroup` for the Shell's
+  `workspace-animation` groups (keyboard, swipe and overview switches alike).
+  For every cloned window whose actor has decoration, it builds one temporary
+  decoration-only `lib/cloneSource.js` group with the frame/titlebar, border
+  and chrome shadow/outline clones (and the CSD chrome actor for CSD windows),
+  adds one clone of that group beside the window clone with the same offset,
+  binds its visibility to the window clone and re-applies the order when
+  `restacked` re-sorts the clones. The group is created when the switch
+  animation starts and destroyed when the Shell tears the animation group
+  down at switch end. The titlebar, border and shadow therefore move with the
+  window through the whole slide; decoration clones follow the source actor's
+  `x`/`y`, so a focus or shadow-pad change during the slide does not shift the
+  chrome against the window;
+- the overview previews and workspace thumbnails also draw through a
+  `Clutter.Clone` of the window actor, so the frame exposes a composite clone
+  source built by `lib/cloneSource.js`: a zero-opacity, mapped group in
+  `uiGroup` holding a clone of the client content plus clones of every
+  decoration layer — the SSD titlebar/frame (which carries the titlebar,
+  controls and border) and the chrome actor (shadow and outline), or a CSD
+  window's own content titlebar plus its CSD chrome actor for the rounded
+  shadow and outline — in the client actor's local coordinates and fixed to
+  the content size. The overview therefore keeps its original preview
+  allocation while the titlebar, border and shadow extend outside it and
+  scale with the preview. `lib/overviewMirror.js` replaces each overview
+  preview clone's source with that group on `showing`/`shown` and while the
+  overview is open; the composite group is created only for the overview
+  session and destroyed when the preview clones are destroyed on leaving the
+  overview (or when the extension is disabled), restoring the plain client
+  actor source first; fullscreen windows without a frame keep the plain
+  clone;
 - in overlay mode (tiled windows and windows at the work-area top) insert it
   directly above the client actor instead, so its strip paints over the
   content and stays clickable.
+
+The reserved titlebar is flush with the client content. In the normal shape
+it paints its colour two stage pixels below the reserved strip as well; the
+client actor sits above the frame, so that overlap is hidden unless a
+fractional-scale allocation leaves a 1 px seam at the content's top edge, in
+which case it fills the seam instead of exposing the desktop. The overlap is
+disabled in overlay and compact shapes, where the frame already sits over the
+content or reserves no strip.
 
 The frame and its chrome actor are positioned with a
 `Clutter.BindConstraint` to the client `Meta.WindowActor`, with the decorated
@@ -470,7 +534,9 @@ Implemented for the SSD frame:
   (its content effect is off too; Mutter reports edge tiling through the
   half-maximized flags). A half-tiled window keeps Mutter's rect and gets the
   overlay bar even when the tile is not at the work-area top; the reserve path
-  treats it as square and never moves it. A titlebar that sits at the work-area
+  treats it as square and never moves it. A left/right half-tiled window draws
+  no titlebar (including the compact hover bar); a top/bottom half-tile keeps
+  the overlay bar. A titlebar that sits at the work-area
   top is flush with the panel edge; a window the frame snapped to the work-area
   bottom keeps square bottom corners even though Mutter has no tile state for
   it; a capsule pill stays round, and the sliding bar keeps its rounded
@@ -548,20 +614,23 @@ Implemented for the SSD frame:
   laid out again. An explicit user gtk.css value wins, then an explicitly set
   `corner-radius`, then libadwaita, then the schema default;
 - `lib/windowColors.js` paints the client actor to an offscreen content and
-  composites the window's first eight pixels to a pixbuf (the Shell's own
+  composites the window's first six pixels to a pixbuf (the Shell's own
   window screenshot path). `lib/colourSample.js` clusters it to 16x4 and
   merges close shades into colour families (32 levels per channel). An opaque
   strip with one family at 40 % or more, at most four meaningful families, at
   most five family changes along x in the second-calmest row and no near
   50/50 split means a fixed colour, and the leading exact shade is the bar
   colour; many families, a busy x axis, only low shares or a split mean a
-  transparent mask. Consecutive samples also compare their 16x4 cells, so a
+  transparent mask. A flat two-colour or sidebar/divider/content column
+  layout is a fixed partition regardless of its widths and is handled by the
+  partition pass before this colour-family rule. Consecutive samples also compare their 16x4 cells, so a
   video whose top edge is one dark band in a frame is still a moving picture
   and floats. A different sample is confirmed by the next one, and a
   sample near the structural thresholds does not vote, before the geometry
   changes. The sample repeats while
-  the window is visible (800 ms focused, 2.4 s otherwise) and on focus or the
-  `resample-colors` token. `lib/contentColors.js` turns the strip colour into
+  the window is visible (800 ms focused, 2.4 s otherwise), on focus, on
+  `resample-colors`, and about 50 ms after the window actor reports surface
+  damage, so top-edge colour changes refresh in real time. `lib/contentColors.js` turns the strip colour into
   the titlebar background, foreground and border, and picks white or dark text
   by sRGB luminance;
 - sampled geometry: a fixed top edge keeps the reserved strip and only tints
@@ -570,12 +639,13 @@ Implemented for the SSD frame:
   client so the transparent bar stays clickable. A video with a dark, uniform
   top band is recognized because its cells move between samples, not because
   one frame has many colours. The sample reads the first
-  eight window pixels (the texture's resource scale converts them), so the
+  six window pixels (the texture's resource scale converts them), so the
   decision is made on the exact edge and not on a header or toolbar further
   down. A sample that flips the geometry during a drag moves the grab baseline
   with the window, a half-tiled window keeps Mutter's rect when the sample
-  flips to the floating bar, its reserved flag survives the tile so un-tiling
-  does not reserve a second strip, and a window leaving maximize/fullscreen
+  flips to the floating bar, a left/right half-tiled window still hides its
+  titlebar, its reserved flag survives the tile so un-tiling does not reserve
+  a second strip, and a window leaving maximize/fullscreen
   takes the reserved strip it could not take while it was floating. A
   separator is not drawn;
 - the content effect is disabled in fullscreen and for maximized windows
@@ -630,14 +700,13 @@ needs the colour, length, shadow and image grammar themes use.
 ## 9. Input and window controls
 
 - The client content keeps native input; the frame only claims the titlebar
-  and border. Normal toplevels, dialogs and modal dialogs are tracked; the
-  panel title is only used for normal maximized windows.
+  and border. Normal toplevels, dialogs and modal dialogs are tracked.
 - Titlebar drag → a stage grab plus `move_frame` by pointer delta (a Mutter
   move grab anchors the pointer inside the client frame, which is below the
   titlebar; P0 found the content jumps on the first motion).
 - Double-click titlebar → maximize/restore; buttons → close/minimize/maximize,
-  with Minimize/Maximize/Restore/Close accessible names; the panel entry's
-  controls carry the same names. A dialog or transient child carries only the
+  with Minimize/Maximize/Restore/Close accessible names. A dialog or transient
+  child carries only the
   close control (GTK and libadwaita draw dialogs without minimize/maximize),
   and `Meta.Window.can_minimize()`/`can_maximize()` hide a control the
   compositor would refuse.
@@ -746,9 +815,9 @@ Acceptance:
   supported surface. An unsupported Shell means no SSD chrome, not a nested
   fallback.
 - Settings: the Shell extension has its own schema
-  (`org.gnome.shell.extensions.ssd-frame`): `chrome-mode`
+  (`org.gnome.shell.extensions.window-tweaks`): `chrome-mode`
   (`always`|`border`|`sliding`|`capsule`), `titlebar-height`,
-  `corner-radius`, `panel-merge`, `show-title`, `auto-colors`,
+  `corner-radius`, `show-title`, `auto-colors`,
   `resample-colors` and a JSON `app-rules` list
   matched against wm_class/instance/application ids, where an entry can drop
   the chrome (`"chrome": "none"`), give the application its own mode
@@ -758,7 +827,7 @@ Acceptance:
   a status row that reads the readiness marker, a short mode picker with a
   live drawing of the selected chrome that follows the mode, the titlebar
   height, the radius and the light/dark choice, spin rows for the height and
-  the radius, switches for the title, panel merge and colour sampling, a
+  the radius, switches for the title and colour sampling, a
   refresh action that increases `resample-colors`, a reset that drops the
   radius override so libadwaita applies, and an add/remove rule editor that
   writes the JSON list, including a per-rule Sampled/Theme colour choice. The
@@ -778,10 +847,11 @@ Acceptance:
   pointer delta, maximizes on double-click, and closes from its button. The
   headless smoke test includes a run without the extension where the proxy
   withholds SSD.
-- **P1 — geometry.** Done: maximized windows show their title and controls in
-  the top panel (focused, primary monitor) with the frame hidden; a window
+- **P1 — geometry.** Done: maximized windows keep the content rect and draw
+  an overlay strip; a window
   with no room above it (tiled or at the work-area top) switches the frame to
-  an overlay strip above the content; the client actor's visibility replaces
+  an overlay strip above the content, while a left/right half-tiled window
+  hides its titlebar; the client actor's visibility replaces
   the teardown-unsafe `showing_on_its_workspace()`. Edge snapping with a
   preview and all edge/corner resizes (including the top edge through the
   titlebar's outer strip) are done. Open: the remaining move/resize edge cases and
@@ -803,12 +873,11 @@ Acceptance:
   (accent states and the parser beyond the window.csd/headerbar rules) and
   real-hardware fractional-scale verification.
 - **P3 — controls. Done.** Titlebar buttons, drag/double-click, all edge
-  resizes, settings (`titlebar-height`, `corner-radius`, `panel-merge`,
-  `show-title`, `app-rules`) with live updates, a per-app skip rule and a
-  per-app chrome mode, dialog/modal toplevels, and the extension's
+  resizes, settings (`titlebar-height`, `corner-radius`,
+  `show-title`, `auto-colors`, `app-rules`) with live updates, a per-app skip
+  rule and a per-app chrome mode, dialog/modal toplevels, and the extension's
   preferences window (Adw pages for the chrome keys and an add/remove per-app
-  rule editor). `panel-merge=false` keeps a maximized window on the overlay
-  strip instead of the panel.
+  rule editor).
 - **P4 — latency + switchover. Done.** The package and session switchover is
   complete and the nested sources are deleted. The
   latency check meets p50 ≤ native + 1 ms and p95 ≤ native + 2 ms with the
@@ -860,18 +929,23 @@ Acceptance:
   nested router/frame/settings payload; `--uninstall` still removes the
   appearance schema, settings launcher and icon a transitional install left.
   The retired nested sources, their docs and their checks are deleted.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (650 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (660 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   theme-derived sampled rims, a proxy started before the extension, a
-  high-contrast toggle, minimize and workspace switching, an extension
+  high-contrast toggle, minimize and workspace switching, including the slide
+  animation carrying an aligned frame, chrome and outline with each window
+  clone and the overview previews drawing the aligned frame, chrome and
+  shadow through the transient composite clone source, created on entering
+  the overview and destroyed on exit, the reserved titlebar overlap, an
+  extension
   disable that releases the strip and a re-enable without drift, the session
   helper, the isolated installer layout, the proxy connectivity check, launch
   routing through the Shell environment and its restore, colour sampling of a
   live window and its per-app opt-out, the leading-colour cluster and the
   two-sample confirmation, the titlebar radius matching the window radius,
   the window side padding, the glyph circle and the eight resize cursors, the
-  colour derivation and
+  damage-driven real-time colour refresh, the colour derivation and
   libadwaita style parsing checks, the headerbar shade and control contrast
   of a decorated window and its high-contrast fallback, a drag
   out of the top-edge overlay and back, a chrome release that leaves a tiled
@@ -937,13 +1011,21 @@ Acceptance:
 ## 13. Tests
 
 - `extension/script/smoke-test.sh`: private headless Shell on a plain white
-  test background; 650 checks across
+  test background; 660 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
-  per-app rule that selects one of the modes, colour sampling of a live
-  window and the theme-shifted rim, flat sidebar + divider + content top
+  per-app rule that selects one of the modes, the workspace-slide decoration
+  group aligned and stacked with the window clone, the overview previews
+  replacing the plain clone with the aligned client + frame + chrome composite
+  group and destroying the group again on leaving the overview, the 2 px
+  reserved titlebar overlap, colour sampling of
+  a live window and the theme-shifted rim, flat sidebar + divider + content top
   edges in LTR and RTL that keep the reserved strip, partition the titlebar
   colour bands and inherit the divider as the titlebar border (sampled and
-  painted stage pixels), a fixed top edge that keeps the reserved
+  painted stage pixels, plus a side band split by an internal 1 px separator
+  that folds back into the side, and transparent subpixel-padding and
+  edge-column fixtures), the sampled rim and hard border rings computed from the sampled
+  colour while blurred shadows keep the theme colours, a fixed top edge that
+  keeps the reserved
   strip, a tabbar-like top with a leading colour and a 44 % background that
   still keeps the strip, the two-sample confirmation that holds a lone odd
   sample, the deadband that ignores a sample sitting on the threshold, a
@@ -963,15 +1045,15 @@ Acceptance:
   a square CSD window whose shader draws the theme shadow and clips its
   corner text, with corner pixels read from the captured stage,
   the published window list for the rules picker, a half-maximized (natively
-  tiled) window that turns square and gets its radius back, the headerbar
+  tiled) window that turns square and gets its radius back, hides its titlebar
+  for a left/right split and keeps it for a top/bottom split, the headerbar
   shade and control contrast, the light/dark scheme switch and its gtk.css
   re-read, the high-contrast titlebar palette, a live edit of gtk.css and of an
   imported palette file, drag,
-  maximize/panel/restore, fullscreen,
+  maximize/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, a chrome
   release on a tiled overlay window, the compact border's hover cluster and
-  its drag, the square bottom corners of a snapped window, the panel title
-  following the panel-merge switch, settings,
+  its drag, the square bottom corners of a snapped window, settings,
   app rule, dialog controls, close, Qt client, backdrop,
   a disabled/re-enabled extension, dialog decoration, the session installer,
   the proxy connectivity check, the upstream override and its self-socket
@@ -1018,8 +1100,7 @@ Acceptance:
   runs it and then opens the installed window through
   `gnome-extensions prefs`.
 - `extension/script/smoke-monitors.sh`: two virtual monitors; the frame
-  follows to the second monitor, maximizes as an overlay strip and does not
-  use the primary panel title (9 checks).
+  follows to the second monitor and maximizes as an overlay strip (8 checks).
 - `extension/script/smoke-scale.sh`: two virtual monitors at scales 1 and
   1.25 through Mutter's DisplayConfig, then a live change to the closest
   supported scale above 1.6 (1.6667); the titlebar and reserved strip become
@@ -1028,7 +1109,9 @@ Acceptance:
   the scale boundary keeps its grab point, the compact chrome outline fills
   the scaled border while the frame grows by the scaled width per side, the
   content radii stay logical actor pixels while only the mask antialiases at
-  the resource scale, and the compact hover cluster (19 checks). The sharp
+  the resource scale, a sidebar + divider + content top edge stays partitioned
+  after moving to the fractional monitor at resource scale 2, and the compact
+  hover cluster (20 checks). The sharp
   content buffer is measured separately at 1.25 and 1.6667: text sharpness
   matches the same window with the effect off.
 - `extension/script/smoke-hotplug.sh`: unplugs the second virtual monitor
@@ -1060,12 +1143,23 @@ Acceptance:
 - Reserving titlebar space without fighting Mutter's maximize/tile/snap: the
   panel/overlay policy avoids moving maximized windows, and the remaining
   risk is real multi-monitor edge cases.
-- Overview/workspace animations: the frame follows the client actor and
-  hides with the overview and in the same turn as the workspace slide hides
-  the window actor, so no ghost frame lingers at the old place; the stacking
-  re-insert runs on `restacked`, workspace changes and the poll. Monitor
-  unplug and re-plug are covered on the virtual shell; real-hardware hotplug
-  remains untested.
+- Overview/workspace animations: the frame and chrome are wrapped in a
+  temporary decoration-only `CloneSourceGroup` next to every window clone in
+  the Shell's `workspace-animation` groups, so the titlebar, outline and
+  shadow slide with the window; in the overview the preview/thumbnail clone
+  source is replaced by the frame's composite client + frame + chrome group
+  (or content + CSD chrome for CSD windows), so the titlebar and shadow appear
+  scaled with the preview while the overview layout keeps the content size.
+  The composite overview group is created on entering the overview and
+  destroyed when its preview clones are destroyed on exit, and the
+  workspace-slide decoration groups are destroyed with the Shell's animation
+  group when the switch completes. The originals still follow the client
+  actor's visibility and hide with it at the slide end, so no ghost frame
+  lingers. The mirrors follow the Shell's animation and preview clone actor
+  layout and restacked order; a Shell change there would drop the decorated
+  clone while keeping the hide/show sync. The stacking re-insert runs on
+  `restacked`, workspace changes and the poll. Monitor unplug and re-plug are
+  covered on the virtual shell; real-hardware hotplug remains untested.
 - Input on window-group actors works when the actors are reactive and
   allocated; no `Main.uiGroup` input layer is used.
 - Double decoration with libadwaita/GTK CSD clients: toolkit detection and

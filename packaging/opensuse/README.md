@@ -3,7 +3,7 @@
 `packaging/opensuse/ssd-frame.spec` is the openSUSE variant. It uses
 openSUSE package names and ships the same per-user layout as the Fedora RPM
 spec: the `ssd-decoration-proxy` binary, the session helper, systemd **user**
-unit templates, the login setup entry and the `ssd-frame@local` GNOME Shell
+unit templates, the login setup entry and the `window-tweaks@yilozt` GNOME Shell
 extension with its schema. The dependency mapping from the Fedora spec is:
 
 | Fedora | openSUSE |
@@ -38,7 +38,7 @@ OBS server or sign anything.
 
 `packaging/opensuse/osc/_service` uses `tar_scm`, but every service is
 committed as `mode="disabled"`: there is no public source branch/release for
-the SSD Frame fork yet, so OBS must not fetch the upstream `wl-proxy` tree by
+the Window Tweaks fork yet, so OBS must not fetch the upstream `wl-proxy` tree by
 mistake. The staged tarball is what would be uploaded. Before enabling the
 service, point `url` and `revision` at a real public branch that contains
 `apps/ssd-decoration-proxy`, `extension/` and this packaging.

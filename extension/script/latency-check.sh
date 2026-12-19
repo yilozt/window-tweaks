@@ -53,7 +53,7 @@ CARGO=${CARGO:-cargo}
 
 echo "== starting the private shell =="
 SSD_FRAME_TEST_HOOK=1 \
-SSD_FRAME_TEST_EXTRA_EXTENSION=ssd-frame@local \
+SSD_FRAME_TEST_EXTRA_EXTENSION=window-tweaks@yilozt \
 SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
     "$RUN_SHELL" --name "$NAME" --size 1280x800 >/dev/null ||
     die "shell start failed"

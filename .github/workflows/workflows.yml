@@ -2,9 +2,9 @@ name: workflows
 
 on:
   push:
-    branches: [ master ]
+    branches: [ main, master ]
   pull_request:
-    branches: [ master ]
+    branches: [ main, master ]
 
 env:
   CARGO_TERM_COLOR: always
@@ -13,7 +13,7 @@ jobs:
   rustfmt:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
       - name: Check
         run: |
           rustup toolchain install nightly --allow-downgrade -c rustfmt
@@ -21,61 +21,50 @@ jobs:
   msrv:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
       - name: Build
         run: |
           rustup override set 1.89.0
-          cd wl-proxy
-          cargo update
-          cargo check --all-features --verbose
+          cargo check -p wl-proxy --all-features --verbose
   clippy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
-      - name: Install
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libdrm-dev libgtk-4-dev libadwaita-1-dev libwayland-dev libgbm-dev libegl-dev libxkbcommon-dev
+      - uses: actions/checkout@v4
       - name: Clippy
         run: |
           cargo clippy --workspace --all-features --verbose -- -Dwarnings
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
-      - name: Install
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libdrm-dev libgtk-4-dev libadwaita-1-dev libwayland-dev libgbm-dev libegl-dev libxkbcommon-dev
+      - uses: actions/checkout@v4
       - name: Build
         run: |
           cargo build
   build-all-features:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
-      - name: Install
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libdrm-dev libgtk-4-dev libadwaita-1-dev libwayland-dev libgbm-dev libegl-dev libxkbcommon-dev
+      - uses: actions/checkout@v4
       - name: Build
         run: |
           cargo build --all-features
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
-      - name: Install
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libdrm-dev libgtk-4-dev libadwaita-1-dev libwayland-dev libgbm-dev libegl-dev libxkbcommon-dev
+      - uses: actions/checkout@v4
       - name: Test
         run: |
           cargo test --verbose --all-features
+  packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check packaging recipes
+        run: |
+          packaging/check-recipes.sh
   generator:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
       - name: Generator
         run: |
           cargo run -p generator

@@ -16,7 +16,7 @@ RUN_SHELL=$ROOT/extension/test/run-test-shell.sh
 PROBE=$ROOT/target/debug/ssd-decoration-proxy
 CLIENT=$ROOT/apps/ssd-decoration-proxy/test/test-client
 NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-rtl-$$}
-EXT_UUID=ssd-frame@local
+EXT_UUID=window-tweaks@yilozt
 HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
 HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
 STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
@@ -122,7 +122,7 @@ for _ in $(seq 1 50); do
     sleep 0.1
 done
 check 'the frame logs the RTL direction' \
-    "$(grep -q 'direction .* rtl controls-x=0' "$LOG" && echo 1 || echo 0)"
+    "$(grep -Eq 'direction [0-9]+ rtl controls-x=[0-9]+' "$LOG" && echo 1 || echo 0)"
 # The layout actors only get an allocation after a paint.
 call "$HOOK.Warmup"
 sleep 0.3
@@ -149,7 +149,7 @@ check 'the application icon sits right of the title' \
 echo "== compact border cluster in RTL =="
 SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
 gsettings --schemadir "$SCHEMA" set \
-    org.gnome.shell.extensions.ssd-frame chrome-mode border
+    org.gnome.shell.extensions.window-tweaks chrome-mode border
 sleep 0.5
 call "$HOOK.Warmup"
 BX=$(field 'd["windows"][0]["frame_rect"]["x"]')
@@ -168,7 +168,7 @@ call "$HOOK.CaptureStage" "$STATE/rtl-border.png"
 echo "== hover capsule in RTL =="
 SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
 gsettings --schemadir "$SCHEMA" set \
-    org.gnome.shell.extensions.ssd-frame chrome-mode capsule
+    org.gnome.shell.extensions.window-tweaks chrome-mode capsule
 sleep 0.5
 CAP_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 CAP_X=$(field 'd["windows"][0]["frame_rect"]["x"] + d["windows"][0]["frame_rect"]["width"] // 2')

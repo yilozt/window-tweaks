@@ -4,7 +4,7 @@ This directory contains in-tree recipes for Arch Linux and Debian/Ubuntu,
 plus Fedora and openSUSE RPM specs and a local openSUSE `osc` layout. All of
 them produce one `ssd-frame` package that stages the Shell frame session
 route: the `ssd-decoration-proxy`, its per-user session helper, user unit
-templates, the login setup entry and the `ssd-frame@local` GNOME Shell
+templates, the login setup entry and the `window-tweaks@yilozt` GNOME Shell
 extension with its settings schema.
 
 The retired nested backend (router, frame and standalone settings app) is no
@@ -13,9 +13,9 @@ longer in the tree; these recipes call
 payload is the Shell frame route only. The recipes still provide the virtual
 name `ssd-decoration-proxy` for packages that depend on the retired name.
 
-The recipes use `https://github.com/yilozt/gnome-ssd-proxy` as the project
+The recipes use `https://github.com/yilozt/window-tweaks` as the project
 URL. The packaged settings schema is
-`org.gnome.shell.extensions.ssd-frame`. If the project gets a different public
+`org.gnome.shell.extensions.window-tweaks`. If the project gets a different public
 origin, update all recipes together; `check-recipes.sh` fails if they
 diverge.
 
@@ -34,13 +34,13 @@ with `--system --prefix /usr --sysconfdir /etc --destdir <package root>`:
 | `/usr/lib/systemd/user/ssd-decoration-proxy.{socket,service}` | systemd **user** unit templates |
 | `/usr/lib/systemd/user-preset/80-ssd-decoration-proxy.preset` | enables the user socket when presets are applied |
 | `/etc/xdg/autostart/ssd-decoration-session-setup.desktop` | records Mutter's display at GNOME login |
-| `/usr/share/gnome-shell/extensions/ssd-frame@local/` | Shell frame backend and preferences window |
-| `/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.ssd-frame.gschema.xml` | Shell frame settings schema |
+| `/usr/share/gnome-shell/extensions/window-tweaks@yilozt/` | Shell frame backend and preferences window |
+| `/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml` | Shell frame settings schema |
 | `/usr/share/doc/ssd-frame/` | session, Shell frame, packaging and latency docs |
 | `/usr/share/licenses/ssd-frame/` (Arch) or `/usr/share/doc/ssd-frame/` (Debian) | license files |
 
 The settings window is the extension's preferences page: open it from the
-GNOME Extensions app or with `gnome-extensions prefs ssd-frame@local`. The
+GNOME Extensions app or with `gnome-extensions prefs window-tweaks@yilozt`. The
 package ships no standalone settings binary, launcher or appearance schema;
 `install-session.sh --uninstall` still removes those files when a previous
 transitional package left them behind.
@@ -207,7 +207,7 @@ looping. A Shell reload or logout/login may be needed before the extension
 takes effect.
 
 The Shell extension is installed at
-`/usr/share/gnome-shell/extensions/ssd-frame@local`; `/usr/share` is in the
+`/usr/share/gnome-shell/extensions/window-tweaks@yilozt`; `/usr/share` is in the
 default `XDG_DATA_DIRS`. A custom prefix would require the packager to add
 `$PREFIX/share` to `XDG_DATA_DIRS`. It is enabled per user; the package does
 not write dconf. The shipped session starts the Shell frame socket and the

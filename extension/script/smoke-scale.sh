@@ -20,7 +20,7 @@ CLIENT=$ROOT/apps/ssd-decoration-proxy/test/test-client
 SET_SCALE=$HERE/set-monitor-scale.gjs
 NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-scale-$$}
 SIZE=1280x800
-EXT_UUID=ssd-frame@local
+EXT_UUID=window-tweaks@yilozt
 HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
 HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
 STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
@@ -129,8 +129,12 @@ check 'the second monitor uses a fractional scale' \
     "$([ "$SECOND_WIDTH" -lt 1280 ] && echo 1 || echo 0)" \
     "scales=$SCALES width=$SECOND_WIDTH"
 
+SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
+gsettings --schemadir "$SCHEMA" set \
+    org.gnome.shell.extensions.window-tweaks auto-colors true
 export SSD_DECORATION_TEST_SINGLE=1
 export SSD_DECORATION_TEST_STAY=1
+export SSD_DECORATION_TEST_SIDEBAR=1
 setsid "$PROBE" -- "$CLIENT" >"$STATE/probe.log" 2>&1 &
 PROBE_PID=$!
 
@@ -163,6 +167,12 @@ check 'the reserved strip moves with the bar' \
     "$([ "$NEW_Y" -ge $((200 + EXPECTED - 37 - 2)) ] && \
        [ "$NEW_Y" -le $((200 + EXPECTED - 37 + 2)) ] && echo 1 || echo 0)" \
     "y=$NEW_Y"
+for _ in $(seq 1 30); do
+    grep -q 'colours .* strip=12 partition=left' "$LOG" && break
+    sleep 0.1
+done
+check 'the sidebar partition is sampled at the fractional scale' \
+    "$(grep -q 'colours .* strip=12 partition=left' "$LOG" && echo 1 || echo 0)"
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
 # No gtk.css here, so the default window radius applies (15 px, like the
 # installed libadwaita window.csd). Radii are actor pixels, so the monitor
@@ -214,7 +224,7 @@ echo "== compact border under the fractional scale =="
 SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
 MARK=$(wc -l < "$LOG")
 gsettings --schemadir "$SCHEMA" set \
-    org.gnome.shell.extensions.ssd-frame chrome-mode border
+    org.gnome.shell.extensions.window-tweaks chrome-mode border
 for _ in $(seq 1 50); do
     tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* border' && break
     sleep 0.1
@@ -249,7 +259,7 @@ check 'the compact hover cluster follows the monitor scale' \
        echo 1 || echo 0)" \
     "width=$CLUSTER logical=$CLUSTER_LOGICAL"
 gsettings --schemadir "$SCHEMA" set \
-    org.gnome.shell.extensions.ssd-frame chrome-mode always
+    org.gnome.shell.extensions.window-tweaks chrome-mode always
 sleep 0.4
 
 echo "== moving back to the unscaled monitor =="

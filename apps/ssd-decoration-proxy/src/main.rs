@@ -27,6 +27,12 @@
 //!   tags a toplevel as SSD; an unrequested toplevel is `ssd-frame:none`
 //!   (or `ssd-frame:csd` when its window geometry shows a client shadow inset).
 //!
+//! Wine's Wayland driver binds neither decoration protocol but still paints
+//! its own Win32 non-client frame (caption, border) inside the surface, so it
+//! is a client-side decorated window. Its app_id is the PE executable name
+//! (`*.exe`) and its toplevel geometry starts at the origin; such a toplevel
+//! is tagged `ssd-frame:csd` so the Shell does not add a second titlebar.
+//!
 //! The extension reads the tag via `Meta.Window.get_tag()`.
 //!
 //! `--check --display NAME` connects to a listening proxy and waits for a
@@ -154,14 +160,24 @@ impl DecorationPolicy {
 
     /// Tag for a toplevel whose window geometry starts at `(0, 0)` and whose
     /// client created no per-surface decoration object.
-    fn unrequested_origin_tag(self, kde_bound: bool) -> &'static str {
+    fn unrequested_origin_tag(self, kde_bound: bool, wine: bool) -> &'static str {
         match self {
             // GTK default-titlebar windows use the KDE default mode and never
             // create an object of their own.
             Self::GtkDefault if kde_bound => "ssd-frame:ssd",
+            // Wine's Wayland driver does not implement xdg-decoration and
+            // paints its own Win32 non-client frame, so it keeps CSD.
+            Self::GtkDefault | Self::Explicit if wine => "ssd-frame:csd",
             Self::GtkDefault | Self::Explicit => "ssd-frame:none",
         }
     }
+}
+
+/// Wine's Wayland driver reports the PE executable name as the app_id, never
+/// binds a decoration protocol, and draws its own Win32 titlebar and border
+/// in the toplevel surface. Treating it as SSD would draw a second titlebar.
+fn is_wine_app_id(app_id: Option<&str>) -> bool {
+    app_id.is_some_and(|id| id.to_ascii_lowercase().ends_with(".exe"))
 }
 
 #[derive(Default)]
@@ -223,6 +239,17 @@ impl WinInfo {
         self.id
     }
 
+    /// Record the app_id. A toplevel can report its geometry before its
+    /// app_id, so drop a geometry-inferred decision and let the next tag pass
+    /// re-evaluate; Wine's PE app_id upgrades a provisional frameless tag to
+    /// CSD that way. Explicit protocol decisions stay locked.
+    fn set_app_id(&mut self, app_id: &str) {
+        self.app_id = Some(app_id.to_string());
+        if self.decor == Decor::Unknown {
+            self.inferred = None;
+        }
+    }
+
     fn summary(&self) -> String {
         let id = if self.id == 0 {
             "?".to_string()
@@ -280,9 +307,7 @@ const READY_MAX_AGE: Duration = Duration::from_secs(90);
 /// Shell that shares the login runtime does not make the real session proxy
 /// believe the real extension loaded.
 fn ready_path() -> Option<PathBuf> {
-    if let Some(path) = env::var_os("SSD_FRAME_READY_PATH")
-        .filter(|path| !path.is_empty())
-    {
+    if let Some(path) = env::var_os("SSD_FRAME_READY_PATH").filter(|path| !path.is_empty()) {
         return Some(PathBuf::from(path));
     }
     let dir = env::var_os("XDG_RUNTIME_DIR")?;
@@ -306,6 +331,9 @@ fn shell_ready() -> bool {
         .unwrap_or(false)
 }
 
+/// A toplevel seen on a connection, paired with its `WinInfo`.
+type WinEntry = (Rc<WlSurface>, Rc<RefCell<WinInfo>>);
+
 /// Per-connection state shared by all handlers of one client.
 struct ClientState {
     policy: DecorationPolicy,
@@ -314,7 +342,7 @@ struct ClientState {
     xdg_bound: Cell<bool>,
     tag_manager: RefCell<Option<Rc<XdgToplevelTagManagerV1>>>,
     /// Toplevels seen on this connection, keyed by their `wl_surface`.
-    wins: RefCell<Vec<(Rc<WlSurface>, Rc<RefCell<WinInfo>>)>>,
+    wins: RefCell<Vec<WinEntry>>,
     /// Last explicit KDE decoration decision per surface. GTK creates the KDE
     /// object *before* the `xdg_surface` for that `wl_surface`, so the decision
     /// has to be remembered until the toplevel exists.
@@ -409,8 +437,14 @@ fn set_tag(state: &ClientState, win: &Rc<RefCell<WinInfo>>, tag: &str, reason: &
             json_escape(reason),
             final_decision,
             id,
-            app_id.as_deref().map(json_escape).unwrap_or_else(|| "null".into()),
-            title.as_deref().map(json_escape).unwrap_or_else(|| "null".into()),
+            app_id
+                .as_deref()
+                .map(json_escape)
+                .unwrap_or_else(|| "null".into()),
+            title
+                .as_deref()
+                .map(json_escape)
+                .unwrap_or_else(|| "null".into()),
         );
         let path = std::path::PathBuf::from(path);
         let tmp = path.with_extension("json.tmp");
@@ -460,9 +494,10 @@ fn decide_tag(state: &ClientState, win: &WinInfo) -> Option<TagDecision> {
             if state.xdg_bound.get() {
                 Some(TagDecision::Inferred("ssd-frame:none"))
             } else {
-                Some(TagDecision::Inferred(
-                    state.policy.unrequested_origin_tag(state.kde_bound.get()),
-                ))
+                Some(TagDecision::Inferred(state.policy.unrequested_origin_tag(
+                    state.kde_bound.get(),
+                    is_wine_app_id(win.app_id.as_deref()),
+                )))
             }
         }
         // Under `explicit` an unrequested toplevel is none even before it
@@ -643,6 +678,7 @@ impl XdgSurfaceHandler for ClientXdgSurface {
         println!("[win {}] toplevel created", self.win.borrow().id);
         id.set_handler(ClientXdgToplevel {
             win: self.win.clone(),
+            state: self.state.clone(),
         });
         slf.send_get_toplevel(id);
         // Apply a decoration decision that arrived before the toplevel, and
@@ -672,11 +708,13 @@ impl XdgSurfaceHandler for ClientXdgSurface {
 
 struct ClientXdgToplevel {
     win: Rc<RefCell<WinInfo>>,
+    state: Rc<ClientState>,
 }
 
 impl XdgToplevelHandler for ClientXdgToplevel {
     fn handle_set_app_id(&mut self, slf: &Rc<XdgToplevel>, app_id: &str) {
-        self.win.borrow_mut().app_id = Some(app_id.to_string());
+        self.win.borrow_mut().set_app_id(app_id);
+        tag_from_state(&self.state, &self.win, "app_id");
         log_win(&self.win);
         slf.send_set_app_id(app_id);
     }
@@ -866,7 +904,7 @@ fn check_display(name: &str) -> Result<(), String> {
             let object = u32::from_ne_bytes(pending[0..4].try_into().unwrap());
             let word = u32::from_ne_bytes(pending[4..8].try_into().unwrap());
             let size = (word >> 16) as usize;
-            if size < 8 || size % 4 != 0 {
+            if size < 8 || !size.is_multiple_of(4) {
                 return Err("the display sent a malformed event".to_string());
             }
             if pending.len() < size {
@@ -1073,7 +1111,11 @@ fn main() {
             );
         }
         None => {
-            println!("[decor] WAYLAND_DISPLAY={} -> {}", server.display(), args.join(" "));
+            println!(
+                "[decor] WAYLAND_DISPLAY={} -> {}",
+                server.display(),
+                args.join(" ")
+            );
             let mut command = std::process::Command::new(&args[0]);
             command
                 .args(&args[1..])
@@ -1100,7 +1142,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{decide_tag, resolve_upstream, ClientState, DecorationPolicy, WinInfo};
+    use super::{ClientState, DecorationPolicy, WinInfo, decide_tag, resolve_upstream};
 
     fn origin_window() -> WinInfo {
         WinInfo {
@@ -1123,6 +1165,65 @@ mod tests {
         state.kde_bound.set(true);
         let tag = decide_tag(&state, &origin_window()).unwrap().tag();
         assert_eq!(tag, "ssd-frame:ssd");
+    }
+
+    #[test]
+    fn wine_window_without_a_decoration_protocol_is_csd() {
+        for policy in [DecorationPolicy::GtkDefault, DecorationPolicy::Explicit] {
+            let state = ClientState::new(policy, false);
+            let win = WinInfo {
+                app_id: Some("winecfg.exe".into()),
+                ..origin_window()
+            };
+            let tag = decide_tag(&state, &win).unwrap().tag();
+            assert_eq!(tag, "ssd-frame:csd");
+        }
+    }
+
+    #[test]
+    fn wine_app_id_match_is_case_insensitive_and_needs_an_origin_geometry() {
+        let state = ClientState::new(DecorationPolicy::GtkDefault, false);
+        let upper = WinInfo {
+            app_id: Some("Notepad.EXE".into()),
+            ..origin_window()
+        };
+        assert_eq!(decide_tag(&state, &upper).unwrap().tag(), "ssd-frame:csd");
+
+        let inset = WinInfo {
+            app_id: Some("notepad.exe".into()),
+            geometry: Some([8, 31, 100, 100]),
+            ..WinInfo::default()
+        };
+        assert_eq!(decide_tag(&state, &inset).unwrap().tag(), "ssd-frame:csd");
+
+        let other = WinInfo {
+            app_id: Some("org.example.app".into()),
+            ..origin_window()
+        };
+        assert_eq!(decide_tag(&state, &other).unwrap().tag(), "ssd-frame:none");
+    }
+
+    #[test]
+    fn xdg_bound_wine_window_is_still_frameless() {
+        let state = ClientState::new(DecorationPolicy::GtkDefault, false);
+        state.xdg_bound.set(true);
+        let win = WinInfo {
+            app_id: Some("notepad.exe".into()),
+            ..origin_window()
+        };
+        assert_eq!(decide_tag(&state, &win).unwrap().tag(), "ssd-frame:none");
+    }
+
+    #[test]
+    fn late_wine_app_id_reopens_a_frameless_inference() {
+        let state = ClientState::new(DecorationPolicy::Explicit, false);
+        let mut win = origin_window();
+        // Geometry arrived before app_id, so the provisional origin decision
+        // was locked as none.
+        win.inferred = Some(super::Decor::None);
+        assert_eq!(decide_tag(&state, &win).unwrap().tag(), "ssd-frame:none");
+        win.set_app_id("notepad.exe");
+        assert_eq!(decide_tag(&state, &win).unwrap().tag(), "ssd-frame:csd");
     }
 
     #[test]

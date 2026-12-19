@@ -17,6 +17,7 @@ import {
     luminance,
     mix,
     parseCssColor,
+    recolourSampledRings,
     shiftColor,
     toHex,
 } from '../lib/contentColors.js';
@@ -113,6 +114,23 @@ check('a translucent black rim darkens a light background', (() => {
     const shift = borderShift('#f0f0f0', 'rgba(0, 0, 0, 0.2)');
     return shift.r === -48 && shift.g === -48 && shift.b === -48;
 })());
+check('the sampled border recolours only the hard ring layers', (() => {
+    const layers = [
+        {shape: [0, 3, 0, 3], color: [0, 0, 0, 0.2]},
+        {shape: [0, 0, 2, 0], color: [0, 0, 0, 0.1]},
+        {shape: [0, 0, 1, 0], color: [0, 0, 0, 0.75]},
+    ];
+    const out = recolourSampledRings(layers, 'rgb(51, 66, 84)');
+    return out.length === 3 &&
+        out[0].color.join(',') === layers[0].color.join(',') &&
+        Math.abs(out[1].color[0] - 51 / 255) < 0.001 &&
+        out[1].color[3] === 0.1 &&
+        Math.abs(out[2].color[2] - 84 / 255) < 0.001 &&
+        out[2].color[3] === 0.75;
+})());
+check('an unreadable sampled border leaves the theme rings alone',
+    recolourSampledRings([{shape: [0, 0, 1, 0],
+        color: [0, 0, 0, 0.75]}], 'transparent')[0].color[3] === 0.75);
 check('parseCssColor reads GTK rgb with a slash', (() => {
     const c = parseCssColor('rgb(0 0 6 / 80%)');
     return c.r === 0 && c.g === 0 && c.b === 6;
@@ -157,17 +175,21 @@ check('the translucent strip alpha is read',
     Math.abs(translucentStrip.alpha - 0.5) < 0.01);
 check('a translucent strip is clearly a mask',
     translucentStrip.stable === 'pattern');
-const split = strip(0, 0, 0);
-const left = split.new_subpixbuf(0, 0, 8, 4);
-left.fill(0x000000ff);
-const right = split.new_subpixbuf(8, 0, 8, 4);
+const split = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8,
+    64, 4);
+split.fill(0x000000ff);
+const right = split.new_subpixbuf(32, 0, 32, 4);
 right.fill(0xffffffff);
 const splitStrip = analyzeTopStrip(split);
-check('a two-tone strip is not a fixed colour', splitStrip.uniform === false);
-check('a two-tone strip has half coverage',
+// Two flat colour bands are a sidebar + content layout even at a 50/50
+// split: the decision is the flat colour-band count, never a width ratio.
+check('a two-tone flat split is a sidebar partition',
+    splitStrip.uniform === true && splitStrip.stable === 'uniform');
+check('a two-tone flat split has half coverage',
     Math.abs(splitStrip.coverage - 0.5) < 0.01);
-check('a two-tone strip is clearly a mask',
-    splitStrip.stable === 'pattern');
+check('a two-tone split has no divider band',
+    splitStrip.partition?.segments.length === 2 &&
+    splitStrip.partition?.border === null);
 same('analyzing a fully transparent strip fails',
     analyzeTopStrip(strip(0, 0, 0, 0)), null);
 
@@ -237,6 +259,66 @@ check('a two-band sidebar without a divider still partitions',
     sidebarNoBorder.uniform === true &&
     sidebarNoBorder.partition?.segments.length === 2 &&
     sidebarNoBorder.partition?.border === null);
+const wideSidebar = analyzeTopStrip(bands([
+    [0, 44, 0x1d2329ff],
+    [44, 64, 0x252d36ff],
+]));
+const padded = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8,
+    68, 8);
+padded.fill(0x00000000);
+padded.new_subpixbuf(2, 2, 14, 4).fill(0x1d2329ff);
+padded.new_subpixbuf(16, 2, 2, 4).fill(0x3c4650ff);
+padded.new_subpixbuf(18, 2, 48, 4).fill(0x252d36ff);
+const paddedStrip = analyzeTopStrip(padded);
+check('transparent padding around the top edge does not hide the partition',
+    paddedStrip.partition?.segments.length === 3 &&
+    paddedStrip.partition?.sidebar.color.r === 0x1d &&
+    paddedStrip.partition?.content.color.r === 0x25);
+check('the padded partition measures the visible opaque span',
+    (() => {
+        const b = paddedStrip.partition?.border;
+        return b && Math.abs(b.start - 14 / 64) < 0.001 &&
+            Math.abs(b.end - 16 / 64) < 0.001;
+    })());
+check('a sidebar wider than the content still partitions',
+    wideSidebar.partition?.segments.length === 2 &&
+    wideSidebar.partition?.segments[0].color.r === 0x1d &&
+    wideSidebar.partition?.segments[1].color.r === 0x25);
+const fourBands = analyzeTopStrip(bands([
+    [0, 14, 0x1d2329ff],
+    [14, 20, 0x3c4650ff],
+    [20, 34, 0x2f3a44ff],
+    [34, 64, 0x252d36ff],
+]));
+check('more than three flat colour bands are not a sidebar partition',
+    fourBands.partition === null);
+// A 1 px separator can sit inside one flat side too: a code editor's
+// activity bar and active tab share a background with a border column
+// between them, before the tab strip's colour and its own divider. The wide
+// same-colour band belongs to that side, not to the divider.
+const internalDivider = analyzeTopStrip(bands([
+    [0, 8, 0x212830ff],
+    [8, 9, 0x3d444dff],
+    [9, 20, 0x21282fff],
+    [20, 21, 0x3d444dff],
+    [21, 64, 0x151b23ff],
+], 64, 4));
+check('a side band with an internal separator still partitions',
+    Boolean(internalDivider.partition) && internalDivider.uniform === true);
+check('the internal separator does not stretch into the divider', (() => {
+    const p = internalDivider.partition;
+    const b = p?.border;
+    return p?.segments.length === 3 &&
+        p.segments[0].role === 'sidebar' &&
+        p.segments[0].color.r === 0x21 &&
+        Math.abs(p.segments[0].end - 20 / 64) < 0.001 &&
+        b && Math.abs(b.start - 20 / 64) < 0.001 &&
+        Math.abs(b.end - 21 / 64) < 0.001 &&
+        b.color.r === 0x3d &&
+        p.segments[2].role === 'content' &&
+        p.segments[2].color.r === 0x15 &&
+        Math.abs(p.segments[2].start - 21 / 64) < 0.001;
+})());
 
 // A titlebar is mostly one background with a lighter active tab, tab labels
 // and a couple of icons on it. The background must still count as the main

@@ -7,8 +7,8 @@
 #   * the proxy tags the toplevel ssd-frame:ssd and the Shell decorates it;
 #   * the client is moved down by the titlebar height (reserved strip);
 #   * dragging the titlebar moves the client window;
-#   * double-clicking the titlebar maximizes it and hides the frame;
-#   * restoring brings the frame back;
+#   * double-clicking the titlebar maximizes it to an overlay strip;
+#   * restoring brings the reserved strip back;
 #   * the window menu offers fullscreen to window, which keeps a fullscreen
 #     client at its window rect with the frame, the panel and edge resizing;
 #     the same entry works for a CSD window through its own window menu;
@@ -33,7 +33,7 @@ PROBE=$ROOT/target/debug/ssd-decoration-proxy
 CLIENT=$ROOT/apps/ssd-decoration-proxy/test/test-client
 NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-smoke-$$}
 SIZE=1280x800
-EXT_UUID=ssd-frame@local
+EXT_UUID=window-tweaks@yilozt
 HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
 HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
 PROBE_PID=
@@ -333,6 +333,8 @@ fi
 . "$STATE/env.sh"
 export SSD_DECORATION_TEST_SINGLE=1
 export SSD_DECORATION_TEST_STAY=1
+export SSD_DECORATION_TEST_RECOLOR_FILE=$STATE/recolor
+rm -f "$STATE/recolor"
 setsid "$PROBE" -- "$CLIENT" >"$PROBE_LOG" 2>&1 &
 PROBE_PID=$!
 
@@ -685,19 +687,19 @@ echo "== settings =="
 SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
 GSETTINGS=(gsettings --schemadir "$SCHEMA_DIR")
 BASE_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame titlebar-height 31
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks titlebar-height 31
 sleep 0.5
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'the titlebar height setting moves the client' \
     "$([ "$NEW_Y" = $((BASE_Y - 6)) ] && echo 1 || echo 0)" "y=$NEW_Y"
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame titlebar-height 37
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks titlebar-height 37
 sleep 0.5
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'restoring the titlebar height restores the client' \
     "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
 
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules \
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules \
     '[{"glob":"*SsdProbeTest*","chrome":"none"}]'
 sleep 0.6
 check 'an app rule can drop the chrome' \
@@ -707,7 +709,7 @@ check 'dropping the chrome releases the reserved strip' \
     "$([ "$NEW_Y" = $((BASE_Y - 37)) ] && echo 1 || echo 0)" "y=$NEW_Y"
 
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules '[]'
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules '[]'
 sleep 0.7
 check 'removing the rule decorates the window again' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
@@ -768,7 +770,7 @@ check 'the default layout puts the icon first' \
 
 echo "== per-app chrome mode =="
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules \
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules \
     '[{"glob":"*SsdProbeTest*","chrome":"border"}]'
 sleep 0.7
 check 'an app rule can switch the chrome mode' \
@@ -780,7 +782,7 @@ check 'the per-app border releases the reserved strip' \
     "y=$NEW_Y expected=$OLD_Y"
 
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules '[]'
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules '[]'
 sleep 0.7
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'removing the per-app mode reserves the strip again' \
@@ -788,7 +790,7 @@ check 'removing the per-app mode reserves the strip again' \
 
 echo "== compact border mode =="
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame chrome-mode border
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode border
 sleep 0.7
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'the compact border drops the reserved strip' \
@@ -868,7 +870,7 @@ check 'the closed frame returns under its client' \
 
 echo "== sliding titlebar mode =="
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame chrome-mode sliding
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode sliding
 sleep 0.7
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'the sliding chrome drops the reserved strip' \
@@ -946,7 +948,7 @@ sleep 0.3
 
 echo "== hover capsule mode =="
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame chrome-mode capsule
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode capsule
 sleep 0.7
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'the hover capsule drops the reserved strip' \
@@ -972,7 +974,7 @@ check 'leaving the capsule closes it' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'capsule .* close' && echo 1 || echo 0)"
 
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame chrome-mode always
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode always
 sleep 0.7
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'switching back from the capsule reserves the titlebar strip' \
@@ -983,7 +985,7 @@ ALWAYS_Y=$NEW_Y
 
 echo "== colour sampling =="
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors true
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
 for _ in $(seq 1 40); do
     tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && break
     sleep 0.1
@@ -1004,9 +1006,9 @@ check 'the sampled titlebar and border colour are logged' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -qE 'colours [0-9]+ #[0-9a-f]{6} dark rgb=[0-9]+,[0-9]+,[0-9]+ border=#[0-9a-f]{6} fg=#[0-9a-f]{6}' &&
         echo 1 || echo 0)"
-check 'the sampled rim keeps the theme outline' \
+check 'the sampled rim is computed from the sampled colour' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgba\(255, 255, 255, 0\.07\)' &&
+        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgb\(51, 66, 84\)' &&
         echo 1 || echo 0)"
 check 'the sampled top strip is logged as uniform' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
@@ -1016,11 +1018,15 @@ check 'a static titlebar has no motion between samples' \
         grep -q 'colours .* motion=0\.00' && echo 1 || echo 0)"
 check 'only the window top edge is sampled' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -q 'colours .* strip=8' && echo 1 || echo 0)"
+        grep -q 'colours .* strip=6' && echo 1 || echo 0)"
 SAMPLE_FRAME_H=$(field 'next((f.get("height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
 SAMPLE_FRAME_BAR=$(field 'next((f.get("titlebar_height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
+SAMPLE_BAR_OVERLAP=$(field 'next((f.get("titlebar_overlap", 0) for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
 SAMPLE_WIN_H=$(field 'd["windows"][0]["frame_rect"]["height"]')
 SAMPLE_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'the reserved titlebar overlaps the content by 2 px' \
+    "$([ "$SAMPLE_BAR_OVERLAP" = 2 ] && echo 1 || echo 0)" \
+    "overlap=${SAMPLE_BAR_OVERLAP:-none}"
 check 'sampling still reserves the titlebar strip' \
     "$([ "$SAMPLE_Y" = "$ALWAYS_Y" ] && echo 1 || echo 0)" \
     "y=$SAMPLE_Y reserved=$ALWAYS_Y"
@@ -1053,9 +1059,39 @@ check 'the sampled shadow stays below the client' \
     "$(shot_check pixel "$STATE/sampled.png" "$SHOT_X" "$SHOT_Y" 36 52 71 6 &&
         echo 1 || echo 0)" "pixel=$SHOT_X,$SHOT_Y"
 
+# Surface damage drives a coalesced sample: force a fresh periodic sample so
+# its 800 ms timer restarts, then change the client's top-edge colour. The
+# damage path must refresh the sampled colour well before that fallback fires.
 MARK=$(wc -l < "$LOG")
-TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.ssd-frame resample-colors)
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame resample-colors \
+TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.window-tweaks resample-colors)
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks resample-colors \
+    $((TOKEN + 1))
+for _ in $(seq 1 40); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && break
+    sleep 0.05
+done
+MARK=$(wc -l < "$LOG")
+START_NS=$(date +%s%N)
+rm -f "$STATE/recolor"
+touch "$STATE/recolor"
+RECOLORED=0
+DAMAGE_MS=-1
+for _ in $(seq 1 30); do
+    if tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE 'colours [0-9]+ #e8b84a .* uniform=yes'; then
+        END_NS=$(date +%s%N)
+        DAMAGE_MS=$(( (END_NS - START_NS) / 1000000 ))
+        [ "$DAMAGE_MS" -lt 650 ] && RECOLORED=1
+        break
+    fi
+    sleep 0.02
+done
+check 'surface damage refreshes the sampled colours in real time' \
+    "$([ "$RECOLORED" = 1 ] && echo 1 || echo 0)" "ms=$DAMAGE_MS"
+
+MARK=$(wc -l < "$LOG")
+TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.window-tweaks resample-colors)
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks resample-colors \
     $((TOKEN + 1))
 for _ in $(seq 1 40); do
     tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && break
@@ -1065,7 +1101,7 @@ check 'refreshing the sample reads the window again' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && echo 1 || echo 0)"
 
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules \
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules \
     '[{"glob":"*SsdProbeTest*","chrome":"full","colors":false}]'
 for _ in $(seq 1 40); do
     tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* off' && break
@@ -1079,15 +1115,15 @@ check 'the colour opt-out keeps the reserved strip' \
     "y=$NEW_Y sampled=$SAMPLE_Y"
 
 MARK=$(wc -l < "$LOG")
-TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.ssd-frame resample-colors)
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame resample-colors \
+TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.window-tweaks resample-colors)
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks resample-colors \
     $((TOKEN + 1))
 sleep 0.7
 check 'a colour refresh leaves an opted-out window alone' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && echo 0 || echo 1)"
 
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules '[]'
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules '[]'
 for _ in $(seq 1 40); do
     tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && break
     sleep 0.1
@@ -1096,7 +1132,7 @@ check 'removing the rule samples the window again' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* rgb=' && echo 1 || echo 0)"
 
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors false
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
 sleep 0.5
 check 'turning sampling off restores the theme colours' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* off' && echo 1 || echo 0)"
@@ -1107,7 +1143,7 @@ check 'turning sampling off restores the libadwaita rim' \
 
 echo "== sampled photo top =="
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors true
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
 setsid env SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
     SSD_DECORATION_TEST_PHOTO=1 SSD_DECORATION_TEST_NAME=probe-photo \
     "$PROBE" -- "$CLIENT" >"$STATE/probe-photo.log" 2>&1 &
@@ -1143,7 +1179,7 @@ check 'the photo top is sampled as non-uniform' \
         grep -q 'colours .* uniform=no' && echo 1 || echo 0)"
 check 'only the photo top edge is sampled' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -q 'colours .* strip=8' && echo 1 || echo 0)"
+        grep -q 'colours .* strip=6' && echo 1 || echo 0)"
 call "$HOOK.CaptureStage" "$STATE/photo.png"
 PHOTO_BAR_X=$((PHOTO_X + PHOTO_W / 4))
 check 'the transparent bar shows the photo through' \
@@ -1177,7 +1213,7 @@ check 'leaving high contrast floats the photo again' \
     "$([ "$PHOTO_FY_FC" = "$PHOTO_Y_FC" ] &&
         [ "$PHOTO_FH_FC" = "$PHOTO_H_FC" ] && echo 1 || echo 0)" \
     "frame=$PHOTO_FY_FC+$PHOTO_FH_FC window=$PHOTO_Y_FC+$PHOTO_H_FC"
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors false
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
 sleep 0.7
 PHOTO_WIN2=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
 read -r _PHOTO_X2 PHOTO_Y2 _PHOTO_W2 PHOTO_H2 <<<"$PHOTO_WIN2"
@@ -1196,7 +1232,7 @@ call "$HOOK.SetMaximizeFlags" probe-photo true false
 sleep 0.8
 PHOTO_TILE=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors true
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
 for _ in $(seq 1 80); do
     tail -n +$((MARK + 1)) "$LOG" | grep -q 'sampled .* overlay' && break
     sleep 0.1
@@ -1212,7 +1248,7 @@ check 'a half-tiled sampled bar follows the tile rect' \
     "$([ "$PHOTO_FFY" = "$PHOTO_TY" ] && [ "$PHOTO_FFH" = "$PHOTO_TH" ] &&
         echo 1 || echo 0)" \
     "frame=$PHOTO_FFY+$PHOTO_FFH tile=$PHOTO_TY+$PHOTO_TH"
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors false
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
 sleep 0.7
 PHOTO_AFTER=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
 check 'turning sampling off keeps the half-tiled rect' \
@@ -1236,7 +1272,7 @@ for _ in $(seq 1 30); do
 done
 
 echo "== sampled sidebar + border + content layout =="
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors true
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
 sleep 0.4
 for ORIENTATION in ltr rtl; do
     TITLE=probe-sidebar
@@ -1296,7 +1332,7 @@ for ORIENTATION in ltr rtl; do
     check "the $ORIENTATION sidebar layout partitions the titlebar colours" \
         "$([ "$SIDEBAR_PART" = ok ] && echo 1 || echo 0)" \
         "partition=${SIDEBAR_PART:-missing}"
-    SIDEBAR_BG=$(field "next(('ok' if (len(p['children']) == 3 and all(c['visible'] for c in p['children']) and p['children'][0]['x'] == 0 and p['children'][0]['width'] > 0 and p['children'][1]['width'] >= 1 and p['children'][2]['x'] == p['children'][0]['width'] + p['children'][1]['width'] and p['children'][2]['x'] + p['children'][2]['width'] == f['titlebar_width'] and p['children'][0]['height'] == f['titlebar_height'] and '$EXPECTED_LEFT_STYLE' in p['children'][0]['style'] and '$EXPECTED_LINE_STYLE' in p['children'][1]['style'] and '$EXPECTED_RIGHT_STYLE' in p['children'][2]['style'] and 'border-radius:' in p['children'][0]['style'] and 'border-radius:' in p['children'][2]['style'] and 'background-color: transparent' in f['titlebar_style']) else 'no') for f in d['frames'] if f['title'] == '$TITLE' for p in [f.get('partition')])" 2>/dev/null || true)
+    SIDEBAR_BG=$(field "next(('ok' if (len(p['children']) == 3 and all(c['visible'] for c in p['children']) and p['children'][0]['x'] == 0 and p['children'][0]['width'] > 0 and p['children'][1]['width'] >= 1 and p['children'][2]['x'] == p['children'][0]['width'] + p['children'][1]['width'] and p['children'][2]['x'] + p['children'][2]['width'] == f['titlebar_width'] and p['children'][0]['height'] == f['titlebar_height'] + f['titlebar_overlap'] and '$EXPECTED_LEFT_STYLE' in p['children'][0]['style'] and '$EXPECTED_LINE_STYLE' in p['children'][1]['style'] and '$EXPECTED_RIGHT_STYLE' in p['children'][2]['style'] and 'border-radius:' in p['children'][0]['style'] and 'border-radius:' in p['children'][2]['style'] and 'background-color: transparent' in f['titlebar_style']) else 'no') for f in d['frames'] if f['title'] == '$TITLE' for p in [f.get('partition')])" 2>/dev/null || true)
     check "the $ORIENTATION titlebar inherits the sidebar divider as its own border" \
         "$([ "$SIDEBAR_BG" = ok ] && echo 1 || echo 0)" \
         "background=${SIDEBAR_BG:-missing} style=$(field "next(f.get('titlebar_style', '') for f in d['frames'] if f['title'] == '$TITLE')" 2>/dev/null || true)"
@@ -1334,7 +1370,7 @@ for ORIENTATION in ltr rtl; do
     done
 done
 
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame auto-colors false
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
 sleep 0.4
 
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
@@ -1439,10 +1475,6 @@ check 'the right click leaves the window in place' \
     "before=$X $Y $W after=$AFTER_MENU"
 
 echo "== maximizing and restoring =="
-SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
-GSETTINGS=(gsettings --schemadir "$SCHEMA_DIR")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame panel-merge false
-sleep 0.3
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((X + W / 2))" "$((Y - 19))"
 call "$HOOK.PointerClick" "$((X + W / 2))" "$((Y - 19))" 1
@@ -1451,13 +1483,10 @@ sleep 0.8
 MAX=$(field 'd["windows"][0]["maximized"]')
 check 'double-click maximizes the window' \
     "$([ "$MAX" = True ] && echo 1 || echo 0)"
-check 'panel-merge=false keeps an overlay strip' \
+check 'a maximized window keeps an overlay strip' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
-check 'panel-merge=false keeps the frame visible' \
+check 'a maximized window keeps the frame visible' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 0 || echo 1)"
-PANEL=$(field 'd.get("panel_title_visible")')
-check 'panel-merge=false keeps the panel title hidden' \
-    "$([ "$PANEL" = False ] && echo 1 || echo 0)" "panel=${PANEL:-unknown}"
 FRAME_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
 check 'a maximized frame is square' \
     "$(printf '%s\n' "$FRAME_STYLE" |
@@ -1471,32 +1500,6 @@ MAX_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
 check 'a maximized window leaves the actor effect-free' \
     "$([ "$MAX_EFFECTS" = 0 ] && echo 1 || echo 0)" \
     "effects=${MAX_EFFECTS:-unknown}"
-
-MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame panel-merge true
-sleep 0.7
-check 'enabling panel-merge takes the title into the panel' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'panel title [0-9]' && echo 1 || echo 0)"
-check 'enabling panel-merge hides the frame' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 1 || echo 0)"
-PANEL=$(field 'd.get("panel_title_visible")')
-check 'enabling panel-merge shows the panel title' \
-    "$([ "$PANEL" = True ] && echo 1 || echo 0)" "panel=${PANEL:-unknown}"
-
-MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame panel-merge false
-sleep 0.6
-check 'turning panel-merge off clears the panel title' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'panel title cleared' &&
-        echo 1 || echo 0)"
-PANEL=$(field 'd.get("panel_title_visible")')
-check 'turning panel-merge off keeps the panel title hidden' \
-    "$([ "$PANEL" = False ] && echo 1 || echo 0)" "panel=${PANEL:-unknown}"
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame panel-merge true
-sleep 0.6
-PANEL=$(field 'd.get("panel_title_visible")')
-check 'turning panel-merge back on shows the panel title' \
-    "$([ "$PANEL" = True ] && echo 1 || echo 0)" "panel=${PANEL:-unknown}"
 call "$HOOK.CaptureStage" "$STATE/p0-maximized.png"
 
 MARK=$(wc -l < "$LOG")
@@ -1504,10 +1507,13 @@ call "$HOOK.SetMaximized" probe-default false
 sleep 0.8
 MAX=$(field 'd["windows"][0]["maximized"]')
 check 'the window restores' "$([ "$MAX" = False ] && echo 1 || echo 0)"
-check 'the frame returns after restore' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
-check 'the panel title clears after restore' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'panel title cleared' && echo 1 || echo 0)"
+check 'the frame returns to a reserved strip after restore' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* reserved' &&
+        echo 1 || echo 0)"
+FRAME_VISIBLE=$(field 'next((f.get("visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'the frame stays visible after restore' \
+    "$([ "$FRAME_VISIBLE" = True ] && echo 1 || echo 0)" \
+    "visible=${FRAME_VISIBLE:-unknown}"
 
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
@@ -1532,6 +1538,16 @@ HALF_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
 check 'a half-maximized window leaves the actor effect-free' \
     "$([ "$HALF_EFFECTS" = 0 ] && echo 1 || echo 0)" \
     "effects=${HALF_EFFECTS:-unknown}"
+HALF_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'a left/right half-tiled window hides its titlebar' \
+    "$([ "$HALF_BAR" = False ] && echo 1 || echo 0)" \
+    "titlebar_visible=${HALF_BAR:-unknown}"
+call "$HOOK.SetMaximizeFlags" probe-default false true
+sleep 0.8
+VERT_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'a top/bottom half-tiled window keeps its titlebar' \
+    "$([ "$VERT_BAR" = True ] && echo 1 || echo 0)" \
+    "titlebar_visible=${VERT_BAR:-unknown}"
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SetMaximizeFlags" probe-default false false
 sleep 0.8
@@ -1884,10 +1900,17 @@ call "$HOOK.SetOverview" true
 sleep 0.9
 check 'the overview hides the frame' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false' && echo 1 || echo 0)"
+OVERVIEW_OK=$(field '(lambda o: 1 if o and o.get("live_groups", 0) > 0 and o.get("decorations") and o.get("direct_window_clones", 0) == 0 and all(d["preview_visible"] and d["group_visible"] and d["group_opacity"] == 0 and d["content_clone"] and d["frame_clone"] and d["frame_visible"] and d["chrome_clone"] and d["chrome_visible"] and d["aligned"] and d["stacked"] and d["group_size"] == d["client_size"] for d in o["decorations"]) else 0)(d.get("overview"))')
+check 'the overview previews draw the aligned frame and shadow' \
+    "$OVERVIEW_OK" "overview=$(field 'str(d.get("overview"))')"
+call "$HOOK.CaptureStage" "$STATE/overview.png"
 call "$HOOK.SetOverview" false
 sleep 0.9
 check 'leaving the overview restores the frame' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
+OVERVIEW_RELEASED=$(field '(lambda o: 1 if o and not o.get("visible") and o.get("live_groups", 0) == 0 and not o.get("decorations") else 0)(d.get("overview"))')
+check 'leaving the overview destroys the clone source groups' \
+    "$OVERVIEW_RELEASED" "overview=$(field 'str(d.get("overview"))')"
 
 echo "== minimize =="
 MARK=$(wc -l < "$LOG")
@@ -1909,6 +1932,9 @@ check 'the frame hides on another workspace' \
 WV_HIDE=$(field '(lambda v: 1 if v and v.get("hidden") and all(not f["frame_visible"] and not f["chrome_visible"] and not f["resize_visible"] for f in v["hidden"]) else 0)(d.get("workspace_visibility"))')
 check 'the frame and chrome hide with the client at the slide end' \
     "$WV_HIDE" "hidden=$(field 'str((d.get("workspace_visibility") or {}).get("hidden"))')"
+WV_ANIM=$(field '(lambda a: 1 if a and a.get("groups_seen", 0) > 0 and a.get("windows") and all(w["frame_clone"] and w["chrome_clone"] and w["aligned"] and w["stacked"] and w["frame_visible"] and w["chrome_visible"] for w in a["windows"]) else 0)(d.get("workspace_animation"))')
+check 'the workspace slide carries the aligned frame, chrome and outline' \
+    "$WV_ANIM" "animation=$(field 'str(d.get("workspace_animation"))')"
 call "$HOOK.SwitchWorkspace" 0 false
 sleep 0.9
 check 'the frame returns on the original workspace' \
@@ -1916,6 +1942,9 @@ check 'the frame returns on the original workspace' \
 WV_SHOW=$(field '(lambda v: 1 if v and v.get("shown") and all(f["frame_visible"] and f["chrome_visible"] for f in v["shown"]) else 0)(d.get("workspace_visibility"))')
 check 'the frame and chrome show with the client on return' \
     "$WV_SHOW" "shown=$(field 'str((d.get("workspace_visibility") or {}).get("shown"))')"
+WV_ANIM_BACK=$(field '(lambda a: 1 if a and a.get("groups_seen", 0) > 0 and a.get("windows") and all(w["frame_clone"] and w["chrome_clone"] and w["aligned"] and w["stacked"] and w["frame_visible"] and w["chrome_visible"] for w in a["windows"]) else 0)(d.get("workspace_animation"))')
+check 'the returning slide carries the aligned frame and chrome too' \
+    "$WV_ANIM_BACK" "animation=$(field 'str(d.get("workspace_animation"))')"
 
 echo "== disabling and re-enabling the extension =="
 CURRENT_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
@@ -2111,7 +2140,7 @@ check 'moving back to the top edge returns to the overlay strip' \
 echo "== releasing an overlay window =="
 OVERLAY_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules \
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules \
     '[{"glob":"*SsdProbeTest*","chrome":"none"}]'
 sleep 0.7
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
@@ -2122,7 +2151,7 @@ check 'the overlay window drops its chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'drop .* rule' && echo 1 || echo 0)"
 
 MARK=$(wc -l < "$LOG")
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame app-rules '[]'
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules '[]'
 sleep 0.7
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 're-decorating the overlay window leaves it in place' \
@@ -2601,7 +2630,7 @@ call "$HOOK.WindowClose" probe-default
 kill "$SESSION_CLIENT_PID" 2>/dev/null || true
 sleep 0.3
 
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame route-launches false
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks route-launches false
 for _ in $(seq 1 50); do
     [ "$(getenv WAYLAND_DISPLAY)" = "$ORIGINAL_DISPLAY" ] && break
     sleep 0.2
@@ -2609,7 +2638,7 @@ done
 check 'turning launch routing off restores the Shell display' \
     "$([ "$(getenv WAYLAND_DISPLAY)" = "$ORIGINAL_DISPLAY" ] && echo 1 || echo 0)" \
     "display=$(getenv WAYLAND_DISPLAY)"
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.ssd-frame route-launches true
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks route-launches true
 for _ in $(seq 1 50); do
     [ "$(getenv WAYLAND_DISPLAY)" = wayland-ssd ] && break
     sleep 0.2

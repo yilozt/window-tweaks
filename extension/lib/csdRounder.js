@@ -13,6 +13,7 @@ import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
 
+import {CloneSourceGroup} from './cloneSource.js';
 import {RoundedMaskMap} from './decorationEffect.js';
 import {RoundedContentEffect} from './sharpContentEffect.js';
 import {TAG_SSD} from './frame.js';
@@ -36,6 +37,62 @@ function hasClientShadow(win) {
             frame.width !== buffer.width || frame.height !== buffer.height;
     } catch (_e) {
         return false;
+    }
+}
+
+/**
+ * The clone-source interface of one CSD window, matching Frame's animation
+ * and overview layer methods: the app content clone already contains the
+ * window's own titlebar, and this adds the CSD chrome actor that draws the
+ * rounded box shadow and outline.
+ */
+class CsdCloneDecorator {
+    constructor(rounder, record) {
+        this._rounder = rounder;
+        this._record = record;
+        this._group = null;
+    }
+
+    get clientActor() {
+        return this._record.actor;
+    }
+
+    get _destroyed() {
+        return Boolean(this._rounder?._destroyed || !this._record.actor ||
+            this._record.actor.is_destroyed?.());
+    }
+
+    overviewLayers() {
+        return this._rounder?.layersForRecord(this._record) ?? [];
+    }
+
+    animationLayers() {
+        return this.overviewLayers();
+    }
+
+    overviewCloneSource() {
+        if (this._destroyed || !this._rounder || !this._record.actor)
+            return null;
+        if (!this._group) {
+            this._group = new CloneSourceGroup(this._record.actor, {
+                win: this._record.win,
+                layers: () => this._rounder?.layersForRecord(this._record) ??
+                    [],
+            });
+        }
+        this._group.sync();
+        return this._group.group;
+    }
+
+    releaseOverviewCloneSource() {
+        this._group?.destroy();
+        this._group = null;
+    }
+
+    destroy() {
+        this.releaseOverviewCloneSource();
+        this._record = null;
+        this._rounder = null;
     }
 }
 
@@ -226,6 +283,8 @@ export class CsdRounder {
         const record = this._windows.get(win);
         if (!record)
             return;
+        record.decorator?.destroy();
+        record.decorator = null;
         this._removeEffect(record);
         try {
             win.disconnectObject(this);
@@ -392,6 +451,33 @@ export class CsdRounder {
         record.chrome.setVisible(visible);
         if (visible)
             record.chrome.restackAbove(actor);
+    }
+
+    /** The decoration layer the CSD chrome actor contributes to a clone. */
+    layersForRecord(record) {
+        if (this._destroyed || !record)
+            return [];
+        const chrome = record.chrome;
+        if (!chrome?.actor || chrome.actor.is_destroyed?.() || !chrome.active)
+            return [];
+        return [{actor: chrome.actor, kind: 'chrome', above: true}];
+    }
+
+    /**
+     * The per-window decorator the clone mirrors use for a CSD window actor.
+     * Returns null for untracked/SSD actors (SSD frames use Frame itself).
+     */
+    decoratorForActor(actor) {
+        if (this._destroyed)
+            return null;
+        for (const record of this._windows.values()) {
+            if (record.actor !== actor)
+                continue;
+            if (!record.decorator)
+                record.decorator = new CsdCloneDecorator(this, record);
+            return record.decorator;
+        }
+        return null;
     }
 
     _removeEffect(record) {

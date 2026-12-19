@@ -123,7 +123,7 @@ cat "$ART/install.out"
 UNIT=$CONFIG/systemd/user/ssd-decoration-proxy.service
 SOCKET_UNIT=$CONFIG/systemd/user/ssd-decoration-proxy.socket
 AUTOSTART=$CONFIG/autostart/ssd-decoration-session-setup.desktop
-EXTENSION=$DATA/gnome-shell/extensions/ssd-frame@local
+EXTENSION=$DATA/gnome-shell/extensions/window-tweaks@yilozt
 INSTALLED_PROXY=$BIN_DIR/ssd-decoration-proxy
 INSTALLED_HELPER=$BIN_DIR/ssd-decoration-session
 STATE=$RUNTIME/ssd-decoration-session
@@ -209,7 +209,7 @@ check "uninstall removes the proxy" test ! -e "$INSTALLED_PROXY"
 check "uninstall removes the helper" test ! -e "$INSTALLED_HELPER"
 check "uninstall removes the extension" test ! -e "$EXTENSION"
 check "uninstall disables the extension" \
-    has_text 'disable ssd-frame@local' "$SSD_DECORATION_FAKE_GNOME_EXTENSIONS_LOG"
+    has_text 'disable window-tweaks@yilozt' "$SSD_DECORATION_FAKE_GNOME_EXTENSIONS_LOG"
 check "uninstall does not call systemctl with --no-enable" \
     bash -c '! test -s "$1"' _ "$SSD_DECORATION_FAKE_SYSTEMCTL_LOG"
 
@@ -247,7 +247,7 @@ check "enabled install starts the socket" \
 check "enabled install reloads the user manager" \
     has_text 'daemon-reload' "$SSD_DECORATION_FAKE_SYSTEMCTL_LOG"
 check "enabled install enables the extension" \
-    has_text 'enable ssd-frame@local' "$SSD_DECORATION_FAKE_GNOME_EXTENSIONS_LOG"
+    has_text 'enable window-tweaks@yilozt' "$SSD_DECORATION_FAKE_GNOME_EXTENSIONS_LOG"
 check "enabled install records the upstream for the service" \
     has_line 'SSD_DECORATION_UPSTREAM=wayland-9' "$STATE/env"
 check "enabled install retires the old router units" \
@@ -359,7 +359,7 @@ SYS_UNIT=$SYS_STAGE/usr/lib/systemd/user/ssd-decoration-proxy.service
 SYS_SOCKET=$SYS_STAGE/usr/lib/systemd/user/ssd-decoration-proxy.socket
 SYS_PRESET=$SYS_STAGE/usr/lib/systemd/user-preset/80-ssd-decoration-proxy.preset
 SYS_AUTOSTART=$SYS_STAGE/etc/xdg/autostart/ssd-decoration-session-setup.desktop
-SYS_EXTENSION=$SYS_STAGE/usr/share/gnome-shell/extensions/ssd-frame@local
+SYS_EXTENSION=$SYS_STAGE/usr/share/gnome-shell/extensions/window-tweaks@yilozt
 SYS_SCHEMAS=$SYS_STAGE/usr/share/glib-2.0/schemas
 
 check "system install writes the user unit" test -f "$SYS_UNIT"
@@ -390,7 +390,7 @@ check "system install writes the preferences entry point" \
 check "system install keeps no local extension schema copy" \
     test ! -e "$SYS_EXTENSION/schemas"
 check "system install writes the extension schema" \
-    test -f "$SYS_SCHEMAS/org.gnome.shell.extensions.ssd-frame.gschema.xml"
+    test -f "$SYS_SCHEMAS/org.gnome.shell.extensions.window-tweaks.gschema.xml"
 check "system install writes no nested appearance schema" \
     test ! -e "$SYS_SCHEMAS/org.gnome.shell.extensions.window-tweaks.gschema.xml"
 check "system install ships no compiled schema cache" \

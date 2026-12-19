@@ -131,6 +131,33 @@ export function shiftColor(colour, shift) {
     };
 }
 
+
+/**
+ * Recolour the hard ring layers of a parsed box-shadow (no offset, no blur,
+ * a positive spread: the window border rings) with the sampled border colour.
+ * Blurred drop-shadow layers keep the theme colours, and each ring keeps its
+ * original alpha and width.
+ *
+ * @param {Array<{shape: number[], color: number[]}>} layers
+ * @param {string} border - a CSS colour for the sampled border
+ * @returns {Array<{shape: number[], color: number[]}>}
+ */
+export function recolourSampledRings(layers, border) {
+    const colour = parseCssColor(border);
+    if (!colour || !Array.isArray(layers))
+        return layers;
+    const rgb = [colour.r / 255, colour.g / 255, colour.b / 255];
+    return layers.map(layer => {
+        const [dx = 0, dy = 0, spread = 0, sigma = 0] = layer.shape ?? [];
+        if (dx !== 0 || dy !== 0 || sigma !== 0 || spread <= 0)
+            return layer;
+        return {
+            ...layer,
+            color: [rgb[0], rgb[1], rgb[2], layer.color[3]],
+        };
+    });
+}
+
 /**
  * Which side of the titlebar a foreground colour sits on: `on-dark` for light
  * text, `on-light` for dark text, null when the colour cannot be read and the

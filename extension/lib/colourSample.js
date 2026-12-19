@@ -54,9 +54,6 @@ const PARTITION_TOLERANCE = 3;
 const PARTITION_VERTICAL = 8;
 const PARTITION_FLAT_SHARE = 0.75;
 const PARTITION_MIN_DIFF = 4;
-const PARTITION_MIN_SIDEBAR = 0.04;
-const PARTITION_MAX_SIDEBAR = 0.45;
-const PARTITION_MIN_CONTENT = 0.5;
 const PARTITION_AGREE = 0.6;
 const SAMPLE_DEBUG = GLib.getenv('SSD_FRAME_SAMPLE_DEBUG') === '1';
 
@@ -82,21 +79,76 @@ function columnSample(pixels, stride, channels, x, height) {
     for (let y = 0; y < height; y++) {
         const offset = y * stride + x * channels;
         if (channels === 4 && pixels[offset + 3] < 240)
-            return null;
+            continue;
         reds.push(pixels[offset]);
         greens.push(pixels[offset + 1]);
         blues.push(pixels[offset + 2]);
     }
+    // A subpixel-padded edge column has too few opaque rows; the layout
+    // columns must be mostly opaque.
+    if (reds.length < Math.max(1, Math.ceil(height * 0.5)))
+        return null;
     const colour = {r: median(reds), g: median(greens), b: median(blues)};
     let agree = 0;
     for (let y = 0; y < height; y++) {
         const offset = y * stride + x * channels;
+        if (channels === 4 && pixels[offset + 3] < 240)
+            continue;
         if (Math.abs(pixels[offset] - colour.r) <= PARTITION_VERTICAL &&
             Math.abs(pixels[offset + 1] - colour.g) <= PARTITION_VERTICAL &&
             Math.abs(pixels[offset + 2] - colour.b) <= PARTITION_VERTICAL)
             agree++;
     }
-    return {...colour, agreement: agree / height};
+    return {...colour, agreement: agree / reds.length};
+}
+
+/**
+ * Drop non-opaque padding around a sampled texture. Clutter paints a
+ * fractional-scale window actor at ceil(size * resource scale) with a
+ * transparent or antialiased edge column/row when the allocation does not
+ * land on a whole texel; the row/column is not solid window content and must
+ * not decide whether the layout is opaque. A wholly translucent strip has no
+ * opaque pixels to crop to and is returned unchanged for the pattern rule.
+ */
+export function trimTransparentBorder(pixbuf) {
+    const width = pixbuf.get_width();
+    const height = pixbuf.get_height();
+    if (width < 1 || height < 1 || pixbuf.get_n_channels() !== 4)
+        return pixbuf;
+    const pixels = pixbuf.get_pixels();
+    const stride = pixbuf.get_rowstride();
+    const channels = pixbuf.get_n_channels();
+    const visibleColumn = x => {
+        for (let y = 0; y < height; y++) {
+            if (pixels[y * stride + x * channels + 3] >= 240)
+                return true;
+        }
+        return false;
+    };
+    const visibleRow = y => {
+        for (let x = 0; x < width; x++) {
+            if (pixels[y * stride + x * channels + 3] >= 240)
+                return true;
+        }
+        return false;
+    };
+    let x1 = 0;
+    let x2 = width - 1;
+    let y1 = 0;
+    let y2 = height - 1;
+    while (x1 <= x2 && !visibleColumn(x1))
+        x1++;
+    while (x2 >= x1 && !visibleColumn(x2))
+        x2--;
+    while (y1 <= y2 && !visibleRow(y1))
+        y1++;
+    while (y2 >= y1 && !visibleRow(y2))
+        y2--;
+    if (x1 > x2 || y1 > y2)
+        return pixbuf;
+    if (x1 === 0 && y1 === 0 && x2 === width - 1 && y2 === height - 1)
+        return pixbuf;
+    return pixbuf.new_subpixbuf(x1, y1, x2 - x1 + 1, y2 - y1 + 1);
 }
 
 /**
@@ -126,19 +178,37 @@ export function detectSidebarPartition(pixbuf) {
     const pixels = pixbuf.get_pixels();
     const stride = pixbuf.get_rowstride();
     const channels = pixbuf.get_n_channels();
-    const columns = [];
+    const sampled = [];
+    let firstColumn = -1;
+    let lastColumn = -1;
     for (let x = 0; x < width; x++) {
         const column = columnSample(pixels, stride, channels, x, height);
-        if (!column) {
-            debug(`non-opaque column at ${x}`);
+        sampled.push(column);
+        if (column) {
+            if (firstColumn < 0)
+                firstColumn = x;
+            lastColumn = x;
+        }
+    }
+    if (firstColumn < 0 || lastColumn - firstColumn + 1 < 24) {
+        debug(`no opaque span width=${width} height=${height}`);
+        return null;
+    }
+    for (let x = firstColumn; x <= lastColumn; x++) {
+        if (!sampled[x]) {
+            debug(`non-opaque column inside layout at ${x} ` +
+                `width=${width} height=${height}`);
             return null;
         }
-        columns.push(column);
     }
+    // Work on the visible opaque span; the outer padding columns are not
+    // part of the layout and must not shift the sidebar percentage.
+    const columns = sampled.slice(firstColumn, lastColumn + 1);
+    const viewWidth = columns.length;
     // Runs of adjacent columns of one flat colour, seed-based so a slow
     // photo gradient cannot chain into one run.
     const runs = [];
-    for (let x = 0; x < width; x++) {
+    for (let x = 0; x < viewWidth; x++) {
         const column = columns[x];
         const last = runs[runs.length - 1];
         if (last && channelDiff(column, last.seed) <= PARTITION_TOLERANCE) {
@@ -157,7 +227,7 @@ export function detectSidebarPartition(pixbuf) {
         }
     }
     if (runs.length < 2 || runs.length > 14) {
-        debug(`runs=${runs.length} width=${width} height=${height}`);
+        debug(`runs=${runs.length} width=${viewWidth} height=${height}`);
         return null;
     }
     for (const run of runs) {
@@ -171,32 +241,66 @@ export function detectSidebarPartition(pixbuf) {
     // different colour at the very outer column; drop such a stub so it is
     // not mistaken for one whole side of the layout.
     const edgeMax = Math.max(2, Math.min(8,
-        Math.round(width * 0.006)));
+        Math.round(viewWidth * 0.006)));
     let firstRun = 0;
     let lastRun = runs.length - 1;
-    if (lastRun - firstRun >= 2 && runs[lastRun].count <= edgeMax)
+    while (lastRun - firstRun >= 2 && runs[lastRun].count <= edgeMax)
         lastRun--;
-    if (lastRun - firstRun >= 2 && runs[firstRun].count <= edgeMax)
+    while (lastRun - firstRun >= 2 && runs[firstRun].count <= edgeMax)
         firstRun++;
     const outer = runs.slice(firstRun, lastRun + 1);
     if (outer.length < 2 || outer.length > 10) {
-        debug(`outer runs=${outer.length} width=${width} height=${height}`);
+        debug(`outer runs=${outer.length} width=${viewWidth} height=${height}`);
         return null;
     }
-    const left = {...outer[0], x1: 0};
-    const right = {...outer[outer.length - 1], x2: width};
-    const middle = outer.slice(1, -1);
+    // An application can draw a 1 px separator inside one flat side: a code
+    // editor's activity bar and active tab share a background colour with a
+    // border column between them, before the tab strip's own divider and
+    // colour. Runs matching the left or right anchor fold into that side, so
+    // the wide same-colour band is painted as part of the side instead of
+    // stretching the separator across the whole titlebar.
+    const leftAnchor = outer[0];
+    const rightAnchor = outer[outer.length - 1];
+    const belongsToSide = (run, side, other) => {
+        const sideDiff = channelDiff(run.color, side.color);
+        const otherDiff = channelDiff(run.color, other.color);
+        return sideDiff <= PARTITION_TOLERANCE && sideDiff < otherDiff;
+    };
+    let leftEnd = 0;
+    for (let i = 1; i < outer.length; i++) {
+        if (belongsToSide(outer[i], leftAnchor, rightAnchor))
+            leftEnd = i;
+        else if (belongsToSide(outer[i], rightAnchor, leftAnchor))
+            break;
+    }
+    let rightStart = outer.length - 1;
+    for (let i = outer.length - 2; i > leftEnd; i--) {
+        if (belongsToSide(outer[i], rightAnchor, leftAnchor))
+            rightStart = i;
+        else if (belongsToSide(outer[i], leftAnchor, rightAnchor))
+            break;
+    }
+    const left = {...leftAnchor, x2: outer[leftEnd].x2};
+    const right = {...rightAnchor, x1: outer[rightStart].x1};
+    const middle = outer.slice(leftEnd + 1, rightStart);
     const leftWidth = left.x2;
-    const rightWidth = width - right.x1;
+    const rightWidth = viewWidth - right.x1;
     const middleWidth = right.x1 - left.x2;
-    const leftShare = leftWidth / width;
-    const rightShare = rightWidth / width;
-    const maxBorder = Math.max(6, Math.min(18,
-        Math.round(width * 0.012)));
-    if (middleWidth < 0 || middleWidth > maxBorder) {
-        debug(`middle=${middleWidth} max=${maxBorder} runs=` +
+    const leftShare = leftWidth / viewWidth;
+    const rightShare = rightWidth / viewWidth;
+    if (middleWidth < 0) {
+        debug(`middle=${middleWidth} runs=` +
             outer.map(run => `${run.x1}-${run.x2}:${run.flat}/${run.count}`)
                 .join(','));
+        return null;
+    }
+    // Two or three flat colour bands: the middle is the divider, so it must
+    // be one colour band too (a couple of 1 px antialias columns around it
+    // are transitions, not extra bands). Width plays no part in the choice.
+    const middleSolid = middle.filter(run => run.count >= 2);
+    if (middleSolid.length > 1) {
+        debug(`middle bands=${middleSolid.length} runs=` +
+            outer.map(run => `${run.x1}-${run.x2}:${run.count}`).join(','));
         return null;
     }
     if (left.flat / left.count < PARTITION_FLAT_SHARE ||
@@ -212,19 +316,11 @@ export function detectSidebarPartition(pixbuf) {
             `${JSON.stringify(right.color)}`);
         return null;
     }
-    const leftIsSidebar = leftShare >= PARTITION_MIN_SIDEBAR &&
-        leftShare <= PARTITION_MAX_SIDEBAR &&
-        rightShare >= PARTITION_MIN_CONTENT;
-    const rightIsSidebar = rightShare >= PARTITION_MIN_SIDEBAR &&
-        rightShare <= PARTITION_MAX_SIDEBAR &&
-        leftShare >= PARTITION_MIN_CONTENT;
-    if (!leftIsSidebar && !rightIsSidebar) {
-        debug(`shares left=${leftShare.toFixed(3)} ` +
-            `right=${rightShare.toFixed(3)} runs=` +
-            runs.map(run => `${run.x1}-${run.x2}`).join(','));
-        return null;
-    }
-    const sidebarOnLeft = leftIsSidebar;
+    // Any sidebar/content width split is valid: only the flat colour bands
+    // (two colours, or three with a divider between) decide whether this is
+    // the layout. The narrower side is only labelled the sidebar for logging
+    // and tests; the painting itself uses the physical left/right bands.
+    const sidebarOnLeft = leftShare <= rightShare;
     let border = null;
     const segments = [];
     const sidebarColor = sidebarOnLeft ? left.color : right.color;
@@ -232,7 +328,7 @@ export function detectSidebarPartition(pixbuf) {
     segments.push({
         role: sidebarOnLeft ? 'sidebar' : 'content',
         start: 0,
-        end: left.x2 / width,
+        end: left.x2 / viewWidth,
         color: left.color,
     });
     if (middleWidth > 0) {
@@ -260,8 +356,8 @@ export function detectSidebarPartition(pixbuf) {
             return null;
         }
         border = {
-            start: left.x2 / width,
-            end: right.x1 / width,
+            start: left.x2 / viewWidth,
+            end: right.x1 / viewWidth,
             color: borderColor,
         };
         segments.push({
@@ -273,7 +369,7 @@ export function detectSidebarPartition(pixbuf) {
     }
     segments.push({
         role: sidebarOnLeft ? 'content' : 'sidebar',
-        start: right.x1 / width,
+        start: right.x1 / viewWidth,
         end: 1,
         color: right.color,
     });
@@ -334,8 +430,9 @@ export function averagePixbuf(pixbuf) {
  * the content behind it keeps showing through.
  */
 export function analyzeTopStrip(pixbuf) {
-    const partition = detectSidebarPartition(pixbuf);
-    const scaled = pixbuf.scale_simple(TOP_GRID_WIDTH, TOP_GRID_HEIGHT,
+    const trimmed = trimTransparentBorder(pixbuf);
+    const partition = detectSidebarPartition(trimmed);
+    const scaled = trimmed.scale_simple(TOP_GRID_WIDTH, TOP_GRID_HEIGHT,
         GdkPixbuf.InterpType.BILINEAR);
     if (!scaled)
         return null;

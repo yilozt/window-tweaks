@@ -1,9 +1,9 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: ssd-frame
-Source: https://github.com/yilozt/gnome-ssd-proxy
+Source: https://github.com/yilozt/window-tweaks
 
 Files: *
-Copyright: 2026 SSD Frame contributors
+Copyright: 2026 Window Tweaks contributors
 License: GPL-3
  This package is free software: you can redistribute it and/or modify it
  under the terms of the GNU General Public License version 3 as published

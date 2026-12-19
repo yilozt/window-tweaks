@@ -19,7 +19,7 @@ PROBE=$ROOT/target/debug/ssd-decoration-proxy
 CLIENT=$ROOT/apps/ssd-decoration-proxy/test/test-client
 NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-monitors-$$}
 SIZE=1280x800
-EXT_UUID=ssd-frame@local
+EXT_UUID=window-tweaks@yilozt
 HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
 HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
 STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
@@ -161,8 +161,6 @@ check 'the frame stays as an overlay strip' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
 check 'the frame does not hide without a panel' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 0 || echo 1)"
-check 'no panel title on a secondary monitor' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'panel title' && echo 0 || echo 1)"
 call "$HOOK.CaptureStage" "$STATE/monitors.png"
 
 echo

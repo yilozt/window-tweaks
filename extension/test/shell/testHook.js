@@ -278,6 +278,8 @@ export class TestHook {
         this._alignment = null;
         this._workspaceWatches = [];
         this._workspaceVisibility = null;
+        this._workspaceAnimation = null;
+        this._workspaceAnimationWatchId = 0;
     }
 
     // ------------------------------------------------------------------
@@ -473,13 +475,13 @@ export class TestHook {
                 title: focus.get_title() || '',
             } : null,
             pointer: {x: px, y: py},
-            panel_title_visible: Boolean(
-                Main.panel.statusArea?.['ssd-frame-panel-title']?.visible),
             panel_visible: Boolean(Main.layoutManager.panelBox.visible),
             windows,
             frames: this._frames(),
             window_menus: this._windowMenus(),
             workspace_visibility: this._workspaceVisibility,
+            workspace_animation: this._workspaceAnimation,
+            overview: this._overview(),
         };
     }
 
@@ -587,6 +589,7 @@ export class TestHook {
         for (const top of global.window_group.get_children()) {
             if (!hasStyleClass(top, 'ssd-frame'))
                 continue;
+            const impl = top._ssdFrame ?? null;
             const frame = {
                 title: '',
                 handle_opacity: -1,
@@ -595,6 +598,8 @@ export class TestHook {
                 titlebar_y: 0,
                 titlebar_visible: false,
                 titlebar_width: 0,
+                titlebar_height: 0,
+                titlebar_overlap: Math.round(impl?._titlebarOverlap?.() ?? 0),
                 titlebar_x: 0,
                 drag_x: 0,
                 title_x: 0,
@@ -948,7 +953,122 @@ export class TestHook {
         return true;
     }
 
+    /**
+     * The overview preview clones: each framed window's preview should use
+     * the composite clone-source group (client content + frame + chrome)
+     * instead of the bare window actor, with the decoration clones aligned
+     * and stacked around the content clone inside the group.
+     */
+    _overview() {
+        const frames = new Map();
+        for (const top of global.window_group.get_children()) {
+            const frame = top._ssdFrame;
+            if (hasStyleClass(top, 'ssd-frame') && frame?.clientActor)
+                frames.set(frame.clientActor, frame);
+        }
+        const decorations = [];
+        let direct = 0;
+        const visit = actor => {
+            for (const child of actor.get_children()) {
+                if (child instanceof Clutter.Clone) {
+                    const source = child.source ??
+                        child.get_source?.() ?? null;
+                    if (source?.meta_window) {
+                        if (frames.has(source))
+                            direct++;
+                    } else if (source?._ssdContentClone) {
+                        const win = source._ssdWindow;
+                        const client = source._ssdClientActor;
+                        const content = source._ssdContentClone;
+                        const layers = source._ssdLayers ?? [];
+                        const siblings = source.get_children();
+                        const aligned = layers.every(layer => {
+                            if (!layer.clone || !layer.actor || !client)
+                                return false;
+                            return Math.abs(layer.clone.x -
+                                (layer.actor.x - client.x)) <= 0.5 &&
+                                Math.abs(layer.clone.y -
+                                    (layer.actor.y - client.y)) <= 0.5;
+                        });
+                        const contentIndex = siblings.indexOf(content);
+                        const below = layers.filter(layer => !layer.above);
+                        const above = layers.filter(layer => layer.above);
+                        const indexes = list => list.map(layer =>
+                            siblings.indexOf(layer.clone));
+                        const belowIndexes = indexes(below);
+                        const aboveIndexes = indexes(above);
+                        const ordered = list => list.every((value, index) =>
+                            index === 0 || value > list[index - 1]);
+                        let stacked = contentIndex >= 0 && layers.length > 0 &&
+                            belowIndexes.every(index =>
+                                index >= 0 && index < contentIndex) &&
+                            aboveIndexes.every(index => index > contentIndex) &&
+                            ordered(belowIndexes) && ordered(aboveIndexes);
+                        const frameLayers = layers.filter(layer =>
+                            layer.kind === 'frame');
+                        const chromeLayers = layers.filter(layer =>
+                            layer.kind === 'chrome');
+                        const frameClone = frameLayers[0]?.clone ?? null;
+                        const chromeClone = chromeLayers[0]?.clone ?? null;
+                        decorations.push({
+                            window: win?.get_id() ?? 0,
+                            title: win?.get_title?.() ?? '',
+                            preview_visible: Boolean(child.visible),
+                            group_visible: Boolean(source.visible),
+                            group_opacity: source.opacity,
+                            group_size: [Math.round(source.width),
+                                Math.round(source.height)],
+                            client_size: [
+                                Math.round(client?.width ?? 0),
+                                Math.round(client?.height ?? 0),
+                            ],
+                            content_clone: content?.source === client,
+                            layer_count: layers.length,
+                            frame_clone: Boolean(frameClone),
+                            frame_visible: frameLayers.length > 0 &&
+                                frameLayers.every(layer =>
+                                    Boolean(layer.clone?.visible)),
+                            chrome_clone: Boolean(chromeClone),
+                            chrome_visible: chromeLayers.length > 0 &&
+                                chromeLayers.every(layer =>
+                                    Boolean(layer.clone?.visible)),
+                            aligned: Boolean(aligned),
+                            stacked: Boolean(stacked),
+                        });
+                    }
+                }
+                if (child.get_children().length > 0)
+                    visit(child);
+            }
+        };
+        if (Main.layoutManager?.overviewGroup)
+            visit(Main.layoutManager.overviewGroup);
+        let liveGroups = 0;
+        for (const child of Main.uiGroup.get_children()) {
+            if (child._ssdContentClone)
+                liveGroups++;
+        }
+        return {
+            visible: Boolean(Main.overview.visible),
+            direct_window_clones: direct,
+            live_groups: liveGroups,
+            decorations,
+        };
+    }
+
+    _stopWorkspaceAnimationWatch() {
+        if (this._workspaceAnimationWatchId) {
+            try {
+                global.stage.disconnect(this._workspaceAnimationWatchId);
+            } catch (_e) {
+                // the stage is already gone
+            }
+            this._workspaceAnimationWatchId = 0;
+        }
+    }
+
     _clearWorkspaceWatches() {
+        this._stopWorkspaceAnimationWatch();
         for (const {actor, id} of this._workspaceWatches) {
             try {
                 actor.disconnect(id);
@@ -957,6 +1077,125 @@ export class TestHook {
             }
         }
         this._workspaceWatches = [];
+    }
+
+    /**
+     * Check the workspace switch animation actor tree: each cloned window
+     * actor must have its frame and chrome copied beside it, at the same
+     * relative offset and in the same stacking order, so the window does not
+     * slide away from its decoration. Read on `after-update`, when the clone
+     * group has been allocated for the next paint.
+     */
+    _checkWorkspaceAnimation() {
+        const probe = this._workspaceAnimation;
+        if (!probe)
+            return;
+        probe.samples++;
+        const animations = Main.uiGroup.get_children().filter(actor =>
+            hasStyleClass(actor, 'workspace-animation'));
+        if (animations.length === 0) {
+            if (probe.groups_seen > 0)
+                this._stopWorkspaceAnimationWatch();
+            return;
+        }
+        probe.groups_seen = Math.max(probe.groups_seen, animations.length);
+        const frames = new Map();
+        for (const top of global.window_group.get_children()) {
+            const frame = top._ssdFrame;
+            if (hasStyleClass(top, 'ssd-frame') && frame?.clientActor)
+                frames.set(frame.clientActor, frame);
+        }
+        if (frames.size === 0)
+            return;
+        const clones = [];
+        const visit = actor => {
+            for (const child of actor.get_children()) {
+                if (child instanceof Clutter.Clone)
+                    clones.push(child);
+                if (child.get_children().length > 0)
+                    visit(child);
+            }
+        };
+        for (const group of animations)
+            visit(group);
+        const seen = new Set(probe.windows.map(entry => entry.window));
+        for (const windowClone of clones) {
+            const source = windowClone.source ??
+                windowClone.get_source?.() ?? null;
+            const frame = source ? frames.get(source) : null;
+            if (!frame || seen.has(frame.win.get_id()))
+                continue;
+            const expectedLayers = frame.animationLayers?.() ?? [];
+            if (expectedLayers.length === 0)
+                continue;
+            const parent = windowClone.get_parent();
+            if (!parent)
+                continue;
+            const siblings = parent.get_children();
+            const windowIndex = siblings.indexOf(windowClone);
+            const decoClone = siblings.find(sibling =>
+                sibling instanceof Clutter.Clone &&
+                (sibling.source ?? sibling.get_source?.())?._ssdCloneGroup &&
+                (sibling.source ?? sibling.get_source?.())._ssdClientActor ===
+                    source) ?? null;
+            const cloneGroup = decoClone
+                ? (decoClone.source ?? decoClone.get_source?.())
+                : null;
+            const layers = cloneGroup?._ssdLayers ?? [];
+            const expectedKinds = new Set(expectedLayers.map(layer =>
+                layer.kind));
+            const frameLayers = layers.filter(layer =>
+                layer.kind === 'frame');
+            const chromeLayers = layers.filter(layer =>
+                layer.kind === 'chrome');
+            const active = layers.length > 0 && layers.every(layer =>
+                layer.clone && !layer.clone.is_destroyed?.() &&
+                layer.actor && !layer.actor.is_destroyed?.()) &&
+                [...expectedKinds].every(kind =>
+                    layers.some(layer => layer.kind === kind));
+            const aligned = Boolean(active && decoClone &&
+                cloneGroup._ssdContentClone == null &&
+                Math.abs(decoClone.x - windowClone.x) <= 0.5 &&
+                Math.abs(decoClone.y - windowClone.y) <= 0.5 &&
+                layers.every(layer =>
+                    Math.abs(layer.clone.x -
+                        (layer.actor.x - source.x)) <= 0.5 &&
+                    Math.abs(layer.clone.y -
+                        (layer.actor.y - source.y)) <= 0.5 &&
+                    layer.clone.visible));
+            const children = cloneGroup?.get_children() ?? [];
+            const ordered = [
+                ...layers.filter(layer => !layer.above),
+                ...layers.filter(layer => layer.above),
+            ].map(layer => active ? children.indexOf(layer.clone) : -1);
+            let stacked = Boolean(active && decoClone &&
+                windowIndex >= 0 &&
+                siblings.indexOf(decoClone) > windowIndex &&
+                ordered.every((index, position) =>
+                    index >= 0 && (position === 0 ||
+                        index > ordered[position - 1])));
+            probe.windows.push({
+                window: frame.win.get_id(),
+                window_clone: {
+                    x: Math.round(windowClone.x),
+                    y: Math.round(windowClone.y),
+                    visible: Boolean(windowClone.visible),
+                },
+                deco_clone: Boolean(decoClone),
+                layer_kinds: layers.map(layer => layer.kind),
+                frame_clone: frameLayers.length > 0,
+                frame_visible: frameLayers.length > 0 &&
+                    frameLayers.every(layer =>
+                        Boolean(layer.clone?.visible)),
+                chrome_clone: chromeLayers.length > 0,
+                chrome_visible: chromeLayers.length > 0 &&
+                    chromeLayers.every(layer =>
+                        Boolean(layer.clone?.visible)),
+                aligned: Boolean(aligned),
+                stacked: Boolean(stacked),
+            });
+            seen.add(frame.win.get_id());
+        }
     }
 
     /**
@@ -969,6 +1208,9 @@ export class TestHook {
         this._clearWorkspaceWatches();
         const probe = {hidden: [], shown: []};
         this._workspaceVisibility = probe;
+        this._workspaceAnimation = {samples: 0, groups_seen: 0, windows: []};
+        this._workspaceAnimationWatchId = global.stage.connect('after-update',
+            () => this._checkWorkspaceAnimation());
         const tops = new Map();
         for (const top of global.window_group.get_children()) {
             if (hasStyleClass(top, 'ssd-frame') && top._ssdWindow)

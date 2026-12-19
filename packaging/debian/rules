@@ -1,9 +1,8 @@
 #!/usr/bin/make -f
 
 # Cargo is not one of debhelper's built-in build systems, so build, install
-# and clean are explicit. The binary is listed in debian/install; the session
-# installer stages the integration files (proxy helper, user unit templates,
-# preset, autostart entry, Shell extension, extension schema and docs).
+# and clean are explicit. The extension installer stages the extension, its
+# bundled proxy binary, schema and docs in debian/ssd-frame.
 #
 # When packaging/debian/vendor exists (created by packaging/debian/vendor.sh,
 # and copied to debian/vendor by `cp -a packaging/debian .`), the build uses
@@ -43,10 +42,10 @@ override_dh_auto_install:
 	@# The installer stages the extension schema but not gschemas.compiled; dh
 	@# and the GLib package trigger compile /usr/share/glib-2.0/schemas on
 	@# unpack.
-	apps/ssd-decoration-proxy/script/install-session.sh --system \
+	extension/script/install.sh --system \
 		--prefix /usr \
-		--sysconfdir /etc \
-		--destdir $(CURDIR)/debian/ssd-frame
+		--destdir $(CURDIR)/debian/ssd-frame \
+		--bin $(CURDIR)/debian/cargo-target/release/ssd-decoration-proxy
 
 override_dh_auto_clean:
 	rm -rf debian/cargo-target

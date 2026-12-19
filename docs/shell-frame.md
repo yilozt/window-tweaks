@@ -879,42 +879,22 @@ Acceptance:
   rule editor).
 - **P4 — latency + session route. Done.** The package and session integration
   is complete. The latency check meets p50 ≤ native + 1 ms and p95 ≤ native
-  + 2 ms with the decorated probe. The recipes build only the proxy and stage
-  the Shell frame session route. The proxy has
-  a listening session mode, a systemd user socket that activates the service
-  on the first client, a session helper
-  (`ssd-decoration-session --setup/--run`) and a per-user installer
-  (`install-session.sh`). The socket keeps `wayland-ssd` across proxy
-  restarts, the service reads Mutter's display from
-  `$XDG_RUNTIME_DIR/ssd-decoration-session/env` (written by `--setup` and
-  repeated by the login autostart entry) and refuses an upstream that is its
-  own socket. The installer also stages a package layout: `--system` with
-  `--prefix`, `--sysconfdir` and `--destdir` writes the helpers below the
-  prefix, the user unit templates and the `80-ssd-decoration-proxy.preset`
-  below `$PREFIX/lib`, the login entry below `$SYSCONFDIR/xdg/autostart`, the
-  extension below `$PREFIX/share/gnome-shell/extensions` with its schema in
-  `$PREFIX/share/glib-2.0/schemas` (no local `schemas/` copy, no compiled
-  cache in a staging root), plus the docs. It never calls `systemctl`,
-  `gnome-extensions` or dconf there, and never inspects the caller's home.
-  `check-install.sh` exercises the installer in an isolated XDG tree:
-  `--no-enable` writes the units, proxy, helper, login entry and compiled
-  extension, the enabled path records the display and starts the socket
-  through fake `systemctl`/`gnome-extensions`, and `--uninstall` removes them,
-  and a staged `--system` install/`--uninstall` checks the logical `/usr`
-  paths, the schema split and the untouched user state. The extension
+  + 2 ms with the decorated probe. The distribution recipes build only the
+  proxy and stage the Shell frame session route. The proxy has a listening
+  session mode and the extension owns its process: on enable it captures
+  Mutter's display, spawns the bundled `bin/ssd-decoration-proxy` with
+  `--listen wayland-ssd --exit-with-parent` and `SSD_DECORATION_UPSTREAM`,
+  watches and restarts it with bounded backoff, and stops it on disable. No
+  systemd unit, preset or login autostart entry is installed. The extension
   has a `route-launches` setting (default on): while the proxy answers
-  `ssd-decoration-proxy --check --display wayland-ssd`, it sets
-  `WAYLAND_DISPLAY` in the Shell process so new application launches get SSD
-  chrome; it restores the previous display when the socket disappears or
-  stops answering, the setting is turned off or the extension is disabled,
-  and D-Bus activated services stay on Mutter. The session helper
-  uses the same probe for `--setup`, `--run` and `--print-env`, so a socket
-  left behind by a crashed proxy falls back to Mutter instead of being
-  reported as listening. Non-Shell launchers use
-  `ssd-decoration-session --run`. The distribution recipes build only the
-  proxy and call the Shell frame `--system` installer, so packages ship the
-  proxy, helper, units, login entry, extension and its schema.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (660 checks, including
+  `--check --display wayland-ssd`, it sets `WAYLAND_DISPLAY` in the Shell
+  process so new application launches get SSD chrome; it restores the
+  previous display when the proxy stops or the setting is turned off, and
+  D-Bus activated services stay on Mutter. The extension installer stages
+  the extension with its bundled proxy, schema and docs below a prefix and
+  never touches the caller's home; `check-install.sh` covers the user and
+  `--system` layouts.
+- **P5 — tests. Mostly done.** Headless Shell smoke test (656 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   theme-derived sampled rims, a proxy started before the extension, a
@@ -925,7 +905,7 @@ Acceptance:
   the overview and destroyed on exit, the reserved titlebar overlap, an
   extension
   disable that releases the strip and a re-enable without drift, the session
-  helper, the isolated installer layout, the proxy connectivity check, launch
+  bundled extension-owner proxy, the isolated installer layout, the proxy connectivity check, launch
   routing through the Shell environment and its restore, colour sampling of a
   live window and its per-app opt-out, the leading-colour cluster and the
   two-sample confirmation, the titlebar radius matching the window radius,
@@ -1040,19 +1020,16 @@ Acceptance:
   release on a tiled overlay window, the compact border's hover cluster and
   its drag, the square bottom corners of a snapped window, settings,
   app rule, dialog controls, close, Qt client, backdrop,
-  a disabled/re-enabled extension, dialog decoration, the session installer,
-  the proxy connectivity check, the upstream override and its self-socket
-  guard, a systemd-activated socket, launch routing and its restore after a
-  stop and after a crash that leaves a stale socket (the helper falls back to
-  Mutter), the no-extension readiness run and the preferences window.
-- `apps/ssd-decoration-proxy/script/check-install.sh`: isolated install/
-  uninstall of the user socket, service, login setup entry, proxy, session
-  helper and extension under a temporary HOME and XDG tree, with fake
-  `systemctl`/`gnome-extensions`; the smoke test runs it too. It also stages
-  the `--system` package layout twice (`--prefix /usr --destdir`), checks the
-  logical unit/desktop paths, the schema split without a compiled cache, the
-  untouched home, the user-preset and autostart switches and a clean
-  uninstall.
+  a disabled/re-enabled extension, dialog decoration, the extension-managed
+  proxy (spawn, restart after a crash, stop on disable), the proxy
+  connectivity check, the upstream override and its self-socket guard, an
+  inherited supervisor socket, launch routing and its restore when disabled,
+  the no-extension readiness run and the preferences window.
+- `extension/script/check-install.sh`: isolated install/uninstall of the
+  extension with its bundled proxy, compiled schema and docs under a
+  temporary HOME and XDG tree; the smoke test runs it too. It also stages the
+  `--system` package layout (`--prefix /usr --destdir`), checks the schema
+  split without a compiled cache, the untouched home and a clean uninstall.
 - `extension/script/check-colors.gjs`: the pure content-colour palette —
   dark/light choice, titlebar background and foreground, border, luminance
   order, mix and hex clamping, the top-strip structure and the motion between
@@ -1109,8 +1086,8 @@ Acceptance:
   the right; the compact cluster opens on the left (8 checks).
 - `extension/script/check-session.sh`: the live-session acceptance check —
   GNOME Shell 51+, the installed and enabled extension, a fresh readiness
-  marker, the published window list with a decorated window, the session
-  proxy round trip when its socket exists and the session helper status. It
+  marker, the published window list with a decorated window and the bundled
+  proxy round trip when its socket exists. It
   prints the visual checks only a human can make. The smoke test runs it in
   the private shell.
 - `extension/script/latency-check.sh`: native vs the decoration-proxy route
@@ -1173,10 +1150,11 @@ Acceptance:
   decoration negotiation, tags each toplevel and forwards everything to
   Mutter. It has a single-program mode (`-- program`) and a listening session
   mode (`--listen wayland-ssd`).
-- The Shell-frame installer's enabled path records the current display, enables
-  the extension and owns `wayland-ssd`. The distribution recipes call its
-  `--system` path and build only `ssd-decoration-proxy`, so packages stage the
-  Shell frame layout only.
+- The Shell-frame extension owns its bundled `bin/ssd-decoration-proxy`; it
+  spawns it with the original Mutter display while enabled and stops it on
+  disable. The distribution recipes stage the extension, schema and docs with
+  `extension/script/install.sh --system`, and no systemd or autostart entry is
+  installed.
 - The proxy withholds SSD when the extension is missing. There is no nested
   host fallback.
 - CSD clients are unaffected.

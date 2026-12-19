@@ -31,47 +31,54 @@ decorations before the client's first commit, and the client keeps its own CSD.
 ## Install
 
 ```sh
-# once, per user: extension, proxy, helper, socket-activated user service and
-# a login entry that records Mutter's display
-apps/ssd-decoration-proxy/script/install-session.sh
-
-# the extension alone
-extension/script/install.sh --enable
+# build the self-contained proxy, then install the extension and enable it
+cargo build --release --target x86_64-unknown-linux-musl -p ssd-decoration-proxy
+extension/script/install.sh \
+    --bin target/x86_64-unknown-linux-musl/release/ssd-decoration-proxy \
+    --enable
 extension/script/install.sh --uninstall
 
 # a package layout below /usr (no enabling, no compiled cache in a staging root)
-extension/script/install.sh --system --prefix /usr --destdir /tmp/pkgroot
+extension/script/install.sh --system --prefix /usr --destdir /tmp/pkgroot \
+    --bin target/x86_64-unknown-linux-musl/release/ssd-decoration-proxy
 ```
 
-The session installer installs the extension and its schema, the proxy and the
-`ssd-decoration-session` helper in `~/.local/bin`, a systemd **user** socket
-and service, and a login setup entry. The installed socket owns
-`wayland-ssd` and starts the proxy on the first client; the helper's `--setup`
-records Mutter's display, and non-Shell launchers can use
-`ssd-decoration-session --run`. With the extension enabled, `route-launches`
-(on by default) points new Shell launches at the proxy once it answers a
-Wayland connectivity check and restores the previous display when it stops.
-D-Bus activated services stay on Mutter.
+The installer puts the extension, its schema and its bundled
+`bin/ssd-decoration-proxy` in the extension directory. There is no systemd
+service, socket, preset or login autostart entry: while the extension is
+enabled it starts the proxy on `$XDG_RUNTIME_DIR/wayland-ssd`, restarts it if
+it exits, and stops it on disable. The original Mutter display is captured
+before `route-launches` (on by default) points new Shell launches at
+`wayland-ssd`; D-Bus activated services stay on Mutter.
 
 Log out and back in once after the first extension install: a GNOME Shell that
 was already running when the extension directory appeared does not load it.
 `extension/script/check-session.sh` then reports the enabled extension, the
-fresh readiness marker, the published windows and the proxy route.
+fresh readiness marker, the published windows and the bundled proxy.
 
 ## Build
 
 Requirements are the Rust toolchain (edition 2024, MSRV 1.89), pkg-config and
 the C toolchain. The proxy is a pure Rust Wayland client and links no GTK,
 libadwaita, DRM, GBM, EGL or xkbcommon library; the chrome runs in the Shell.
+The release profile uses fat LTO, one codegen unit, `panic = "abort"` and
+stripped symbols. CI builds self-contained static musl binaries for the
+extension artifact:
 
 ```sh
-cargo build --release -p ssd-decoration-proxy
+rustup target add x86_64-unknown-linux-musl
+CC_x86_64_unknown_linux_musl=clang \
+CFLAGS_x86_64_unknown_linux_musl='--target=x86_64-unknown-linux-musl' \
+    cargo build --release --target x86_64-unknown-linux-musl -p ssd-decoration-proxy
 ```
 
 ## Use
 
 ```sh
-# one program on a private listening socket
+# normal use: enable the extension; it starts its bundled proxy on wayland-ssd
+gnome-extensions enable window-tweaks@yilozt
+
+# manual listening proxy or one-program mode for development
 WAYLAND_DISPLAY=wayland-0 ssd-decoration-proxy --listen wayland-ssd &
 WAYLAND_DISPLAY=wayland-ssd gtk4-demo
 # or: ssd-decoration-proxy -- gtk4-demo
@@ -122,7 +129,7 @@ for the proxy contract.
 ## Tests
 
 ```sh
-extension/script/smoke-test.sh       # 660 checks, private headless Shell
+extension/script/smoke-test.sh       # 656 checks, private headless Shell
 extension/script/smoke-monitors.sh   # two virtual monitors, 8 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 20 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks

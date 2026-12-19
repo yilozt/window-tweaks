@@ -18,3 +18,7 @@ __pycache__/
 /packaging/opensuse/osc/*.rpm
 /packaging/opensuse/osc/.osc/
 /packaging/opensuse/osc/.oscrc
+# Built proxy staged into the extension for local installs/CI artifacts.
+/extension/bin/
+/dist/
+/window-tweaks-*.tar.gz

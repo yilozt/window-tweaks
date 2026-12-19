@@ -28,15 +28,8 @@ This reads the version, copies the canonical spec/changes, creates
 of `HEAD`, no network), and prints the sha256. It does not run `osc`, does not
 contact an OBS server and does not sign anything.
 
-Inspect the staged files:
-
-```sh
-sha256sum packaging/opensuse/osc/ssd-frame-0.1.0.tar.gz
-bsdtar -tf packaging/opensuse/osc/ssd-frame-0.1.0.tar.gz | head
-```
-
-To upload later, first create an OBS project/package and check it out with
-`osc`, then copy or stage these files into that checkout and run:
+To upload later, create an OBS project/package and check it out with `osc`,
+then place these files in that checkout and run:
 
 ```sh
 osc addremove
@@ -55,16 +48,16 @@ That upload is not performed by this repository.
   is outside this repository.
 - **No enabled source service.** `_service` uses `tar_scm`, but all services
   are `mode="disabled"` because there is no public branch/release containing
-  this packaging yet. The uploaded tarball is the staged one. Enabling the
-  service without changing `url`/`revision` to a real public branch would
-  either fail or fetch unrelated upstream `wl-proxy` sources, so do not do it
-  blindly.
+  this packaging yet. Enabling it without changing `url`/`revision` to a real
+  public branch would fetch unrelated upstream `wl-proxy` sources, so do not
+  enable it blindly.
 - **No RPM build validation.** `rpmbuild`/`osc build` is not available here.
   Only the local file staging and static recipe checks are verified.
 
-## Dependency names
+## Package layout
 
-See `../README.md` for the Fedora-to-openSUSE dependency mapping
-(`Mesa-libgbm-devel`, `pkgconf-pkg-config`, `libadwaita-devel`, ...). The
-spec ships systemd **user** unit templates; it does not enable a system unit
-or write per-user dconf. Each user runs `ssd-decoration-session --setup` at login.
+The spec installs the GNOME Shell extension with its bundled static proxy
+(`bin/ssd-decoration-proxy`), settings schema and docs. No systemd unit or
+login autostart entry is shipped; enabling the extension via
+`gnome-extensions enable window-tweaks@yilozt` starts and stops the proxy for
+that user's Shell session.

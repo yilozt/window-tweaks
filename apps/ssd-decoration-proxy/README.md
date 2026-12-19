@@ -25,37 +25,39 @@ titlebar and border inside the surface, so its PE-app_id toplevels are tagged
 
 ## Usage
 
-One program (the proxy spawns it on a private socket):
+The GNOME Shell extension owns the proxy in normal use. The extension
+directory carries the binary at `bin/ssd-decoration-proxy`; while the extension
+is enabled it starts the proxy with the original Mutter display as
+`SSD_DECORATION_UPSTREAM`:
 
 ```sh
-source /tmp/ssd-frame-test-$(id -u)-<name>/env.sh
-apps/ssd-decoration-proxy/run-test.sh gtk
-apps/ssd-decoration-proxy/run-test.sh --policy explicit gtk
-apps/ssd-decoration-proxy/run-test.sh -- gnome-calculator
+ssd-decoration-proxy --listen wayland-ssd --exit-with-parent
 ```
 
-A whole session (listens on a fixed socket, one connection per client):
+The proxy listens on `$XDG_RUNTIME_DIR/wayland-ssd` (or
+`SSD_FRAME_SESSION_DISPLAY`), forwards every client to Mutter, and exits when
+the extension disables it or GNOME Shell exits (`--exit-with-parent` sets a
+parent-death signal). The extension restarts a crashed proxy with bounded
+backoff, and `route-launches` (default on) sets `WAYLAND_DISPLAY=wayland-ssd`
+in the Shell process while the readiness check answers `--check`, so new
+application launches get SSD chrome without changing the rest of the session.
+
+The extension installer places the extension and bundled proxy in the user's
+XDG data directory:
 
 ```sh
-WAYLAND_DISPLAY=wayland-0 ssd-decoration-proxy --listen wayland-ssd &
-WAYLAND_DISPLAY=wayland-ssd gtk4-demo
+extension/script/install.sh --bin PATH --enable
+extension/script/install.sh --uninstall
 ```
 
-[`session/ssd-decoration-proxy.socket`](session/ssd-decoration-proxy.socket)
-owns `%t/wayland-ssd` and starts
-[`session/ssd-decoration-proxy.service`](session/ssd-decoration-proxy.service)
-on the first client, so a crashed proxy leaves the socket in place and the
-next connection activates a fresh one. The service reads
-`SSD_DECORATION_UPSTREAM` from `%t/ssd-decoration-session/env`, written by the
-session helper at login; without that file it falls back to the user
-manager's `WAYLAND_DISPLAY`, and it refuses an upstream that is its own
-socket. The inherited listening descriptor arrives through systemd socket
-activation (`LISTEN_FDS`), so the service does not create or unlink the path.
-
-[`session/ssd-decoration-session-setup.desktop`](session/ssd-decoration-session-setup.desktop)
-is the login autostart entry: it runs `ssd-decoration-session --setup
---no-start` to record Mutter's display before the socket first activates the
-proxy.
+`--bin PATH` is normally the self-contained binary built for the target
+architecture with `cargo build --release --target x86_64-unknown-linux-musl
+-p ssd-decoration-proxy` (CI builds and bundles it). `--system` stages the
+same layout below an absolute prefix for a distribution package, with the
+extension schema in `$PREFIX/share/glib-2.0/schemas` and documentation in
+`$PREFIX/share/doc/ssd-frame`; it never enables the extension or calls
+`gnome-extensions`. There is no systemd user unit, preset, login autostart
+entry or separate session helper.
 
 A liveness check performs one real Wayland round trip before a caller points
 new clients at the socket; a socket left behind by a crashed proxy fails it:
@@ -64,71 +66,18 @@ new clients at the socket; a socket left behind by a crashed proxy fails it:
 ssd-decoration-proxy --check --display wayland-ssd
 ```
 
-The Shell extension uses this check for its `route-launches` setting and sets
-`WAYLAND_DISPLAY` in the Shell process while it passes, so new application
-launches get SSD chrome without changing the rest of the session.
-
-A per-user installer sets the helper, the listening proxy, the socket,
-service, login entry and the extension up:
+For development, a program can be wrapped in one-proxy mode on a private
+socket:
 
 ```sh
-apps/ssd-decoration-proxy/script/install-session.sh --no-enable
-apps/ssd-decoration-proxy/script/install-session.sh --uninstall
+source /tmp/ssd-frame-test-$(id -u)-<name>/env.sh
+apps/ssd-decoration-proxy/run-test.sh gtk
+apps/ssd-decoration-proxy/run-test.sh --policy explicit gtk
+apps/ssd-decoration-proxy/run-test.sh -- gnome-calculator
 ```
 
-`--no-enable` only writes the files (extension, proxy, helper and user
-units); without it the installer records the current display, enables the
-extension and starts the user socket. It does not change the global
-WAYLAND_DISPLAY. `script/check-install.sh` runs the file-only and enabled
-paths under a temporary HOME and XDG tree with fake
-`systemctl`/`gnome-extensions`, so the installer is covered without touching
-the real session; the headless smoke test runs it too.
-
-A `--system` install stages the distribution layout instead of enabling
-anything:
-
-```sh
-apps/ssd-decoration-proxy/script/install-session.sh --system \
-    --prefix /usr --sysconfdir /etc --destdir /tmp/pkgroot
-```
-
-It writes the proxy and helper below `$PREFIX/bin`, the user unit templates
-and `80-ssd-decoration-proxy.preset` below `$PREFIX/lib`, the login entry
-below `$SYSCONFDIR/xdg/autostart` (omit it with `--no-autostart`), the
-extension below `$PREFIX/share/gnome-shell/extensions/window-tweaks@yilozt` with
-its schema in `$PREFIX/share/glib-2.0/schemas`, and the docs. The extension
-keeps no local `schemas/` copy, so `Extension.getSettings()` uses the default
-schema source; a staging root never gets `gschemas.compiled`, which the
-distribution's GLib trigger compiles. `--no-enable` omits the user preset. A
-system install never calls `systemctl`, `gnome-extensions` or dconf and never
-reads the caller's home, so it is safe for a package build; `check-install.sh`
-covers the staged layout and its uninstall. The settings window is the
-extension's preferences page (`gnome-extensions prefs window-tweaks@yilozt`),
-not a separate app.
-
-A session helper runs clients through the proxy without touching the global
-environment:
-
-```sh
-apps/ssd-decoration-proxy/script/ssd-decoration-session --setup
-apps/ssd-decoration-proxy/script/ssd-decoration-session --run -- gtk4-demo
-apps/ssd-decoration-proxy/script/ssd-decoration-session --status
-apps/ssd-decoration-proxy/script/ssd-decoration-session --stop
-```
-
-It remembers Mutter's display in `$XDG_RUNTIME_DIR/ssd-decoration-session/`
-(`upstream` for the helper, `env` for the service), starts the listening
-proxy through an already-active user socket or detached (or `--no-start` to
-only record the display and let the socket activate the proxy) and launches
-apps with `WAYLAND_DISPLAY=wayland-ssd`, falling back to Mutter when the proxy
-does not answer the liveness check (a missing socket, or one left behind by a
-crashed proxy). `--setup`, `--run`, `--print-env` and `--status` all use the
-check when the proxy binary is available.
-
-`run-test.sh` builds the proxy, starts it on a private socket, points
-`WAYLAND_DISPLAY` at it and runs the client. The bundled GTK client opens one
-SSD window (`probe-default`) and quits after 12 seconds; set
-`SSD_DECORATION_TEST_STAY=1` to keep it open, or
+The bundled GTK client opens one SSD window (`probe-default`) and quits after
+12 seconds; set `SSD_DECORATION_TEST_STAY=1` to keep it open, or
 `SSD_DECORATION_TEST_SINGLE=1` for a single window.
 
 ## Decoration policy

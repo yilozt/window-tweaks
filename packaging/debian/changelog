@@ -1,9 +1,8 @@
 ssd-frame (0.1.0) unstable; urgency=medium
 
-  * Initial packaging of the Window Tweaks decoration proxy, the window-tweaks@yilozt
-    GNOME Shell extension and the per-user session integration. The package
-    installs the decoration proxy, the per-user session helper, systemd user
-    unit templates, the user preset, the XDG autostart setup entry, the Shell
-    extension with its settings schema and documentation.
+  * Initial packaging of the Window Tweaks GNOME Shell extension with its
+    bundled static decoration proxy, settings schema and documentation. The
+    extension starts and stops the proxy itself; no systemd user unit or
+    login autostart entry is installed.
 
  -- Window Tweaks Maintainers <packaging@window-tweaks.invalid>  Mon, 26 Oct 2026 00:00:00 +0000

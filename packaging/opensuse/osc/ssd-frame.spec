@@ -11,24 +11,19 @@ Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  cargo
 BuildRequires:  rust
 BuildRequires:  pkgconf-pkg-config
-BuildRequires:  systemd-rpm-macros
-Requires:       systemd
-Requires:       bash
 Requires:       glib2
 Requires:       dconf
 Recommends:     gnome-shell
 
 %description
-A per-user decoration proxy that tags server-side-decoration Wayland clients,
-plus a GNOME Shell extension that draws their titlebar, controls, border and
-shadow. The client stays a normal Mutter window; client-side decoration
-applications are left untouched.
+A GNOME Shell extension and bundled Wayland decoration proxy that draws
+server-side decorations around tagged windows while the client stays a normal
+Mutter window. The extension starts and stops the proxy itself.
 
-The package ships systemd user unit templates, a user preset, an autostart
-setup entry and the GNOME Shell extension. It intentionally does not enable a
-system-manager unit; each user runs `ssd-decoration-session --setup`. The
-extension's preferences window (GNOME Extensions app, or `gnome-extensions
-prefs window-tweaks@yilozt`) edits the chrome settings.
+The package ships the Shell extension under /usr/share/gnome-shell and its
+settings schema. No service unit or login entry is installed; each user
+enables the extension with `gnome-extensions enable window-tweaks@yilozt` and
+the extension manages the bundled proxy for that Shell session.
 
 %prep
 %autosetup -n %{name}-%{version}
@@ -38,28 +33,20 @@ export CARGO_HOME=%{cargo_home}
 cargo build --release --package ssd-decoration-proxy
 
 %install
-install -Dm755 target/release/ssd-decoration-proxy %{buildroot}%{_bindir}/ssd-decoration-proxy
-# The installer stages the extension schema but not gschemas.compiled; glib2's
-# file trigger compiles the system schema directory.
-%{_builddir}/%{name}-%{version}/apps/ssd-decoration-proxy/script/install-session.sh \
+%{_builddir}/%{name}-%{version}/extension/script/install.sh \
     --system \
     --prefix %{_prefix} \
-    --sysconfdir %{_sysconfdir} \
-    --destdir %{buildroot}
-install -Dm644 LICENSE %{buildroot}%{_datadir}/licenses/%{name}/LICENSE
+    --destdir %{buildroot} \
+    --bin %{_builddir}/%{name}-%{version}/target/release/ssd-decoration-proxy
 
 %files
-%{_bindir}/ssd-decoration-proxy
-%{_bindir}/ssd-decoration-session
-%{_prefix}/lib/systemd/user/ssd-decoration-proxy.service
-%{_prefix}/lib/systemd/user/ssd-decoration-proxy.socket
-%{_prefix}/lib/systemd/user-preset/80-ssd-decoration-proxy.preset
-%{_sysconfdir}/xdg/autostart/ssd-decoration-session-setup.desktop
 %{_datadir}/gnome-shell/extensions/window-tweaks@yilozt
 %{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml
 %{_datadir}/doc/ssd-frame
 %license LICENSE
+%license wl-proxy/LICENSE-MIT
+%license wl-proxy/LICENSE-APACHE
 
 %changelog
 * Mon Oct 26 2026 Window Tweaks Maintainers <packaging@window-tweaks.invalid> - 0.1.0-0
-- Initial openSUSE package
+- Initial openSUSE package with the bundled proxy in the Shell extension

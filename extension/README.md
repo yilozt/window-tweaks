@@ -232,8 +232,11 @@ or disable it while the Shell frame is in use.
 ## Install
 
 ```sh
-extension/script/install.sh            # copies into ~/.local/share
-extension/script/install.sh --enable   # and enables the extension
+# build the bundled proxy, then install and enable the extension
+cargo build --release --target x86_64-unknown-linux-musl -p ssd-decoration-proxy
+extension/script/install.sh \
+    --bin target/x86_64-unknown-linux-musl/release/ssd-decoration-proxy \
+    --enable
 extension/script/install.sh --uninstall
 
 # A Shell that was started before the extension was installed does not pick up
@@ -242,25 +245,25 @@ extension/script/install.sh --uninstall
 # a fresh readiness marker.
 
 # a package layout below /usr (no enabling, no compiled cache in a staging root):
-extension/script/install.sh --system --prefix /usr --destdir /tmp/pkgroot
-
-# extension + proxy + helper + user socket/service + login setup entry:
-apps/ssd-decoration-proxy/script/install-session.sh --no-enable
+extension/script/install.sh --system --prefix /usr --destdir /tmp/pkgroot \
+    --bin target/x86_64-unknown-linux-musl/release/ssd-decoration-proxy
 
 # the settings window:
 gnome-extensions prefs window-tweaks@yilozt
 ```
 
+`install.sh` copies the extension, its schema and `bin/ssd-decoration-proxy`
+into the extension directory. The extension starts and stops its proxy itself;
+no systemd service, preset, login autostart entry or helper is installed.
 `--system` puts the extension in `$PREFIX/share/gnome-shell/extensions` and
 the schema XML in `$PREFIX/share/glib-2.0/schemas` instead of a local
 `schemas/` copy; the default schema source finds it after the distribution's
-GLib trigger compiles the directory. The session installer passes the same
-prefix and staging root through when it stages the package layout.
+GLib trigger compiles the directory.
 
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 660 checks
+extension/script/smoke-test.sh       # 656 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 8 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 20 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
@@ -346,8 +349,8 @@ decoration proxy around the bundled GTK client and checks:
   the compact cluster above it, and the frame returns under the client when
   the cluster closes;
 - the real-session check accepts the private shell (version, enabled
-  extension, fresh marker, decorated window) and leaves the proxy route for a
-  session whose socket exists;
+  extension, fresh marker, decorated window) and sees the extension's bundled
+  proxy answering on wayland-ssd;
 - a maximized window keeps its frame as an overlay strip and stays square;
 - a normal window keeps minimize, maximize and close, while a modal dialog
   carries only the close control;
@@ -364,11 +367,13 @@ decoration proxy around the bundled GTK client and checks:
   overlay mode and shows the preview during the drag;
 - the right edge and the top edge resize the window;
 - the close button closes the client (from the overlay strip);
-- the session installer writes the user socket, service, login setup entry,
-  proxy, helper and compiled extension under a temporary HOME, then enables
-  and uninstalls them through fake `systemctl`/`gnome-extensions`;
+- the extension installer writes the extension, bundled proxy and compiled
+  schema under a temporary HOME and removes them on uninstall, with no
+  systemd or autostart files;
+- the extension starts its proxy on enable, restarts it after a crash, stops
+  it when disabled and routes Shell launches while `route-launches` is on;
 - the proxy takes its upstream from `SSD_DECORATION_UPSTREAM`, refuses its own
-  socket as upstream and serves clients from a systemd-activated socket;
+  socket as upstream and can inherit a supervisor-owned socket;
 - the preferences window builds, each row writes its key, the mode picker
   updates its description and preview drawing, all four previews render
   differently, the per-app rule editor adds, edits, switches and removes

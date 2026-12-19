@@ -16,15 +16,13 @@
 pkgname=ssd-frame
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="GNOME Shell frame for server-side decorations, with a per-user decoration proxy"
+pkgdesc="GNOME Shell frame for server-side decorations, with a bundled decoration proxy"
 arch=('x86_64' 'aarch64')
 url="https://github.com/yilozt/window-tweaks"
 license=('GPL-3.0-only' 'MIT' 'Apache-2.0')
 depends=(
-    'bash'
     'dconf'
     'glib2'
-    'systemd'
 )
 makedepends=(
     'rust'
@@ -32,7 +30,6 @@ makedepends=(
 )
 optdepends=('gnome-shell: the Shell frame extension (window-tweaks@yilozt)')
 install="$pkgname.install"
-backup=('etc/xdg/autostart/ssd-decoration-session-setup.desktop')
 # Rust links with lld. A distro makepkg.conf that enables the optional C `lto`
 # adds -flto=auto to CFLAGS; the uapi crate's small C helper then becomes a GCC
 # LTO object that rust-lld cannot resolve (undefined uapi_black_box). Cargo's
@@ -60,6 +57,7 @@ prepare() {
         tar -C "$_srctree" \
             --exclude=.git \
             --exclude=target \
+            --exclude=extension/bin \
             --exclude=packaging/arch/pkg \
             --exclude=packaging/arch/src \
             -cf - . | tar -C "$srcdir/source" -xf -
@@ -76,16 +74,12 @@ build() {
 package() {
     cd "$srcdir/source"
 
-    # The recipe owns the proxy binary; the session installer stages the
-    # helper, user unit templates, preset, autostart entry, Shell extension,
-    # extension schema and documentation below $pkgdir.
-    install -Dm755 "$srcdir/target/release/ssd-decoration-proxy" \
-        "$pkgdir/usr/bin/ssd-decoration-proxy"
-
-    apps/ssd-decoration-proxy/script/install-session.sh --system \
+    # Stage the Shell extension with its bundled proxy, schema and docs below
+    # $pkgdir. The extension starts and stops the proxy while it is enabled.
+    extension/script/install.sh --system \
         --prefix /usr \
-        --sysconfdir /etc \
-        --destdir "$pkgdir"
+        --destdir "$pkgdir" \
+        --bin "$srcdir/target/release/ssd-decoration-proxy"
 
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
     install -Dm644 wl-proxy/LICENSE-MIT \

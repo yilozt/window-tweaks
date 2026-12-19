@@ -86,8 +86,8 @@ It is deliberately not part of the fast packaging/check-recipes.sh. Run it
 after changing Cargo.lock, the vendor helper or debian/rules; it takes a
 full cold build (several minutes) and uses a scratch CARGO_TARGET_DIR.
 
-The proxy binary and its licenses are listed in install. The session
-integration (helper, systemd user unit templates, preset, autostart entry,
-Shell extension and its schema, and docs) is staged by
-apps/ssd-decoration-proxy/script/install-session.sh from rules. See
-../README.md for the dependency names and the per-user setup boundary.
+The license files are listed in install. The Shell extension with its
+bundled proxy binary, schema and docs is staged by
+extension/script/install.sh from rules. No systemd unit or login autostart
+entry is installed; the extension owns the proxy process. See ../README.md
+for the dependency names and the per-user boundary.

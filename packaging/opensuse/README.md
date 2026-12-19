@@ -1,23 +1,28 @@
 # openSUSE packaging
 
 `packaging/opensuse/ssd-frame.spec` is the openSUSE variant. It uses
-openSUSE package names and ships the same per-user layout as the Fedora RPM
-spec: the `ssd-decoration-proxy` binary, the session helper, systemd **user**
-unit templates, the login setup entry and the `window-tweaks@yilozt` GNOME Shell
-extension with its schema. The dependency mapping from the Fedora spec is:
+openSUSE package names and ships the same layout as the Fedora RPM spec: the
+GNOME Shell extension with its bundled static proxy in
+`bin/ssd-decoration-proxy`, its settings schema and documentation. The
+extension starts and stops its proxy itself; no systemd user unit, user
+preset, login autostart entry or separate session helper is installed.
 
-| Fedora | openSUSE |
+The package dependency names are:
+
+| Purpose | openSUSE |
 | --- | --- |
-| `cargo`, `rust` | `cargo`, `rust` |
-| `pkgconfig` | `pkgconf-pkg-config` |
-| `systemd-rpm-macros` | `systemd-rpm-macros` |
-| `glib2` | `glib2` |
-| `dconf` | `dconf` |
+| build toolchain | `cargo`, `rust`, `pkgconf-pkg-config` |
+| extension schema / GSettings | `glib2`, `dconf` |
+| Shell integration (runtime recommendation) | `gnome-shell` |
 
 The proxy is a pure Rust Wayland client; it links no GTK, libadwaita, DRM,
-GBM, EGL or xkbcommon library, so the recipe does not pull those development
-packages. `gnome-shell` is a runtime recommendation, not a build dependency:
-the chrome is drawn by the extension inside the running Shell.
+GBM, EGL or xkbcommon library. `gnome-shell` is a runtime recommendation, not
+a build dependency: the chrome is drawn by the extension inside the running
+Shell. Each user enables it once with:
+
+```sh
+gnome-extensions enable window-tweaks@yilozt
+```
 
 ## Local osc project and staging
 
@@ -38,10 +43,10 @@ OBS server or sign anything.
 
 `packaging/opensuse/osc/_service` uses `tar_scm`, but every service is
 committed as `mode="disabled"`: there is no public source branch/release for
-the Window Tweaks fork yet, so OBS must not fetch the upstream `wl-proxy` tree by
-mistake. The staged tarball is what would be uploaded. Before enabling the
-service, point `url` and `revision` at a real public branch that contains
-`apps/ssd-decoration-proxy`, `extension/` and this packaging.
+the Window Tweaks fork yet, so OBS must not fetch the upstream `wl-proxy`
+tree by mistake. Before enabling the service, point `url` and `revision` at a
+real public branch that contains `apps/ssd-decoration-proxy`, `extension/`
+and this packaging.
 
 ## Not created here
 
@@ -63,15 +68,9 @@ packaging/opensuse/make-obs-source.sh
 rpmbuild -ba packaging/opensuse/ssd-frame.spec
 ```
 
-The package installs systemd **user** unit templates, a user preset, an
-autostart setup entry and the GNOME Shell extension. It deliberately does not
-enable a system-manager unit. Each user still runs:
-
-```sh
-ssd-decoration-session --setup
-```
-
-at login (the autostart entry does this automatically for GNOME sessions).
+The package installs the extension with its bundled proxy, schema and docs.
+No systemd unit or login autostart entry is created; enabling the extension
+starts its proxy for that user's Shell session.
 
 Known openSUSE-specific work: package name/repository policy, a real `osc`
 project, dependency metadata for non-x86 architectures, and repository

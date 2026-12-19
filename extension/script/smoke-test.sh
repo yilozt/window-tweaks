@@ -30,6 +30,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 RUN_SHELL=$ROOT/extension/test/run-test-shell.sh
 PROBE=$ROOT/target/debug/ssd-decoration-proxy
+export SSD_DECORATION_BIN=$PROBE
 CLIENT=$ROOT/apps/ssd-decoration-proxy/test/test-client
 NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-smoke-$$}
 SIZE=1280x800
@@ -116,6 +117,27 @@ call() {
 # shot_check MODE PNG X Y R G B TOLERANCE - 'pixel' matches, 'avoid' must not.
 shot_check() {
     gjs -m "$HERE/check-shot.gjs" "$@" >/dev/null 2>&1
+}
+
+proxy_pid() {
+    python3 - "$XDG_RUNTIME_DIR" "$PROBE" "${1:-wayland-ssd}" <<'PY'
+import os
+import sys
+runtime, probe, display = sys.argv[1:4]
+for pid in os.listdir('/proc'):
+    if not pid.isdigit():
+        continue
+    try:
+        env = open(f'/proc/{pid}/environ', 'rb').read().split(b'\0')
+        if f'XDG_RUNTIME_DIR={runtime}'.encode() not in env:
+            continue
+        cmd = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\0')
+        if probe.encode() in cmd and b'--listen' in cmd and display.encode() in cmd:
+            print(pid)
+            break
+    except OSError:
+        continue
+PY
 }
 
 stop_all() {
@@ -1958,6 +1980,12 @@ done
 check 'the extension disables cleanly' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -qF '[ssd-frame-shell] disabled' && echo 1 || echo 0)"
+for _ in $(seq 1 50); do
+    [ ! -S "$XDG_RUNTIME_DIR/wayland-ssd" ] && break
+    sleep 0.1
+done
+check 'disabling the extension stops its proxy' \
+    "$([ ! -S "$XDG_RUNTIME_DIR/wayland-ssd" ] && echo 1 || echo 0)"
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'disabling the extension releases the reserved strip' \
     "$([ "$NEW_Y" = $((CURRENT_Y - 37)) ] && echo 1 || echo 0)" \
@@ -1983,6 +2011,13 @@ NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 're-enabling reserves the strip without drift' \
     "$([ "$NEW_Y" = "$CURRENT_Y" ] && echo 1 || echo 0)" \
     "y=$NEW_Y expected=$CURRENT_Y"
+for _ in $(seq 1 50); do
+    [ -S "$XDG_RUNTIME_DIR/wayland-ssd" ] &&
+        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && break
+    sleep 0.1
+done
+check 're-enabling starts the proxy again' \
+    "$("$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)"
 
 echo "== resizing from the edges =="
 call "$HOOK.Focus" probe-default
@@ -2451,7 +2486,8 @@ fi
 sleep 0.5
 
 echo "== upstream selection and socket activation =="
-ORIGINAL_DISPLAY=$(getenv WAYLAND_DISPLAY)
+ORIGINAL_DISPLAY=$(sed -n 's/.*\[ssd-frame-shell\] proxy started .* (wayland-ssd -> \(.*\))$/\1/p' "$LOG" | tail -n 1)
+[ -n "$ORIGINAL_DISPLAY" ] || ORIGINAL_DISPLAY=$(getenv WAYLAND_DISPLAY)
 
 # The listening socket is never a valid upstream: the proxy would connect to
 # its own acceptor. The guard runs before binding, so the name stays free.
@@ -2581,54 +2617,18 @@ check 'the activated proxy leaves the socket to systemd' \
     "$([ -S "$XDG_RUNTIME_DIR/$ACTIVATED" ] && echo 1 || echo 0)"
 rm -f "$XDG_RUNTIME_DIR/$ACTIVATED"
 
-echo "== session helper =="
-ORIGINAL_DISPLAY=$(getenv WAYLAND_DISPLAY)
-check 'the proxy check rejects a missing socket' \
-    "$("$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 0 || echo 1)"
-MARK=$(wc -l < "$LOG")
-SSD_DECORATION_BIN=$PROBE apps/ssd-decoration-proxy/script/ssd-decoration-session \
-    --setup >"$STATE/session-setup.log" 2>&1
-for _ in $(seq 1 50); do
-    [ -S "$XDG_RUNTIME_DIR/wayland-ssd" ] && break
-    sleep 0.1
-done
-check 'the session helper starts the listening proxy' \
+echo "== extension-managed proxy =="
+check 'the extension started the listening proxy' \
     "$([ -S "$XDG_RUNTIME_DIR/wayland-ssd" ] && echo 1 || echo 0)"
-check 'the listening proxy answers the connectivity check' \
+check 'the extension proxy answers the connectivity check' \
     "$("$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)"
-check 'the session helper records the service upstream' \
-    "$([ "$(cat "$XDG_RUNTIME_DIR/ssd-decoration-session/env" 2>/dev/null)" = \
-        "SSD_DECORATION_UPSTREAM=$WAYLAND_DISPLAY" ] && echo 1 || echo 0)"
 for _ in $(seq 1 50); do
     [ "$(getenv WAYLAND_DISPLAY)" = wayland-ssd ] && break
     sleep 0.2
 done
-check 'the extension routes new launches at the proxy' \
+check 'the extension routes new launches at its proxy' \
     "$([ "$(getenv WAYLAND_DISPLAY)" = wayland-ssd ] && echo 1 || echo 0)" \
     "display=$(getenv WAYLAND_DISPLAY)"
-SSD_DECORATION_BIN=$PROBE \
-SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
-    setsid apps/ssd-decoration-proxy/script/ssd-decoration-session \
-    --run -- "$CLIENT" >"$STATE/session-client.log" 2>&1 &
-SESSION_CLIENT_PID=$!
-WINDOWS=0
-for _ in $(seq 1 100); do
-    WINDOWS=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
-    [ "$WINDOWS" -ge 1 ] && break
-    sleep 0.1
-done
-SESSION_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["tag"] == "ssd-frame:ssd"), "")' 2>/dev/null || true)
-check 'a client launched through the helper is tagged' \
-    "$([ "$SESSION_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${SESSION_TAG:-none}"
-for _ in $(seq 1 30); do
-    tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && break
-    sleep 0.1
-done
-check 'the helper client is decorated' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
-call "$HOOK.WindowClose" probe-default
-kill "$SESSION_CLIENT_PID" 2>/dev/null || true
-sleep 0.3
 
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks route-launches false
 for _ in $(seq 1 50); do
@@ -2637,7 +2637,7 @@ for _ in $(seq 1 50); do
 done
 check 'turning launch routing off restores the Shell display' \
     "$([ "$(getenv WAYLAND_DISPLAY)" = "$ORIGINAL_DISPLAY" ] && echo 1 || echo 0)" \
-    "display=$(getenv WAYLAND_DISPLAY)"
+    "display=$(getenv WAYLAND_DISPLAY) expected=$ORIGINAL_DISPLAY"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks route-launches true
 for _ in $(seq 1 50); do
     [ "$(getenv WAYLAND_DISPLAY)" = wayland-ssd ] && break
@@ -2668,54 +2668,33 @@ check 'the Shell decorates a launched client' \
 call "$HOOK.WindowClose" probe-default
 sleep 0.3
 
-apps/ssd-decoration-proxy/script/ssd-decoration-session --stop \
-    >/dev/null 2>&1 || true
-for _ in $(seq 1 50); do
-    [ "$(getenv WAYLAND_DISPLAY)" = "$ORIGINAL_DISPLAY" ] && break
-    sleep 0.2
+PROXY_OLD=$(proxy_pid wayland-ssd)
+check 'the extension proxy is a child of the Shell session' \
+    "$([ -n "$PROXY_OLD" ] && echo 1 || echo 0)"
+if [ -n "$PROXY_OLD" ]; then
+    kill -9 "$PROXY_OLD" 2>/dev/null || true
+fi
+PROXY_NEW=
+for _ in $(seq 1 100); do
+    PROXY_NEW=$(proxy_pid wayland-ssd)
+    if [ -n "$PROXY_NEW" ] && [ "$PROXY_NEW" != "$PROXY_OLD" ] &&
+        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.1
 done
-check 'stopping the proxy restores the Shell display' \
-    "$([ "$(getenv WAYLAND_DISPLAY)" = "$ORIGINAL_DISPLAY" ] && echo 1 || echo 0)" \
-    "display=$(getenv WAYLAND_DISPLAY)"
-
-# A crashed proxy leaves its socket file behind. The next liveness probe must
-# stop routing instead of sending launches to a dead socket.
-SSD_DECORATION_BIN=$PROBE apps/ssd-decoration-proxy/script/ssd-decoration-session \
-    --setup >"$STATE/session-restart.log" 2>&1
-for _ in $(seq 1 50); do
-    [ -S "$XDG_RUNTIME_DIR/wayland-ssd" ] &&
-        [ "$(getenv WAYLAND_DISPLAY)" = wayland-ssd ] && break
-    sleep 0.2
-done
-check 'the restarted proxy routes launches again' \
-    "$([ "$(getenv WAYLAND_DISPLAY)" = wayland-ssd ] && echo 1 || echo 0)" \
-    "display=$(getenv WAYLAND_DISPLAY)"
-PROXY_PID=$(cat "$XDG_RUNTIME_DIR/ssd-decoration-session/pid" 2>/dev/null ||
-    true)
-[ -n "$PROXY_PID" ] && kill -9 "$PROXY_PID" 2>/dev/null || true
-for _ in $(seq 1 50); do
-    [ "$(getenv WAYLAND_DISPLAY)" = "$ORIGINAL_DISPLAY" ] && break
-    sleep 0.2
-done
-check 'a crashed proxy restores the Shell display' \
-    "$([ "$(getenv WAYLAND_DISPLAY)" = "$ORIGINAL_DISPLAY" ] && echo 1 || echo 0)" \
-    "display=$(getenv WAYLAND_DISPLAY)"
-UPSTREAM=$(cat "$XDG_RUNTIME_DIR/ssd-decoration-session/upstream")
-FALLBACK=$(SSD_DECORATION_BIN=$PROBE \
-    apps/ssd-decoration-proxy/script/ssd-decoration-session --print-env)
-check 'the session helper falls back to Mutter at a stale socket' \
-    "$(printf '%s\n' "$FALLBACK" | grep -qF "WAYLAND_DISPLAY=$UPSTREAM" &&
-        echo 1 || echo 0)" "${FALLBACK:-empty}"
-apps/ssd-decoration-proxy/script/ssd-decoration-session --stop \
-    >/dev/null 2>&1 || true
+check 'the extension restarts a crashed proxy' \
+    "$([ -n "$PROXY_NEW" ] && [ "$PROXY_NEW" != "$PROXY_OLD" ] &&
+        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)" \
+    "old=${PROXY_OLD:-none} new=${PROXY_NEW:-none}"
 sleep 0.3
 
-echo "== session installer =="
-if "$ROOT/apps/ssd-decoration-proxy/script/check-install.sh" \
+echo "== extension installer =="
+if "$ROOT/extension/script/check-install.sh" \
     >"$STATE/install-check.log" 2>&1; then
-    check 'the session installer installs and uninstalls its files' 1
+    check 'the extension installer installs and uninstalls its files' 1
 else
-    check 'the session installer installs and uninstalls its files' 0
+    check 'the extension installer installs and uninstalls its files' 0
     cat "$STATE/install-check.log"
 fi
 

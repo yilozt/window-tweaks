@@ -5,7 +5,7 @@
 # extension. The headless smoke test covers the frame itself; this checks the
 # live pieces it cannot reach: the running Shell version, the enabled
 # extension, the readiness marker it refreshes, the published window list and
-# the session proxy route. It changes nothing.
+# the proxy the extension starts itself. It changes nothing.
 #
 # Usage:
 #   extension/script/check-session.sh
@@ -157,34 +157,35 @@ if [ "${DECORATED:-0}" -gt 0 ]; then
         "decorated=$DECORATED of ${TOTAL:-0}"
 else
     skip 'at least one open window carries the Shell frame' \
-        "open an SSD app with ssd-decoration-session --run -- <app>"
+        'open an SSD app'
 fi
 
-if command -v ssd-decoration-proxy >/dev/null 2>&1; then
+PROXY=${SSD_DECORATION_BIN:-}
+if [ -z "$PROXY" ]; then
+    for dir in "${XDG_DATA_HOME:-$HOME/.local/share}" \
+        ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
+        candidate=$dir/gnome-shell/extensions/$UUID/bin/ssd-decoration-proxy
+        if [ -x "$candidate" ]; then
+            PROXY=$candidate
+            break
+        fi
+    done
+fi
+if [ -n "$PROXY" ] && [ -x "$PROXY" ]; then
     if [ -S "$SOCKET" ]; then
-        if ssd-decoration-proxy --check --display wayland-ssd >/dev/null 2>&1; then
-            check 'the session proxy answers on wayland-ssd' 1
+        if "$PROXY" --check --display wayland-ssd >/dev/null 2>&1; then
+            check 'the extension proxy answers on wayland-ssd' 1
         else
-            check 'the session proxy answers on wayland-ssd' 0 \
-                'stale socket; run ssd-decoration-session --stop and log in again'
+            check 'the extension proxy answers on wayland-ssd' 0 \
+                'stale socket; disable and re-enable the extension'
         fi
     else
-        skip 'the session proxy answers on wayland-ssd' \
-            'socket not set up; run install-session.sh --enable'
+        check 'the extension proxy answers on wayland-ssd' 0 \
+            'socket not created; the extension did not start its proxy'
     fi
 else
-    skip 'the session proxy answers on wayland-ssd' \
-        'ssd-decoration-proxy is not in PATH'
-fi
-
-if command -v ssd-decoration-session >/dev/null 2>&1; then
-    STATUS=$(ssd-decoration-session --status 2>&1)
-    echo "$STATUS" | sed 's/^/   /'
-    check 'the session helper reports its display' \
-        "$(echo "$STATUS" | grep -q '^upstream=' && echo 1 || echo 0)"
-else
-    skip 'the session helper reports its display' \
-        'ssd-decoration-session is not in PATH'
+    skip 'the extension proxy answers on wayland-ssd' \
+        'bundled ssd-decoration-proxy binary not found'
 fi
 
 echo

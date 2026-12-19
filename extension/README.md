@@ -97,7 +97,7 @@ Current behaviour:
 - frame follows the window on move/resize, hides in the overview, when
   minimized, fullscreen, off the active workspace, and in the same turn the
   client actor is hidden or shown; active workspace changes also re-sync and
-  restack every frame. The normal reserved titlebar itself extends 2 px below
+  restack every frame. The normal reserved titlebar itself extends 1 px below
   its strip and sits above the client, so its background covers the top of
   the content: the sampled colour with `auto-colors` and the theme headerbar
   background without it. No separate overlap actor is painted, and the theme
@@ -339,7 +339,7 @@ decoration proxy around the bundled GTK client and checks:
 - a left/right or top/bottom half-tiled window, a maximized window and a
   snapped window all hide their titlebar; tiled and maximized windows draw a
   square frame and restore the radius when the flags clear;
-- the reserved titlebar keeps its own background across the 2 px it extends
+- the reserved titlebar keeps its own background across the 1 px it extends
   over the content and draws the theme headerbar separator 1 px logical at its
   bottom; the gtk.css headerbar text colour drives the control circles, high
   contrast uses its border, and switching the Shell

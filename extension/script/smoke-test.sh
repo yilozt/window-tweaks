@@ -399,8 +399,8 @@ NONSAMPLED_BAR=$(field 'next((f.get("titlebar_height") for f in d.get("frames", 
 NONSAMPLED_ACTOR=$(field 'next((f.get("titlebar_actor_height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
 NONSAMPLED_OVERLAP=$(field 'next((f.get("titlebar_overlap") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
 NONSAMPLED_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d.get("frames", []) if f["title"] == "probe-default"), "")')
-check 'the non-sampled titlebar covers the 2 px overlap itself' \
-    "$([ "$NONSAMPLED_OVERLAP" = 2 ] &&
+check 'the non-sampled titlebar covers the 1 px overlap itself' \
+    "$([ "$NONSAMPLED_OVERLAP" = 1 ] &&
         [ "$NONSAMPLED_ACTOR" = $((NONSAMPLED_BAR + NONSAMPLED_OVERLAP)) ] &&
         echo 1 || echo 0)" \
     "bar=$NONSAMPLED_BAR actor=$NONSAMPLED_ACTOR overlap=$NONSAMPLED_OVERLAP"
@@ -1061,8 +1061,8 @@ SAMPLE_FRAME_BAR=$(field 'next((f.get("titlebar_height") for f in d.get("frames"
 SAMPLE_BAR_OVERLAP=$(field 'next((f.get("titlebar_overlap", 0) for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
 SAMPLE_WIN_H=$(field 'd["windows"][0]["frame_rect"]["height"]')
 SAMPLE_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'the reserved titlebar overlaps the content by 2 px' \
-    "$([ "$SAMPLE_BAR_OVERLAP" = 2 ] && echo 1 || echo 0)" \
+check 'the reserved titlebar overlaps the content by 1 px' \
+    "$([ "$SAMPLE_BAR_OVERLAP" = 1 ] && echo 1 || echo 0)" \
     "overlap=${SAMPLE_BAR_OVERLAP:-none}"
 SAMPLE_ACTOR_H=$(field 'next((f.get("titlebar_actor_height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
 SAMPLE_OVERLAP_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d.get("frames", []) if f["title"] == "probe-default"), "")')

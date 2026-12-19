@@ -436,9 +436,9 @@ The frame is an St actor, not a window:
   directly above the client actor instead, so its strip paints over the
   content and stays clickable.
 
-The reserved titlebar extends two stage pixels below its reserved strip and
-sits above the client actor, so its own background covers the top two pixels
-of the client content. In the normal shape that is the sampled bar colour when
+The reserved titlebar extends one stage pixel below its reserved strip and
+sits above the client actor, so its own background covers the top pixel of the
+client content. In the normal shape that is the sampled bar colour when
 sampling is on and the theme headerbar background when it is off; there is no
 separate overlap actor. The theme headerbar separator stays aligned with the
 theme as a 1 px logical `border-bottom` line at the bottom of the extended
@@ -979,7 +979,7 @@ Acceptance:
   per-app rule that selects one of the modes, the workspace-slide decoration
   group aligned and stacked with the window clone, the overview previews
   replacing the plain clone with the aligned client + frame + chrome composite
-  group and destroying the group again on leaving the overview, the 2 px
+  group and destroying the group again on leaving the overview, the 1 px
   titlebar extension over the content, colour sampling of
   a live window and the theme-shifted rim, flat sidebar + divider + content top
   edges in LTR and RTL that keep the reserved strip, partition the titlebar

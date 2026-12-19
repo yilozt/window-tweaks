@@ -30,10 +30,10 @@ import {sampleWindowTop} from './windowColors.js';
 export const TAG_SSD = 'ssd-frame:ssd';
 export const TAG_CSD = 'ssd-frame:csd';
 export const TITLEBAR_HEIGHT = 37;
-// A few stage pixels of overlap into the content column, so a fractional
+// One stage pixel of overlap into the content column, so a fractional
 // scale/allocation rounding seam cannot leave a 1 px desktop gap between the
 // titlebar and the client below it.
-const TITLEBAR_OVERLAP = 2;
+const TITLEBAR_OVERLAP = 1;
 
 const SAMPLE_DELAY_MS = 300;
 const SAMPLE_RETRY_MS = 600;

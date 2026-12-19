@@ -134,7 +134,6 @@ extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 8 checks
 extension/script/latency-check.sh    # native vs the proxy route
 extension/script/check-session.sh    # live session: extension, marker, route
-packaging/check-recipes.sh           # distribution recipes
 ```
 
 The tests start their own headless GNOME Shell, D-Bus session, runtime dir and
@@ -155,7 +154,6 @@ prints that checklist.
   distribution packaging.
 - [`extension/README.md`](extension/README.md) — extension behaviour,
   settings, install and test details.
-- [`packaging/README.md`](packaging/README.md) — distribution recipes.
 
 ## License
 

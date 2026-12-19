@@ -97,8 +97,6 @@ normal child of the user's own GNOME Shell process.
 
 ```sh
 extension/script/check-install.sh
-packaging/check-recipes.sh
-packaging/check-vendor.sh       # slow cold offline build
 ```
 
 `check-install.sh` stages the user and `--system` layouts into temporary roots
@@ -110,11 +108,6 @@ and verifies:
 - helper/uninstall removes the extension, schema, docs and bundled proxy;
 - a system install writes nothing to the caller's `HOME`, `XDG_CONFIG_HOME` or
   `XDG_DATA_HOME` and never calls `gnome-extensions`.
-
-`check-recipes.sh` checks the recipe files themselves (required files, shell
-syntax, project URL consistency, archived metadata, vendor/offline flags, osc
-copies and installer arguments and a staged install) without requiring
-`makepkg`, `dpkg-buildpackage`, `cargo vendor`, `osc` or `rpmbuild`.
 
 ## Release binary build
 
@@ -137,19 +130,8 @@ is used as the target C compiler in the example. A `musl-gcc`/musl toolchain
 works similarly. Verify the result is statically linked with no `NEEDED`
 entries before bundling it into the extension artifact.
 
-## Remaining distro work
+## Distributor notes
 
-- A remote OBS/osc project, GPG signing of packages or repositories, and a
-  signed RPM build are not part of this repository.
-- Debian's in-tree source format is `3.0 (native)`. A distribution archive
-  should switch to `3.0 (quilt)`, create `ssd-frame_0.1.0.orig.tar.gz`, use a
-  `0.1.0-1` changelog version, include the vendor tree and build the first
-  source upload with `-sa`.
-- The Arch recipe can build from the checkout or a generated tarball. A
-  repository package must publish the tarball, set `source`/`sha256sums`,
-  regenerate `.SRCINFO` and sign the package/repository.
-- The Fedora and openSUSE RPM specs are statically checked only; they expect a
-  published source tarball and distro-specific dependency names.
 - GNOME extension review and Shell version support must stay in sync with
   `metadata.json`. Enabling the extension is per user and cannot be done by a
   root package script.

@@ -1,7 +1,0 @@
--------------------------------------------------------------------
-Mon Oct 26 04:00:00 UTC 2026 - packaging@window-tweaks.invalid
-
-- Initial openSUSE package for ssd-frame 0.1.0.
-- Ship the Shell extension with its bundled static decoration proxy, schema
-  and documentation. No systemd unit or login autostart entry is installed;
-  the extension starts and stops its proxy itself.

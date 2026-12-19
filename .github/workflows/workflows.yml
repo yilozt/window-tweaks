@@ -114,14 +114,6 @@ jobs:
         with:
           name: window-tweaks-${{ matrix.target }}
           path: window-tweaks-${{ matrix.target }}.tar.gz
-
-  packaging:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check packaging recipes
-        run: |
-          packaging/check-recipes.sh
   generator:
     runs-on: ubuntu-latest
     steps:

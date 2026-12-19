@@ -1,10 +1,21 @@
 // Start and supervise the decoration proxy from inside the Shell extension.
 //
-// The extension owns the proxy process for the whole time it is enabled:
-// the proxy listens on $XDG_RUNTIME_DIR/<display> (wayland-ssd by default),
-// connects to Mutter's original display, and exits when this extension is
-// disabled or the Shell process dies. No systemd user unit or login autostart
-// entry is involved.
+// The proxy listens on $XDG_RUNTIME_DIR/<display> (wayland-ssd by default)
+// and connects to Mutter's original display. It moves out of Mutter's way
+// while advertising server-side decorations to its clients.
+//
+// The proxy is also every connected client's Wayland display: a client is
+// connected to the proxy socket, not directly to Mutter. Killing the proxy
+// closes every connection and terminates every SSD application. A confirmed
+// disable therefore stops the proxy after the user has seen the managed apps
+// and confirmed closing them. A disable that bypasses that confirmation (for
+// example Shell shutdown, a session-mode change or another extension's
+// rebase) only detaches: the supervisor stays alive so connected clients are
+// not silently killed, new clients negotiate CSD because the readiness marker
+// is gone, and open SSD windows regain their frame on the next enable. A
+// crashed proxy is still restarted with bounded backoff.
+// `--exit-with-parent` ends the child when GNOME Shell itself exits, which
+// ends the Wayland session anyway.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -39,20 +50,20 @@ export function proxyBinary(extensionPath) {
     return null;
 }
 
-export class SessionProxy {
-    /**
-     * @param {string} extensionPath extension directory containing bin/
-     * @param {string|null} upstream Mutter's WAYLAND_DISPLAY before routing
-     */
-    constructor(extensionPath, upstream) {
+/**
+ * One proxy supervisor per Shell process. It is intentionally module state,
+ * not an extension instance field: the Wayland connections owned by the
+ * proxy outlive any one enable/disable cycle of the extension.
+ */
+class ProxySupervisor {
+    constructor(extensionPath, upstream, display) {
         this._extensionPath = extensionPath;
         this._upstream = upstream;
-        this._display = proxyDisplay();
+        this._display = display;
         this._proc = null;
-        this._stopping = false;
-        this._destroyed = false;
         this._restartId = 0;
         this._restartDelay = RESTART_MIN_MS;
+        this._stopping = false;
         this._stopTimerId = 0;
     }
 
@@ -61,9 +72,13 @@ export class SessionProxy {
         return runtime ? GLib.build_filenamev([runtime, this._display]) : null;
     }
 
-    start() {
-        if (this._destroyed || this._proc || this._stopping)
+    ensure() {
+        if (this._proc || this._restartId)
             return;
+        this._spawn();
+    }
+
+    _spawn() {
         if (!this._upstream || this._upstream === this._display) {
             console.log('[ssd-frame-shell] proxy not started: ' +
                 `invalid upstream display "${this._upstream ?? ''}"`);
@@ -93,39 +108,6 @@ export class SessionProxy {
             console.log(`[ssd-frame-shell] could not start proxy: ${e}`);
             this._scheduleRestart();
         }
-    }
-
-    _onExit(proc, result) {
-        try {
-            proc.wait_finish(result);
-        } catch (_e) {
-            // killed or already reaped
-        }
-        if (this._proc !== proc)
-            return;
-        this._proc = null;
-        if (this._stopTimerId) {
-            GLib.source_remove(this._stopTimerId);
-            this._stopTimerId = 0;
-        }
-        if (this._destroyed || this._stopping) {
-            this._removeSocket();
-            return;
-        }
-        console.log('[ssd-frame-shell] proxy exited; restarting');
-        this._scheduleRestart();
-    }
-
-    _scheduleRestart() {
-        if (this._destroyed || this._stopping || this._restartId)
-            return;
-        const delay = this._restartDelay;
-        this._restartDelay = Math.min(delay * 2, RESTART_MAX_MS);
-        this._restartId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
-            this._restartId = 0;
-            this.start();
-            return GLib.SOURCE_REMOVE;
-        });
     }
 
     _removeSocket() {
@@ -166,7 +148,7 @@ export class SessionProxy {
                 STOP_GRACE_MS, () => {
                     this._stopTimerId = 0;
                     try {
-                        proc.force_exit();
+                        this._proc?.force_exit();
                     } catch (_e) {
                         // already gone
                     }
@@ -175,8 +157,91 @@ export class SessionProxy {
         }
     }
 
+    _onExit(proc, result) {
+        try {
+            proc.wait_finish(result);
+        } catch (_e) {
+            // killed or already reaped
+        }
+        if (this._proc !== proc)
+            return;
+        this._proc = null;
+        if (this._stopTimerId) {
+            GLib.source_remove(this._stopTimerId);
+            this._stopTimerId = 0;
+        }
+        if (this._stopping) {
+            // Remove the stale socket only when no replacement supervisor
+            // owns the name; a re-enable may already be starting a new proxy.
+            if (!supervisor)
+                this._removeSocket();
+            return;
+        }
+        console.log('[ssd-frame-shell] proxy exited; restarting');
+        this._scheduleRestart();
+    }
+
+    _scheduleRestart() {
+        if (this._restartId)
+            return;
+        const delay = this._restartDelay;
+        this._restartDelay = Math.min(delay * 2, RESTART_MAX_MS);
+        this._restartId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
+            this._restartId = 0;
+            this.ensure();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+}
+
+let supervisor = null;
+
+/**
+ * Stop the supervised proxy and close every connected SSD client. Used only
+ * after the user confirmed the disable dialog; the clients lose their Wayland
+ * display connection by design.
+ */
+export function stopSessionProxy() {
+    const current = supervisor;
+    supervisor = null;
+    current?.stop();
+}
+
+export class SessionProxy {
+    /**
+     * @param {string} extensionPath extension directory containing bin/
+     * @param {string|null} upstream Mutter's WAYLAND_DISPLAY before routing
+     */
+    constructor(extensionPath, upstream) {
+        this._extensionPath = extensionPath;
+        this._upstream = upstream;
+        this._display = proxyDisplay();
+        this._destroyed = false;
+    }
+
+    start() {
+        if (this._destroyed)
+            return;
+        if (supervisor) {
+            console.log('[ssd-frame-shell] proxy already running ' +
+                `(${this._display} -> ${this._upstream})`);
+            supervisor.ensure();
+            return;
+        }
+        supervisor = new ProxySupervisor(this._extensionPath, this._upstream,
+            this._display);
+        supervisor.ensure();
+    }
+
+    /**
+     * Detach from the proxy without stopping it when a disable bypassed the
+     * confirmation dialog. Connected clients keep their Wayland connection;
+     * with the readiness marker removed, clients that connect while the
+     * extension is disabled negotiate CSD, and open SSD windows get their
+     * Shell frame back on the next enable.
+     */
     destroy() {
         this._destroyed = true;
-        this.stop();
+        console.log('[ssd-frame-shell] proxy kept alive for connected clients');
     }
 }

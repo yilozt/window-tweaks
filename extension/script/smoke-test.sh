@@ -52,9 +52,12 @@ OVERRIDE_CLIENT_PID=
 CLIENT_CSD_PID=
 CLIENT_SSD_PID=
 CSD_SQUARE_PID=
+DISABLE_CLIENT_PID=
+RELAUNCHED_PID=
 STARTED=0
 STARTED_NOEXT=0
 STARTED_LATE=0
+STARTED_DISABLE=0
 CHECKS=0
 FAILURES=0
 
@@ -112,6 +115,12 @@ getenv() {
 call() {
     gdbus call --session --dest org.gnome.Shell --object-path "$HOOK_PATH" \
         --method "$1" "${@:2}" >/dev/null
+}
+
+click_dialog() {
+    gdbus call --session --dest org.gnome.Shell --object-path "$HOOK_PATH" \
+        --method "$HOOK.ClickDialogButton" "$1" 2>/dev/null |
+        grep -q 'true'
 }
 
 # shot_check MODE PNG X Y R G B TOLERANCE - 'pixel' matches, 'avoid' must not.
@@ -195,15 +204,22 @@ PROBE4_PID=
         kill "$OVERRIDE_CLIENT_PID" 2>/dev/null
         OVERRIDE_CLIENT_PID=
     fi
-    for pid in "$CLIENT_CSD_PID" "$CLIENT_SSD_PID" "$CSD_SQUARE_PID"; do
+    for pid in "$CLIENT_CSD_PID" "$CLIENT_SSD_PID" "$CSD_SQUARE_PID" \
+        "$DISABLE_CLIENT_PID" "$RELAUNCHED_PID"; do
         [ -n "$pid" ] && kill "$pid" 2>/dev/null
     done
     CLIENT_CSD_PID=
     CLIENT_SSD_PID=
     CSD_SQUARE_PID=
+    DISABLE_CLIENT_PID=
+    RELAUNCHED_PID=
     if [ "$STARTED_LATE" = 1 ]; then
         "$RUN_SHELL" --name "$LATE_NAME" --stop >/dev/null 2>&1
         STARTED_LATE=0
+    fi
+    if [ "$STARTED_DISABLE" = 1 ]; then
+        "$RUN_SHELL" --name "$DISABLE_NAME" --stop >/dev/null 2>&1
+        STARTED_DISABLE=0
     fi
 }
 trap stop_all EXIT INT TERM HUP
@@ -243,6 +259,8 @@ NOEXT_NAME=$NAME-noext
 NOEXT_STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}-noext
 LATE_NAME=$NAME-late
 LATE_STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}-late
+DISABLE_NAME=$NAME-disable
+DISABLE_STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}-disable
 
 case "$STATE" in
     /*) ;;
@@ -2031,57 +2049,6 @@ WV_ANIM_BACK=$(field '(lambda a: 1 if a and a.get("groups_seen", 0) > 0 and a.ge
 check 'the returning slide carries the aligned frame and chrome too' \
     "$WV_ANIM_BACK" "animation=$(field 'str(d.get("workspace_animation"))')"
 
-echo "== disabling and re-enabling the extension =="
-CURRENT_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-MARK=$(wc -l < "$LOG")
-gnome-extensions disable "$EXT_UUID"
-for _ in $(seq 1 50); do
-    tail -n +$((MARK + 1)) "$LOG" |
-        grep -qF '[ssd-frame-shell] disabled' && break
-    sleep 0.1
-done
-check 'the extension disables cleanly' \
-    "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -qF '[ssd-frame-shell] disabled' && echo 1 || echo 0)"
-for _ in $(seq 1 50); do
-    [ ! -S "$XDG_RUNTIME_DIR/wayland-ssd" ] && break
-    sleep 0.1
-done
-check 'disabling the extension stops its proxy' \
-    "$([ ! -S "$XDG_RUNTIME_DIR/wayland-ssd" ] && echo 1 || echo 0)"
-NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'disabling the extension releases the reserved strip' \
-    "$([ "$NEW_Y" = $((CURRENT_Y - 37)) ] && echo 1 || echo 0)" \
-    "y=$NEW_Y expected=$((CURRENT_Y - 37))"
-check 'disabling logs no JS error' \
-    "$(! tail -n +$((MARK + 1)) "$LOG" | grep -qE 'JS ERROR|CRITICAL.*ssd-frame-shell' && echo 1 || echo 0)"
-check 'disabling removes the published window list' \
-    "$([ ! -e "$WINDOW_FILE" ] && echo 1 || echo 0)"
-
-MARK=$(wc -l < "$LOG")
-gnome-extensions enable "$EXT_UUID"
-for _ in $(seq 1 50); do
-    tail -n +$((MARK + 1)) "$LOG" |
-        grep -qF '[ssd-frame-shell] enabled' && break
-    sleep 0.1
-done
-FRAMES=$(tail -n +$((MARK + 1)) "$LOG" | grep -c 'decorate')
-check 'the extension can be enabled again' \
-    "$([ "$FRAMES" -ge 1 ] && echo 1 || echo 0)" "frames=$FRAMES"
-check 're-enabling decorates the window exactly once' \
-    "$([ "$FRAMES" = 1 ] && echo 1 || echo 0)" "frames=$FRAMES"
-NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 're-enabling reserves the strip without drift' \
-    "$([ "$NEW_Y" = "$CURRENT_Y" ] && echo 1 || echo 0)" \
-    "y=$NEW_Y expected=$CURRENT_Y"
-for _ in $(seq 1 50); do
-    [ -S "$XDG_RUNTIME_DIR/wayland-ssd" ] &&
-        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && break
-    sleep 0.1
-done
-check 're-enabling starts the proxy again' \
-    "$("$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)"
-
 echo "== resizing from the edges =="
 call "$HOOK.Focus" probe-default
 sleep 0.4
@@ -2873,6 +2840,272 @@ PROBE5_PID=
 sleep 0.3
 "$RUN_SHELL" --name "$LATE_NAME" --stop >/dev/null 2>&1
 STARTED_LATE=0
+
+echo "== disable confirmation with connected SSD clients =="
+mkdir -p "$DISABLE_STATE/data/applications" || die "cannot stage the desktop entry"
+cat > "$DISABLE_STATE/data/applications/org.example.SsdProbeTest.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Probe Client
+Exec=env SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 SSD_DECORATION_TEST_NAME=probe-reopen $CLIENT
+Terminal=false
+EOF
+SSD_FRAME_TEST_HOOK=1 \
+SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
+SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
+SSD_DECORATION_BIN=$PROBE \
+SSD_FRAME_TEST_REVALIDATE_SECONDS=2 \
+    "$RUN_SHELL" --name "$DISABLE_NAME" --size "$SIZE" >/dev/null ||
+    die "the disable-confirmation shell did not start"
+STARTED_DISABLE=1
+# shellcheck disable=SC1090
+. "$DISABLE_STATE/env.sh"
+D_LOG=$DISABLE_STATE/shell.log
+D_READY=$DISABLE_STATE/ssd-frame-shell-ready
+D_WINDOWS=$DISABLE_STATE/ssd-frame-windows.json
+D_SOCKET=$XDG_RUNTIME_DIR/wayland-ssd
+for _ in $(seq 1 100); do
+    grep -qF '[ssd-frame-shell] enabled' "$D_LOG" &&
+        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && break
+    sleep 0.1
+done
+check 'the disable test shell starts with its proxy' \
+    "$(grep -qF '[ssd-frame-shell] enabled' "$D_LOG" &&
+        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)"
+
+WAYLAND_DISPLAY=wayland-ssd \
+SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
+SSD_DECORATION_TEST_NAME=probe-ssd \
+    setsid "$CLIENT" >"$DISABLE_STATE/client-ssd.log" 2>&1 &
+DISABLE_CLIENT_PID=$!
+for _ in $(seq 1 100); do
+    [ "$(field 'sum(1 for w in d["windows"] if w["title"] == "probe-ssd")' \
+        2>/dev/null || echo 0)" = 1 ] && break
+    sleep 0.1
+done
+check 'a client on the extension proxy maps in the disable test shell' \
+    "$([ "$(field 'sum(1 for w in d["windows"] if w["title"] == "probe-ssd")')" = 1 ] &&
+        echo 1 || echo 0)"
+for _ in $(seq 1 80); do
+    [ "$(field 'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-ssd")' \
+        2>/dev/null || echo 0)" = 1 ] && break
+    sleep 0.1
+done
+D_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["title"] == "probe-ssd"), "")')
+D_Y=$(field 'next(w["frame_rect"]["y"] for w in d["windows"] if w["title"] == "probe-ssd")')
+D_PROXY_BEFORE=$(proxy_pid wayland-ssd)
+check 'the managed client is tagged and decorated' \
+    "$([ "$D_TAG" = ssd-frame:ssd ] && [ -n "$D_PROXY_BEFORE" ] &&
+        [ "$(field 'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-ssd")')" = 1 ] &&
+        echo 1 || echo 0)" "tag=${D_TAG:-none}"
+
+D_MARK=$(wc -l < "$D_LOG")
+gnome-extensions disable "$EXT_UUID" >"$DISABLE_STATE/disable-1.log" 2>&1 || true
+for _ in $(seq 1 50); do
+    [ "$(field 'd.get("dialog", {}).get("visible", False)' 2>/dev/null)" = True ] &&
+        break
+    sleep 0.1
+done
+check 'disabling opens the confirmation dialog' \
+    "$([ "$(field 'd.get("dialog", {}).get("visible", False)')" = True ] &&
+        echo 1 || echo 0)"
+D_LABELS=$(field '"|".join(d.get("dialog", {}).get("labels", []))')
+D_BUTTONS=$(field '"|".join(d.get("dialog", {}).get("buttons", []))')
+check 'the dialog warns that managed SSD apps will be closed' \
+    "$(printf '%s' "$D_LABELS" |
+        grep -qF 'Disable Window Tweaks?' &&
+        printf '%s' "$D_LABELS" |
+            grep -qF 'Applications using the Shell frame' &&
+        printf '%s' "$D_LABELS" | grep -qF 'Save your work' &&
+        echo 1 || echo 0)" "$D_LABELS"
+check 'the dialog lists the managed application' \
+    "$(printf '%s' "$D_LABELS" | grep -qF 'probe-ssd' && echo 1 || echo 0)" \
+    "$D_LABELS"
+check 'the dialog offers cancel, close and reopen choices' \
+    "$(printf '%s' "$D_BUTTONS" | grep -qF 'Cancel' &&
+        printf '%s' "$D_BUTTONS" | grep -qF 'Close and Disable' &&
+        printf '%s' "$D_BUTTONS" | grep -qF 'Reopen and Disable' &&
+        echo 1 || echo 0)" "$D_BUTTONS"
+sleep 0.5
+check 'the confirmation keeps the extension enabled while waiting' \
+    "$(! tail -n +$((D_MARK + 1)) "$D_LOG" |
+        grep -qF '[ssd-frame-shell] disabled' &&
+        gsettings get org.gnome.shell enabled-extensions |
+            grep -qF "$EXT_UUID" && echo 1 || echo 0)"
+check 'the unconfirmed disable keeps the proxy and client alive' \
+    "$([ "$(proxy_pid wayland-ssd)" = "$D_PROXY_BEFORE" ] &&
+        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 &&
+        kill -0 "$DISABLE_CLIENT_PID" 2>/dev/null &&
+        [ "$(field 'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-ssd")')" = 1 ] &&
+        echo 1 || echo 0)"
+
+check 'the cancel dialog button is clickable' \
+    "$(click_dialog Cancel && echo 1 || echo 0)"
+for _ in $(seq 1 50); do
+    [ "$(field 'd.get("dialog", {}).get("visible", False)' 2>/dev/null)" = False ] &&
+        break
+    sleep 0.1
+done
+check 'cancelling closes the dialog and keeps everything running' \
+    "$([ "$(field 'd.get("dialog", {}).get("visible", False)')" = False ] &&
+        [ "$(proxy_pid wayland-ssd)" = "$D_PROXY_BEFORE" ] &&
+        kill -0 "$DISABLE_CLIENT_PID" 2>/dev/null &&
+        ! tail -n +$((D_MARK + 1)) "$D_LOG" |
+            grep -qF '[ssd-frame-shell] disabled' &&
+        echo 1 || echo 0)"
+
+D_MARK=$(wc -l < "$D_LOG")
+gnome-extensions disable "$EXT_UUID" >"$DISABLE_STATE/disable-2.log" 2>&1 || true
+for _ in $(seq 1 50); do
+    [ "$(field 'd.get("dialog", {}).get("visible", False)' 2>/dev/null)" = True ] &&
+        break
+    sleep 0.1
+done
+check 'the second disable attempt opens the dialog again' \
+    "$([ "$(field 'd.get("dialog", {}).get("visible", False)')" = True ] &&
+        echo 1 || echo 0)"
+check 'the close dialog button is clickable' \
+    "$(click_dialog 'Close and Disable' && echo 1 || echo 0)"
+for _ in $(seq 1 80); do
+    tail -n +$((D_MARK + 1)) "$D_LOG" |
+        grep -qF '[ssd-frame-shell] disabled' && break
+    sleep 0.1
+done
+for _ in $(seq 1 80); do
+    [ ! -S "$D_SOCKET" ] && ! kill -0 "$DISABLE_CLIENT_PID" 2>/dev/null &&
+        break
+    sleep 0.1
+done
+check 'confirming close disables the extension cleanly' \
+    "$(tail -n +$((D_MARK + 1)) "$D_LOG" |
+        grep -qF '[ssd-frame-shell] disabled' &&
+        tail -n +$((D_MARK + 1)) "$D_LOG" |
+            grep -qF '[ssd-frame-shell] proxy stopped for disable' &&
+        echo 1 || echo 0)"
+check 'confirming close stops the proxy and removes its socket' \
+    "$([ ! -S "$D_SOCKET" ] && [ -z "$(proxy_pid wayland-ssd)" ] &&
+        ! "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)"
+check 'confirming close kills the connected SSD client' \
+    "$(! kill -0 "$DISABLE_CLIENT_PID" 2>/dev/null &&
+        [ "$(field 'sum(1 for w in d["windows"] if w["title"] == "probe-ssd")' 2>/dev/null || echo 0)" = 0 ] &&
+        echo 1 || echo 0)"
+DISABLE_CLIENT_PID=
+check 'confirming close clears the readiness marker and window list' \
+    "$([ ! -e "$D_READY" ] && [ ! -e "$D_WINDOWS" ] && echo 1 || echo 0)"
+check 'the disable confirmation leaves no JS error' \
+    "$(! tail -n +$((D_MARK + 1)) "$D_LOG" |
+        grep -qE 'JS ERROR|CRITICAL.*ssd-frame-shell' && echo 1 || echo 0)"
+
+D_MARK=$(wc -l < "$D_LOG")
+gnome-extensions enable "$EXT_UUID"
+for _ in $(seq 1 80); do
+    tail -n +$((D_MARK + 1)) "$D_LOG" |
+        grep -qF '[ssd-frame-shell] enabled' && break
+    sleep 0.1
+done
+for _ in $(seq 1 80); do
+    D_PROXY_NEW=$(proxy_pid wayland-ssd)
+    if [ -n "$D_PROXY_NEW" ] && [ "$D_PROXY_NEW" != "$D_PROXY_BEFORE" ] &&
+        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.1
+done
+D_PROXY_NEW=$(proxy_pid wayland-ssd)
+check 're-enabling after a confirmed close starts a fresh proxy' \
+    "$([ -n "$D_PROXY_NEW" ] && [ "$D_PROXY_NEW" != "$D_PROXY_BEFORE" ] &&
+        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)" \
+    "before=${D_PROXY_BEFORE:-none} after=${D_PROXY_NEW:-none}"
+check 're-enabling refreshes the readiness marker' \
+    "$(test -e "$D_READY" && echo 1 || echo 0)"
+
+WAYLAND_DISPLAY=wayland-ssd \
+SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
+SSD_DECORATION_TEST_NAME=probe-reopen \
+    setsid "$CLIENT" >"$DISABLE_STATE/client-reopen.log" 2>&1 &
+DISABLE_CLIENT_PID=$!
+for _ in $(seq 1 100); do
+    [ "$(field 'sum(1 for w in d["windows"] if w["title"] == "probe-reopen")' \
+        2>/dev/null || echo 0)" = 1 ] && break
+    sleep 0.1
+done
+for _ in $(seq 1 80); do
+    [ "$(field 'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-reopen")' \
+        2>/dev/null || echo 0)" = 1 ] && break
+    sleep 0.1
+done
+REOPEN_OLD_PID=$DISABLE_CLIENT_PID
+check 'a second managed client is decorated before reopen disable' \
+    "$([ "$(field 'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-reopen")')" = 1 ] &&
+        echo 1 || echo 0)"
+
+D_MARK=$(wc -l < "$D_LOG")
+gnome-extensions disable "$EXT_UUID" >"$DISABLE_STATE/disable-3.log" 2>&1 || true
+for _ in $(seq 1 50); do
+    [ "$(field 'd.get("dialog", {}).get("visible", False)' 2>/dev/null)" = True ] &&
+        break
+    sleep 0.1
+done
+D_REOPEN_LABELS=$(field '"|".join(d.get("dialog", {}).get("labels", []))')
+check 'the reopen confirmation lists the new client' \
+    "$(printf '%s' "$D_REOPEN_LABELS" | grep -qF 'probe-reopen' &&
+        echo 1 || echo 0)" "$D_REOPEN_LABELS"
+check 'the reopen dialog button is clickable' \
+    "$(click_dialog 'Reopen and Disable' && echo 1 || echo 0)"
+for _ in $(seq 1 80); do
+    tail -n +$((D_MARK + 1)) "$D_LOG" |
+        grep -qF '[ssd-frame-shell] disabled' && break
+    sleep 0.1
+done
+for _ in $(seq 1 80); do
+    ! kill -0 "$REOPEN_OLD_PID" 2>/dev/null &&
+        [ ! -S "$D_SOCKET" ] && break
+    sleep 0.1
+done
+check 'reopen-and-disable stops the proxy for the confirmed disable' \
+    "$(tail -n +$((D_MARK + 1)) "$D_LOG" |
+        grep -qF '[ssd-frame-shell] proxy stopped for disable' &&
+        tail -n +$((D_MARK + 1)) "$D_LOG" |
+            grep -qF 'disable confirmed (reopen=true)' &&
+        ! kill -0 "$REOPEN_OLD_PID" 2>/dev/null && echo 1 || echo 0)"
+DISABLE_CLIENT_PID=
+RELAUNCHED_PID=
+for _ in $(seq 1 120); do
+    NEW_PID=$(field 'next((w["pid"] for w in d["windows"] if w["title"] == "probe-reopen"), 0)' \
+        2>/dev/null || echo 0)
+    if [ "${NEW_PID:-0}" != 0 ] &&
+        [ "$NEW_PID" != "$REOPEN_OLD_PID" ]; then
+        RELAUNCHED_PID=$NEW_PID
+        break
+    fi
+    sleep 0.1
+done
+check 'reopen-and-disable relaunches the application' \
+    "$([ -n "$RELAUNCHED_PID" ] &&
+        [ "$RELAUNCHED_PID" != "$REOPEN_OLD_PID" ] &&
+        kill -0 "$RELAUNCHED_PID" 2>/dev/null &&
+        [ "$(field 'sum(1 for w in d["windows"] if w["title"] == "probe-reopen")')" = 1 ] &&
+        echo 1 || echo 0)" "old=$REOPEN_OLD_PID new=${RELAUNCHED_PID:-none}"
+D_NEW_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["title"] == "probe-reopen"), "")')
+check 'the relaunched client uses CSD instead of SSD' \
+    "$([ "$D_NEW_TAG" != ssd-frame:ssd ] &&
+        [ "$(field 'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-reopen")')" = 0 ] &&
+        echo 1 || echo 0)" "tag=${D_NEW_TAG:-none}"
+check 'the reopen-and-disable path logs no JS error' \
+    "$(! tail -n +$((D_MARK + 1)) "$D_LOG" |
+        grep -qE 'JS ERROR|CRITICAL.*ssd-frame-shell' && echo 1 || echo 0)"
+call "$HOOK.WindowClose" probe-reopen
+for _ in $(seq 1 50); do
+    [ "$(field 'sum(1 for w in d["windows"] if w["title"] == "probe-reopen")' \
+        2>/dev/null || echo 0)" = 0 ] && break
+    sleep 0.1
+done
+if [ -n "$RELAUNCHED_PID" ]; then
+    kill "$RELAUNCHED_PID" 2>/dev/null || true
+fi
+RELAUNCHED_PID=
+"$RUN_SHELL" --name "$DISABLE_NAME" --stop >/dev/null 2>&1
+STARTED_DISABLE=0
 
 echo "== colour derivation =="
 COLORS_LOG=$STATE/colors.log

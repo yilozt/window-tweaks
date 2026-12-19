@@ -36,11 +36,18 @@ ssd-decoration-proxy --listen wayland-ssd --exit-with-parent
 
 The proxy listens on `$XDG_RUNTIME_DIR/wayland-ssd` (or
 `SSD_FRAME_SESSION_DISPLAY`), forwards every client to Mutter, and exits when
-the extension disables it or GNOME Shell exits (`--exit-with-parent` sets a
-parent-death signal). The extension restarts a crashed proxy with bounded
-backoff, and `route-launches` (default on) sets `WAYLAND_DISPLAY=wayland-ssd`
-in the Shell process while the readiness check answers `--check`, so new
-application launches get SSD chrome without changing the rest of the session.
+GNOME Shell exits (`--exit-with-parent` sets a parent-death signal). The
+extension keeps supervising the proxy (restarting a crashed one with bounded
+backoff) for the rest of the Shell session. A manual disable with open SSD
+clients is intercepted by a confirmation dialog listing the managed apps:
+confirming stops the proxy, closing the connected clients (optionally
+relaunching desktop apps on Mutter as CSD clients). A disable that bypasses
+the prompt only detaches, leaving the proxy alive so connected clients keep
+their display connection; while disabled its readiness marker is gone, so
+new connections withhold SSD and keep CSD. `route-launches` (default on) sets
+`WAYLAND_DISPLAY=wayland-ssd` in the Shell process while the readiness check
+answers `--check`, so new application launches get SSD chrome without
+changing the rest of the session.
 
 The extension installer places the extension and bundled proxy in the user's
 XDG data directory:
@@ -152,5 +159,9 @@ The `SSD_DECORATION_TEST_*` variables belong to the bundled test client
   the proxy withholds both decoration globals (and the tag manager) when the
   file is missing or older than 90 s. A proxy started before the extension
   logs `shell_ready=false` and keeps serving; clients that connect after the
-  extension starts are decorated without restarting it.
+  extension starts are decorated without restarting it. Existing connections
+  are never migrated: a confirmed disable stops the proxy and closes them; a
+  bypassing disable leaves them connected and alive (undecorated until the
+  extension is re-enabled), while connections made while it is disabled
+  negotiate CSD.
   `SSD_DECORATION_REQUIRE_SHELL=0` skips the check for tests.

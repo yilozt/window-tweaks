@@ -17,8 +17,10 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Frame, TAG_CSD, TAG_SSD, TITLEBAR_HEIGHT} from './frame.js';
+import {DisableGuard, captureRelaunch, scheduleRelaunch}
+    from './disableGuard.js';
 import {LaunchRoute} from './launchRoute.js';
-import {SessionProxy} from './proxyProcess.js';
+import {SessionProxy, stopSessionProxy} from './proxyProcess.js';
 import {readyFile, windowListFile} from './sessionStatus.js';
 import {WindowFullscreenFeature} from './windowFullscreen.js';
 import {computeChromeStyle, readUserCss} from './userStyle.js';
@@ -67,6 +69,7 @@ export class FrameTracker {
             autoColors: false,
             rules: [],
         };
+        this._pendingDisable = null;
     }
 
     /** A frame found without creating one. */
@@ -362,10 +365,20 @@ export class FrameTracker {
 
         // The decoration proxy only advertises SSD while this file is fresh.
         this._writeReady();
-        // The extension owns the proxy process and starts it with this Shell.
+        // The session proxy stays alive across an unconfirmed disable: open
+        // SSD clients are connected to it and would exit if it stopped.
         this._sessionProxy = new SessionProxy(this._extensionPath,
             upstreamDisplay);
         this._sessionProxy.start();
+        // Intercept a manual disable and list the managed apps before the
+        // proxy (and every client connected to it) is stopped.
+        this._pendingDisable = null;
+        this._disableGuard = new DisableGuard(
+            () => this._managedApps(),
+            action => {
+                this._pendingDisable = action;
+            });
+        this._disableGuard.enable();
         this._readyId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
             READY_REFRESH_SECONDS, () => {
                 this._writeReady();
@@ -647,7 +660,20 @@ export class FrameTracker {
         this._csdRounder = null;
         this._launchRoute?.destroy();
         this._launchRoute = null;
-        this._sessionProxy?.destroy();
+        this._disableGuard?.destroy();
+        this._disableGuard = null;
+        const pending = this._pendingDisable;
+        this._pendingDisable = null;
+        if (pending?.stopProxy) {
+            // The confirmed disable stops the proxy, closing every SSD
+            // client connected to it, so the lifecycle stays clean.
+            stopSessionProxy();
+            console.log('[ssd-frame-shell] proxy stopped for disable');
+        } else {
+            // A bypassing disable only detaches: the proxy owns the open
+            // Wayland connections and stays alive for this Shell session.
+            this._sessionProxy?.destroy();
+        }
         this._sessionProxy = null;
         if (this._readyId) {
             GLib.source_remove(this._readyId);
@@ -679,6 +705,8 @@ export class FrameTracker {
         this._watched.clear();
         this._seenAt.clear();
         this._skipped.clear();
+        if (pending?.relaunch?.length)
+            scheduleRelaunch(pending.relaunch);
         console.log('[ssd-frame-shell] disabled');
     }
 
@@ -727,6 +755,67 @@ export class FrameTracker {
                 this._writeWindows();
                 return GLib.SOURCE_REMOVE;
             });
+    }
+
+    /**
+     * Applications currently connected through the decoration proxy, grouped
+     * for the disable confirmation dialog. Every proxy toplevel carries an
+     * `ssd-frame:` tag; SSDs get the Shell frame, CSD/frameless ones keep
+     * their own chrome but still lose their Wayland connection on stop.
+     */
+    _managedApps() {
+        const groups = new Map();
+        for (const win of this._watched) {
+            let tag;
+            try {
+                tag = this._tag(win);
+            } catch (_e) {
+                continue;
+            }
+            if (tag !== TAG_SSD && tag !== TAG_CSD && tag !== 'ssd-frame:none')
+                continue;
+            let title = '';
+            let wmClass = '';
+            let app = null;
+            try {
+                title = win.get_title() || '';
+                wmClass = win.get_wm_class?.() || '';
+                app = Shell.WindowTracker.get_default()
+                    .get_window_app(win);
+            } catch (_e) {
+                // a closing window may refuse a property
+            }
+            const appId = this._appIdFor(win);
+            const pid = win.get_pid?.() ?? 0;
+            const relaunch = captureRelaunch(app);
+            const key = relaunch
+                ? (relaunch.kind === 'desktop'
+                    ? `desktop:${relaunch.id}`
+                    : `pid:${pid}`)
+                : (appId || wmClass || title || `window:${win.get_id()}`);
+            let group = groups.get(key);
+            if (!group) {
+                group = {
+                    key,
+                    name: app?.get_name?.() || wmClass || appId ||
+                        relaunch?.name || title || 'Application',
+                    titles: [],
+                    relaunch,
+                };
+                groups.set(key, group);
+            }
+            if (title && !group.titles.includes(title))
+                group.titles.push(title);
+            if (!group.relaunch && relaunch)
+                group.relaunch = relaunch;
+        }
+        return [...groups.values()].map(group => ({
+            name: group.name,
+            description: group.titles.length
+                ? group.titles.join(' · ')
+                : null,
+            relaunch: group.relaunch,
+        }));
     }
 
     _appIdFor(win) {

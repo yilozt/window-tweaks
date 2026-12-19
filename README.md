@@ -46,10 +46,18 @@ extension/script/install.sh --system --prefix /usr --destdir /tmp/pkgroot \
 The installer puts the extension, its schema and its bundled
 `bin/ssd-decoration-proxy` in the extension directory. There is no systemd
 service, socket, preset or login autostart entry: while the extension is
-enabled it starts the proxy on `$XDG_RUNTIME_DIR/wayland-ssd`, restarts it if
-it exits, and stops it on disable. The original Mutter display is captured
-before `route-launches` (on by default) points new Shell launches at
-`wayland-ssd`; D-Bus activated services stay on Mutter.
+enabled it starts the proxy on `$XDG_RUNTIME_DIR/wayland-ssd` and restarts it
+if it exits. Disabling while SSD windows are open is intercepted with a
+confirmation dialog listing the managed applications: Cancel keeps the
+extension enabled, Close and Disable stops the proxy cleanly (closing the
+connected SSD clients), and Reopen and Disable stops it and relaunches the
+applications as CSD clients. With no managed SSD windows the disable proceeds
+directly and stops the proxy. A disable that bypasses the prompt (Shell
+shutdown, session mode, another extension's rebase) only detaches and leaves
+the proxy alive so clients are not silently killed; new clients still
+negotiate CSD because the readiness marker is removed. The original Mutter
+display is captured before `route-launches` (on by default) points new Shell
+launches at `wayland-ssd`; D-Bus activated services stay on Mutter.
 
 Log out and back in once after the first extension install: a GNOME Shell that
 was already running when the extension directory appeared does not load it.
@@ -127,7 +135,7 @@ for the proxy contract.
 ## Tests
 
 ```sh
-extension/script/smoke-test.sh       # 676 checks, private headless Shell
+extension/script/smoke-test.sh       # 694 checks, private headless Shell
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 20 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks

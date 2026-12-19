@@ -1,0 +1,322 @@
+// Confirmation before disabling the extension kills connected SSD clients.
+//
+// Every client launched through the decoration proxy is connected to its
+// socket, so a clean disable has to stop the proxy and that closes all those
+// clients. GNOME Shell has no synchronous veto in Extension.disable(): the
+// enabled/disabled state lives in org.gnome.shell GSettings and Shell's
+// ExtensionManager applies it asynchronously on an idle callback. This guard
+// catches that setting change while the extension is still running, restores
+// it, and shows a modal dialog listing the managed applications. The user can
+// cancel, close them and disable, or disable and reopen them as CSD clients.
+// Only after confirmation is the pending action handed to the tracker, which
+// stops the proxy on disable. A disable path that bypasses the settings
+// (session mode, Shell shutdown, another extension's rebase) leaves the
+// proxy alive instead of silently killing clients.
+
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GioUnix from 'gi://GioUnix';
+import GLib from 'gi://GLib';
+
+import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
+import {ModalDialog} from 'resource:///org/gnome/shell/ui/modalDialog.js';
+
+export const EXTENSION_UUID = 'window-tweaks@yilozt';
+const RELAUNCH_DELAY_MS = 600;
+
+/**
+ * How to relaunch a managed window's application once the proxy is gone.
+ * Shell resolves window-backed apps (no desktop entry) to a synthetic app;
+ * those have no launch command and are left to the close-only path.
+ */
+export function captureRelaunch(app) {
+    const appId = app?.get_id?.() ?? '';
+    const appInfo = app?.get_app_info?.() ?? null;
+    if (!appInfo || !appId || appId.startsWith('window:'))
+        return null;
+    return {
+        kind: 'desktop',
+        id: appId,
+        name: app.get_name?.() || appInfo.get_name?.() || appId,
+    };
+}
+
+function launchDesktop(spec) {
+    if (!spec.id)
+        return false;
+    let info = GioUnix.DesktopAppInfo.new(spec.id);
+    if (!info && !spec.id.endsWith('.desktop'))
+        info = GioUnix.DesktopAppInfo.new(`${spec.id}.desktop`);
+    if (!info)
+        return false;
+    info.launch([], null);
+    return true;
+}
+
+/**
+ * Relaunch apps after the extension has disabled and its Shell environment
+ * has been restored, so the new processes connect to Mutter directly and get
+ * their own client-side decorations.
+ */
+export function scheduleRelaunch(specs) {
+    if (!Array.isArray(specs) || specs.length === 0)
+        return 0;
+    console.log(`[ssd-frame-shell] scheduling relaunch of ${specs.length} ` +
+        `application(s)`);
+    return GLib.timeout_add(GLib.PRIORITY_DEFAULT, RELAUNCH_DELAY_MS, () => {
+        for (const spec of specs) {
+            try {
+                if (!launchDesktop(spec)) {
+                    console.log(`[ssd-frame-shell] could not reopen ` +
+                        `${spec.name ?? spec.id ?? 'application'}: ` +
+                        `desktop entry not found`);
+                }
+            } catch (e) {
+                console.log(`[ssd-frame-shell] could not reopen ` +
+                    `${spec.name ?? spec.id ?? 'application'}: ${e}`);
+            }
+        }
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
+function relaunchSpecs(apps) {
+    const specs = [];
+    const seen = new Set();
+    for (const app of apps) {
+        const spec = app.relaunch;
+        if (!spec)
+            continue;
+        const key = spec.id ?? JSON.stringify(spec);
+        if (seen.has(key))
+            continue;
+        seen.add(key);
+        specs.push(spec);
+    }
+    return specs;
+}
+
+export class DisableGuard {
+    /**
+     * @param {() => {name: string, description: string|null,
+     *   relaunch: object|null}[]} getApps managed applications snapshot
+     * @param {(action: {stopProxy: boolean,
+     *   relaunch: object[]|null}|null) => void} onPending
+     */
+    constructor(getApps, onPending) {
+        this._getApps = getApps;
+        this._onPending = onPending;
+        this._shellSettings = null;
+        this._settingsIds = [];
+        this._dialog = null;
+        this._updating = false;
+        this._allowDisable = false;
+        this._destroyed = false;
+    }
+
+    enable() {
+        try {
+            this._shellSettings = new Gio.Settings({
+                schema_id: 'org.gnome.shell',
+            });
+        } catch (e) {
+            console.log(`[ssd-frame-shell] cannot watch Shell extension ` +
+                `settings: ${e}`);
+            return;
+        }
+        for (const key of ['enabled-extensions', 'disabled-extensions',
+            'disable-user-extensions']) {
+            this._settingsIds.push(this._shellSettings.connect(
+                `changed::${key}`, () => this._onSettingsChanged()));
+        }
+    }
+
+    _settingsDisabled() {
+        if (!this._shellSettings)
+            return false;
+        if (this._shellSettings.get_boolean('disable-user-extensions'))
+            return true;
+        const disabled = this._shellSettings.get_strv('disabled-extensions');
+        if (disabled.includes(EXTENSION_UUID))
+            return true;
+        const enabled = this._shellSettings.get_strv('enabled-extensions');
+        return !enabled.includes(EXTENSION_UUID);
+    }
+
+    _revertSettings() {
+        if (!this._shellSettings)
+            return;
+        this._updating = true;
+        try {
+            if (this._shellSettings.get_boolean('disable-user-extensions'))
+                this._shellSettings.set_boolean('disable-user-extensions', false);
+            const disabled = this._shellSettings.get_strv('disabled-extensions');
+            if (disabled.includes(EXTENSION_UUID)) {
+                this._shellSettings.set_strv('disabled-extensions',
+                    disabled.filter(uuid => uuid !== EXTENSION_UUID));
+            }
+            const enabled = this._shellSettings.get_strv('enabled-extensions');
+            if (!enabled.includes(EXTENSION_UUID)) {
+                this._shellSettings.set_strv('enabled-extensions',
+                    [...enabled, EXTENSION_UUID]);
+            }
+        } catch (e) {
+            console.log(`[ssd-frame-shell] could not revert disable: ${e}`);
+        } finally {
+            this._updating = false;
+        }
+    }
+
+    _onSettingsChanged() {
+        if (this._destroyed || this._updating || this._allowDisable)
+            return;
+        if (!this._settingsDisabled())
+            return;
+        if (this._dialog) {
+            // The disable action may change two keys in a row; keep the
+            // extension enabled until the user chooses in the dialog.
+            this._revertSettings();
+            return;
+        }
+        const apps = this._getApps();
+        if (apps.length === 0) {
+            // Nothing is connected to the proxy through an open SSD window:
+            // let the disable proceed and stop the proxy cleanly.
+            this._allowDisable = true;
+            this._onPending({stopProxy: true, relaunch: null});
+            console.log('[ssd-frame-shell] disabling with no managed SSD apps');
+            return;
+        }
+        this._revertSettings();
+        this._showDialog(apps);
+    }
+
+    _showDialog(apps) {
+        const canReopen = apps.some(app => app.relaunch);
+        const count = apps.length;
+        const noun = count === 1 ? 'application' : 'applications';
+        const tail = canReopen
+            ? ` Choose Reopen and Disable to relaunch them after the proxy ` +
+                `stops; they will then use client-side decorations.`
+            : ' They will be closed without reopening.';
+        const content = new Dialog.MessageDialogContent({
+            title: 'Disable Window Tweaks?',
+            description: `Disabling Window Tweaks stops the SSD decoration ` +
+                `proxy and closes ${count} managed ${noun}. Save your work ` +
+                `before continuing.${tail}`,
+        });
+        const section = new Dialog.ListSection({
+            title: 'Applications using the Shell frame',
+        });
+        for (const app of apps) {
+            section.list.add_child(new Dialog.ListSectionItem({
+                title: app.name,
+                description: app.description || null,
+            }));
+        }
+        content.add_child(section);
+
+        const dialog = new ModalDialog({
+            styleClass: 'window-tweaks-disable-dialog',
+        });
+        this._dialog = dialog;
+        dialog.connect('closed', () => {
+            if (this._dialog === dialog)
+                this._dialog = null;
+        });
+        dialog.contentLayout.add_child(content);
+        const cancel = dialog.addButton({
+            label: 'Cancel',
+            action: () => this._cancelDialog(),
+            default: true,
+            key: Clutter.KEY_Escape,
+        });
+        if (canReopen) {
+            dialog.addButton({
+                label: 'Reopen and Disable',
+                action: () => this._confirm(true, apps),
+            });
+        }
+        dialog.addButton({
+            label: 'Close and Disable',
+            action: () => this._confirm(false, apps),
+        });
+        dialog.setInitialKeyFocus(cancel);
+        console.log(`[ssd-frame-shell] disable confirmation: ` +
+            `${apps.map(app => app.name).join(', ')}`);
+        if (!dialog.open())
+            this._cancelDialog();
+    }
+
+    _closeDialog() {
+        const dialog = this._dialog;
+        this._dialog = null;
+        if (!dialog)
+            return;
+        try {
+            dialog.close();
+        } catch (_e) {
+            try {
+                dialog.destroy();
+            } catch (_e2) {
+                // already gone
+            }
+        }
+    }
+
+    _cancelDialog() {
+        if (this._destroyed || !this._dialog)
+            return;
+        this._closeDialog();
+        console.log('[ssd-frame-shell] disable cancelled');
+    }
+
+    _confirm(reopen, apps) {
+        if (this._destroyed)
+            return;
+        const specs = reopen ? relaunchSpecs(apps) : null;
+        this._allowDisable = true;
+        this._closeDialog();
+        this._onPending({stopProxy: true, relaunch: specs});
+        console.log(`[ssd-frame-shell] disable confirmed ` +
+            `(reopen=${Boolean(specs?.length)})`);
+        try {
+            Gio.DBus.session.call(
+                'org.gnome.Shell.Extensions',
+                '/org/gnome/Shell/Extensions',
+                'org.gnome.Shell.Extensions', 'DisableExtension',
+                new GLib.Variant('(s)', [EXTENSION_UUID]),
+                null, Gio.DBusCallFlags.NONE, -1, null,
+                (connection, result) => {
+                    try {
+                        const [ok] = connection.call_finish(result)
+                            .deep_unpack();
+                        if (!ok)
+                            throw new Error('the Shell refused the request');
+                    } catch (e) {
+                        console.log(`[ssd-frame-shell] disable request ` +
+                            `failed: ${e}`);
+                        if (!this._destroyed) {
+                            this._allowDisable = false;
+                            this._onPending(null);
+                        }
+                    }
+                });
+        } catch (e) {
+            console.log(`[ssd-frame-shell] disable request failed: ${e}`);
+            this._allowDisable = false;
+            this._onPending(null);
+        }
+    }
+
+    destroy() {
+        this._destroyed = true;
+        this._closeDialog();
+        if (this._shellSettings) {
+            for (const id of this._settingsIds)
+                this._shellSettings.disconnect(id);
+        }
+        this._settingsIds = [];
+        this._shellSettings = null;
+    }
+}

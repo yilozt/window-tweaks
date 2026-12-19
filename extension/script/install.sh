@@ -5,7 +5,9 @@
 # A user install copies the extension (not the test scripts) and its static
 # proxy binary into $XDG_DATA_HOME/gnome-shell/extensions/window-tweaks@yilozt
 # and compiles the GSettings schema next to it in schemas/. The extension
-# starts the proxy itself while it is enabled; enabling it is a separate,
+# starts and supervises the proxy itself; a manual disable lists the managed
+# SSD apps and confirms before stopping the proxy, while a bypassing disable
+# leaves it alive for connected clients. Enabling the extension is a separate,
 # explicit step.
 #
 # --system writes the distribution layout instead: the extension and its

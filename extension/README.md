@@ -219,6 +219,26 @@ application id, and whether each one is decorated) for the preferences rule
 picker; it is refreshed with the readiness marker and removed when the
 extension is disabled.
 
+Every SSD client is connected to the proxy socket and would lose its Wayland
+display if the proxy exited. A user-initiated disable while SSD windows are
+open is therefore intercepted before Shell disables the extension: a modal
+dialog lists the managed applications with their window titles and warns that
+they will be closed. Save work before continuing. Cancel keeps the extension
+enabled; Close and Disable stops the proxy cleanly and closes the connected
+clients; Reopen and Disable does the same and then relaunches the desktop
+applications (through their desktop entries) on Mutter with client-side
+decorations. Window-backed processes without a desktop entry are closed only.
+With no managed SSD windows the disable proceeds directly and the proxy is
+stopped cleanly.
+
+GTK negotiates CSD once when a window is realized, so a running SSD window
+cannot draw a client-side titlebar retroactively; the confirmation is the
+clean way to stop it. A disable path that bypasses the settings prompt (for
+example Shell shutdown, a session-mode change or another extension's rebase)
+only detaches from the proxy: open SSD windows stay mapped without chrome and
+regain their frame on the next enable with the same proxy, while new launches
+get CSD from the restored Shell display or the readiness check.
+
 Not implemented yet (see [`docs/shell-frame.md`](../docs/shell-frame.md)):
 
 - fullscreen scanout is only checked as "effect off, frame hidden" in the
@@ -256,8 +276,11 @@ gnome-extensions prefs window-tweaks@yilozt
 ```
 
 `install.sh` copies the extension, its schema and `bin/ssd-decoration-proxy`
-into the extension directory. The extension starts and stops its proxy itself;
-no systemd service, preset, login autostart entry or helper is installed.
+into the extension directory. The extension starts and supervises its proxy
+itself; a confirmed disable stops it cleanly after listing the affected apps,
+and a bypassing disable leaves it alive for connected SSD clients so they are
+not silently killed. No systemd service, preset, login autostart entry or
+helper is installed.
 `--system` puts the extension in `$PREFIX/share/gnome-shell/extensions` and
 the schema XML in `$PREFIX/share/glib-2.0/schemas` instead of a local
 `schemas/` copy; the default schema source finds it after the distribution's
@@ -266,7 +289,7 @@ GLib trigger compiles the directory.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 656 checks
+extension/script/smoke-test.sh       # 694 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 8 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 20 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
@@ -376,8 +399,12 @@ decoration proxy around the bundled GTK client and checks:
 - the extension installer writes the extension, bundled proxy and compiled
   schema under a temporary HOME and removes them on uninstall, with no
   systemd or autostart files;
-- the extension starts its proxy on enable, restarts it after a crash, stops
-  it when disabled and routes Shell launches while `route-launches` is on;
+- the extension starts its proxy on enable, restarts it after a crash, routes
+  Shell launches while `route-launches` is on, intercepts a disable with a
+  confirmation dialog listing the managed apps, keeps everything running on
+  Cancel, stops the proxy and closes connected clients on Close and Disable,
+  relaunches desktop apps on Reopen and Disable so they return as CSD, starts
+  a fresh proxy on re-enable, and keeps the proxy alive on a bypassing disable;
 - the proxy takes its upstream from `SSD_DECORATION_UPSTREAM`, refuses its own
   socket as upstream and can inherit a supervisor-owned socket;
 - the preferences window builds, each row writes its key, the mode picker

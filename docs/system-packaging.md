@@ -9,8 +9,10 @@ extension/script/install.sh --bin PATH --enable
 It writes the `window-tweaks@yilozt` GNOME Shell extension, its bundled
 decoration proxy in `bin/ssd-decoration-proxy` and its settings schema into
 the user's XDG data directory. There is no systemd user unit, preset, login
-autostart entry or separate session helper: the extension starts and stops
-its proxy while it is enabled.
+autostart entry or separate session helper: the extension starts the proxy
+when enabled, confirms a manual disable with a dialog listing the managed SSD
+apps before stopping it, and keeps it alive on a disable that bypasses the
+confirmation. The proxy exits when GNOME Shell itself exits.
 
 Packages use the same install script with `--system`, which stages the
 distribution layout below an absolute prefix. Always stage it first:
@@ -80,12 +82,17 @@ entry. They are gone. The Shell extension is the only owner of the proxy:
   `SSD_DECORATION_UPSTREAM` set to that display;
 - the proxy binds `$XDG_RUNTIME_DIR/wayland-ssd` (or
   `SSD_FRAME_SESSION_DISPLAY`), refusing its own socket as upstream;
-- the extension monitors the child, restarts it with bounded backoff if it
-  crashes, and stops it on `disable()`; the proxy also exits if GNOME Shell
-  dies (`PR_SET_PDEATHSIG`);
+- the extension monitors the child and restarts it with bounded backoff if
+  it crashes. A manual disable with open SSD clients is intercepted with a
+  confirmation dialog listing the managed applications: confirming stops the
+  proxy (closing those clients) and optionally reopens desktop apps as CSD,
+  while a bypassing disable detaches and leaves the proxy running so clients
+  are not silently killed. The proxy exits if GNOME Shell dies
+  (`PR_SET_PDEATHSIG`); re-enabling reuses a proxy left alive by a bypass;
 - the extension's readiness marker keeps advertising SSD only while the
-  extension is running, and `route-launches` (default on) points new Shell
-  launches at `wayland-ssd` while the proxy answers `--check`;
+  extension is running, so clients connecting while it is disabled keep CSD;
+  `route-launches` (default on) points new Shell launches at `wayland-ssd`
+  while the proxy answers `--check`;
 - clients launched outside GNOME Shell can still use a manual single-program
   or listening invocation of the proxy; no per-user service is needed.
 

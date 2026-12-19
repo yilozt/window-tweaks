@@ -51,6 +51,10 @@ const IFACE_XML = `<node>
       <arg type="s" direction="in"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="ClickDialogButton">
+      <arg type="s" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
     <method name="ShowWindowMenu">
       <arg type="s" direction="in"/>
       <arg type="b" direction="out"/>
@@ -484,6 +488,7 @@ export class TestHook {
             workspace_csd_visibility: this._workspaceCsdVisibility,
             workspace_animation: this._workspaceAnimation,
             overview: this._overview(),
+            dialog: this._dialogInfo(),
         };
     }
 
@@ -815,6 +820,66 @@ export class TestHook {
         return win.get_gtk_application_id?.() ||
             win.get_sandboxed_app_id?.() ||
             '';
+    }
+
+    _dialogInfo() {
+        const group = Main.layoutManager.modalDialogGroup;
+        const labels = [];
+        const buttons = [];
+        for (const actor of group.get_children()) {
+            if (!actor.visible)
+                continue;
+            const visit = node => {
+                if (node instanceof St.Button) {
+                    const text = node.label ?? node.get_label?.() ?? '';
+                    if (text)
+                        buttons.push(String(text));
+                }
+                if (node instanceof St.Label && node.visible) {
+                    const text = node.text ?? '';
+                    if (text)
+                        labels.push(String(text));
+                }
+                for (const child of node.get_children?.() ?? [])
+                    visit(child);
+            };
+            visit(actor);
+        }
+        return {
+            visible: buttons.length > 0 || labels.length > 0,
+            labels,
+            buttons,
+        };
+    }
+
+    ClickDialogButton(label) {
+        if (!this._enabled)
+            return false;
+        const wanted = String(label);
+        for (const actor of Main.layoutManager.modalDialogGroup.get_children()) {
+            if (!actor.visible)
+                continue;
+            let found = null;
+            const visit = node => {
+                if (found)
+                    return;
+                if (node instanceof St.Button) {
+                    const text = node.label ?? node.get_label?.() ?? '';
+                    if (text === wanted) {
+                        found = node;
+                        return;
+                    }
+                }
+                for (const child of node.get_children?.() ?? [])
+                    visit(child);
+            };
+            visit(actor);
+            if (found) {
+                found.emit('clicked', 0);
+                return true;
+            }
+        }
+        return false;
     }
 
     GetEnv(name) {

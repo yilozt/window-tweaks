@@ -792,6 +792,28 @@ Acceptance:
   tag before the client's first commit. A client that can use CSD does so; a
   client that cannot stays an undecorated normal window. No other backend is
   started and the session does not silently drop to a slower path.
+- Disabling while SSD clients are open: the proxy is the Wayland display of
+  those clients, so stopping it closes them. The extension intercepts a
+  manual disable through a guard on the Shell extension settings (Shell
+  applies the setting on an idle callback, so the change can be reverted
+  synchronously): it restores the enabled state and shows a modal dialog
+  listing the managed applications and their window titles. The dialog asks
+  the user to save work first and offers Cancel, Close and Disable, and
+  Reopen and Disable. Cancel keeps the extension and proxy untouched. The two
+  confirm choices hand a pending stop to the tracker, which sends SIGTERM to
+  the proxy so every connected SSD client is closed and the socket is removed
+  for a clean lifecycle; Reopen additionally waits for the disable, restores
+  the Shell display, and launches each desktop application through its
+  desktop entry so it reconnects to Mutter directly as a CSD client.
+  Window-backed processes with no desktop entry are close-only. With no
+  managed SSD windows the disable proceeds directly and stops the proxy.
+  A disable that bypasses the settings guard (Shell shutdown, session-mode
+  change, another extension's rebase) only detaches: the proxy stays
+  supervised, open clients remain mapped without chrome, new launches get CSD
+  from the restored Shell display or the proxy's readiness check, and
+  re-enabling reuses the running proxy and re-decorates surviving windows.
+  Switching an already realized GTK window back to CSD in place remains
+  impossible: GTK decides CSD once at realization.
 - Readiness is checked when each client connects: the extension writes
   `$XDG_RUNTIME_DIR/ssd-frame-shell-ready` and refreshes it every 30 s; the
   proxy withholds both decoration globals (and the tag manager) when the file
@@ -882,8 +904,12 @@ Acceptance:
   session mode and the extension owns its process: on enable it captures
   Mutter's display, spawns the bundled `bin/ssd-decoration-proxy` with
   `--listen wayland-ssd --exit-with-parent` and `SSD_DECORATION_UPSTREAM`,
-  watches and restarts it with bounded backoff, and stops it on disable. No
-  systemd unit, preset or login autostart entry is installed. The extension
+  watches and restarts it with bounded backoff, and shows a confirmation
+  dialog listing the managed apps before a manual disable; confirming stops
+  the proxy cleanly and closes the SSD clients, with an option to reopen
+  desktop apps as CSD clients, while a bypassing disable leaves the proxy
+  running for the Shell session. No systemd unit, preset or login autostart
+  entry is installed. The extension
   has a `route-launches` setting (default on): while the proxy answers
   `--check --display wayland-ssd`, it sets `WAYLAND_DISPLAY` in the Shell
   process so new application launches get SSD chrome; it restores the
@@ -892,7 +918,7 @@ Acceptance:
   the extension with its bundled proxy, schema and docs below a prefix and
   never touches the caller's home; `check-install.sh` covers the user and
   `--system` layouts.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (656 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (694 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   theme-derived sampled rims, a proxy started before the extension, a
@@ -978,7 +1004,7 @@ Acceptance:
 ## 13. Tests
 
 - `extension/script/smoke-test.sh`: private headless Shell on a plain white
-  test background; 676 checks across
+  test background; 694 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, the workspace-slide decoration
   group aligned and stacked with the window clone, the overview previews
@@ -1024,8 +1050,12 @@ Acceptance:
   release on a tiled overlay window, the compact border's hover cluster and
   its drag, the square bottom corners of a snapped window, settings,
   app rule, dialog controls, close, Qt client, backdrop,
-  a disabled/re-enabled extension, dialog decoration, the extension-managed
-  proxy (spawn, restart after a crash, stop on disable), the proxy
+  a disable confirmation dialog listing managed clients, Cancel keeping the
+  proxy and client alive, Close and Disable stopping the proxy and killing
+  the client, Reopen and Disable relaunching the app as CSD, a fresh proxy on
+  re-enable with a bypassing disable keeping the proxy alive, dialog
+  decoration, the extension-managed proxy (spawn, restart after a crash,
+  reuse), the proxy
   connectivity check, the upstream override and its self-socket guard, an
   inherited supervisor socket, launch routing and its restore when disabled,
   the no-extension readiness run and the preferences window.

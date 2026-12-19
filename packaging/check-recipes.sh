@@ -152,8 +152,6 @@ check "PKGBUILD installs the pacman .install file" \
     grep -Fqx 'install="$pkgname.install"' "$PKGBUILD"
 check "PKGBUILD backs up the autostart config" \
     grep -Fq "'etc/xdg/autostart/ssd-decoration-session-setup.desktop'" "$PKGBUILD"
-check "PKGBUILD provides the ssd-decoration-proxy name" \
-    grep -Fq "provides=('ssd-decoration-proxy')" "$PKGBUILD"
 check "PKGBUILD declares an install script" \
     test -f "$ARCH_INSTALL"
 
@@ -192,9 +190,6 @@ PACKAGE_FN=$(awk '/^package\(\)/{f=1} f{print} f&&/^}/{exit}' "$PKGBUILD")
 check "PKGBUILD has a package() function" test -n "$PACKAGE_FN"
 check "PKGBUILD package() calls the Shell frame session installer" \
     package_has "$PACKAGE_FN" 'apps/ssd-decoration-proxy/script/install-session.sh'
-check "PKGBUILD package() does not call the router installer" \
-    bash -c '! grep -Fq "apps/ssd-decoration-proxy/script/install-session.sh" <<<"$1"' \
-    _ "$PACKAGE_FN"
 check "PKGBUILD package() uses --system" \
     package_has "$PACKAGE_FN" '--system'
 check "PKGBUILD package() uses --prefix /usr" \
@@ -205,15 +200,8 @@ check "PKGBUILD package() stages into \$pkgdir" \
     package_has "$PACKAGE_FN" '--destdir "$pkgdir"'
 check "PKGBUILD package() installs the proxy binary" \
     package_has "$PACKAGE_FN" '$pkgdir/usr/bin/ssd-decoration-proxy'
-for legacy in ssd-decoration-proxy ssd-frame extension/prefs.js; do
-    check "PKGBUILD package() installs no $legacy binary" \
-        bash -c '! grep -Fq -- "$2" <<<"$1"' _ "$PACKAGE_FN" \
-        "/usr/bin/$legacy"
-done
-check "PKGBUILD build() builds only the proxy" \
-    bash -c 'grep -Fq -- "--package ssd-decoration-proxy" "$1" &&
-        ! grep -Fq -- "--package ssd-frame" "$1" &&
-        ! grep -Fq -- "--package ssd-decoration-proxy" "$1"' _ "$PKGBUILD"
+check "PKGBUILD build() builds the proxy" \
+    grep -Fq -- "--package ssd-decoration-proxy" "$PKGBUILD"
 check "PKGBUILD installs the licenses" \
     package_has "$PACKAGE_FN" 'usr/share/licenses'
 
@@ -221,8 +209,6 @@ check "Arch .install describes per-user setup" \
     grep -Fq 'ssd-decoration-session --setup' "$ARCH_INSTALL"
 check "Arch .install names the user manager command" \
     grep -Fq 'systemctl --user enable --now ssd-decoration-proxy.socket' "$ARCH_INSTALL"
-check "Arch .install does not name the router socket" \
-    bash -c '! grep -Fq "ssd-decoration-proxy.socket" "$1"' _ "$ARCH_INSTALL"
 check "Arch .install does not enable a system unit" \
     bash -c '! grep -Eq "systemctl[[:space:]]+(enable|start)" "$1"' \
         _ "$ARCH_INSTALL"
@@ -267,8 +253,6 @@ check "Debian control names the source package" \
     grep -Fqx 'Source: ssd-frame' "$CONTROL"
 check "Debian control names the binary package" \
     grep -Fqx 'Package: ssd-frame' "$CONTROL"
-check "Debian control provides the ssd-decoration-proxy name" \
-    grep -Fqx 'Provides: ssd-decoration-proxy' "$CONTROL"
 check "Debian control uses Rules-Requires-Root: no" \
     grep -Fqx 'Rules-Requires-Root: no' "$CONTROL"
 check "Debian control recommends GNOME Shell" \
@@ -299,14 +283,10 @@ if command -v dpkg-parsechangelog >/dev/null 2>&1; then
 fi
 
 check "Debian rules uses dh" grep -Fq 'dh $@' "$RULES"
-check "Debian rules builds only the proxy" \
-    bash -c 'grep -Fq -- "--package ssd-decoration-proxy" "$1" &&
-        ! grep -Fq -- "--package ssd-frame" "$1" &&
-        ! grep -Fq -- "--package ssd-decoration-proxy" "$1"' _ "$RULES"
+check "Debian rules builds the proxy" \
+    grep -Fq -- "--package ssd-decoration-proxy" "$RULES"
 check "Debian rules calls the Shell frame session installer" \
     grep -Fq 'apps/ssd-decoration-proxy/script/install-session.sh --system' "$RULES"
-check "Debian rules does not call the router installer" \
-    bash -c '! grep -Fq "apps/ssd-decoration-proxy/script/install-session.sh" "$1"' _ "$RULES"
 check "Debian rules uses --prefix /usr" \
     grep -Fq -- '--prefix /usr' "$RULES"
 check "Debian rules uses --sysconfdir /etc" \
@@ -377,9 +357,6 @@ check "no vendored crates are tracked" \
 check "Debian install lists the proxy binary" \
     grep -Eq '^debian/cargo-target/release/ssd-decoration-proxy[[:space:]]+usr/bin$' \
         "$DEB_INSTALL"
-check "Debian install lists no nested binary" \
-    bash -c '! grep -Eq "ssd-(router|frame|frame-settings)[[:space:]]" "$1"' \
-        _ "$DEB_INSTALL"
 check "Debian install ships the licenses" \
     grep -Fq 'usr/share/doc/ssd-frame' "$DEB_INSTALL"
 check "Debian conffiles covers the Shell frame autostart entry" \
@@ -401,21 +378,12 @@ check "RPM spec names the ssd-frame package" grep -Eq '^Name:[[:space:]]+ssd-fra
 check "RPM spec version matches Cargo.toml" \
     grep -Eq "^Version:[[:space:]]+$CARGO_VERSION$" "$RPM_SPEC"
 check "RPM spec has a source archive" grep -Eq '^Source0:' "$RPM_SPEC"
-check "RPM spec builds only the proxy" \
-    bash -c 'grep -Fq -- "--package ssd-decoration-proxy" "$1" &&
-        ! grep -Fq -- "--package ssd-frame" "$1" &&
-        ! grep -Fq -- "--package ssd-decoration-proxy" "$1"' _ "$RPM_SPEC"
+check "RPM spec builds the proxy" \
+    grep -Fq -- "--package ssd-decoration-proxy" "$RPM_SPEC"
 check "RPM spec requires glib2" \
     grep -Eq '^Requires:[[:space:]]+glib2$' "$RPM_SPEC"
-check "RPM spec ships no nested appearance payload" \
-    bash -c '! grep -Fq "org.gnome.shell.extensions.window-tweaks.gschema.xml" "$1" &&
-        ! grep -Fq "org.gnome.shell.extensions.window-tweaks.Settings.desktop" "$1" &&
-        ! grep -Fq "org.gnome.shell.extensions.window-tweaks.Settings.svg" "$1"' \
-        _ "$RPM_SPEC"
 check "RPM spec calls the Shell frame session installer" \
     grep -Fq 'apps/ssd-decoration-proxy/script/install-session.sh' "$RPM_SPEC"
-check "RPM spec does not call the router installer" \
-    bash -c '! grep -Fq "apps/ssd-decoration-proxy/script/install-session.sh" "$1"' _ "$RPM_SPEC"
 check "RPM spec uses --system" grep -Fq -- '--system' "$RPM_SPEC"
 check "RPM spec uses --prefix" grep -Fq -- '--prefix %{_prefix}' "$RPM_SPEC"
 check "RPM spec uses --sysconfdir" grep -Fq -- '--sysconfdir %{_sysconfdir}' "$RPM_SPEC"
@@ -430,9 +398,6 @@ check "RPM spec ships the login setup entry" \
     grep -Fq '%{_sysconfdir}/xdg/autostart/ssd-decoration-session-setup.desktop' "$RPM_SPEC"
 check "RPM spec ships no system-manager unit" \
     bash -c '! grep -Fq "/etc/systemd/system" "$1"' _ "$RPM_SPEC"
-check "RPM spec ships no retired router extension" \
-    bash -c '! grep -Fq "%{_datadir}/gnome-shell/extensions/window-tweaks@yilozt" "$1"' \
-    _ "$RPM_SPEC"
 check "RPM spec ships the Shell frame extension" \
     grep -Fq '%{_datadir}/gnome-shell/extensions/window-tweaks@yilozt' "$RPM_SPEC"
 check "RPM spec ships the Shell frame schema" \
@@ -491,16 +456,10 @@ check "openSUSE staging helper prints osc addremove" \
     grep -Fq 'osc addremove' "$OSC_SOURCE"
 check "openSUSE spec uses pkgconf-pkg-config" \
     grep -Fq 'pkgconf-pkg-config' "$OPENSUSE_SPEC"
-check "openSUSE spec builds only the proxy" \
-    bash -c 'grep -Fq -- "--package ssd-decoration-proxy" "$1" &&
-        ! grep -Fq -- "--package ssd-frame" "$1" &&
-        ! grep -Fq -- "--package ssd-decoration-proxy" "$1"' _ "$OPENSUSE_SPEC"
 check "openSUSE spec requires glib2" \
     grep -Eq '^Requires:[[:space:]]+glib2$' "$OPENSUSE_SPEC"
-check "openSUSE spec ships no nested appearance payload" \
-    bash -c '! grep -Fq "org.gnome.shell.extensions.window-tweaks.gschema.xml" "$1" &&
-        ! grep -Fq "org.gnome.shell.extensions.window-tweaks.Settings.desktop" "$1"' \
-        _ "$OPENSUSE_SPEC"
+check "openSUSE spec builds the proxy" \
+    grep -Fq -- "--package ssd-decoration-proxy" "$OPENSUSE_SPEC"
 check "openSUSE spec ships the Shell frame extension" \
     grep -Fq '%{_datadir}/gnome-shell/extensions/window-tweaks@yilozt' "$OPENSUSE_SPEC"
 check "openSUSE spec ships the Shell frame schema" \
@@ -509,8 +468,6 @@ check "openSUSE spec ships the proxy binary" \
     grep -Fq '%{_bindir}/ssd-decoration-proxy' "$OPENSUSE_SPEC"
 check "openSUSE spec calls the Shell frame session installer" \
     grep -Fq 'apps/ssd-decoration-proxy/script/install-session.sh' "$OPENSUSE_SPEC"
-check "openSUSE spec does not call the router installer" \
-    bash -c '! grep -Fq "apps/ssd-decoration-proxy/script/install-session.sh" "$1"' _ "$OPENSUSE_SPEC"
 check "openSUSE spec ships user unit templates" \
     grep -Fq '%{_prefix}/lib/systemd/user/ssd-decoration-proxy.service' "$OPENSUSE_SPEC"
 check "openSUSE spec ships the login setup entry" \
@@ -584,16 +541,10 @@ check "staged install writes the user preset" \
     test -f "$STAGE/usr/lib/systemd/user-preset/80-ssd-decoration-proxy.preset"
 check "staged install writes the autostart entry" \
     test -f "$STAGE/etc/xdg/autostart/ssd-decoration-session-setup.desktop"
-check "staged install writes no retired router units" \
-    test ! -e "$STAGE/usr/lib/systemd/user/ssd-decoration-proxy.socket"
 check "staged install writes the Shell frame extension" \
     test -f "$STAGE/usr/share/gnome-shell/extensions/window-tweaks@yilozt/metadata.json"
-check "staged install writes no retired launch extension" \
-    test ! -e "$STAGE/usr/share/gnome-shell/extensions/window-tweaks@yilozt"
 check "staged install writes the Shell frame schema" \
     test -f "$STAGE/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml"
-check "staged install writes no nested appearance payload" \
-    test ! -e "$STAGE/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml"
 check "staged package ships no compiled schema cache" \
     test ! -e "$STAGE/usr/share/glib-2.0/schemas/gschemas.compiled"
 if command -v glib-compile-schemas >/dev/null 2>&1; then

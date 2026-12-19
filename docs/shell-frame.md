@@ -74,7 +74,7 @@ Non-goals:
 client (SSD request)
   │  Wayland
   ▼
-ssd-decoration-proxy / router     advertises xdg-decoration and KDE decoration,
+ssd-decoration-proxy              advertises xdg-decoration and KDE decoration,
   │                               forwards the stream to Mutter unchanged,
   │                               tags the toplevel ssd-frame:ssd
   ▼
@@ -837,7 +837,6 @@ Acceptance:
   expands a picker of the applications that are open now: the Shell publishes
   them as `ssd-frame-windows.json` next to the readiness marker, so a rule
   starts from a real window instead of a class name the user has to look up.
-  The retired nested backend's chrome keys do not apply to this path.
 
 ## 12. Milestones
 
@@ -878,11 +877,10 @@ Acceptance:
   rule and a per-app chrome mode, dialog/modal toplevels, and the extension's
   preferences window (Adw pages for the chrome keys and an add/remove per-app
   rule editor).
-- **P4 — latency + switchover. Done.** The package and session switchover is
-  complete and the nested sources are deleted. The
-  latency check meets p50 ≤ native + 1 ms and p95 ≤ native + 2 ms with the
-  decorated probe. The recipes build only the proxy and stage the Shell frame
-  session route; no package ships a nested host. The proxy has
+- **P4 — latency + session route. Done.** The package and session integration
+  is complete. The latency check meets p50 ≤ native + 1 ms and p95 ≤ native
+  + 2 ms with the decorated probe. The recipes build only the proxy and stage
+  the Shell frame session route. The proxy has
   a listening session mode, a systemd user socket that activates the service
   on the first client, a session helper
   (`ssd-decoration-session --setup/--run`) and a per-user installer
@@ -903,15 +901,7 @@ Acceptance:
   extension, the enabled path records the display and starts the socket
   through fake `systemctl`/`gnome-extensions`, and `--uninstall` removes them,
   and a staged `--system` install/`--uninstall` checks the logical `/usr`
-  paths, the schema split, the absent nested payload and the untouched user
-  state. An enabled install also retires the old
-  `ssd-decoration-proxy` route before the Shell frame socket claims `wayland-ssd`: it
-  stops and disables the old user socket and service, hides the old login
-  setup entry (both a user entry and a packaged `/etc/xdg` one), disables the
-  old launch extension, and saves the entry and the extension's enabled state
-  so `--uninstall` restores them; a router entry rewritten after the takeover
-  is kept, not overwritten. The isolated check covers the user and packaged
-  entry cases and the restore. The extension
+  paths, the schema split and the untouched user state. The extension
   has a `route-launches` setting (default on): while the proxy answers
   `ssd-decoration-proxy --check --display wayland-ssd`, it sets
   `WAYLAND_DISPLAY` in the Shell process so new application launches get SSD
@@ -920,15 +910,10 @@ Acceptance:
   and D-Bus activated services stay on Mutter. The session helper
   uses the same probe for `--setup`, `--run` and `--print-env`, so a socket
   left behind by a crashed proxy falls back to Mutter instead of being
-  reported as listening. The installer's enabled path now switches the
-  session default away from the old router (its units, login entry and launch
-  extension are retired), while non-Shell launchers use
-  `ssd-decoration-session --run`. The distribution recipes now build only the
+  reported as listening. Non-Shell launchers use
+  `ssd-decoration-session --run`. The distribution recipes build only the
   proxy and call the Shell frame `--system` installer, so packages ship the
-  proxy, helper, units, login entry, extension and its schema instead of the
-  nested router/frame/settings payload; `--uninstall` still removes the
-  appearance schema, settings launcher and icon a transitional install left.
-  The retired nested sources, their docs and their checks are deleted.
+  proxy, helper, units, login entry, extension and its schema.
 - **P5 — tests. Mostly done.** Headless Shell smoke test (660 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
@@ -1188,14 +1173,12 @@ Acceptance:
   decoration negotiation, tags each toplevel and forwards everything to
   Mutter. It has a single-program mode (`-- program`) and a listening session
   mode (`--listen wayland-ssd`).
-- The Shell-frame installer's enabled path is the session default switch: it
-  retires the old router units, login entry and launch extension when they are
-  present, then owns `wayland-ssd`. The distribution recipes call its
+- The Shell-frame installer's enabled path records the current display, enables
+  the extension and owns `wayland-ssd`. The distribution recipes call its
   `--system` path and build only `ssd-decoration-proxy`, so packages stage the
-  Shell frame layout only. The nested sources and their separate installer are
-  deleted; only the takeover/cleanup paths for a previous install remain.
-- The proxy withholds SSD when the extension is missing. There is no fallback
-  to a nested host, because none ships.
+  Shell frame layout only.
+- The proxy withholds SSD when the extension is missing. There is no nested
+  host fallback.
 - CSD clients are unaffected.
 - `docs/latency.md` documents the Shell-frame route check and the native
   floor.

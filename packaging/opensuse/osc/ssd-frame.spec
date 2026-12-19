@@ -28,8 +28,7 @@ The package ships systemd user unit templates, a user preset, an autostart
 setup entry and the GNOME Shell extension. It intentionally does not enable a
 system-manager unit; each user runs `ssd-decoration-session --setup`. The
 extension's preferences window (GNOME Extensions app, or `gnome-extensions
-prefs window-tweaks@yilozt`) edits the chrome settings. The retired nested
-router/frame backend is not part of this package.
+prefs window-tweaks@yilozt`) edits the chrome settings.
 
 %prep
 %autosetup -n %{name}-%{version}

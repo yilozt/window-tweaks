@@ -14,7 +14,7 @@
 #     the same entry works for a CSD window through its own window menu;
 #   * the close button closes the client.
 #
-# The nested Adw backend is not involved. Nothing here touches the user's
+# Nothing here touches the user's
 # desktop: the shell, its D-Bus session and its Wayland socket are private.
 #
 # Usage:

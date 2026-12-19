@@ -3,8 +3,7 @@
 # Cargo is not one of debhelper's built-in build systems, so build, install
 # and clean are explicit. The binary is listed in debian/install; the session
 # installer stages the integration files (proxy helper, user unit templates,
-# preset, autostart entry, Shell extension, extension schema and docs). The
-# retired nested host (router/frame/settings) is not built or shipped.
+# preset, autostart entry, Shell extension, extension schema and docs).
 #
 # When packaging/debian/vendor exists (created by packaging/debian/vendor.sh,
 # and copied to debian/vendor by `cp -a packaging/debian .`), the build uses

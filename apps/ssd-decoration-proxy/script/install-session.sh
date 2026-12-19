@@ -21,12 +21,6 @@
 # install never talks to a user manager, dconf or gnome-extensions and never
 # retires the user's existing route: that stays a per-user step.
 #
-# An enabled user install also retires the old ssd-decoration-proxy session route: its
-# user units are stopped and disabled, its login setup entry is hidden, and its
-# Shell extension is disabled. The old setup entry is saved and restored by
-# --uninstall, so removing the Shell frame route does not leave the session
-# without a decoration launcher.
-#
 # It deliberately does not change the global WAYLAND_DISPLAY: gnome-shell,
 # portals and system services must stay on Mutter's display. The extension
 # routes Shell launches at the proxy, and `ssd-decoration-session --run -- APP`
@@ -53,8 +47,6 @@ APP_DIR=$(cd "$HERE/.." && pwd)
 ROOT=$(cd "$APP_DIR/../.." && pwd)
 UUID=window-tweaks@yilozt
 PRESET_NAME=80-ssd-decoration-proxy.preset
-SCHEMA_ID=org.gnome.shell.extensions.window-tweaks
-SETTINGS_ID=org.gnome.shell.extensions.window-tweaks.Settings
 SYSTEM=0
 PREFIX=
 SYSCONFDIR=
@@ -75,95 +67,6 @@ warn() {
 
 usage() {
     sed -n '/^# Usage:/,/^$/p' "$0" | sed 's/^# \{0,1\}//'
-}
-
-# Whether an ssd-decoration-proxy login entry exists in any autostart directory. A
-# distribution package puts it below /etc/xdg, so checking only the user tree
-# would miss it and leave the old setup running at the next login.
-router_autostart_present() {
-    [ -f "$OLD_AUTOSTART" ] && return 0
-    local dirs=${XDG_CONFIG_DIRS:-/etc/xdg}
-    local dir
-    local IFS=:
-    for dir in $dirs; do
-        [ -f "$dir/autostart/$OLD_GENERATOR" ] && return 0
-    done
-    return 1
-}
-
-retire_router() {
-    # Both sockets listen on %t/wayland-ssd. The old one must be gone before
-    # the Shell frame socket is enabled, or the enable fails on the busy path.
-    if command -v systemctl >/dev/null 2>&1; then
-        systemctl --user disable --now ssd-decoration-proxy.socket ssd-decoration-proxy.service \
-            >/dev/null 2>&1 || true
-    fi
-
-    if [ -f "$OLD_AUTOSTART" ] &&
-        [ "$(head -n 1 "$OLD_AUTOSTART" 2>/dev/null)" = "$TAKEOVER_MARK" ]; then
-        : # already retired
-    elif router_autostart_present; then
-        # Keep a user-installed entry so --uninstall can put it back; a
-        # system entry only needs the override to disappear again.
-        if [ -f "$OLD_AUTOSTART" ]; then
-            mkdir -p "$TAKEOVER_DIR" ||
-                warn "cannot create $TAKEOVER_DIR; the old setup entry is not restorable"
-            if [ -d "$TAKEOVER_DIR" ] && [ ! -e "$TAKEOVER_BACKUP" ]; then
-                cp -p "$OLD_AUTOSTART" "$TAKEOVER_BACKUP" ||
-                    warn "could not save the old setup entry"
-            fi
-        fi
-        mkdir -p "$AUTOSTART_DIR"
-        {
-            printf '%s\n' "$TAKEOVER_MARK"
-            printf '[Desktop Entry]\n'
-            printf 'Type=Application\n'
-            printf 'Name=SSD Router Session Setup (retired)\n'
-            printf 'Hidden=true\n'
-        } > "$OLD_AUTOSTART" ||
-            warn "could not retire the old setup entry"
-        chmod 644 "$OLD_AUTOSTART" 2>/dev/null || true
-    fi
-
-    if command -v gnome-extensions >/dev/null 2>&1; then
-        # Remember an enabled extension so --uninstall can hand the old route
-        # back in the state it had before the takeover.
-        if [ ! -e "$TAKEOVER_EXTENSION" ] &&
-            gnome-extensions list --enabled 2>/dev/null |
-            grep -Fqx 'window-tweaks@yilozt'; then
-            mkdir -p "$TAKEOVER_DIR" &&
-                : > "$TAKEOVER_EXTENSION" ||
-                warn "could not remember the old launch extension state"
-        fi
-        gnome-extensions disable window-tweaks@yilozt >/dev/null 2>&1 || true
-    fi
-}
-
-restore_router_extension() {
-    [ -f "$TAKEOVER_EXTENSION" ] || return 0
-    if command -v gnome-extensions >/dev/null 2>&1; then
-        gnome-extensions enable window-tweaks@yilozt >/dev/null 2>&1 ||
-            warn "could not re-enable window-tweaks@yilozt"
-    fi
-}
-
-restore_router_autostart() {
-    if [ -f "$OLD_AUTOSTART" ] &&
-        [ "$(head -n 1 "$OLD_AUTOSTART" 2>/dev/null)" != "$TAKEOVER_MARK" ]; then
-        # The old route rewrote its entry after our takeover: keep that newer
-        # file and drop the stale copy instead of overwriting it.
-        rm -rf "$TAKEOVER_DIR"
-        return
-    fi
-    if [ -f "$TAKEOVER_BACKUP" ]; then
-        if ! install -m644 "$TAKEOVER_BACKUP" "$OLD_AUTOSTART"; then
-            warn "could not restore $OLD_AUTOSTART from $TAKEOVER_BACKUP"
-            return
-        fi
-    elif [ -f "$OLD_AUTOSTART" ]; then
-        rm -f "$OLD_AUTOSTART"
-    fi
-    rm -rf "$TAKEOVER_DIR"
 }
 
 while [ "$#" -gt 0 ]; do
@@ -234,8 +137,6 @@ if [ "$SYSTEM" = 1 ]; then
     SHARE_DIR=$PREFIX/share
     DOC_DIR=$SHARE_DIR/doc/ssd-frame
     SCHEMA_DIR=$SHARE_DIR/glib-2.0/schemas
-    APPLICATIONS_DIR=$SHARE_DIR/applications
-    ICONS_DIR=$SHARE_DIR/icons/hicolor/scalable/apps
 else
     BIN_DIR=${XDG_BIN_HOME:-$HOME/.local/bin}
     SYSTEMD_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
@@ -245,28 +146,10 @@ else
     # route; the extension installer owns the exact path.
     SHARE_DIR=${XDG_DATA_HOME:-$HOME/.local/share}
     DOC_DIR=
-    SCHEMA_DIR=
-    APPLICATIONS_DIR=
-    ICONS_DIR=
 fi
 UNIT=$SYSTEMD_DIR/ssd-decoration-proxy.service
 SOCKET_UNIT=$SYSTEMD_DIR/ssd-decoration-proxy.socket
 AUTOSTART_FILE=$AUTOSTART_DIR/ssd-decoration-session-setup.desktop
-
-# The old route is a user-session concern: a package staging root must not
-# inspect or rewrite anything in the caller's home.
-TAKEOVER_DIR=
-TAKEOVER_BACKUP=
-TAKEOVER_EXTENSION=
-OLD_AUTOSTART=
-OLD_GENERATOR=ssd-decoration-session-setup.desktop
-TAKEOVER_MARK='# ssd-frame session takeover: the ssd-decoration-proxy login entry is retired.'
-if [ "$SYSTEM" = 0 ]; then
-    TAKEOVER_DIR=$SHARE_DIR/ssd-frame/takeover
-    TAKEOVER_BACKUP=$TAKEOVER_DIR/$OLD_GENERATOR
-    TAKEOVER_EXTENSION=$TAKEOVER_DIR/ssd-decoration-proxy-extension-enabled
-    OLD_AUTOSTART=$AUTOSTART_DIR/$OLD_GENERATOR
-fi
 
 if [ "$UNINSTALL" = 1 ]; then
     if [ "$SYSTEM" = 0 ]; then
@@ -285,14 +168,6 @@ if [ "$UNINSTALL" = 1 ]; then
     if [ -n "$PRESET_DIR" ]; then
         rm -f "$(stage "$PRESET_DIR")/$PRESET_NAME"
     fi
-    if [ -n "$SCHEMA_DIR" ]; then
-        # The appearance schema and the settings launcher/icon came from the
-        # transitional nested payload; remove them from older installs.
-        rm -f "$(stage "$SCHEMA_DIR")/$SCHEMA_ID.gschema.xml" \
-            "$(stage "$SCHEMA_DIR")/org.gnome.shell.extensions.window-tweaks.gschema.xml" \
-            "$(stage "$APPLICATIONS_DIR")/$SETTINGS_ID.desktop" \
-            "$(stage "$ICONS_DIR")/$SETTINGS_ID.svg"
-    fi
     if [ -n "$DOC_DIR" ]; then
         rm -rf "$(stage "$DOC_DIR")"
     fi
@@ -308,8 +183,6 @@ if [ "$UNINSTALL" = 1 ]; then
         exit 0
     fi
     "$ROOT/extension/script/install.sh" --uninstall
-    restore_router_extension
-    restore_router_autostart
     echo "uninstalled the Shell frame session route"
     exit 0
 fi
@@ -366,10 +239,6 @@ if [ "$SYSTEM" = 1 ]; then
     EXT_ARGS=(--system --prefix "$PREFIX")
     [ -n "$DESTDIR" ] && EXT_ARGS+=(--destdir "$DESTDIR")
     "$ROOT/extension/script/install.sh" "${EXT_ARGS[@]}"
-
-    # Only the Shell frame payload is staged. The retired nested host's
-    # appearance schema, settings app launcher and icon are not shipped;
-    # --uninstall still removes files left by an older transitional package.
     mkdir -p "$(stage "$DOC_DIR")"
 
     for doc in shell-frame.md system-packaging.md latency.md; do
@@ -392,12 +261,6 @@ if [ "$SYSTEM" = 1 ]; then
 fi
 
 "$ROOT/extension/script/install.sh"
-
-if [ "$ENABLE" = 1 ]; then
-    # The session has one decoration route. Retire the old router before the
-    # Shell frame socket claims the same display path.
-    retire_router
-fi
 
 if [ "$ENABLE" = 1 ] && command -v gnome-extensions >/dev/null 2>&1; then
     gnome-extensions enable "$UUID" >/dev/null 2>&1 ||

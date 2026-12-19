@@ -31,9 +31,6 @@ makedepends=(
     'pkgconf'
 )
 optdepends=('gnome-shell: the Shell frame extension (window-tweaks@yilozt)')
-# Compatibility name for installs that still depend on the retired router
-# package; this package no longer ships an ssd-decoration-proxy binary.
-provides=('ssd-decoration-proxy')
 install="$pkgname.install"
 backup=('etc/xdg/autostart/ssd-decoration-session-setup.desktop')
 # Rust links with lld. A distro makepkg.conf that enables the optional C `lto`
@@ -81,8 +78,7 @@ package() {
 
     # The recipe owns the proxy binary; the session installer stages the
     # helper, user unit templates, preset, autostart entry, Shell extension,
-    # extension schema and documentation below $pkgdir. The retired nested
-    # host (router/frame/settings) is not part of the payload.
+    # extension schema and documentation below $pkgdir.
     install -Dm755 "$srcdir/target/release/ssd-decoration-proxy" \
         "$pkgdir/usr/bin/ssd-decoration-proxy"
 

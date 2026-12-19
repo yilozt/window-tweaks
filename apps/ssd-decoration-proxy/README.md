@@ -77,15 +77,10 @@ apps/ssd-decoration-proxy/script/install-session.sh --uninstall
 ```
 
 `--no-enable` only writes the files (extension, proxy, helper and user
-units); without it the installer records the current display, retires the old
-`ssd-decoration-proxy` route (stops and disables its user units, hides its login setup
-entry and disables its launch extension), enables the extension and starts
-the user socket. It does not change the global WAYLAND_DISPLAY. A user
-`ssd-decoration-proxy` setup entry and the launch extension's enabled state are saved
-and restored by `--uninstall`; a packaged entry below `/etc/xdg` only gets a
-hiding override that uninstall removes. `script/check-install.sh` runs the
-file-only and enabled paths, including both old-entry cases, under a
-temporary HOME and XDG tree with fake
+units); without it the installer records the current display, enables the
+extension and starts the user socket. It does not change the global
+WAYLAND_DISPLAY. `script/check-install.sh` runs the file-only and enabled
+paths under a temporary HOME and XDG tree with fake
 `systemctl`/`gnome-extensions`, so the installer is covered without touching
 the real session; the headless smoke test runs it too.
 
@@ -105,12 +100,11 @@ its schema in `$PREFIX/share/glib-2.0/schemas`, and the docs. The extension
 keeps no local `schemas/` copy, so `Extension.getSettings()` uses the default
 schema source; a staging root never gets `gschemas.compiled`, which the
 distribution's GLib trigger compiles. `--no-enable` omits the user preset. A
-system install never calls `systemctl`, `gnome-extensions` or dconf, never
-returns the user to the old route and never reads the caller's home, so it is
-safe for a package build; `check-install.sh` covers the staged layout and its
-uninstall, including the removal of nested-payload files left by a
-transitional package. The settings window is the extension's preferences
-page (`gnome-extensions prefs window-tweaks@yilozt`), not a separate app.
+system install never calls `systemctl`, `gnome-extensions` or dconf and never
+reads the caller's home, so it is safe for a package build; `check-install.sh`
+covers the staged layout and its uninstall. The settings window is the
+extension's preferences page (`gnome-extensions prefs window-tweaks@yilozt`),
+not a separate app.
 
 A session helper runs clients through the proxy without touching the global
 environment:

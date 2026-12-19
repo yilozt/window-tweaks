@@ -7,12 +7,6 @@ route: the `ssd-decoration-proxy`, its per-user session helper, user unit
 templates, the login setup entry and the `window-tweaks@yilozt` GNOME Shell
 extension with its settings schema.
 
-The retired nested backend (router, frame and standalone settings app) is no
-longer in the tree; these recipes call
-`apps/ssd-decoration-proxy/script/install-session.sh --system` and the package
-payload is the Shell frame route only. The recipes still provide the virtual
-name `ssd-decoration-proxy` for packages that depend on the retired name.
-
 The recipes use `https://github.com/yilozt/window-tweaks` as the project
 URL. The packaged settings schema is
 `org.gnome.shell.extensions.window-tweaks`. If the project gets a different public
@@ -40,10 +34,7 @@ with `--system --prefix /usr --sysconfdir /etc --destdir <package root>`:
 | `/usr/share/licenses/ssd-frame/` (Arch) or `/usr/share/doc/ssd-frame/` (Debian) | license files |
 
 The settings window is the extension's preferences page: open it from the
-GNOME Extensions app or with `gnome-extensions prefs window-tweaks@yilozt`. The
-package ships no standalone settings binary, launcher or appearance schema;
-`install-session.sh --uninstall` still removes those files when a previous
-transitional package left them behind.
+GNOME Extensions app or with `gnome-extensions prefs window-tweaks@yilozt`.
 `install-session.sh --system --destdir` stages the extension schema XML but
 deliberately does not write `gschemas.compiled`; the
 distribution's GLib schema trigger runs `glib-compile-schemas` on

@@ -19,7 +19,6 @@ Depends: ${shlibs:Depends},
  libglib2.0-bin,
  systemd
 Recommends: gnome-shell (>= 45)
-Provides: ssd-decoration-proxy
 Description: GNOME Shell frame for server-side Wayland decorations
  Window Tweaks tags server-side-decoration clients through a per-user decoration
  proxy and draws their titlebar, controls, border and shadow in a GNOME Shell
@@ -32,5 +31,4 @@ Description: GNOME Shell frame for server-side Wayland decorations
  system-manager unit and does not enable or start anything at package-install
  time. The extension's preferences window (opened from the GNOME Extensions
  app or with `gnome-extensions prefs window-tweaks@yilozt`) edits the chrome
- settings. The retired nested router/frame backend is not part of this
- package.
+ settings.

@@ -216,7 +216,7 @@ static GtkWidget *new_csd_window(GtkApplication *app)
 static void on_activate(GtkApplication *app)
 {
     /* Keep the process alive with no windows, like a tray or hidden app.
-     * This lets the nested host test that it does not kill a client merely
+     * This lets the proxy test that it does not kill a client merely
      * because its last toplevel disappeared. */
     if (g_getenv("SSD_DECORATION_TEST_HOLD"))
         g_application_hold(G_APPLICATION(app));

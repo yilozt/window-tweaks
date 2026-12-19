@@ -18,10 +18,6 @@ apps/ssd-decoration-proxy/script/install-session.sh --system \
 sudo apps/ssd-decoration-proxy/script/install-session.sh --system
 ```
 
-The retired router and nested frame sources have been removed. No recipe or
-installer references them; `--uninstall` still removes the appearance schema,
-settings launcher and icon a transitional package left behind.
-
 ## What `--system` installs
 
 With the default `--prefix /usr` and `--sysconfdir /etc`:
@@ -50,19 +46,16 @@ requires the packager to add `$PREFIX/share` to `XDG_DATA_DIRS` so GNOME Shell
 finds the extension and GSettings finds the schema. `--no-enable` omits the
 user preset. Nothing is enabled or started at package-install time.
 
-The package ships no standalone settings app, settings launcher or appearance
-schema. The settings window is the extension's preferences page, opened from
-the GNOME Extensions app or with:
+The settings window is the extension's preferences page, opened from the
+GNOME Extensions app or with:
 
 ```sh
 gnome-extensions prefs window-tweaks@yilozt
 ```
 
 `--uninstall` removes the files the installer owns, including the extension
-schema and documentation, and also removes the appearance schema, settings
-launcher and icon that a previous transitional package may have left. It
-never runs `systemctl` or `gnome-extensions` for a staged layout and never
-deletes user dconf values.
+schema and documentation. It never runs `systemctl` or `gnome-extensions` for
+a staged layout and never deletes user dconf values.
 
 `--destdir` is a staging root: files are written below `$DESTDIR`, while unit
 `ExecStart=`, `Documentation=`, `Exec=` and documentation paths keep their
@@ -159,11 +152,6 @@ do exactly that:
 - `packaging/check-recipes.sh` (fast static checks) and
   `packaging/check-vendor.sh` (cold offline build).
 
-The retired nested sources (`apps/ssd-decoration-proxy`, `extension`,
-`extension`, `extension/lib`, the appearance schema and
-its desktop/icon) have been deleted together with their docs and checks. No
-recipe builds or installs them.
-
 Packager notes:
 
 - `--no-autostart` avoids `/etc/xdg/autostart` when the distro uses its own
@@ -242,16 +230,14 @@ packaging/check-vendor.sh       # slow cold offline build
 with fake `systemctl`/`gnome-extensions`, and verifies:
 
 - helper, unit, extension, autostart, extension schema and documentation
-  paths, and that no nested appearance schema, settings launcher or icon is
-  installed;
+  paths;
 - unit `ExecStart=`, `Documentation=` and desktop `Exec=` point at the logical
   prefix, not the staging root;
 - `0644`/`0755` modes;
 - a system install writes nothing to the caller's `HOME`, `XDG_CONFIG_HOME` or
   `XDG_DATA_HOME` and never calls the user manager or `gnome-extensions`;
 - `--no-enable`/`--no-autostart`, a custom `--prefix` and staged
-  `--uninstall`, including the removal of files left by the transitional
-  nested payload.
+  `--uninstall`.
 
 `check-recipes.sh` checks the recipe files themselves (required files, shell
 syntax, project URL consistency, metadata, vendor/offline flags, osc copies and
@@ -279,5 +265,3 @@ syntax, project URL consistency, metadata, vendor/offline flags, osc copies and
   `metadata.json`.
 - Per-user enablement cannot be done by a root package script; it happens at
   login or with an explicit `systemctl --user enable`.
-- The retired nested sources have been deleted from the tree together with
-  their docs and checks.

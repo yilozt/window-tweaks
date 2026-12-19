@@ -857,7 +857,7 @@ check 'the compact border draws the theme shadow' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -qE 'shadow [0-9]+ border .* layers=[1-9]' && echo 1 || echo 0)"
 BORDER_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", [])), None)')
-check 'the compact border keeps its cluster hidden' \
+check 'the compact border keeps its capsule hidden' \
     "$([ "$BORDER_BAR" = False ] && echo 1 || echo 0)" "visible=$BORDER_BAR"
 call "$HOOK.CaptureStage" "$STATE/chrome-border.png"
 
@@ -867,56 +867,48 @@ BW=$(field 'd["windows"][0]["frame_rect"]["width"]')
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((BX + BW / 2))" "$((BY + 2))"
 sleep 0.5
-check 'hovering the top edge opens the compact cluster' \
+check 'hovering the top edge opens the compact capsule' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'cluster .* open' && echo 1 || echo 0)"
 BORDER_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", [])), None)')
 BC_X=$(field 'next((f.get("titlebar_x") for f in d.get("frames", [])), -1)')
 BC_W=$(field 'next((f.get("titlebar_width") for f in d.get("frames", [])), 0)')
-check 'the opened cluster is visible' \
-    "$([ "$BORDER_BAR" = True ] && [ "$BC_W" -gt 0 ] && echo 1 || echo 0)" \
+DOTS_STATE=$(field 'next("%s %s %d %d %d" % (f.get("dots_visible"), f.get("dot_count", 0), f.get("dots_x", 0), f.get("dots_width", 0), f.get("dots_height", 0)) for f in d["frames"] if f["title"] == "probe-default")')
+read -r DOTS_VIS DOT_COUNT DOT_X DOT_W DOT_H <<<"$DOTS_STATE"
+check 'the opened compact capsule is visible and small' \
+    "$([ "$BORDER_BAR" = True ] && [ "$BC_W" -gt 0 ] &&
+        [ "$BC_W" -lt $((BW / 4)) ] && echo 1 || echo 0)" \
     "visible=$BORDER_BAR width=$BC_W"
-CLUSTER_FIT=$(field 'next((f.get("titlebar_width", 0) > 0 and f.get("icon_x", 0) >= f["titlebar_x"] and f["icon_x"] + f.get("icon_width", 0) <= f["titlebar_x"] + f["titlebar_width"] and all(b["x"] >= f["titlebar_x"] and b["x"] + b["width"] <= f["titlebar_x"] + f["titlebar_width"] for b in f["button_rects"]) for f in d["frames"] if f["title"] == "probe-default"), None)')
-check 'the cluster icon and controls stay inside the pill' \
-    "$([ "$CLUSTER_FIT" = True ] && echo 1 || echo 0)" \
-    "fit=$CLUSTER_FIT"
-cp "$GTK_CSS" "$GTK_CSS.cluster"
-cat >> "$GTK_CSS" <<'CSS'
-windowcontrols { padding: 0 9px; margin: 0 0 0 7px; }
-CSS
-sleep 0.8
-CLUSTER_FIT=$(field 'next((f.get("titlebar_width", 0) > 0 and f.get("icon_x", 0) >= f["titlebar_x"] and f["icon_x"] + f.get("icon_width", 0) <= f["titlebar_x"] + f["titlebar_width"] and all(b["x"] >= f["titlebar_x"] and b["x"] + b["width"] <= f["titlebar_x"] + f["titlebar_width"] for b in f["button_rects"]) for f in d["frames"] if f["title"] == "probe-default"), None)')
-check 'the cluster stays inside the pill with themed controls margins' \
-    "$([ "$CLUSTER_FIT" = True ] && echo 1 || echo 0)" \
-    "fit=$CLUSTER_FIT"
-mv "$GTK_CSS.cluster" "$GTK_CSS"
-sleep 0.8
-CLUSTER_BELOW=$(field 'next((f.get("below") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
-check 'the open cluster is stacked above its client' \
-    "$([ "$CLUSTER_BELOW" = probe-default ] && echo 1 || echo 0)" \
-    "below=${CLUSTER_BELOW:-none}"
-check 'the cluster is small and sits at the right of the window' \
-    "$([ "$BC_W" -lt $((BW / 2)) ] && [ $((BC_X - BX)) -gt $((BW / 2)) ] &&
-       echo 1 || echo 0)" \
+check 'the compact capsule is centred in the window' \
+    "$([ $((BC_X + BC_W / 2 - (BX + BW / 2))) -ge -2 ] &&
+        [ $((BC_X + BC_W / 2 - (BX + BW / 2))) -le 2 ] && echo 1 || echo 0)" \
     "x=$BC_X width=$BC_W window=$BX,$BW"
+COMPACT_HIDDEN=$(field 'next(("yes" if not f.get("title_visible", False) and not f.get("icon_visible", False) and all(b.get("visible") is False for b in f.get("button_rects", [])) else "no") for f in d["frames"] if f["title"] == "probe-default")')
+check 'the compact capsule hides the title, icon and window buttons' \
+    "$([ "$COMPACT_HIDDEN" = yes ] && echo 1 || echo 0)" \
+    "hidden=$COMPACT_HIDDEN"
+COMPACT_DOTS=$(field 'next(("yes" if f.get("dots_visible") and f.get("dot_count") == 3 and abs((f.get("dots_x", 0) + f.get("dots_width", 0) / 2) - (f["titlebar_x"] + f["titlebar_width"] / 2)) <= 2 and all(r["x"] >= f["titlebar_x"] and r["x"] + r["width"] <= f["titlebar_x"] + f["titlebar_width"] for r in f.get("dot_rects", [])) else "no") for f in d["frames"] if f["title"] == "probe-default")')
+check 'the compact capsule draws three centred drag dots inside it' \
+    "$([ "$COMPACT_DOTS" = yes ] && echo 1 || echo 0)" \
+    "dots=$COMPACT_DOTS"
 call "$HOOK.CaptureStage" "$STATE/chrome-border-hover.png"
 
 MARK=$(wc -l < "$LOG")
-call "$HOOK.PointerMove" "$((BC_X + 20))" "$((BY + 24))"
+call "$HOOK.PointerMove" "$((BC_X + BC_W / 2))" "$((BY + 20))"
 call "$HOOK.PointerButton" 1 true
 sleep 0.2
-call "$HOOK.PointerMove" "$((BC_X + 80))" "$((BY + 24))"
+call "$HOOK.PointerMove" "$((BC_X + BC_W / 2 + 60))" "$((BY + 20))"
 sleep 0.2
 call "$HOOK.PointerButton" 1 false
 sleep 0.5
 MOVED_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
-check 'dragging the cluster moves the window' \
+check 'dragging the compact capsule moves the window' \
     "$([ $((MOVED_X - BX)) -ge 50 ] && [ $((MOVED_X - BX)) -le 70 ] &&
        echo 1 || echo 0)" "dx=$((MOVED_X - BX))"
 
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((MOVED_X + BW / 2))" "$((BY + 200))"
 sleep 0.6
-check 'leaving the cluster closes it' \
+check 'leaving the compact capsule closes it' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'cluster .* close' && echo 1 || echo 0)"
 CLUSTER_ABOVE=$(field 'next((f.get("above") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
 check 'the closed frame returns under its client' \
@@ -1020,6 +1012,14 @@ call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 2))"
 sleep 0.5
 check 'hovering the top edge opens the capsule' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'capsule .* open' && echo 1 || echo 0)"
+CAPSULE_SPLIT=$(field 'next(("yes" if f.get("title_pill") and f.get("controls_pill") and f["title_pill"]["visible"] and f["controls_pill"]["visible"] and f["title_pill"]["width"] > 0 and f["controls_pill"]["width"] > 0 and f["title_pill"]["x"] <= f.get("icon_x", -1) and f.get("icon_x", -1) + f.get("icon_width", 0) <= f["title_pill"]["x"] + f["title_pill"]["width"] and f["title_pill"]["x"] <= f.get("title_x", -1) and f.get("title_x", -1) + f.get("title_width", 0) <= f["title_pill"]["x"] + f["title_pill"]["width"] and f["controls_pill"]["x"] >= f["title_pill"]["x"] + f["title_pill"]["width"] and len(f.get("button_rects", [])) > 0 and all(b.get("visible") and b["x"] >= f["controls_pill"]["x"] and b["x"] + b["width"] <= f["controls_pill"]["x"] + f["controls_pill"]["width"] for b in f.get("button_rects", [])) else "no") for f in d["frames"] if f["title"] == "probe-default")')
+check 'the capsule splits into a title pill and a window-controls pill' \
+    "$([ "$CAPSULE_SPLIT" = yes ] && echo 1 || echo 0)" \
+    "split=$CAPSULE_SPLIT"
+CAPSULE_CENTER=$(field 'next(("yes" if f.get("title_pill") and f.get("controls_pill") and abs((f["title_pill"]["x"] + f["controls_pill"]["x"] + f["controls_pill"]["width"]) / 2 - (d["windows"][0]["frame_rect"]["x"] + d["windows"][0]["frame_rect"]["width"] / 2)) <= 2 else "no") for f in d["frames"] if f["title"] == "probe-default")')
+check 'the two capsule pills are centred together over the window' \
+    "$([ "$CAPSULE_CENTER" = yes ] && echo 1 || echo 0)" \
+    "centred=$CAPSULE_CENTER"
 call "$HOOK.CaptureStage" "$STATE/chrome-capsule.png"
 
 MARK=$(wc -l < "$LOG")

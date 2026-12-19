@@ -45,16 +45,17 @@ const MODE_HELP = {
     always: 'Reserves a titlebar strip above the content, with the icon, ' +
         'title and window controls. The client sits below it as one window.',
     border: 'Draws only a thin frame around the content and reserves no ' +
-        'space, like a compact tablet window. A small cluster with the icon ' +
-        'and window controls appears when the pointer reaches the top edge; ' +
+        'space, like a compact tablet window. A small centred capsule with ' +
+        'three drag dots appears when the pointer reaches the top edge; ' +
         'drag it or use Super+drag to move the window, and the invisible ' +
         'edge strips still resize it.',
     sliding: 'Draws the same compact frame and slides a titlebar out over ' +
         'the content when the pointer reaches the top edge. It retracts by ' +
         'itself when the pointer leaves.',
-    capsule: 'Draws the compact frame and floats a centred titlebar pill ' +
-        'over the top of the content on hover, so the window keeps its full ' +
-        'content area.',
+    capsule: 'Draws the compact frame and splits the floating titlebar into ' +
+        'two pills over the top of the content on hover: one with the icon ' +
+        'and title, one with the window controls, so the window keeps its ' +
+        'full content area.',
     'hover-transparent': 'Reserves no strip and overlays a transparent ' +
         'full-width titlebar on the content. It appears when the pointer ' +
         'reaches the top edge or the bar and hides again when it leaves.',
@@ -212,33 +213,55 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
         cr.stroke();
 
         if (mode === 'capsule') {
-            const pillWidth = Math.round(Math.min(winWidth * 0.66, 210));
-            const pillX = Math.round(x + (winWidth - pillWidth) / 2);
+            // The hover capsule splits into two pills: the icon and title on
+            // the left, the window controls on the right, with a small gap.
+            const titleWidth = Math.round(Math.min(winWidth * 0.36, 108));
+            const controlsWidth = Math.round(Math.min(winWidth * 0.26, 76));
+            const gap = 8;
+            const total = titleWidth + gap + controlsWidth;
+            const startX = Math.round(x + (winWidth - total) / 2);
             const pillY = y + 9;
+            const mid = pillY + pillHeight / 2;
+            const drawPillBody = (pillX, pillWidth) => {
+                cr.save();
+                setColour(cr, palette.shadow);
+                roundedPath(cr, pillX + 1, pillY + 3, pillWidth, pillHeight,
+                    pillHeight / 2);
+                cr.fill();
+                cr.restore();
+                setColour(cr, palette.titlebar);
+                roundedPath(cr, pillX, pillY, pillWidth, pillHeight,
+                    pillHeight / 2);
+                cr.fill();
+            };
+            drawPillBody(startX, titleWidth);
+            setColour(cr, palette.circle);
+            cr.newSubPath();
+            cr.arc(startX + 14, mid, 4.2, 0, Math.PI * 2);
+            cr.fill();
+            setColour(cr, palette.text);
             cr.save();
-            setColour(cr, palette.shadow);
-            roundedPath(cr, pillX + 1, pillY + 3, pillWidth, pillHeight,
-                pillHeight / 2);
+            cr.globalAlpha = 0.55;
+            roundedPath(cr, startX + 24, mid - 2.5,
+                Math.max(16, titleWidth - 38), 5, 2.5);
             cr.fill();
             cr.restore();
-            setColour(cr, palette.titlebar);
-            roundedPath(cr, pillX, pillY, pillWidth, pillHeight,
-                pillHeight / 2);
-            cr.fill();
-            cr.save();
-            roundedPath(cr, pillX, pillY, pillWidth, pillHeight,
-                pillHeight / 2);
-            cr.clip();
-            drawTitlebarContent(pillX, pillY - (barHeight - pillHeight) / 2,
-                pillWidth);
-            cr.restore();
-            drawPointer(cr, Math.round(x + winWidth / 2) + 14, y - 2,
+            const controlsX = startX + titleWidth + gap;
+            drawPillBody(controlsX, controlsWidth);
+            setColour(cr, palette.text);
+            for (let i = 0; i < 3; i++) {
+                cr.newSubPath();
+                cr.arc(controlsX + controlsWidth - 15 - i * 15, mid, 4,
+                    0, Math.PI * 2);
+                cr.fill();
+            }
+            drawPointer(cr, Math.round(x + winWidth / 2) - 20, y - 2,
                 palette);
         } else if (mode === 'border') {
-            // The compact border keeps a small controls cluster at the top
-            // right while the pointer is at the top edge.
-            const pillWidth = Math.round(Math.min(winWidth * 0.42, 116));
-            const pillX = x + winWidth - pillWidth - 9;
+            // The compact border shows one small centred pill with only the
+            // three drag dots while the pointer is at the top edge.
+            const pillWidth = Math.round(Math.min(winWidth * 0.25, 52));
+            const pillX = Math.round(x + (winWidth - pillWidth) / 2);
             const pillY = y + 9;
             const mid = pillY + pillHeight / 2;
             cr.save();
@@ -251,19 +274,15 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
             roundedPath(cr, pillX, pillY, pillWidth, pillHeight,
                 pillHeight / 2);
             cr.fill();
-            // The icon on the left doubles as the drag handle.
-            setColour(cr, palette.circle);
-            cr.newSubPath();
-            cr.arc(pillX + 13, mid, 4, 0, Math.PI * 2);
-            cr.fill();
             setColour(cr, palette.text);
-            for (let i = 0; i < 3; i++) {
+            for (let i = -1; i <= 1; i++) {
                 cr.newSubPath();
-                cr.arc(pillX + pillWidth - 14 - i * 15, mid, 4, 0,
-                    Math.PI * 2);
+                cr.arc(pillX + pillWidth / 2 + i * 7.5, mid, 2.2,
+                    0, Math.PI * 2);
                 cr.fill();
             }
-            drawPointer(cr, pillX + pillWidth - 18, y - 2, palette);
+            drawPointer(cr, Math.round(pillX + pillWidth / 2) + 28, y - 2,
+                palette);
         } else if (mode === 'sliding') {
             // Show the bar halfway out so the slide reads as motion.
             const reveal = Math.round(barHeight * 0.82);
@@ -785,7 +804,7 @@ export function buildPreferencesWindow(window, settings) {
     const titleRow = new Adw.SwitchRow({
         title: 'Show the window title',
         subtitle: 'Off keeps only the icon and the window controls. The ' +
-            'compact border always uses an icon-and-controls cluster.',
+            'compact border always uses a three-dot drag capsule.',
     });
     titleRow.set_name('ssd-prefs-show-title');
     settings.bind('show-title', titleRow, 'active',

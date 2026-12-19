@@ -146,7 +146,7 @@ check 'the application icon sits right of the title' \
        echo 1 || echo 0)" \
     "icon=$ICON_X title=$TITLE_X"
 
-echo "== compact border cluster in RTL =="
+echo "== compact border capsule in RTL =="
 SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
 gsettings --schemadir "$SCHEMA" set \
     org.gnome.shell.extensions.window-tweaks chrome-mode border
@@ -157,12 +157,16 @@ BY=$(field 'd["windows"][0]["frame_rect"]["y"]')
 BW=$(field 'd["windows"][0]["frame_rect"]["width"]')
 call "$HOOK.PointerMove" "$((BX + BW / 2))" "$((BY + 2))"
 sleep 0.5
-CLUSTER_X=$(field 'next((f.get("titlebar_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
-CLUSTER_W=$(field 'next((f.get("titlebar_width") for f in d["frames"] if f.get("title") == "probe-default"), 0)')
-check 'the compact cluster opens at the left in RTL' \
-    "$([ "$CLUSTER_W" -gt 0 ] && [ $((CLUSTER_X - BX)) -lt $((BW / 2)) ] &&
+CLUSTER_STATE=$(field 'next("%s %d %d %s %d" % (f.get("titlebar_visible"), f.get("titlebar_x", 0), f.get("titlebar_width", 0), f.get("dots_visible"), f.get("dot_count", 0)) for f in d["frames"] if f["title"] == "probe-default")')
+read -r CLUSTER_VISIBLE CLUSTER_X CLUSTER_W DOTS_VISIBLE DOT_COUNT <<<"$CLUSTER_STATE"
+check 'the compact capsule opens centred in RTL' \
+    "$([ "$CLUSTER_VISIBLE" = True ] && [ "$CLUSTER_W" -gt 0 ] &&
+       [ "$CLUSTER_W" -lt $((BW / 4)) ] &&
+       [ $((CLUSTER_X + CLUSTER_W / 2 - (BX + BW / 2))) -ge -2 ] &&
+       [ $((CLUSTER_X + CLUSTER_W / 2 - (BX + BW / 2))) -le 2 ] &&
+       [ "$DOTS_VISIBLE" = True ] && [ "$DOT_COUNT" = 3 ] &&
        echo 1 || echo 0)" \
-    "x=$CLUSTER_X width=$CLUSTER_W window=$BX,$BW"
+    "x=$CLUSTER_X width=$CLUSTER_W window=$BX,$BW dots=$DOTS_VISIBLE/$DOT_COUNT"
 call "$HOOK.CaptureStage" "$STATE/rtl-border.png"
 
 echo "== hover capsule in RTL =="
@@ -175,14 +179,10 @@ CAP_X=$(field 'd["windows"][0]["frame_rect"]["x"] + d["windows"][0]["frame_rect"
 call "$HOOK.Warmup"
 call "$HOOK.PointerMove" "$CAP_X" "$((CAP_Y + 3))"
 sleep 0.4
-CAP_CONTROLS=$(field 'next((f.get("controls_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
-CAP_DRAG=$(field 'next((f.get("drag_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
-CAP_TITLE=$(field 'next((f.get("title_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
-CAP_ICON=$(field 'next((f.get("icon_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
-check 'the capsule mirrors its title and controls' \
-    "$([ "$CAP_CONTROLS" -ge 0 ] && [ "$CAP_DRAG" -gt "$CAP_CONTROLS" ] &&
-       [ "$CAP_ICON" -gt "$CAP_TITLE" ] && echo 1 || echo 0)" \
-    "controls=$CAP_CONTROLS drag=$CAP_DRAG icon=$CAP_ICON title=$CAP_TITLE"
+CAPSULE_SPLIT=$(field 'next(("yes" if f.get("title_pill") and f.get("controls_pill") and f["title_pill"]["visible"] and f["controls_pill"]["visible"] and f["controls_pill"]["x"] + f["controls_pill"]["width"] <= f["title_pill"]["x"] and f.get("title_x", -1) <= f.get("icon_x", -1) and f.get("title_x", -1) >= f["title_pill"]["x"] and f.get("icon_x", -1) + f.get("icon_width", 0) <= f["title_pill"]["x"] + f["title_pill"]["width"] and len(f.get("button_rects", [])) > 0 and all(b["x"] >= f["controls_pill"]["x"] and b["x"] + b["width"] <= f["controls_pill"]["x"] + f["controls_pill"]["width"] for b in f.get("button_rects", [])) else "no") for f in d["frames"] if f["title"] == "probe-default")')
+check 'the split capsule mirrors controls left and title right in RTL' \
+    "$([ "$CAPSULE_SPLIT" = yes ] && echo 1 || echo 0)" \
+    "split=$CAPSULE_SPLIT"
 call "$HOOK.CaptureStage" "$STATE/rtl-capsule.png"
 call "$HOOK.WindowClose" probe-default
 sleep 0.3

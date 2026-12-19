@@ -274,12 +274,11 @@ the rect Mutter gave it and the chrome actor draws the compact outline and the
 theme window shadow around the content, with all four corners rounded by the
 content shader.
 The titlebar actor stays hidden until the pointer reaches the top edge; then a
-small pill with the application icon and the window controls fades in at the
-top-right (top-left in RTL), like a tablet window, and fades out when the
-pointer leaves it. The pill's width is the icon and control boxes plus the
-theme titlebar padding, so the new window padding cannot push them out of the
-pill. The icon end of the pill is a drag area, so the compact
-mode stays usable with a mouse; Super+drag still works too.
+small centred pill with three drag dots fades in over the top of the content,
+with no title, icon or window controls, and fades out when the pointer leaves
+it. The pill drags the window; right click opens the window menu and double
+click maximizes, so the compact mode stays usable with a mouse; Super+drag
+still works too.
 
 `chrome-mode=sliding` also reserves no strip and keeps the same outline. Its
 titlebar stays hidden until the pointer reaches the top edge of the content:
@@ -293,15 +292,16 @@ is not painted. The revealed bar drags, maximizes and closes like the reserved
 one; the window keeps its rect while the bar is out. Overview, minimize and
 fullscreen close the bar.
 
-`chrome-mode=capsule` keeps the compact outline too but draws the titlebar as
-a centred pill that floats over the top of the content, capped at 460 logical
-pixels and inset from the outline. The pill is hidden until the pointer
-reaches the window's top edge or the pill itself; it fades in (120 ms) and
-fades out once the pointer leaves both, or appears at once when the Shell's
-animations are disabled. The frame actor sits above the client
-in this mode so the pill stays clickable, while its outline stays a 1 px
-border and the content keeps the exact rect Mutter gave it. A maximized,
-tiled or snapped window keeps the compact outline but draws no hover pill.
+`chrome-mode=capsule` keeps the compact outline too but splits the floating
+titlebar into two pills over the top of the content, capped at 460 logical
+pixels together and inset from the outline: one carries the application icon
+and title, the other the window controls. They are hidden until the pointer
+reaches the window's top edge or either pill; they fade in (120 ms) and fade
+out once the pointer leaves both, or appear at once when the Shell's
+animations are disabled. The frame actor sits above the client in this mode so
+the pills stay clickable, while its outline stays a 1 px border and the
+content keeps the exact rect Mutter gave it. A maximized, tiled or snapped
+window keeps the compact outline but draws no hover pills.
 
 `chrome-mode=hover-transparent` reserves no strip: the frame follows the full
 client rect with the normal rounded window outline and shadow, and the
@@ -918,7 +918,7 @@ Acceptance:
   the extension with its bundled proxy, schema and docs below a prefix and
   never touches the caller's home; `check-install.sh` covers the user and
   `--system` layouts.
-- **P5 — tests. Mostly done.** Headless Shell smoke test (694 checks, including
+- **P5 — tests. Mostly done.** Headless Shell smoke test (695 checks, including
   a dialog child in a CSD app, a modal dialog whose titlebar carries only the
   close control while a normal window keeps all three, the libadwaita and
   theme-derived sampled rims, a proxy started before the extension, a
@@ -938,8 +938,9 @@ Acceptance:
   libadwaita style parsing checks, the headerbar shade and control contrast
   of a decorated window and its high-contrast fallback, a drag
   out of the top-edge overlay and back, a chrome release that leaves a tiled
-  overlay window in place, the compact border's hover cluster and its drag,
-  and the preferences window driven row by row with
+  overlay window in place, the compact border's three-dot hover capsule and
+  its drag, the split hover capsule's title and control pills, and the
+  preferences window driven row by row with
   all five chrome previews rendered offscreen),
   Qt client,
   two-monitor test,
@@ -953,12 +954,12 @@ Acceptance:
 - **P6 — chrome modes and window colours. Done.** `chrome-mode`
   selects `always` (the reserved titlebar), `border` (a compact outline and
   theme window shadow around the content with no reserved strip, all four
-  content corners rounded, and a small icon-and-controls cluster on a
+  content corners rounded, and a small centred three-dot drag capsule on a
   top-edge hover), `sliding` (the same compact outline and shadow, with a
   titlebar that slides
   out over the content when the pointer reaches the top edge and retracts when
-  it leaves), `capsule` (the same compact outline with a centred titlebar
-  pill that floats over the content and fades in on hover) or
+  it leaves), `capsule` (the same compact outline with two floating pills that
+  carry the icon and title and the window controls, revealed on hover) or
   `hover-transparent` (a transparent full-width titlebar over the full client
   rect, revealed on top-edge hover). An app rule can select one of those
   modes for that application alone. The preferences window has the mode row,
@@ -1004,7 +1005,7 @@ Acceptance:
 ## 13. Tests
 
 - `extension/script/smoke-test.sh`: private headless Shell on a plain white
-  test background; 694 checks across
+  test background; 695 checks across
   the tag, reserved strip, compact border, sliding and capsule switches, a
   per-app rule that selects one of the modes, the workspace-slide decoration
   group aligned and stacked with the window clone, the overview previews
@@ -1027,8 +1028,8 @@ Acceptance:
   sampled frame that leaves the content unshaded, the titlebar radius matching
   the window radius against a theme headerbar radius, the theme outline's
   background shift applied to a sampled rim, a themed glyph circle, the
-  window side padding added to the titlebar, a compact cluster whose controls
-  stay inside the pill, a high-contrast photo window that stays reserved, a
+  window side padding added to the titlebar, the compact three-dot drag capsule whose dots
+  stay inside the pill, and the split hover-capsule pills, a high-contrast photo window that stays reserved, a
   half-tiled photo that keeps its tile rect, hides its titlebar and keeps the
   reserved position on un-tile, the hover-transparent mode open/close, and the
   fullscreen-to-window transparent overlay bar, and the eight resize cursors,
@@ -1047,8 +1048,8 @@ Acceptance:
   imported palette file, drag,
   maximize/restore, fullscreen,
   edge resizes, snap preview, a drag out of the overlay and back, a chrome
-  release on a tiled overlay window, the compact border's hover cluster and
-  its drag, the square bottom corners of a snapped window, settings,
+  release on a tiled overlay window, the compact border's three-dot drag capsule and
+  its drag, the split hover capsule's title and control pills, the square bottom corners of a snapped window, settings,
   app rule, dialog controls, close, Qt client, backdrop,
   a disable confirmation dialog listing managed clients, Cancel keeping the
   proxy and client alive, Close and Disable stopping the proxy and killing
@@ -1108,7 +1109,7 @@ Acceptance:
   content radii stay logical actor pixels while only the mask antialiases at
   the resource scale, a sidebar + divider + content top edge stays partitioned
   after moving to the fractional monitor at resource scale 2, and the compact
-  hover cluster (20 checks). The sharp
+  three-dot hover capsule (20 checks). The sharp
   content buffer is measured separately at 1.25 and 1.6667: text sharpness
   matches the same window with the effect off.
 - `extension/script/smoke-hotplug.sh`: unplugs the second virtual monitor
@@ -1118,7 +1119,7 @@ Acceptance:
   (13 checks). `set-monitor-layout.gjs` applies the kept monitor subset.
 - `extension/script/smoke-rtl.sh`: forces Clutter's text direction to RTL
   (no RTL locale needed); the controls move to the left and the title/icon to
-  the right; the compact cluster opens on the left (8 checks).
+  the right; the compact capsule opens centred and the split capsule mirrors controls left and title right (8 checks).
 - `extension/script/check-session.sh`: the live-session acceptance check —
   GNOME Shell 51+, the installed and enabled extension, a fresh readiness
   marker, the published window list with a decorated window and the bundled

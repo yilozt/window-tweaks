@@ -100,11 +100,13 @@ gnome-extensions prefs window-tweaks@yilozt
 
 - `chrome-mode=always`: a reserved titlebar above the content;
 - `chrome-mode=border`: a compact outline and the theme window shadow around
-  the content with rounded corners and no reserved strip;
+  the content with rounded corners and no reserved strip; a small centred
+  three-dot drag capsule appears on top-edge hover;
 - `chrome-mode=sliding`: the same compact outline and shadow, with a titlebar
   that slides out over the content when the pointer reaches the top edge;
-- `chrome-mode=capsule`: the same compact outline and shadow, with a centred
-  titlebar pill that fades in on hover;
+- `chrome-mode=capsule`: the same compact outline and shadow, with two floating
+  pills that fade in on hover: one with the icon and title, one with the
+  window controls;
 - `chrome-mode=hover-transparent`: no reserved strip; a transparent full-width
   titlebar overlays the content and is revealed from the top edge on hover;
   Fullscreen to Window uses the same transparent overlay titlebar;
@@ -135,7 +137,7 @@ for the proxy contract.
 ## Tests
 
 ```sh
-extension/script/smoke-test.sh       # 694 checks, private headless Shell
+extension/script/smoke-test.sh       # 695 checks, private headless Shell
 extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 20 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks

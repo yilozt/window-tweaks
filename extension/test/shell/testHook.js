@@ -614,6 +614,14 @@ export class TestHook {
                 controls_x: 0,
                 icon_x: 0,
                 button_rects: [],
+                dots_visible: false,
+                dots_x: 0,
+                dots_width: 0,
+                dots_height: 0,
+                dot_count: 0,
+                dot_rects: [],
+                title_pill: null,
+                controls_pill: null,
                 visible: Boolean(top.visible),
                 window_fullscreen: Boolean(top._ssdWindowFullscreen),
                 style: top.get_style() ?? '',
@@ -743,6 +751,13 @@ export class TestHook {
                     x += item.get_allocation_box().get_x();
                 return x;
             };
+            const stageYOf = actor => {
+                let y = top.y;
+                for (let item = actor; item && item !== top;
+                    item = item.get_parent())
+                    y += item.get_allocation_box().get_y();
+                return y;
+            };
             const visit = actor => {
                 const stageX = stageXOf(actor);
                 if (actor instanceof St.Label &&
@@ -782,6 +797,38 @@ export class TestHook {
                     frame.titlebar_children = actor.get_children().map(child =>
                         child.get_style_class_name?.() ?? '');
                 }
+                if (hasStyleClass(actor, 'ssd-frame-dots')) {
+                    frame.dots_visible = Boolean(actor.visible);
+                    frame.dots_x = Math.round(stageX);
+                    frame.dots_width = Math.round(actor.width);
+                    frame.dots_height = Math.round(actor.height);
+                    const dots = actor.get_children();
+                    frame.dot_count = dots.length;
+                    frame.dot_rects = dots.map(dot => {
+                        const [dw, dh] = dot.get_transformed_size();
+                        return {
+                            x: Math.round(stageXOf(dot)),
+                            y: Math.round(stageYOf(dot)),
+                            width: Math.round(dw),
+                            height: Math.round(dh),
+                            visible: Boolean(dot.visible),
+                        };
+                    });
+                }
+                if (hasStyleClass(actor, 'ssd-frame-pill')) {
+                    const pill = {
+                        x: Math.round(stageX),
+                        y: Math.round(stageYOf(actor)),
+                        width: Math.round(actor.width),
+                        height: Math.round(actor.height),
+                        visible: Boolean(actor.visible),
+                        style: actor.get_style() ?? '',
+                    };
+                    if (hasStyleClass(actor, 'ssd-frame-pill-title'))
+                        frame.title_pill = pill;
+                    if (hasStyleClass(actor, 'ssd-frame-pill-controls'))
+                        frame.controls_pill = pill;
+                }
                 if (hasStyleClass(actor, 'ssd-frame-button')) {
                     frame.buttons.push(actor.accessible_name ?? '');
                     const [bx, by] = actor.get_transformed_position();
@@ -793,6 +840,7 @@ export class TestHook {
                         width: Math.round(bw),
                         height: Math.round(bh),
                         opacity: actor.opacity,
+                        visible: Boolean(actor.visible),
                         style: actor.get_style() ?? '',
                         icon_style: actor.get_first_child?.()?.get_style?.() ??
                             '',

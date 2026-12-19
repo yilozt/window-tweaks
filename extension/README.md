@@ -13,10 +13,10 @@ Current behaviour:
   moved down once when the tag appears;
 - `chrome-mode=border`: no strip and no titlebar; a compact outline and the
   theme window shadow follow the client rect, and all four content corners are
-  rounded; hovering the top edge fades in a small icon-and-controls cluster at
-  the top right, which drags the window and carries minimize/maximize/close,
-  so the compact mode needs no keyboard (Super+drag still works, and the edge
-  strips resize it);
+  rounded; hovering the top edge fades in a small centred pill with three drag
+  dots and nothing else, which drags the window (right click opens the window
+  menu and double click maximizes), so the compact mode needs no keyboard
+  (Super+drag still works, and the edge strips resize it);
 - `chrome-mode=sliding`: the same compact outline and theme shadow, with a
   hidden titlebar that slides down over the content when the pointer reaches
   the top edge and retracts when the pointer leaves the bar; the frame clips
@@ -25,9 +25,10 @@ Current behaviour:
   reserved one; with the Shell's animations off it appears and retracts at
   once;
 - `chrome-mode=capsule`: the same compact outline and theme shadow, with the
-  titlebar drawn as a centred pill floating over the top of the content; it
-  fades in when the pointer reaches the top edge or the pill and fades out
-  when it leaves both (at once with the Shell's animations off);
+  floating titlebar split into two pills over the top of the content: one
+  carries the application icon and title, the other the window controls; they
+  fade in together when the pointer reaches the top edge or either pill and
+  fade out when it leaves both (at once with the Shell's animations off);
 - `chrome-mode=hover-transparent`: reserves no strip and overlays a
   transparent full-width titlebar on the content; it appears when the pointer
   reaches the top edge or the bar and hides when the pointer leaves;
@@ -289,7 +290,7 @@ GLib trigger compiles the directory.
 ## Test
 
 ```sh
-extension/script/smoke-test.sh       # 694 checks
+extension/script/smoke-test.sh       # 695 checks
 extension/script/smoke-monitors.sh   # two virtual monitors, 8 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 20 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
@@ -314,11 +315,12 @@ decoration proxy around the bundled GTK client and checks:
   works for a CSD window (a dormant mode frame, the transparent hover bar as
   the drag handle and the CSD rounding shader kept in fullscreen);
 - switching `chrome-mode` to border gives the strip back to the client and
-  opens a small icon-and-controls cluster on a top-edge hover, which drags
+  opens a small centred three-dot capsule on a top-edge hover, which drags
   the window;
   switching to sliding keeps the strip free and slides the titlebar out on a
-  top-edge hover; switching to capsule keeps it free and fades the pill in on
-  a top-edge hover; switching to hover-transparent overlays a transparent
+  top-edge hover; switching to capsule keeps it free and fades in the two
+  split pills (icon and title, window controls) on a top-edge hover; switching
+  to hover-transparent overlays a transparent
   full-width titlebar revealed on a top-edge hover; switching back reserves
   it again;
 - turning on `auto-colors` keeps the reserved strip for the client's dark blue
@@ -331,7 +333,7 @@ decoration proxy around the bundled GTK client and checks:
   samples again when the rule is removed;
 - the titlebar keeps the window radius instead of a theme headerbar radius,
   its left and right padding adds the theme's `window` padding, the compact
-  border's pill includes that padding so its controls stay inside, the glyph
+  border's three-dot capsule stays small and centred, the glyph
   image keeps the theme's circle radius, the sampled rim keeps the theme
   outline's background shift, high contrast keeps a photo window reserved, and
   the eight resize handles carry the edge cursors;
@@ -375,8 +377,8 @@ decoration proxy around the bundled GTK client and checks:
   its own palette, and an edit to gtk.css, an imported file or the libadwaita
   sheet itself is applied live;
 - the same frame sits directly below its client, the revealed sliding bar and
-  the compact cluster above it, and the frame returns under the client when
-  the cluster closes;
+  the compact drag capsule above it, and the frame returns under the client
+  when the capsule closes;
 - the real-session check accepts the private shell (version, enabled
   extension, fresh marker, decorated window) and sees the extension's bundled
   proxy answering on wayland-ssd;

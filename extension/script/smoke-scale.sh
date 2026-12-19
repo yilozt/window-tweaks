@@ -251,11 +251,10 @@ check 'the compact content radii stay logical under the fractional scale' \
     "$([ "$RADII" = "$EXPECTED_RADII" ] && echo 1 || echo 0)" \
     "radii=${RADII:-none} expected=$EXPECTED_RADII"
 CLUSTER=$(field 'next((f.get("titlebar_width") for f in d["frames"] if f.get("title") == "probe-default"), 0)')
-# The cluster width comes from the theme's control sizes, so pin the logical
-# width it represents rather than one fixed pixel count.
+# The compact drag capsule has a fixed logical width, scaled by the monitor.
 CLUSTER_LOGICAL=$(python3 -c "print(round($CLUSTER / $SCALE3))")
-check 'the compact hover cluster follows the monitor scale' \
-    "$([ "$CLUSTER_LOGICAL" -ge 110 ] && [ "$CLUSTER_LOGICAL" -le 130 ] &&
+check 'the compact drag capsule follows the monitor scale' \
+    "$([ "$CLUSTER_LOGICAL" -ge 50 ] && [ "$CLUSTER_LOGICAL" -le 54 ] &&
        echo 1 || echo 0)" \
     "width=$CLUSTER logical=$CLUSTER_LOGICAL"
 gsettings --schemadir "$SCHEMA" set \

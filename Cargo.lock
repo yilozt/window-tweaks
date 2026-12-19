@@ -1637,6 +1637,7 @@ dependencies = [
 name = "ssd-decoration-proxy"
 version = "0.1.0"
 dependencies = [
+ "uapi",
  "wl-proxy",
 ]
 

@@ -12,3 +12,6 @@ features = [
     "protocol-xdg_decoration_unstable_v1",
     "protocol-xdg_toplevel_tag_v1",
 ]
+
+[dependencies.uapi]
+version = "0.2.13"

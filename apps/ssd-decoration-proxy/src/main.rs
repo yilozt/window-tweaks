@@ -1022,26 +1022,82 @@ fn activated_acceptor(display: &str) -> Result<Option<Rc<Acceptor>>, String> {
     Ok(Some(acceptor))
 }
 
+/// Ask the kernel to terminate this process when its parent (the Shell
+/// extension process that spawned it) dies.
+fn exit_with_parent_setup() -> Result<(), String> {
+    let parent = uapi::getppid();
+    let res = unsafe {
+        uapi::c::prctl(
+            uapi::c::PR_SET_PDEATHSIG,
+            uapi::c::SIGTERM,
+            0 as uapi::c::c_ulong,
+            0 as uapi::c::c_ulong,
+            0 as uapi::c::c_ulong,
+        )
+    };
+    if res != 0 {
+        return Err(format!(
+            "prctl(PR_SET_PDEATHSIG) failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    // The parent may have died between process creation and prctl.
+    if uapi::getppid() != parent {
+        exit(0);
+    }
+    Ok(())
+}
+
 fn main() {
-    let mut args: Vec<String> = env::args().skip(1).collect();
+    let args: Vec<String> = env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--check") {
         run_check(&args[1..]);
     }
-    if args.first().map(String::as_str) == Some("--") {
-        args.remove(0);
+
+    let mut listen: Option<String> = None;
+    let mut exit_with_parent = false;
+    let mut program: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--listen" => {
+                if i + 1 < args.len() {
+                    listen = Some(args[i + 1].clone());
+                    i += 2;
+                } else {
+                    listen = Some("wayland-ssd".into());
+                    i += 1;
+                }
+            }
+            "--exit-with-parent" => {
+                exit_with_parent = true;
+                i += 1;
+            }
+            "--" => {
+                program = args[i + 1..].to_vec();
+                break;
+            }
+            _ => {
+                program = args[i..].to_vec();
+                break;
+            }
+        }
     }
-    // Session mode: listen on a fixed socket (or the socket systemd passes)
-    // and proxy every client that connects. SSD_DECORATION_UPSTREAM names
-    // Mutter's display; WAYLAND_DISPLAY is the fallback.
-    let listen = if args.first().map(String::as_str) == Some("--listen") {
-        Some(args.get(1).cloned().unwrap_or_else(|| "wayland-ssd".into()))
-    } else {
-        None
-    };
-    if listen.is_none() && args.is_empty() {
+
+    if exit_with_parent
+        && let Err(error) = exit_with_parent_setup()
+    {
+        eprintln!("[decor] {error}");
+        exit(2);
+    }
+
+    // Session mode: listen on a fixed socket (or the socket inherited from a
+    // supervisor) and proxy every client that connects. SSD_DECORATION_UPSTREAM
+    // names Mutter's display; WAYLAND_DISPLAY is the fallback.
+    if listen.is_none() && program.is_empty() {
         eprintln!(
             "usage: ssd-decoration-proxy \
-             [--listen [NAME] | --check [--display NAME] | -- <program> [args...]]"
+             [--listen [NAME] [--exit-with-parent] | --check [--display NAME] | -- <program> [args...]]"
         );
         exit(2);
     }
@@ -1114,11 +1170,11 @@ fn main() {
             println!(
                 "[decor] WAYLAND_DISPLAY={} -> {}",
                 server.display(),
-                args.join(" ")
+                program.join(" ")
             );
-            let mut command = std::process::Command::new(&args[0]);
+            let mut command = std::process::Command::new(&program[0]);
             command
-                .args(&args[1..])
+                .args(&program[1..])
                 .with_wayland_display(server.display());
             if env::var_os("SSD_DECORATION_CHILD_DEBUG").is_some() {
                 command.env("WAYLAND_DEBUG", "client");

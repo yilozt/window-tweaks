@@ -1084,9 +1084,7 @@ fn main() {
         }
     }
 
-    if exit_with_parent
-        && let Err(error) = exit_with_parent_setup()
-    {
+    if exit_with_parent && let Err(error) = exit_with_parent_setup() {
         eprintln!("[decor] {error}");
         exit(2);
     }

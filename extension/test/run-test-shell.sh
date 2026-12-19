@@ -356,6 +356,10 @@ else
     SHELL_RUNTIME=${XDG_RUNTIME_DIR:-}
     SHELL_WAYLAND=${WAYLAND_DISPLAY:-}
     [ -n "$SHELL_RUNTIME" ] || fail "--devkit needs XDG_RUNTIME_DIR"
+    # A devkit shell shares the login runtime with the host session, whose
+    # extension owns the default wayland-ssd socket. Give the nested shell its
+    # own proxy socket so Shell launches route to the devkit, not the host.
+    SHELL_PROXY_DISPLAY=${SSD_FRAME_SESSION_DISPLAY:-wayland-ssd-$NAME}
     SHELL_ARGS=(--wayland --devkit)
 fi
 
@@ -421,7 +425,8 @@ START_ENV=(
     SSD_FRAME_READY_PATH="$STATE/ssd-frame-shell-ready"
 )
 if [ "$MODE" = devkit ]; then
-    START_ENV+=(WAYLAND_DISPLAY="$SHELL_WAYLAND")
+    START_ENV+=(WAYLAND_DISPLAY="$SHELL_WAYLAND"
+        SSD_FRAME_SESSION_DISPLAY="$SHELL_PROXY_DISPLAY")
     setsid env "${START_ENV[@]}" dbus-run-session -- \
         "$STATE/start-shell.sh" >"$LOG" 2>&1 &
 else
@@ -532,6 +537,9 @@ XAUTH=$(find "$SHELL_RUNTIME" -maxdepth 1 -name '.mutter-Xwaylandauth.*' \
     printf 'export SSD_FRAME_TEST_ID=%q\n' "$NAME"
     printf 'export SSD_FRAME_TEST_HOOK=%q\n' "${SSD_FRAME_TEST_HOOK:-0}"
     printf 'export SSD_FRAME_READY_PATH=%q\n' "$STATE/ssd-frame-shell-ready"
+    if [ "$MODE" = devkit ]; then
+        printf 'export SSD_FRAME_SESSION_DISPLAY=%q\n' "$SHELL_PROXY_DISPLAY"
+    fi
     [ -n "$XDISP" ] && printf 'export DISPLAY=%q\n' "$XDISP"
     [ -n "$XAUTH" ] && printf 'export XAUTHORITY=%q\n' "$XAUTH"
 } > "$ENV_FILE"

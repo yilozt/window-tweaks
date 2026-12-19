@@ -795,10 +795,47 @@ export class FrameTracker {
                 : (appId || wmClass || title || `window:${win.get_id()}`);
             let group = groups.get(key);
             if (!group) {
+                const appInfo = app?.get_app_info?.() ?? null;
+                let path = '';
+                try {
+                    path = appInfo?.get_executable?.() ?? '';
+                } catch (_e) {
+                    // no executable in the desktop entry
+                }
+                if (path && !path.startsWith('/')) {
+                    try {
+                        path = GLib.find_program_in_path(path) ?? path;
+                    } catch (_e) {
+                        // keep the Exec name when PATH lookup fails
+                    }
+                }
+                try {
+                    const desktop = appInfo?.get_filename?.() ?? '';
+                    const executable = GLib.path_get_basename(path || '');
+                    if ((!path || executable === 'env' || executable === 'flatpak') &&
+                        desktop)
+                        path = desktop;
+                } catch (_e) {
+                    // keep the executable path
+                }
+                let icon = null;
+                try {
+                    icon = app?.create_icon_texture?.(32) ?? null;
+                } catch (_e) {
+                    // fall through to the generic icon below
+                }
+                if (!icon) {
+                    icon = new St.Icon({
+                        icon_name: 'application-x-executable-symbolic',
+                        icon_size: 32,
+                    });
+                }
                 group = {
                     key,
                     name: app?.get_name?.() || wmClass || appId ||
                         relaunch?.name || title || 'Application',
+                    path: path || appId || wmClass || '',
+                    icon,
                     titles: [],
                     relaunch,
                 };
@@ -811,9 +848,11 @@ export class FrameTracker {
         }
         return [...groups.values()].map(group => ({
             name: group.name,
-            description: group.titles.length
+            title: group.titles.length
                 ? group.titles.join(' · ')
-                : null,
+                : group.name,
+            path: group.path,
+            icon: group.icon,
             relaunch: group.relaunch,
         }));
     }

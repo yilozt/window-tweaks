@@ -17,6 +17,8 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
+import Pango from 'gi://Pango';
+import St from 'gi://St';
 
 import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import {ModalDialog} from 'resource:///org/gnome/shell/ui/modalDialog.js';
@@ -98,8 +100,9 @@ function relaunchSpecs(apps) {
 
 export class DisableGuard {
     /**
-     * @param {() => {name: string, description: string|null,
-     *   relaunch: object|null}[]} getApps managed applications snapshot
+     * @param {() => {name: string, title: string, path: string,
+     *   icon: object|null, relaunch: object|null}[]} getApps managed
+     *   applications snapshot
      * @param {(action: {stopProxy: boolean,
      *   relaunch: object[]|null}|null) => void} onPending
      */
@@ -193,28 +196,78 @@ export class DisableGuard {
 
     _showDialog(apps) {
         const canReopen = apps.some(app => app.relaunch);
-        const count = apps.length;
-        const noun = count === 1 ? 'application' : 'applications';
-        const tail = canReopen
-            ? ` Choose Reopen and Disable to relaunch them after the proxy ` +
-                `stops; they will then use client-side decorations.`
-            : ' They will be closed without reopening.';
         const content = new Dialog.MessageDialogContent({
             title: 'Disable Window Tweaks?',
-            description: `Disabling Window Tweaks stops the SSD decoration ` +
-                `proxy and closes ${count} managed ${noun}. Save your work ` +
-                `before continuing.${tail}`,
+            description: canReopen
+                ? 'Save your work first. These apps will close; Reopen and ' +
+                    'Disable relaunches them with client-side decorations.'
+                : 'Save your work first. These apps will close and not reopen.',
         });
-        const section = new Dialog.ListSection({
-            title: 'Applications using the Shell frame',
+
+        const heading = new St.Label({
+            text: 'Applications using the Shell frame',
+            style_class: 'wt-disable-apps-heading',
+            x_align: Clutter.ActorAlign.START,
+        });
+        const list = new St.BoxLayout({
+            style_class: 'wt-disable-list',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
         });
         for (const app of apps) {
-            section.list.add_child(new Dialog.ListSectionItem({
-                title: app.name,
-                description: app.description || null,
-            }));
+            const row = new St.BoxLayout({
+                style_class: 'wt-disable-app-row',
+                orientation: Clutter.Orientation.HORIZONTAL,
+                x_expand: true,
+            });
+            const iconBin = new St.Bin({
+                style_class: 'wt-disable-app-icon',
+                child: app.icon ?? null,
+                x_align: Clutter.ActorAlign.CENTER,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            const text = new St.BoxLayout({
+                style_class: 'wt-disable-app-text',
+                orientation: Clutter.Orientation.VERTICAL,
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            const title = new St.Label({
+                text: app.title || app.name || 'Application',
+                style_class: 'wt-disable-app-title',
+                x_expand: true,
+            });
+            title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            title.clutter_text.line_wrap = false;
+            const path = new St.Label({
+                text: app.path || '',
+                style_class: 'wt-disable-app-path',
+                x_expand: true,
+            });
+            path.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
+            path.clutter_text.line_wrap = false;
+            path.visible = Boolean(app.path);
+            text.add_child(title);
+            text.add_child(path);
+            row.add_child(iconBin);
+            row.add_child(text);
+            list.add_child(row);
         }
-        content.add_child(section);
+        const scroll = new St.ScrollView({
+            style_class: 'wt-disable-list-scroll',
+            child: list,
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            x_expand: true,
+        });
+        const listWrap = new St.BoxLayout({
+            style_class: 'wt-disable-apps',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+        });
+        listWrap.add_child(heading);
+        listWrap.add_child(scroll);
+        content.add_child(listWrap);
 
         const dialog = new ModalDialog({
             styleClass: 'window-tweaks-disable-dialog',
@@ -237,10 +290,11 @@ export class DisableGuard {
                 action: () => this._confirm(true, apps),
             });
         }
-        dialog.addButton({
+        const closeButton = dialog.addButton({
             label: 'Close and Disable',
             action: () => this._confirm(false, apps),
         });
+        closeButton.add_style_class_name('wt-disable-danger');
         dialog.setInitialKeyFocus(cancel);
         console.log(`[ssd-frame-shell] disable confirmation: ` +
             `${apps.map(app => app.name).join(', ')}`);

@@ -58,16 +58,14 @@ Current behaviour:
   recolour refreshes the chrome in real time while geometry changes keep the
   two-sample confirmation and a continuously repainting window keeps the
   periodic cadence. The preferences window refreshes the sample on demand;
-- windows with no room above them (tiled, or moved to the work-area top): the
-  frame switches to an overlay strip above the content instead of pushing it
-  under the panel; a window tiled to the left or right half draws no titlebar
-  at all, so the split keeps its content rect unobstructed; a drag that pulls
-  such a window away from the top edge reserves the strip in the same motion,
-  so the bar stays under the pointer;
-- maximized windows: the client keeps its rect and the titlebar is drawn as
-  an overlay strip, like top-edge and top/bottom-tiled windows; a maximized or
-  natively tiled frame is square, and a titlebar at the work-area top is flush
-  with the panel edge;
+- windows with no room above them (tiled, snapped, or moved to the work-area
+  top): the frame switches to its overlay state instead of pushing the client
+  under the panel, and a tiled or snapped window draws no titlebar at all, so
+  the split keeps its content rect unobstructed; moving a snapped window off
+  the top edge restores the reserved strip and its titlebar;
+- maximized windows: the client keeps its rect and draws no titlebar either,
+  so the content fills the work area; a maximized or natively tiled frame is
+  square, and a titlebar at the work-area top is flush with the panel edge;
 - icon, title and the window controls follow
   `org.gnome.desktop.wm.preferences button-layout`; the colon splits the start
   and end sides, each side keeps its order, and `icon`/`appmenu` place the
@@ -99,10 +97,13 @@ Current behaviour:
 - frame follows the window on move/resize, hides in the overview, when
   minimized, fullscreen, off the active workspace, and in the same turn the
   client actor is hidden or shown; active workspace changes also re-sync and
-  restack every frame. The normal reserved titlebar paints its colour 2 px
-  into the content top as well; the client sits above the frame, so the
-  overlap only fills a fractional-scale rounding seam between the titlebar and
-  the content. The workspace slide only clones the window actor, so the
+  restack every frame. The normal reserved titlebar itself extends 2 px below
+  its strip and sits above the client, so its background covers the top of
+  the content: the sampled colour with `auto-colors` and the theme headerbar
+  background without it. No separate overlap actor is painted, and the theme
+  headerbar separator stays a 1 px logical border-bottom line at the bottom of
+  the extended bar. The
+  workspace slide only clones the window actor, so the
   extension creates a temporary decoration-only clone-source group (frame /
   titlebar, border and chrome shadow / outline, or the CSD chrome actor for
   CSD windows) when the animation group appears, adds one clone of it beside
@@ -335,12 +336,13 @@ decoration proxy around the bundled GTK client and checks:
   theme shadow, its content stays inside the radius, and the captured corner
   pixels keep neither the content nor the corner text or a square shadow
   block;
-- a left/right half-tiled window (half-maximized horizontally) hides its
-  titlebar while a top/bottom half-tiled window keeps it; both draw a square
-  frame and restore the radius when the flags clear;
-- the titlebar carries the libadwaita headerbar separator and the gtk.css
-  headerbar text colour drives the control circles; high contrast drops the
-  separator for its border and restores it afterwards; switching the Shell
+- a left/right or top/bottom half-tiled window, a maximized window and a
+  snapped window all hide their titlebar; tiled and maximized windows draw a
+  square frame and restore the radius when the flags clear;
+- the reserved titlebar keeps its own background across the 2 px it extends
+  over the content and draws the theme headerbar separator 1 px logical at its
+  bottom; the gtk.css headerbar text colour drives the control circles, high
+  contrast uses its border, and switching the Shell
   colour scheme re-reads the theme file and selects its light or dark palette
   (including an imported palette and a `var()` shadow), high contrast keeps
   its own palette, and an edit to gtk.css, an imported file or the libadwaita
@@ -351,7 +353,7 @@ decoration proxy around the bundled GTK client and checks:
 - the real-session check accepts the private shell (version, enabled
   extension, fresh marker, decorated window) and sees the extension's bundled
   proxy answering on wayland-ssd;
-- a maximized window keeps its frame as an overlay strip and stays square;
+- a maximized window hides its titlebar and keeps its frame square;
 - a normal window keeps minimize, maximize and close, while a modal dialog
   carries only the close control;
 - dragging moves the window by the same delta as the pointer;
@@ -361,12 +363,12 @@ decoration proxy around the bundled GTK client and checks:
 - the extension publishes the open windows next to the readiness marker for
   the preferences picker, marks the decorated ones and removes the list when
   it is disabled;
-- double-click maximizes to the overlay strip and restore returns the
-  reserved frame;
+- double-click maximizes and hides the titlebar, and restore returns the
+  reserved frame with its titlebar;
 - dragging to the left edge snaps to the left half, switches the frame to
-  overlay mode and shows the preview during the drag;
+  overlay mode, hides the titlebar and shows the preview during the drag;
 - the right edge and the top edge resize the window;
-- the close button closes the client (from the overlay strip);
+- the close button closes the client from the reserved titlebar;
 - the extension installer writes the extension, bundled proxy and compiled
   schema under a temporary HOME and removes them on uninstall, with no
   systemd or autostart files;

@@ -7,7 +7,7 @@
 #   * the proxy tags the toplevel ssd-frame:ssd and the Shell decorates it;
 #   * the client is moved down by the titlebar height (reserved strip);
 #   * dragging the titlebar moves the client window;
-#   * double-clicking the titlebar maximizes it to an overlay strip;
+#   * double-clicking the titlebar maximizes it and hides the titlebar;
 #   * restoring brings the reserved strip back;
 #   * the window menu offers fullscreen to window, which keeps a fullscreen
 #     client at its window rect with the frame, the panel and edge resizing;
@@ -379,9 +379,9 @@ for _ in $(seq 1 50); do
 done
 check 'the Shell decorated the window' \
     "$(grep -qF '[ssd-frame-shell] decorate' "$LOG" && echo 1 || echo 0)"
-ABOVE=$(field 'next((f.get("above") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
-check 'the frame sits directly below its client' \
-    "$([ "$ABOVE" = probe-default ] && echo 1 || echo 0)" "above=${ABOVE:-none}"
+BELOW=$(field 'next((f.get("below") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
+check 'the frame sits directly above its client' \
+    "$([ "$BELOW" = probe-default ] && echo 1 || echo 0)" "below=${BELOW:-none}"
 BUTTONS=$(field '"|".join(next((f["buttons"] for f in d.get("frames", []) if f["title"] == "probe-default"), []))')
 check 'the titlebar buttons expose accessible names' \
     "$([ "$BUTTONS" = 'Minimize|Maximize|Close' ] && echo 1 || echo 0)" \
@@ -395,6 +395,21 @@ RIM_STYLE=$(field 'next((f["rim"]["style"] for f in d.get("frames", []) if f["ti
 check 'the window outline paints its own 1 px border' \
     "$(printf '%s' "$RIM_STYLE" | grep -qF 'border: 1px solid rgba(' &&
         echo 1 || echo 0)" "$RIM_STYLE"
+NONSAMPLED_BAR=$(field 'next((f.get("titlebar_height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
+NONSAMPLED_ACTOR=$(field 'next((f.get("titlebar_actor_height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
+NONSAMPLED_OVERLAP=$(field 'next((f.get("titlebar_overlap") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
+NONSAMPLED_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d.get("frames", []) if f["title"] == "probe-default"), "")')
+check 'the non-sampled titlebar covers the 2 px overlap itself' \
+    "$([ "$NONSAMPLED_OVERLAP" = 2 ] &&
+        [ "$NONSAMPLED_ACTOR" = $((NONSAMPLED_BAR + NONSAMPLED_OVERLAP)) ] &&
+        echo 1 || echo 0)" \
+    "bar=$NONSAMPLED_BAR actor=$NONSAMPLED_ACTOR overlap=$NONSAMPLED_OVERLAP"
+check 'the non-sampled titlebar keeps a 1 px theme separator at its bottom' \
+    "$(printf '%s' "$NONSAMPLED_STYLE" |
+        grep -qF 'background-color:' &&
+        printf '%s' "$NONSAMPLED_STYLE" |
+            grep -qF 'box-shadow: inset 0 -1px 0 -1px' && echo 1 || echo 0)" \
+    "$NONSAMPLED_STYLE"
 
 CLOSE_STYLE=$(field 'next((b.get("style", "") for f in d.get("frames", []) if f["title"] == "probe-default" for b in f.get("button_rects", []) if b.get("name") == "Close"), "")')
 check 'a close control takes its gtk.css background' \
@@ -1049,6 +1064,13 @@ SAMPLE_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'the reserved titlebar overlaps the content by 2 px' \
     "$([ "$SAMPLE_BAR_OVERLAP" = 2 ] && echo 1 || echo 0)" \
     "overlap=${SAMPLE_BAR_OVERLAP:-none}"
+SAMPLE_ACTOR_H=$(field 'next((f.get("titlebar_actor_height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
+SAMPLE_OVERLAP_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d.get("frames", []) if f["title"] == "probe-default"), "")')
+check 'the sampled titlebar covers the overlap with the sampled colour' \
+    "$([ "$SAMPLE_ACTOR_H" = $((SAMPLE_FRAME_BAR + SAMPLE_BAR_OVERLAP)) ] &&
+        printf '%s' "$SAMPLE_OVERLAP_STYLE" | grep -qF 'background-color: #' &&
+        echo 1 || echo 0)" \
+    "bar=$SAMPLE_FRAME_BAR actor=$SAMPLE_ACTOR_H overlap=$SAMPLE_BAR_OVERLAP style=$SAMPLE_OVERLAP_STYLE"
 check 'sampling still reserves the titlebar strip' \
     "$([ "$SAMPLE_Y" = "$ALWAYS_Y" ] && echo 1 || echo 0)" \
     "y=$SAMPLE_Y reserved=$ALWAYS_Y"
@@ -1270,6 +1292,10 @@ check 'a half-tiled sampled bar follows the tile rect' \
     "$([ "$PHOTO_FFY" = "$PHOTO_TY" ] && [ "$PHOTO_FFH" = "$PHOTO_TH" ] &&
         echo 1 || echo 0)" \
     "frame=$PHOTO_FFY+$PHOTO_FFH tile=$PHOTO_TY+$PHOTO_TH"
+PHOTO_TILE_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-photo"), None)')
+check 'a sampled half-tiled window hides its titlebar' \
+    "$([ "$PHOTO_TILE_BAR" = False ] && echo 1 || echo 0)" \
+    "titlebar_visible=${PHOTO_TILE_BAR:-unknown}"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
 sleep 0.7
 PHOTO_AFTER=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
@@ -1328,14 +1354,14 @@ for ORIENTATION in ltr rtl; do
             grep -q "colours .* partition=$PART_SIDE" && echo 1 || echo 0)"
 
     SIDEBAR_WIN=$(field "next('%d %d %d %d' % (w['frame_rect']['x'], w['frame_rect']['y'], w['frame_rect']['width'], w['frame_rect']['height']) for w in d['windows'] if w['title'] == '$TITLE')")
-    SIDEBAR_FRAME=$(field "next('%d %d %d %d %d %s' % (f['x'], f['y'], f['width'], f['height'], f['titlebar_height'], f.get('above') or '') for f in d['frames'] if f['title'] == '$TITLE')")
+    SIDEBAR_FRAME=$(field "next('%d %d %d %d %d %s' % (f['x'], f['y'], f['width'], f['height'], f['titlebar_height'], f.get('below') or '') for f in d['frames'] if f['title'] == '$TITLE')")
     read -r SIDEBAR_X SIDEBAR_Y SIDEBAR_W SIDEBAR_H <<<"$SIDEBAR_WIN"
-    read -r SFX SFY SFW SFH SBAR SABOVE <<<"$SIDEBAR_FRAME"
+    read -r SFX SFY SFW SFH SBAR SBELOW <<<"$SIDEBAR_FRAME"
     check "the $ORIENTATION sidebar layout keeps the titlebar strip reserved" \
         "$([ "$SFY" = $((SIDEBAR_Y - SBAR)) ] &&
             [ "$SFH" = $((SIDEBAR_H + SBAR)) ] &&
-            [ "$SABOVE" = "$TITLE" ] && echo 1 || echo 0)" \
-        "frame=$SFY+$SFH window=$SIDEBAR_Y+$SIDEBAR_H bar=$SBAR above=$SABOVE"
+            [ "$SBELOW" = "$TITLE" ] && echo 1 || echo 0)" \
+        "frame=$SFY+$SFH window=$SIDEBAR_Y+$SIDEBAR_H bar=$SBAR below=$SBELOW"
 
     if [ "$ORIENTATION" = ltr ]; then
         EXPECTED_SEGMENTS="[['sidebar', [29, 35, 41]], ['border', [60, 70, 80]], ['content', [37, 45, 54]]]"
@@ -1505,7 +1531,7 @@ sleep 0.8
 MAX=$(field 'd["windows"][0]["maximized"]')
 check 'double-click maximizes the window' \
     "$([ "$MAX" = True ] && echo 1 || echo 0)"
-check 'a maximized window keeps an overlay strip' \
+check 'a maximized window switches to the overlay state' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
 check 'a maximized window keeps the frame visible' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 0 || echo 1)"
@@ -1514,10 +1540,10 @@ check 'a maximized frame is square' \
     "$(printf '%s\n' "$FRAME_STYLE" |
         grep -qF 'border-radius: 0px 0px 0px 0px' && echo 1 || echo 0)" \
     "$FRAME_STYLE"
-TITLEBAR_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
-check 'an overlay titlebar is flush with the edge' \
-    "$(printf '%s\n' "$TITLEBAR_STYLE" | grep -qF 'border-radius: 0;' &&
-        echo 1 || echo 0)" "$TITLEBAR_STYLE"
+MAX_BAR=$(field 'next((f.get("titlebar_visible") for f in d["frames"] if f.get("title") == "probe-default"), None)')
+check 'a maximized window hides its titlebar' \
+    "$([ "$MAX_BAR" = False ] && echo 1 || echo 0)" \
+    "titlebar_visible=${MAX_BAR:-unknown}"
 MAX_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
 check 'a maximized window leaves the actor effect-free' \
     "$([ "$MAX_EFFECTS" = 0 ] && echo 1 || echo 0)" \
@@ -1567,8 +1593,8 @@ check 'a left/right half-tiled window hides its titlebar' \
 call "$HOOK.SetMaximizeFlags" probe-default false true
 sleep 0.8
 VERT_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
-check 'a top/bottom half-tiled window keeps its titlebar' \
-    "$([ "$VERT_BAR" = True ] && echo 1 || echo 0)" \
+check 'a top/bottom half-tiled window hides its titlebar' \
+    "$([ "$VERT_BAR" = False ] && echo 1 || echo 0)" \
     "titlebar_visible=${VERT_BAR:-unknown}"
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SetMaximizeFlags" probe-default false false
@@ -2061,7 +2087,8 @@ H=$NEW_H
 
 # A top resize that runs into the panel must stop at the work-area top: the
 # reserved titlebar is part of the window, so the client may not be resized
-# under the panel and flip the frame into the overlay bar over the content.
+# under the panel and flip the frame into the overlay state with its
+# titlebar hidden.
 AREA_Y=$(field 'next(f["work_area"]["y"] for f in d.get("frames", []) if f["title"] == "probe-default")')
 MARK=$(wc -l < "$LOG")
 TOP=$((Y - 37 + 2))
@@ -2115,32 +2142,31 @@ RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", [])
 check 'the snapped window squares its bottom corners' \
     "$([ "$RADII" = "0 0 0 0" ] && echo 1 || echo 0)" \
     "radii=${RADII:-none}"
+SNAP_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'a snapped window hides its titlebar' \
+    "$([ "$SNAP_BAR" = False ] && echo 1 || echo 0)" \
+    "titlebar_visible=${SNAP_BAR:-unknown}"
 call "$HOOK.CaptureStage" "$STATE/p1-snapped.png"
 
-echo "== dragging away from the top edge =="
-# The snapped window has no reserved strip: its bar is drawn over the top of
-# the content. Pulling it down has to reserve the strip in the same motion,
-# or the bar jumps above the pointer and the client stays un-offset.
+echo "== moving a snapped window off the top edge =="
+# The snapped window has no reserved strip and no titlebar. Moving the client
+# away from the work-area top returns it to the reserved layout.
 MARK=$(wc -l < "$LOG")
-call "$HOOK.PointerMove" "$((SW / 2))" "$((SY + 19))"
-call "$HOOK.PointerButton" 1 true
-sleep 0.2
-call "$HOOK.PointerMove" "$((SW / 2 + 40))" "$((SY + 219))"
-sleep 0.2
-call "$HOOK.PointerButton" 1 false
-sleep 0.6
-DRAG_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+DRAG_X=40
+DRAG_Y=$((SY + 200 + 37))
+call "$HOOK.WindowMove" probe-default "$DRAG_X" "$DRAG_Y"
+sleep 0.7
 DRAG_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'the drag takes the window off the top edge' \
-    "$([ "$DRAG_X" = 40 ] && [ "$DRAG_Y" -gt $((SY + 100)) ] && echo 1 || echo 0)" \
-    "rect=$DRAG_X,$DRAG_Y"
-check 'leaving the top edge reserves the titlebar strip' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'reserve .* drag' && echo 1 || echo 0)"
-check 'the bar keeps following the pointer out of the overlay' \
-    "$([ "$DRAG_Y" = $((SY + 200 + 37)) ] && echo 1 || echo 0)" \
-    "y=$DRAG_Y expected=$((SY + 200 + 37))"
+DRAG_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+check 'moving the snapped window off the top edge clears the overlay' \
+    "$([ "$DRAG_X" = 40 ] && [ "$DRAG_Y" = $((SY + 200 + 37)) ] &&
+        echo 1 || echo 0)" "rect=$DRAG_X,$DRAG_Y"
 check 'the frame returns to the reserved layout' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* reserved' && echo 1 || echo 0)"
+MOVED_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'leaving the top edge shows the titlebar again' \
+    "$([ "$MOVED_BAR" = True ] && echo 1 || echo 0)" \
+    "titlebar_visible=${MOVED_BAR:-unknown}"
 
 # Dragging a reserved window up keeps its bar in the work area instead of
 # letting it slide behind the top panel and flipping the frame to overlay.
@@ -2165,7 +2191,7 @@ MARK=$(wc -l < "$LOG")
 call "$HOOK.WindowMove" probe-default "$SX" "$SY"
 sleep 0.6
 RESTORED_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'moving back to the top edge returns to the overlay strip' \
+check 'moving back to the top edge returns to the overlay state' \
     "$([ "$RESTORED_Y" = "$SY" ] && tail -n +$((MARK + 1)) "$LOG" |
         grep -q 'mode .* overlay' && echo 1 || echo 0)" "y=$RESTORED_Y"
 
@@ -2195,7 +2221,13 @@ check 're-decorating the overlay window leaves it in place' \
 check 'the overlay window regains its chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
 
-echo "== closing from the overlay titlebar =="
+echo "== closing from the reserved titlebar =="
+call "$HOOK.WindowMove" probe-default 100 300
+sleep 0.7
+RESERVED_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'moving an overlay window away restores its titlebar' \
+    "$([ "$RESERVED_BAR" = True ] && echo 1 || echo 0)" \
+    "titlebar_visible=${RESERVED_BAR:-unknown}"
 CLOSE_POS=$(field 'next((str(b["x"] + b["width"] // 2) + "," +
     str(b["y"] + b["height"] // 2) for f in d.get("frames", [])
     if f.get("title") == "probe-default"

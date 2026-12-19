@@ -358,13 +358,7 @@ export class Frame {
         this._partitionBg.add_child(this._partitionLine);
         this._partitionBg.add_child(this._partitionRight);
         this._titlebarWidth = 0;
-        this._titlebarBg = null;
-        this._titlebarOverlapBg = new St.Widget({
-            reactive: false,
-            visible: false,
-        });
         this.actor.add_child(this._partitionBg);
-        this.actor.add_child(this._titlebarOverlapBg);
 
         this.titlebar = new St.BoxLayout({
             style_class: 'ssd-frame-titlebar',
@@ -1162,30 +1156,13 @@ export class Frame {
     }
 
     /**
-     * Extra titlebar height under the reserved strip in the normal shape.
-     * The client actor sits above the frame, so the overlap is hidden except
-     * where rounding leaves a seam at the content's top edge.
+     * Extra height the reserved titlebar extends below the strip so it
+     * covers the top of the client content with its own background.
      */
     _titlebarOverlap() {
         if (this._compactMode() || this._sampledOverlay || this._overlay)
             return 0;
         return TITLEBAR_OVERLAP;
-    }
-
-    /** Paint the titlebar colour in the few pixels below the reserved strip. */
-    _layoutTitlebarOverlap(width) {
-        const bg = this._titlebarOverlapBg;
-        if (!bg)
-            return;
-        const overlap = this._titlebarOverlap();
-        const show = overlap > 0 && !this._partitionData() &&
-            Boolean(this.titlebar?.visible) && this._titlebarBg &&
-            !isTransparent(this._titlebarBg);
-        bg.visible = show;
-        if (!show)
-            return;
-        bg.set_position(0, this.height);
-        bg.set_size(Math.max(1, width), overlap);
     }
 
     /** Place the titlebar colour bands inside the frame's full title strip. */
@@ -1288,20 +1265,12 @@ export class Frame {
         const text = `spacing: ${this._controlSpacing()}px;` + padding + radius +
             (bg ? ` background-color: ${bg};` : '') +
             (fg ? ` color: ${fg};` : '') +
-            (shade ? ` box-shadow: inset 0 -1px ${shade};` : '');
+            // St's inset offset paints one extra pixel; a negative spread
+            // keeps the theme's headerbar border at its 1 px logical width.
+            (shade ? ` box-shadow: inset 0 -1px 0 -1px ${shade};` : '');
         if (this._titlebarStyle !== text) {
             this._titlebarStyle = text;
             this.titlebar.set_style(text);
-        }
-        this._titlebarBg = bg ?? null;
-        if (this._titlebarOverlapBg) {
-            const overlapStyle = this._partitionData() ? '' :
-                (this._titlebarBg && !isTransparent(this._titlebarBg)
-                    ? `background-color: ${this._titlebarBg};` : '');
-            if (this._titlebarOverlapBg._ssdStyle !== overlapStyle) {
-                this._titlebarOverlapBg._ssdStyle = overlapStyle;
-                this._titlebarOverlapBg.set_style(overlapStyle);
-            }
         }
         this._applyTitleStyle(style);
         this._applyControlStyles();
@@ -1410,6 +1379,30 @@ export class Frame {
         const win = this.win;
         return Boolean(win.maximized_horizontally) &&
             !Boolean(win.maximized_vertically);
+    }
+
+    /**
+     * Maximized, native tiled and edge-snapped windows own their rect and
+     * draw no titlebar: the content fills the work area, so the bar must not
+     * cover the app's own header or top rows. The work-area top test also
+     * catches our own snap, which sizes the client directly instead of
+     * setting Mutter's tile flags.
+     */
+    _titlebarHidden() {
+        if (this._windowFullActive())
+            return false;
+        const win = this.win;
+        if (this._sideTiled() || win.is_maximized() ||
+            Boolean(win.maximized_horizontally) ||
+            Boolean(win.maximized_vertically))
+            return true;
+        if (!this._sliding() && this._overlay)
+            return true;
+        const area = this._workArea();
+        if (!area)
+            return false;
+        const rect = win.get_frame_rect();
+        return rect.y <= area.y;
     }
 
     /**
@@ -1549,7 +1542,7 @@ export class Frame {
             this.reserved = false;
         } else {
             this.actor.remove_style_class_name('ssd-frame-border');
-            this.titlebar.visible = !this._sideTiled();
+            this.titlebar.visible = !this._titlebarHidden();
             // A sampled floating bar owns the whole client; reserving first
             // would move the window down and straight back up.
             if (!this._wantSampledOverlay())
@@ -1930,7 +1923,14 @@ export class Frame {
         this._applyFrameStyle();
     }
 
-    /** Keep the frame below the client, or above it in overlay mode. */
+    /** Whether the frame actor paints above its client actor. */
+    _frameAboveClient() {
+        return !this._compactMode() || this._overlay ||
+            this._sampledOverlay || this._capsuleMode() ||
+            this._borderRevealed();
+    }
+
+    /** Keep the frame above the client, or below it for closed compact chrome. */
     restack() {
         if (this._destroyed || !this.actor)
             return;
@@ -1940,11 +1940,11 @@ export class Frame {
         const actor = this.win.get_compositor_private();
         if (!actor || actor.get_parent() !== parent)
             return;
-        // The capsule floats over the content while it is out, so the whole
-        // frame (outline included) stays above the client there; the compact
-        // border does the same while its hover cluster is out.
-        const above = this._overlay || this._sampledOverlay ||
-            this._capsuleMode() || this._borderRevealed();
+        // The reserved titlebar extends two pixels over the client content,
+        // so its frame sits above the client in the normal chrome mode. The
+        // compact capsule and a revealed border/sliding bar also float over
+        // the content; their hidden frame stays below it.
+        const above = this._frameAboveClient();
         // The poll calls this every 150 ms; reordering an already correct
         // stack would still move the actor and queue a relayout, so check the
         // neighbours first.
@@ -2040,7 +2040,6 @@ export class Frame {
         }
         this._chrome?.destroy();
         this._chrome = null;
-        this._titlebarOverlapBg = null;
         this.actor?.destroy();
         this.actor = null;
         this._partitionBg = null;
@@ -2347,6 +2346,8 @@ export class Frame {
                 `${overlay ? 'overlay' : 'reserved'}`);
         }
 
+        const titlebarHidden = this._titlebarHidden();
+        const titlebarHeight = this.height + this._titlebarOverlap();
         let frameX;
         let frameY;
         let frameWidth;
@@ -2440,20 +2441,19 @@ export class Frame {
             }
             this._capsuleGeometry = {x, y: border + inset,
                 width: pillWidth, height: this.height};
-            this.titlebar.visible = !this._sideTiled() &&
+            this.titlebar.visible = !titlebarHidden &&
                 (this._capsuleOpen || this._capsuleClosing);
             this.titlebar.set_position(x, border + inset);
             this.titlebar.set_size(pillWidth, this.height);
             this._applyTitlebarStyle();
         } else {
-            this.titlebar.visible = !this._sideTiled() &&
+            this.titlebar.visible = !titlebarHidden &&
                 (!this._compactMode() ||
                     (this._sliding() &&
                         (this._slidingOpen || this._slideClosing)));
             this.titlebar.set_position(0, 0);
-            this.titlebar.set_size(width, this.height);
+            this.titlebar.set_size(width, titlebarHeight);
         }
-        this._layoutTitlebarOverlap(this._titlebarWidth);
         this._layoutPartition();
         this._layoutResizeLayer();
 
@@ -2778,7 +2778,7 @@ export class Frame {
         if (this._destroyed || this._closing || !this._sliding() ||
             this._drag || this._slideClosing)
             return;
-        if (this._sideTiled()) {
+        if (this._titlebarHidden()) {
             if (this._slidingOpen)
                 this._closeSlide(true);
             return;
@@ -2796,8 +2796,8 @@ export class Frame {
     }
 
     _openSlide() {
-        if (this._destroyed || this._sideTiled() || this._slidingOpen ||
-            this._slideClosing)
+        if (this._destroyed || this._titlebarHidden() ||
+            this._slidingOpen || this._slideClosing)
             return;
         const r = this.win.get_frame_rect();
         this._slidingOpen = true;
@@ -2885,7 +2885,7 @@ export class Frame {
         if (this._destroyed || this._closing || !this._floatingBar() ||
             this._drag || this._capsuleClosing)
             return;
-        if (this._sideTiled()) {
+        if (this._titlebarHidden()) {
             this._closeCapsule(true);
             return;
         }
@@ -2907,8 +2907,8 @@ export class Frame {
     }
 
     _openCapsule() {
-        if (this._destroyed || this._sideTiled() || this._capsuleOpen ||
-            this._capsuleClosing)
+        if (this._destroyed || this._titlebarHidden() ||
+            this._capsuleOpen || this._capsuleClosing)
             return;
         const r = this.win.get_frame_rect();
         this._capsuleOpen = true;
@@ -3208,9 +3208,8 @@ export class Frame {
             return [];
         const layers = [];
         if (this.actor) {
-            const above = this._overlay || this._sampledOverlay ||
-                this._capsuleMode() || this._borderRevealed();
-            layers.push({actor: this.actor, kind: 'frame', above});
+            layers.push({actor: this.actor, kind: 'frame',
+                above: this._frameAboveClient()});
         }
         if (this._chrome?.actor && this._chrome.active)
             layers.push({actor: this._chrome.actor, kind: 'chrome',
@@ -3319,7 +3318,7 @@ export class Frame {
         const square = this._squareState();
         const squareChanged = square !== this._square;
         this._square = square;
-        if (this._sideTiled()) {
+        if (this._titlebarHidden()) {
             this._closeSlide(true);
             this._closeCapsule(true);
         }

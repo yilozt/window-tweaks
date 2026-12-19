@@ -215,8 +215,8 @@ Model A is the target. It requires a `FrameController` state machine:
 - `position-changed` / `size-changed`: keep the client at frame origin +
   titlebar; ignore the feedback loop caused by our own move.
 - Maximize/tile/snap: keep the client at the geometry Mutter chose and draw
-  the title as an overlay strip, or no titlebar for a left/right half tile;
-  never resize the client to make room (see the state policy below).
+  no titlebar over the content; never resize the client to make room (see the
+  state policy below).
 - Fullscreen: hide the frame, restore the client to full monitor geometry, and
   disable decoration effects.
 - Workspace/overview/minimize: hide or move the frame actor with the window.
@@ -238,40 +238,36 @@ titlebar per window state:
 - **Normal / moved by the user:** move the client to `frame + H`; the frame
   actor owns the strip above it. This is the only state where the client and
   the chrome must be moved together.
-- **Maximized:** do not move the client. Keep the content flush with the
-  monitor and draw the titlebar as an overlay strip over the top of the
-  content, so nothing fights Mutter's maximize geometry.
-- **Tiled / snapped:** prefer a compact overlay strip over the top `H` pixels
-  of the content for the same reason; the client rect stays exactly the tile
-  rect, so Mutter's tile state does not need to be corrected. A window tiled
-  to the left or right half (Mutter's horizontal maximize flag without the
-  vertical one) draws no titlebar, so the split keeps the whole tile rect. If
-  a reserved strip is required later, the controller moves the client after
-  Mutter settles and re-applies on `size-changed`, accepting a visible
-  correction.
+- **Maximized:** do not move the client and draw no titlebar, so the content
+  fills the work area and nothing fights Mutter's maximize geometry.
+- **Tiled / snapped:** keep the client rect exactly as Mutter or the snap
+  placed it and draw no titlebar either, whether the split is left/right,
+  top/bottom, a quarter or our own edge snap. The overlay state keeps the
+  square frame chrome without painting a bar over the content. If a reserved
+  strip is required later, the controller moves the client after Mutter
+  settles and re-applies on `size-changed`, accepting a visible correction.
 
-P1 implements this policy: a window with no room above it (maximized, tiled
-or at the work-area top) switches the frame to an overlay strip above the
-content, and a left/right half-tiled window hides that strip instead. The
-overlay strip is inserted above the client actor, the reserved strip below
-it.
+P1 implements this policy: a window with no room above it (maximized, tiled,
+snapped or at the work-area top) switches the frame to its overlay state above
+the client, but draws no titlebar in any tiled, snapped or maximized state.
+The reserved strip stays below the client only for normal floating windows.
 
 A manual drag shows a translucent preview near a monitor edge and, on release,
 applies the left/right half, a quarter, or maximize for the top edge. The
-target uses `move_resize_frame`, not Mutter's tile state, so the window can be
-dragged away again; the client is clamped so at least 120 px stay on the
+target uses `move_resize_frame`, not Mutter's tile state, and the snapped
+window draws no titlebar. The client is clamped so at least 120 px stay on the
 monitor. A reserved window keeps its bar at the work-area top while it is
-dragged up, and a window pulled out of the top-edge overlay gains the reserved
-strip in the same motion, so the bar always follows the pointer.
+dragged up; moving a snapped window off the top edge restores the reserved
+strip and its titlebar.
 
 A top-edge resize stops when the reserved titlebar reaches the work-area top.
 Mutter only knows the client rectangle, so an external constraint (the one
 "fullscreen to window" uses) keeps the client `bar` pixels below the work area
 for the duration of a north/north-west/north-east grab. Without it the client
 is resized under the panel, the frame has no room above it, switches to the
-overlay strip and covers the top of the content (an editor tab bar) until the
-window is dragged down again. Dragging the whole window to the top edge still
-uses the overlay strip; only the resize is clamped.
+overlay state and hides its titlebar over the content until the window is
+moved down again. Dragging the whole window to the top edge still enters the
+overlay state; only the resize is clamped.
 
 `chrome-mode=border` skips the titlebar reservation entirely: the client keeps
 the rect Mutter gave it and the chrome actor draws the compact outline and the
@@ -304,9 +300,8 @@ reaches the window's top edge or the pill itself; it fades in (120 ms) and
 fades out once the pointer leaves both, or appears at once when the Shell's
 animations are disabled. The frame actor sits above the client
 in this mode so the pill stays clickable, while its outline stays a 1 px
-border and the content keeps the exact rect Mutter gave it. A maximized window
-keeps the compact outline and hover pill instead of moving its title into the
-panel.
+border and the content keeps the exact rect Mutter gave it. A maximized,
+tiled or snapped window keeps the compact outline but draws no hover pill.
 
 `auto-colors` tints the titlebar with the colour of the window's top edge.
 The reader paints the window actor to an offscreen pixbuf (the same call the
@@ -441,13 +436,14 @@ The frame is an St actor, not a window:
   directly above the client actor instead, so its strip paints over the
   content and stays clickable.
 
-The reserved titlebar is flush with the client content. In the normal shape
-it paints its colour two stage pixels below the reserved strip as well; the
-client actor sits above the frame, so that overlap is hidden unless a
-fractional-scale allocation leaves a 1 px seam at the content's top edge, in
-which case it fills the seam instead of exposing the desktop. The overlap is
-disabled in overlay and compact shapes, where the frame already sits over the
-content or reserves no strip.
+The reserved titlebar extends two stage pixels below its reserved strip and
+sits above the client actor, so its own background covers the top two pixels
+of the client content. In the normal shape that is the sampled bar colour when
+sampling is on and the theme headerbar background when it is off; there is no
+separate overlap actor. The theme headerbar separator stays aligned with the
+theme as a 1 px logical `border-bottom` line at the bottom of the extended
+bar. The extension is disabled in overlay and compact shapes, where the frame
+already sits over the content or reserves no strip.
 
 The frame and its chrome actor are positioned with a
 `Clutter.BindConstraint` to the client `Meta.WindowActor`, with the decorated
@@ -533,10 +529,11 @@ Implemented for the SSD frame:
   frame radius, like libadwaita's `window.csd.maximized` and `.tiled-*`
   (its content effect is off too; Mutter reports edge tiling through the
   half-maximized flags). A half-tiled window keeps Mutter's rect and gets the
-  overlay bar even when the tile is not at the work-area top; the reserve path
-  treats it as square and never moves it. A left/right half-tiled window draws
-  no titlebar (including the compact hover bar); a top/bottom half-tile keeps
-  the overlay bar. A titlebar that sits at the work-area
+  overlay state even when the tile is not at the work-area top; the reserve
+  path treats it as square and never moves it. A left/right or top/bottom
+  half-tiled window, a maximized window and our own snapped window draw no
+  titlebar (including the compact hover bar). A titlebar that sits at the
+  work-area
   top is flush with the panel edge; a window the frame snapped to the work-area
   bottom keeps square bottom corners even though Mutter has no tile state for
   it; a capsule pill stays round, and the sliding bar keeps its rounded
@@ -555,7 +552,8 @@ Implemented for the SSD frame:
   theme's content opacity (50 % by default), and each control applies its own
   `:backdrop` state and opacity;
 - titlebar states: the separator is the theme's headerbar `border-bottom` or
-  `inset` shadow colour; a sampled bar draws none. `button-layout` from
+  `inset` shadow colour, drawn 1 px logical at the bar bottom; a sampled bar
+  draws none. `button-layout` from
   `org.gnome.desktop.wm.preferences` splits the bar into start and end sides;
   each side keeps its token order, and `icon`/`appmenu` place the application
   icon, so the two orders are icon/title/controls and controls/title/icon. A
@@ -643,8 +641,8 @@ Implemented for the SSD frame:
   decision is made on the exact edge and not on a header or toolbar further
   down. A sample that flips the geometry during a drag moves the grab baseline
   with the window, a half-tiled window keeps Mutter's rect when the sample
-  flips to the floating bar, a left/right half-tiled window still hides its
-  titlebar, its reserved flag survives the tile so un-tiling does not reserve
+  flips to the floating bar, a half-tiled window still hides its titlebar, its
+  reserved flag survives the tile so un-tiling does not reserve
   a second strip, and a window leaving maximize/fullscreen
   takes the reserved strip it could not take while it was floating. A
   separator is not drawn;
@@ -846,11 +844,10 @@ Acceptance:
   pointer delta, maximizes on double-click, and closes from its button. The
   headless smoke test includes a run without the extension where the proxy
   withholds SSD.
-- **P1 — geometry.** Done: maximized windows keep the content rect and draw
-  an overlay strip; a window
-  with no room above it (tiled or at the work-area top) switches the frame to
-  an overlay strip above the content, while a left/right half-tiled window
-  hides its titlebar; the client actor's visibility replaces
+- **P1 — geometry.** Done: maximized, tiled and snapped windows keep the
+  content rect and draw no titlebar; a window with no room above it switches
+  the frame to the overlay state without painting a bar over the content; the
+  client actor's visibility replaces
   the teardown-unsafe `showing_on_its_workspace()`. Edge snapping with a
   preview and all edge/corner resizes (including the top edge through the
   titlebar's outer strip) are done. Open: the remaining move/resize edge cases and
@@ -902,7 +899,7 @@ Acceptance:
   animation carrying an aligned frame, chrome and outline with each window
   clone and the overview previews drawing the aligned frame, chrome and
   shadow through the transient composite clone source, created on entering
-  the overview and destroyed on exit, the reserved titlebar overlap, an
+  the overview and destroyed on exit, the titlebar extending over the content, an
   extension
   disable that releases the strip and a re-enable without drift, the session
   bundled extension-owner proxy, the isolated installer layout, the proxy connectivity check, launch
@@ -961,8 +958,9 @@ Acceptance:
   the radius; the per-app rule dropdowns
   use short labels too, and a picker expands the applications that are open
   now so a rule starts from a real window. Maximized, fullscreen and natively
-  tiled frames and top-edge overlay titlebars lose their rounded corners; the
-  compact chrome outline fills the scaled border on scaled monitors and
+  tiled frames lose their rounded corners, and maximized/tiled/snapped
+  windows draw no titlebar; the compact chrome outline fills the scaled border
+  on scaled monitors and
   compact border, sliding and capsule draw the theme window shadow too. The dialog controls, the theme and
   theme-derived sampled rims, the split shadow
   layers, the square states, the published window list and its removal, and
@@ -982,7 +980,7 @@ Acceptance:
   group aligned and stacked with the window clone, the overview previews
   replacing the plain clone with the aligned client + frame + chrome composite
   group and destroying the group again on leaving the overview, the 2 px
-  reserved titlebar overlap, colour sampling of
+  titlebar extension over the content, colour sampling of
   a live window and the theme-shifted rim, flat sidebar + divider + content top
   edges in LTR and RTL that keep the reserved strip, partition the titlebar
   colour bands and inherit the divider as the titlebar border (sampled and
@@ -1010,8 +1008,8 @@ Acceptance:
   a square CSD window whose shader draws the theme shadow and clips its
   corner text, with corner pixels read from the captured stage,
   the published window list for the rules picker, a half-maximized (natively
-  tiled) window that turns square and gets its radius back, hides its titlebar
-  for a left/right split and keeps it for a top/bottom split, the headerbar
+  tiled) window that turns square and gets its radius back and hides its
+  titlebar for both split directions, the headerbar
   shade and control contrast, the light/dark scheme switch and its gtk.css
   re-read, the high-contrast titlebar palette, a live edit of gtk.css and of an
   imported palette file, drag,
@@ -1062,7 +1060,8 @@ Acceptance:
   runs it and then opens the installed window through
   `gnome-extensions prefs`.
 - `extension/script/smoke-monitors.sh`: two virtual monitors; the frame
-  follows to the second monitor and maximizes as an overlay strip (8 checks).
+  follows to the second monitor and maximizes with a hidden titlebar (9
+  checks).
 - `extension/script/smoke-scale.sh`: two virtual monitors at scales 1 and
   1.25 through Mutter's DisplayConfig, then a live change to the closest
   supported scale above 1.6 (1.6667); the titlebar and reserved strip become

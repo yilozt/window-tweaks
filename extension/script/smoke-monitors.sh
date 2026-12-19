@@ -3,8 +3,8 @@
 #
 # Two virtual monitors, primary first. A tagged window moved to the second
 # monitor must keep its reserved frame there; maximizing it there must switch
-# to the overlay strip (no top panel on that monitor) instead of the panel
-# title.
+# to the overlay state with no titlebar (no top panel on that monitor) instead
+# of drawing the bar over the content.
 #
 # Usage:
 #   extension/script/smoke-monitors.sh
@@ -157,8 +157,12 @@ sleep 0.8
 MAX=$(field 'd["windows"][0]["maximized"]')
 check 'the window maximizes on the second monitor' \
     "$([ "$MAX" = True ] && echo 1 || echo 0)"
-check 'the frame stays as an overlay strip' \
+check 'the frame switches to the overlay state' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
+MON_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'a maximized window hides its titlebar' \
+    "$([ "$MON_BAR" = False ] && echo 1 || echo 0)" \
+    "titlebar_visible=${MON_BAR:-unknown}"
 check 'the frame does not hide without a panel' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 0 || echo 1)"
 call "$HOOK.CaptureStage" "$STATE/monitors.png"

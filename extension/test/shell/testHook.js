@@ -599,6 +599,7 @@ export class TestHook {
                 titlebar_visible: false,
                 titlebar_width: 0,
                 titlebar_height: 0,
+                titlebar_actor_height: 0,
                 titlebar_overlap: Math.round(impl?._titlebarOverlap?.() ?? 0),
                 titlebar_x: 0,
                 drag_x: 0,
@@ -766,7 +767,9 @@ export class TestHook {
                     frame.titlebar_y = actor.translation_y;
                     frame.titlebar_visible = actor.visible;
                     frame.titlebar_width = Math.round(actor.width);
-                    frame.titlebar_height = Math.round(actor.height);
+                    frame.titlebar_height = Math.round(
+                        impl?.height ?? actor.height);
+                    frame.titlebar_actor_height = Math.round(actor.height);
                     frame.titlebar_x = Math.round(stageX);
                     frame.titlebar_style = actor.get_style() ?? '';
                     frame.titlebar_children = actor.get_children().map(child =>

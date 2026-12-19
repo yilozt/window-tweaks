@@ -115,11 +115,9 @@ gnome-extensions prefs window-tweaks@yilozt
   height, radius and light/dark choice, and warns when Rounded Window
   Corners is enabled next to it.
 
-Maximized, tiled and top-edge windows keep their content rect instead of a
-reserved strip: a left/right half-tiled window draws no titlebar, while other
-tiled, top-edge and maximized windows use an overlay strip. Normal windows
-follow Mutter's geometry; fullscreen and maximized windows draw no decoration
-effect.
+Maximized, tiled and snapped windows keep their content rect instead of a
+reserved strip and draw no titlebar. Normal windows follow Mutter's geometry;
+fullscreen and maximized windows draw no decoration effect.
 
 See [`extension/README.md`](extension/README.md) for the full behaviour and
 settings list, and
@@ -129,8 +127,8 @@ for the proxy contract.
 ## Tests
 
 ```sh
-extension/script/smoke-test.sh       # 656 checks, private headless Shell
-extension/script/smoke-monitors.sh   # two virtual monitors, 8 checks
+extension/script/smoke-test.sh       # 661 checks, private headless Shell
+extension/script/smoke-monitors.sh   # two virtual monitors, 9 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 20 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 8 checks

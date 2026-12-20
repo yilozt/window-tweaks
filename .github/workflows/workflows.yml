@@ -3,8 +3,30 @@ name: workflows
 on:
   push:
     branches: [ main, master ]
+    paths:
+      - '.github/workflows/workflows.yml'
+      - 'apps/**'
+      - 'extension/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rustfmt.toml'
+      - 'po/**'
+      - 'CHANGELOG.md'
   pull_request:
     branches: [ main, master ]
+    paths:
+      - '.github/workflows/workflows.yml'
+      - 'apps/**'
+      - 'extension/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rustfmt.toml'
+      - 'po/**'
+      - 'CHANGELOG.md'
 
 env:
   CARGO_TERM_COLOR: always

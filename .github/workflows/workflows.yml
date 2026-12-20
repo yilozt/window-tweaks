@@ -71,18 +71,8 @@ jobs:
           rustup target add "$TARGET"
         env:
           TARGET: ${{ matrix.target }}
-      - name: Build static proxy
-        run: |
-          set -eu
-          sysroot_bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
-          env_name="${TARGET//-/_}"
-          linker_env="CARGO_TARGET_${env_name^^}_LINKER"
-          export PATH="$sysroot_bin:$PATH"
-          env "CC_${env_name}=clang" \
-              "CFLAGS_${env_name}=--target=${TARGET}" \
-              "${linker_env}=rust-lld" \
-              cargo build --release --locked --target "$TARGET" \
-              -p ssd-decoration-proxy
+      - name: Build release zip
+        run: scripts/build-release.sh "$TARGET"
         env:
           TARGET: ${{ matrix.target }}
       - name: Verify self-contained static binary
@@ -98,22 +88,10 @@ jobs:
             echo "unexpected dynamic interpreter" >&2
             exit 1
           fi
-      - name: Stage extension release artifact
-        run: |
-          set -eu
-          stage="dist/window-tweaks@yilozt"
-          rm -rf dist
-          mkdir -p "$stage/bin"
-          cp -a extension/extension.js extension/prefs.js \
-                extension/metadata.json extension/stylesheet.css \
-                extension/lib extension/tools extension/schemas "$stage/"
-          install -m 755 "target/${{ matrix.target }}/release/ssd-decoration-proxy" \
-                "$stage/bin/ssd-decoration-proxy"
-          tar -C dist -czf "window-tweaks-${{ matrix.target }}.tar.gz" window-tweaks@yilozt
       - uses: actions/upload-artifact@v4
         with:
           name: window-tweaks-${{ matrix.target }}
-          path: window-tweaks-${{ matrix.target }}.tar.gz
+          path: dist/window-tweaks-${{ matrix.target }}.zip
   generator:
     runs-on: ubuntu-latest
     steps:

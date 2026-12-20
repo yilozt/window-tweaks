@@ -71,6 +71,20 @@ The script selects `clang` as the target C compiler, uses the Rust toolchain's
 result is static with no `NEEDED` entries before bundling it. Distribution
 recipes may use a musl toolchain instead of clang if they prefer.
 
+## Extension zip
+
+`scripts/build-release.sh` builds the static proxy (unless `--bin PATH` is
+passed) and packages a GNOME extension zip with `metadata.json` at the archive
+root, ready for `gnome-extensions install`:
+
+```sh
+scripts/build-release.sh x86_64-unknown-linux-musl
+gnome-extensions install --force dist/window-tweaks-x86_64-unknown-linux-musl.zip
+```
+
+CI runs the same script for both x86_64 and aarch64 and uploads the resulting
+`window-tweaks-<TARGET>.zip` artifacts.
+
 ## Distributor notes
 
 - Keep the extension's GNOME Shell support in sync with `metadata.json`.

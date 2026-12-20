@@ -21,6 +21,8 @@ import {DragController} from './behavior/dragController.js';
 import {HoverController} from './behavior/hoverController.js';
 import {ResizeController} from './behavior/resizeController.js';
 import {CloneSourceGroup} from './cloneSource.js';
+import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
+    from './core/defaults.js';
 import {computeFrameDecision, isQuarterTiledRect, normalizeChromeMode}
     from './core/geometry.js';
 import {getMode} from './core/modeRegistry.js';
@@ -31,15 +33,12 @@ import {FrameView} from './view/frameView.js';
 import {Stylist} from './view/stylist.js';
 import {WindowControl} from './windowControl.js';
 
-export const TAG_SSD = 'ssd-frame:ssd';
-export const TAG_CSD = 'ssd-frame:csd';
-export const TITLEBAR_HEIGHT = 37;
 // One stage pixel of overlap into the content column, so a fractional
 // scale/allocation rounding seam cannot leave a 1 px desktop gap between the
 // titlebar and the client below it.
 const TITLEBAR_OVERLAP = 1;
 
-const CORNER_RADIUS = 12;
+const CORNER_RADIUS = DEFAULT_CORNER_RADIUS;
 const BORDER_WIDTH = 1;
 
 // "Fullscreen to Window": a fullscreen toplevel keeps the window size it had
@@ -163,7 +162,7 @@ export class Frame {
             : normalizeChromeMode(options.chromeMode);
         this._modeCtx = this._createModeContext();
         this._mode = getMode(this._chromeMode).create(this._modeCtx);
-        this._baseHeight = options.height ?? TITLEBAR_HEIGHT;
+        this._baseHeight = options.height ?? DEFAULT_TITLEBAR_HEIGHT;
         this._scale = this._monitorScale();
         this.height = Math.round(this._logicalBarHeight() * this._scale);
         this._settingsRadius = options.radius ?? CORNER_RADIUS;

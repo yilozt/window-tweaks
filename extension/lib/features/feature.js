@@ -8,6 +8,8 @@
 //
 // Features are registered in order and disabled in reverse order.
 
+import {DEFAULT_CORNER_RADIUS} from '../core/defaults.js';
+
 export class Feature {
     static id = '';
 
@@ -188,7 +190,7 @@ export class TrackerContext {
 
     effectiveRadius() {
         if (!this.settings)
-            return this.config.radius ?? 12;
+            return this.config.radius ?? DEFAULT_CORNER_RADIUS;
         // An explicit user value wins; otherwise follow libadwaita.
         if (this.settings.get_user_value('corner-radius') !== null)
             return this.settings.get_int('corner-radius');

@@ -11,12 +11,10 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import {Feature} from './feature.js';
+import {TAG_CSD, TAG_NONE, TAG_SSD} from '../core/tags.js';
 import {DisableGuard, captureRelaunch, scheduleRelaunch}
     from '../disableGuard.js';
 import {windowAppId} from './windowList.js';
-
-const TAG_SSD = 'ssd-frame:ssd';
-const TAG_CSD = 'ssd-frame:csd';
 
 export class DisableGuardFeature extends Feature {
     static id = 'disableGuard';
@@ -54,8 +52,7 @@ export class DisableGuardFeature extends Feature {
             } catch (_e) {
                 continue;
             }
-            if (tag !== TAG_SSD && tag !== TAG_CSD &&
-                tag !== 'ssd-frame:none')
+            if (tag !== TAG_SSD && tag !== TAG_CSD && tag !== TAG_NONE)
                 continue;
             let title = '';
             let wmClass = '';

@@ -16,7 +16,10 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {Frame, TAG_CSD, TAG_SSD, TITLEBAR_HEIGHT} from './frame.js';
+import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
+    from './core/defaults.js';
+import {TAG_CSD, TAG_SSD} from './core/tags.js';
+import {Frame} from './frame.js';
 import {TrackerContext} from './features/feature.js';
 import {StyleWatcherFeature} from './features/styleWatcher.js';
 import {WindowListFeature} from './features/windowList.js';
@@ -68,8 +71,8 @@ export class FrameTracker {
         this._destroyed = false;
         this._config = {
             chromeMode: 'always',
-            height: TITLEBAR_HEIGHT,
-            radius: 12,
+            height: DEFAULT_TITLEBAR_HEIGHT,
+            radius: DEFAULT_CORNER_RADIUS,
             showIcon: true,
             showTitle: true,
             autoColors: false,
@@ -265,7 +268,7 @@ export class FrameTracker {
             settings: this._settings,
             extensionPath: this._extensionPath,
             uuid: this._uuid,
-            defaultHeight: TITLEBAR_HEIGHT,
+            defaultHeight: DEFAULT_TITLEBAR_HEIGHT,
             frames: this._frames,
             csdFrames: this._csdFrames,
             watched: this._watched,

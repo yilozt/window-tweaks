@@ -20,7 +20,7 @@ import {isQuarterTiledRect} from './core/geometry.js';
 import {CloneSourceGroup} from './cloneSource.js';
 import {RoundedMaskMap} from './decorationEffect.js';
 import {RoundedContentEffect} from './sharpContentEffect.js';
-import {TAG_SSD} from './frame.js';
+import {TAG_SSD} from './core/tags.js';
 import {SELF_ROUNDING, probeToolkit} from './toolkit.js';
 import {WindowChrome, parseShadowColor, parseShadowText} from './windowChrome.js';
 

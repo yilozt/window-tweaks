@@ -1,0 +1,480 @@
+#!/bin/bash
+# A/B performance check for the window-tweaks extension.
+#
+# Builds two detached worktrees (base and head refs), then measures the same
+# workloads against each extension:
+#
+#   * component microbenchmarks (libadwaita stylesheet cascade, JS only)
+#   * private headless Shell with no windows (floor)
+#   * private headless Shell with 4 SSD + 4 CSD managed windows in "always"
+#     chrome mode, measured by main-thread CPU, process CPU, context switches
+#     and RSS over a fixed idle window
+#   * the same 8 windows in "capsule" mode (all frames poll the pointer)
+#
+# Nothing touches the real desktop. State and logs stay under $TMPDIR.
+#
+# Usage:
+#   tests/perf-check.sh
+#   tests/perf-check.sh --base 53e865f --head HEAD
+#   tests/perf-check.sh --seconds 15 --state /tmp/ssd-frame-perf-mine
+#
+# The output summary is written to <state>/perf-results.json.
+
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/.." && pwd)
+RUN_SHELL=$ROOT/tests/run-test-shell.sh
+CLIENT=$ROOT/tests/clients/test-client
+PROXY=$ROOT/target/debug/ssd-decoration-proxy
+CARGO=${CARGO:-$HOME/.cargo/bin/cargo}
+[ -x "$CARGO" ] || CARGO=cargo
+BASE_REF=${SSD_FRAME_PERF_BASE:-53e865f}
+HEAD_REF=${SSD_FRAME_PERF_HEAD:-HEAD}
+SECONDS_PER_SCENARIO=${SSD_FRAME_PERF_SECONDS:-12}
+EMPTY_SECONDS=${SSD_FRAME_PERF_EMPTY_SECONDS:-6}
+SSD_CLIENTS=${SSD_FRAME_PERF_SSD_CLIENTS:-4}
+CSD_CLIENTS=${SSD_FRAME_PERF_CSD_CLIENTS:-4}
+STATE=
+KEEP=0
+EXT_UUID=window-tweaks@yilozt
+
+usage() {
+    cat <<'EOF'
+Run an A/B performance comparison of two extension revisions.
+
+Usage:
+  tests/perf-check.sh [options]
+
+Options:
+  --base REF        baseline git ref (default: 53e865f or SSD_FRAME_PERF_BASE)
+  --head REF        optimized git ref (default: HEAD or SSD_FRAME_PERF_HEAD)
+  --seconds N       measurement window for always/capsule (default: 12)
+  --empty-seconds N measurement window with no windows (default: 6)
+  --state DIR       state directory (default: ${TMPDIR:-/tmp}/ssd-frame-perf-<uid>-<pid>)
+  --keep            keep the temporary worktrees (state/logs are always kept)
+  -h, --help        show this help
+EOF
+}
+
+die() {
+    echo "!! $*" >&2
+    exit 2
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --base)
+            [ "$#" -ge 2 ] || die "--base needs a value"
+            BASE_REF=$2
+            shift 2
+            ;;
+        --base=*)
+            BASE_REF=${1#*=}
+            shift
+            ;;
+        --head)
+            [ "$#" -ge 2 ] || die "--head needs a value"
+            HEAD_REF=$2
+            shift 2
+            ;;
+        --head=*)
+            HEAD_REF=${1#*=}
+            shift
+            ;;
+        --seconds)
+            [ "$#" -ge 2 ] || die "--seconds needs a value"
+            SECONDS_PER_SCENARIO=$2
+            shift 2
+            ;;
+        --seconds=*)
+            SECONDS_PER_SCENARIO=${1#*=}
+            shift
+            ;;
+        --empty-seconds)
+            [ "$#" -ge 2 ] || die "--empty-seconds needs a value"
+            EMPTY_SECONDS=$2
+            shift 2
+            ;;
+        --empty-seconds=*)
+            EMPTY_SECONDS=${1#*=}
+            shift
+            ;;
+        --state)
+            [ "$#" -ge 2 ] || die "--state needs a value"
+            STATE=$2
+            shift 2
+            ;;
+        --state=*)
+            STATE=${1#*=}
+            shift
+            ;;
+        --keep)
+            KEEP=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            die "unknown option: $1"
+            ;;
+    esac
+done
+
+STATE=${STATE:-${TMPDIR:-/tmp}/ssd-frame-perf-$(id -u)-$$}
+case "$STATE" in
+    /*) ;;
+    *) STATE=$PWD/$STATE ;;
+esac
+mkdir -p "$STATE" || die "cannot create $STATE"
+STATE=$(cd "$STATE" && pwd)
+
+BASE_WT=$STATE/base-worktree
+HEAD_WT=$STATE/head-worktree
+
+cleanup_worktrees() {
+    if [ "$KEEP" = 1 ]; then
+        return
+    fi
+    git -C "$ROOT" worktree remove --force "$BASE_WT" >/dev/null 2>&1 || true
+    git -C "$ROOT" worktree remove --force "$HEAD_WT" >/dev/null 2>&1 || true
+}
+trap cleanup_worktrees EXIT INT TERM HUP
+
+for tool in git gjs python3 gnome-shell dbus-run-session glib-compile-schemas \
+    gsettings pgrep; do
+    command -v "$tool" >/dev/null 2>&1 ||
+        die "required tool not found: $tool"
+done
+
+echo "== prerequisites =="
+"$CARGO" build -p ssd-decoration-proxy >/dev/null ||
+    die "could not build ssd-decoration-proxy"
+if [ ! -x "$CLIENT" ] || [ "$ROOT/tests/clients/test-client.c" -nt "$CLIENT" ]; then
+    cc -O2 -o "$CLIENT" "$ROOT/tests/clients/test-client.c" \
+        $(pkg-config --cflags --libs gtk4) ||
+        die "could not build test client"
+fi
+
+rm -rf "$BASE_WT" "$HEAD_WT"
+git -C "$ROOT" worktree add --detach "$BASE_WT" "$BASE_REF" >/dev/null ||
+    die "could not create base worktree at $BASE_REF"
+git -C "$ROOT" worktree add --detach "$HEAD_WT" "$HEAD_REF" >/dev/null ||
+    die "could not create head worktree at $HEAD_REF"
+echo "   base: $BASE_REF ($(git -C "$BASE_WT" rev-parse --short HEAD))"
+echo "   head: $HEAD_REF ($(git -C "$HEAD_WT" rev-parse --short HEAD))"
+echo "   state: $STATE"
+
+# One libadwaita sheet, read through the current probe, is shared by both
+# component runs so only the cascade implementation differs.
+gjs -m "$ROOT/extension/tools/adw-probe.js" > "$STATE/libadwaita.css" ||
+    die "could not read the libadwaita stylesheet"
+
+# Run the pure component benchmark three times and keep the median per metric.
+measure_components() {
+    local label=$1 ext_dir=$2 out=$3
+    local runs=() i
+    for i in 1 2 3; do
+        local run_file="$STATE/$label-components-$i.json"
+        SSD_PERF_EXT_DIR="$ext_dir" SSD_PERF_ADW_CSS="$STATE/libadwaita.css" \
+            gjs -m "$ROOT/tests/perf-components.gjs" > "$run_file" ||
+            die "component benchmark failed for $label"
+        runs+=("$run_file")
+    done
+    python3 - "$out" "${runs[@]}" <<'PY'
+import json
+import statistics
+import sys
+
+out = sys.argv[1]
+rows = [json.load(open(path, encoding="utf-8")) for path in sys.argv[2:]]
+merged = {}
+for key in rows[0]:
+    values = [row[key] for row in rows]
+    if all(isinstance(value, (int, float)) for value in values):
+        merged[key] = statistics.median(values)
+    else:
+        merged[key] = values[0]
+with open(out, "w", encoding="utf-8") as handle:
+    json.dump(merged, handle, indent=2, sort_keys=True)
+PY
+}
+
+echo "== component benchmarks =="
+measure_components base "$BASE_WT/extension" "$STATE/base-components.json"
+measure_components head "$HEAD_WT/extension" "$STATE/head-components.json"
+
+# Sample /proc before and after a fixed idle window. The Shell PID itself is
+# the main thread; total process CPU includes compositor helper threads.
+sample_shell() {
+    local label=$1 scenario=$2 pid=$3 seconds=$4 out=$5
+    python3 - "$label" "$scenario" "$pid" "$seconds" >> "$out" <<'PY'
+import json
+import os
+import sys
+import time
+
+label, scenario, pid, seconds = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
+hz = os.sysconf(os.sysconf_names["SC_CLK_TCK"])
+proc = f"/proc/{pid}"
+main = f"/proc/{pid}/task/{pid}"
+
+def stat(prefix):
+    text = open(f"{prefix}/stat", encoding="utf-8").read()
+    rest = text[text.rfind(")") + 2:].split()
+    return int(rest[11]), int(rest[12])  # utime, stime
+
+def status(prefix):
+    values = {}
+    for line in open(f"{prefix}/status", encoding="utf-8"):
+        if line.startswith(("voluntary_ctxt_switches:",
+                            "nonvoluntary_ctxt_switches:", "VmRSS:")):
+            key, value = line.split(":", 1)
+            values[key] = int(value.strip().split()[0])
+    return values
+
+p_start = stat(proc)
+m_start = stat(main)
+s_start = status(main)
+t0 = time.monotonic()
+time.sleep(seconds)
+t1 = time.monotonic()
+p_end = stat(proc)
+m_end = stat(main)
+s_end = status(main)
+dt = max(t1 - t0, 0.001)
+p_delta = (p_end[0] - p_start[0] + p_end[1] - p_start[1]) / hz
+m_delta = (m_end[0] - m_start[0] + m_end[1] - m_start[1]) / hz
+m_user = (m_end[0] - m_start[0]) / hz
+m_sys = (m_end[1] - m_start[1]) / hz
+v_delta = s_end.get("voluntary_ctxt_switches", 0) - s_start.get(
+    "voluntary_ctxt_switches", 0)
+n_delta = s_end.get("nonvoluntary_ctxt_switches", 0) - s_start.get(
+    "nonvoluntary_ctxt_switches", 0)
+result = {
+    "variant": label,
+    "scenario": scenario,
+    "seconds": round(dt, 3),
+    "main_cpu_pct": round(m_delta / dt * 100, 3),
+    "main_user_cpu_pct": round(m_user / dt * 100, 3),
+    "main_sys_cpu_pct": round(m_sys / dt * 100, 3),
+    "process_cpu_pct": round(p_delta / dt * 100, 3),
+    "main_voluntary_ctxt_switches_per_s": round(v_delta / dt, 2),
+    "main_nonvoluntary_ctxt_switches_per_s": round(n_delta / dt, 2),
+    "rss_kb": s_end.get("VmRSS", 0),
+}
+print(json.dumps(result))
+PY
+}
+
+# Run one extension variant in an isolated subshell: start a private headless
+# Shell, optionally open managed windows, measure scenarios, stop everything.
+run_variant() {
+    local label=$1 ext_src=$2 out_dir=$3
+    local run_state=$STATE/shell-$label
+    local name="ssd-perf-${label}-$$"
+    local log=$run_state/shell.log
+    local start_out=$STATE/start-$label.out
+    local metrics=$out_dir/metrics.jsonl
+    mkdir -p "$out_dir"
+    rm -rf "$run_state" "$metrics"
+    : > "$metrics"
+
+    (
+        set -u
+        CLIENT_PIDS=()
+        stop_variant() {
+            local pid
+            for pid in "${CLIENT_PIDS[@]:-}"; do
+                [ -n "$pid" ] || continue
+                kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+            done
+            SSD_FRAME_TEST_STATE="$run_state" "$RUN_SHELL" \
+                --name "$name" --stop >/dev/null 2>&1 || true
+        }
+        trap stop_variant EXIT INT TERM HUP
+
+        SSD_FRAME_TEST_HOOK=1 \
+        SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
+        SSD_FRAME_TEST_EXTRA_EXTENSION_SRC="$ext_src" \
+        SSD_FRAME_TEST_STATE="$run_state" \
+            "$RUN_SHELL" --name "$name" --size 1280x800 \
+            >"$start_out" 2>&1 || {
+                echo "!! shell failed to start for $label" >&2
+                tail -n 20 "$start_out" >&2 || true
+                exit 1
+            }
+
+        for _ in $(seq 1 100); do
+            grep -qF '[ssd-frame-shell] enabled' "$log" && break
+            sleep 0.1
+        done
+        if ! grep -qF '[ssd-frame-shell] enabled' "$log"; then
+            echo "!! extension did not load for $label" >&2
+            tail -n 20 "$log" >&2 || true
+            exit 1
+        fi
+
+        SHELL_PID=$(sed -n 's/.*shell pid: *\([0-9][0-9]*\).*/\1/p' \
+            "$start_out" | tail -n 1)
+        [ -n "${SHELL_PID:-}" ] || {
+            echo "!! could not find Shell pid for $label" >&2
+            exit 1
+        }
+
+        # Scenario 0: no decorated windows, measures the Shell + extension
+        # floor without per-window work.
+        sleep 2
+        sample_shell "$label" empty "$SHELL_PID" "$EMPTY_SECONDS" "$metrics"
+
+        # shellcheck disable=SC1090
+        . "$run_state/env.sh"
+        local i
+        for i in $(seq 1 "$SSD_CLIENTS"); do
+            setsid env SSD_DECORATION_TEST_SINGLE=1 \
+                SSD_DECORATION_TEST_STAY=1 \
+                "$PROXY" -- "$CLIENT" \
+                >"$run_state/ssd-$i.log" 2>&1 &
+            CLIENT_PIDS+=("$!")
+        done
+        for i in $(seq 1 "$CSD_CLIENTS"); do
+            setsid env SSD_DECORATION_TEST_CSD_ONLY=1 \
+                SSD_DECORATION_TEST_STAY=1 \
+                "$PROXY" -- "$CLIENT" \
+                >"$run_state/csd-$i.log" 2>&1 &
+            CLIENT_PIDS+=("$!")
+        done
+
+        for _ in $(seq 1 150); do
+            local ssd_count csd_count
+            ssd_count=$(grep -acF '[ssd-frame-shell] decorate' "$log" || true)
+            csd_count=$(grep -acF '[ssd-frame-shell] csd round' "$log" || true)
+            if [ "$ssd_count" -ge "$SSD_CLIENTS" ] &&
+                [ "$csd_count" -ge "$CSD_CLIENTS" ]; then
+                break
+            fi
+            sleep 0.1
+        done
+        sleep 3
+
+        local ssd_count csd_count
+        ssd_count=$(grep -acF '[ssd-frame-shell] decorate' "$log" || true)
+        csd_count=$(grep -acF '[ssd-frame-shell] csd round' "$log" || true)
+        if [ "$ssd_count" -lt "$SSD_CLIENTS" ] ||
+            [ "$csd_count" -lt "$CSD_CLIENTS" ]; then
+            echo "!! $label: expected $SSD_CLIENTS SSD + $CSD_CLIENTS CSD," \
+                 "got $ssd_count SSD + $csd_count CSD" >&2
+        fi
+
+        sample_shell "$label" always "$SHELL_PID" \
+            "$SECONDS_PER_SCENARIO" "$metrics"
+
+        local schema_dir="$run_state/data/gnome-shell/extensions/$EXT_UUID/schemas"
+        gsettings --schemadir "$schema_dir" set \
+            org.gnome.shell.extensions.window-tweaks chrome-mode capsule \
+            >/dev/null 2>&1 || echo "!! could not switch to capsule mode for $label" >&2
+        sleep 2
+        sample_shell "$label" capsule "$SHELL_PID" \
+            "$SECONDS_PER_SCENARIO" "$metrics"
+    ) || {
+        echo "!! variant $label failed" >&2
+        return 1
+    }
+}
+
+echo "== headless Shell idle workloads =="
+echo "   base: $BASE_REF"
+run_variant base "$BASE_WT/extension" "$STATE/base" || die "base run failed"
+echo "   head: $HEAD_REF"
+run_variant head "$HEAD_WT/extension" "$STATE/head" || die "head run failed"
+
+python3 - "$STATE" <<'PY' | tee "$STATE/perf-summary.txt"
+import json
+import os
+import sys
+
+state = sys.argv[1]
+
+def load_components(label):
+    return json.load(open(os.path.join(state, f"{label}-components.json"),
+                          encoding="utf-8"))
+
+def load_metrics(label):
+    rows = {}
+    path = os.path.join(state, label, "metrics.jsonl")
+    if not os.path.exists(path):
+        return rows
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if not line:
+            continue
+        row = json.loads(line)
+        rows[row["scenario"]] = row
+    return rows
+
+base_c = load_components("base")
+head_c = load_components("head")
+base_m = load_metrics("base")
+head_m = load_metrics("head")
+
+def change(before, after):
+    if before in (None, 0):
+        return "n/a"
+    return f"{(after - before) / before * 100:+.1f}%"
+
+print("\n== component: libadwaita cascade (median of 3 gjs runs) ==")
+component_rows = [
+    ("cold_light_compute_ms", "cold compute: light (ms)", "lower"),
+    ("cold_light_startup_controls_ms", "startup controls touch (ms)", "lower"),
+    ("cold_light_startup_total_ms", "cold light + startup controls (ms)", "lower"),
+    ("cold_light_all_total_ms", "cold light + all 108 control states (ms)", "lower"),
+    ("warm_light_compute_ms", "warm light compute (ms)", "lower"),
+    ("warm_light_with_controls_ms", "warm light + all controls (ms)", "lower"),
+    ("cold_dark_compute_ms", "cold dark compute (ms)", "lower"),
+    ("warm_dark_compute_ms", "warm dark compute (ms)", "lower"),
+]
+for key, title, _ in component_rows:
+    before = base_c.get(key)
+    after = head_c.get(key)
+    print(f"{title:44s} base={before:10.3f}  head={after:10.3f}  "
+          f"delta={change(before, after)}")
+
+print("\n== headless Shell: main-thread CPU / switches / process CPU ==")
+print(f"{'scenario':10s} {'metric':36s} {'base':>10s} {'head':>10s} {'delta':>9s}")
+for scenario in ("empty", "always", "capsule"):
+    b = base_m.get(scenario)
+    h = head_m.get(scenario)
+    if not b or not h:
+        print(f"{scenario:10s} missing measurement")
+        continue
+    metrics = [
+        ("main_cpu_pct", "main thread CPU %", "pct"),
+        ("process_cpu_pct", "process CPU %", "pct"),
+        ("main_voluntary_ctxt_switches_per_s",
+         "main voluntary ctxt switches/s", "num"),
+        ("rss_kb", "Shell RSS (KB)", "kb"),
+    ]
+    for key, title, kind in metrics:
+        before = b.get(key)
+        after = h.get(key)
+        if kind == "kb":
+            before = float(before) / 1024.0
+            after = float(after) / 1024.0
+            title = "Shell RSS (MB)"
+            print(f"{scenario:10s} {title:36s} {before:10.2f} {after:10.2f} "
+                  f"{change(before, after):>9s}")
+        else:
+            print(f"{scenario:10s} {title:36s} {before:10.2f} {after:10.2f} "
+                  f"{change(before, after):>9s}")
+
+summary = {
+    "components": {"base": base_c, "head": head_c},
+    "shell": {"base": base_m, "head": head_m},
+}
+with open(os.path.join(state, "perf-results.json"), "w", encoding="utf-8") as handle:
+    json.dump(summary, handle, indent=2, sort_keys=True)
+print(f"\nraw results: {os.path.join(state, 'perf-results.json')}")
+PY
+echo "state/logs: $STATE"

@@ -29,6 +29,7 @@ Test output, screenshots, Shell logs and proxy logs stay under
 | `tests/test-geometry.gjs` | pure geometry decisions |
 | `tests/test-modes.gjs` | mode contract and registry |
 | `tests/latency-check.sh` | native vs proxy presentation latency |
+| `tests/perf-check.sh` | A/B extension overhead (JavaScript cascade, idle Shell CPU/wakeups) |
 | `tests/check-install.sh` | user and system installer layouts |
 | `tests/check-session.sh` | installed extension, marker, sockets and route in a live session |
 

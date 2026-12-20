@@ -18,8 +18,6 @@ import St from 'gi://St';
 import {shadowLayers} from './adwaitaStyle.js';
 
 export const MAX_SHADOW_LAYERS = 8;
-const SHADOW_SLOTS = MAX_SHADOW_LAYERS;
-const SLOTS = Array.from({length: SHADOW_SLOTS}, (_, i) => i);
 const SIGMA_OF_BLUR = blur => blur < 0.01 ? 0 : blur / 2;
 
 /** A CSS rgba()/rgb()/hex colour as [r, g, b, a] in 0..1. */
@@ -120,35 +118,7 @@ export function shadowReach(layers) {
         bottom: pad(bottom)};
 }
 
-const DECLARATIONS = `
-uniform vec2 actorSize;
-uniform vec2 windowOffset;
-uniform vec2 windowSize;
-uniform vec4 radii;
-uniform float texelScale;
-uniform float paintOpacity;
-uniform float shadowOpacity;
-uniform vec4 outlineColor;
-uniform float outlineWidth;
-${SLOTS.map(i => `uniform vec4 shadowShape${i};
-uniform vec4 shadowColor${i};`).join('\n')}
-
-const float PI = 3.14159265;
-
-float coverage(float distance) {
-    return clamp(0.5 - distance * texelScale, 0.0, 1.0);
-}
-
-float cornerRadius(vec4 corners, vec2 p) {
-    vec2 side = p.x < 0.0 ? corners.xw : corners.yz;
-    return p.y < 0.0 ? side.x : side.y;
-}
-
-float sdRoundRect(vec2 p, vec2 halfSize, float r) {
-    vec2 q = abs(p) - halfSize + r;
-    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
-}
-
+const SHADOW_HELPERS = `
 // GTK's box shadow, from gsk/gpu/shaders/gskgpuboxshadow.glsl (LGPL-2.1-or-later).
 
 // Abramowitz and Stegun 7.1.27.
@@ -200,30 +170,70 @@ float shadowLayer(vec2 p, vec2 halfSize, float spread, float sigma) {
     shadow -= blurCorner(vec2(p.x + h.x, h.y - p.y), corners.w, sigma);
     return shadow;
 }
+`;
 
-void shadowSlot(int i, out vec4 shape, out vec4 color) {
-${SLOTS.map(i => `    ${i > 0 ? 'else ' : ''}if (i == ${i}) {
-        shape = shadowShape${i};
-        color = shadowColor${i};
-    }`).join('\n')}
-}
-
+function buildShadowFunction(layerCount) {
+    const layers = [];
+    for (let i = 0; i < layerCount; i++) {
+        layers.push(`    {
+        vec4 shape${i} = shadowShape${i};
+        vec4 color${i} = shadowColor${i};
+        if (color${i}.a == 0.0)
+            return result;
+        float a${i} = color${i}.a * shadowLayer(p - shape${i}.xy, halfSize, shape${i}.z, shape${i}.w);
+        result = vec4(color${i}.rgb * a${i}, a${i}) + result * (1.0 - a${i});
+    }`);
+    }
+    return `
 // Premultiplied. As in GTK, each layer is drawn over the ones before it.
 vec4 shadow(vec2 p, vec2 halfSize) {
     vec4 result = vec4(0.0);
-    for (int i = 0; i < ${SHADOW_SLOTS}; i++) {
-        vec4 shape, color;
-        shadowSlot(i, shape, color);
-        if (color.a == 0.0)
-            break;
-        float a = color.a * shadowLayer(p - shape.xy, halfSize, shape.z, shape.w);
-        result = vec4(color.rgb * a, a) + result * (1.0 - a);
-    }
+${layers.join('\n')}
     return result;
 }
 `;
+}
 
-const CODE = `
+function buildShader(layerCount) {
+    const uniforms = [];
+    for (let i = 0; i < layerCount; i++) {
+        uniforms.push(`uniform vec4 shadowShape${i};`);
+        uniforms.push(`uniform vec4 shadowColor${i};`);
+    }
+    const declarations = `
+uniform vec2 actorSize;
+uniform vec2 windowOffset;
+uniform vec2 windowSize;
+uniform vec4 radii;
+uniform float texelScale;
+uniform float paintOpacity;
+uniform float shadowOpacity;
+uniform vec4 outlineColor;
+uniform float outlineWidth;
+${uniforms.length ? `${uniforms.join('\n')}\n` : ''}
+const float PI = 3.14159265;
+
+float coverage(float distance) {
+    return clamp(0.5 - distance * texelScale, 0.0, 1.0);
+}
+
+float cornerRadius(vec4 corners, vec2 p) {
+    vec2 side = p.x < 0.0 ? corners.xw : corners.yz;
+    return p.y < 0.0 ? side.x : side.y;
+}
+
+float sdRoundRect(vec2 p, vec2 halfSize, float r) {
+    vec2 q = abs(p) - halfSize + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+${layerCount > 0 ? SHADOW_HELPERS + buildShadowFunction(layerCount) : ''}`;
+
+    const shadowPass = layerCount > 0 ? `if (shadowOpacity > 0.0) {
+    // Shadow only outside the rounded window; the interior stays untouched.
+    result = shadow(p, halfSize) * shadowOpacity * (1.0 - inside);
+}
+` : '';
+    const code = `
 // The strip texture coordinates carry actor-local pixels: a 1x1 white
 // texture is sampled across each ring strip with uv = pixel / actorSize.
 vec2 actorPixel = cogl_tex_coord0_in.xy * actorSize;
@@ -234,37 +244,79 @@ float d = sdRoundRect(p, halfSize, r);
 float inside = clamp(coverage(d), 0.0, 1.0);
 
 vec4 result = vec4(0.0);
-if (shadowOpacity > 0.0) {
-    // Shadow only outside the rounded window; the interior stays untouched.
-    result = shadow(p, halfSize) * shadowOpacity * (1.0 - inside);
-}
-if (outlineWidth > 0.001 && outlineColor.a > 0.0) {
+${shadowPass}if (outlineWidth > 0.001 && outlineColor.a > 0.0) {
     // Inner outline band: inside the edge, preserving the outline semantics.
     float ring = clamp(inside - coverage(d + outlineWidth), 0.0, 1.0);
     result += vec4(outlineColor.rgb, 1.0) * (outlineColor.a * ring);
 }
 cogl_color_out = result * paintOpacity;
 `;
+    return {declarations, code};
+}
 
-// A 1x1 white texture shared by every chrome pipeline, so the fragment
-// snippet receives normalized actor-local coordinates as texture coords.
-let sharedTemplate = null;
+// One shader source per active layer count; count == 0 has no shadow
+// uniforms or shadow function at all, and count == N only samples N slots.
+const SHADER_SOURCES = Array.from({length: MAX_SHADOW_LAYERS + 1},
+    (_, count) => buildShader(count));
 
-function ensureTemplate(context) {
-    if (sharedTemplate && sharedTemplate.context === context)
-        return sharedTemplate;
+// A 1x1 white texture and the per-layer-count snippet/pipeline templates,
+// isolated by Cogl context. The small context cap bounds retained pipelines
+// when actors move between contexts.
+const MAX_CACHED_CONTEXTS = 4;
+const templateCaches = new Map();
+
+function getTemplateCache(context) {
+    let cache = templateCaches.get(context);
+    if (cache)
+        return cache;
+    if (templateCaches.size >= MAX_CACHED_CONTEXTS) {
+        const [oldContext, oldCache] = templateCaches.entries().next().value;
+        oldCache.entries.fill(null);
+        oldCache.texture = null;
+        templateCaches.delete(oldContext);
+    }
+    cache = {
+        context,
+        texture: null,
+        entries: new Array(MAX_SHADOW_LAYERS + 1).fill(null),
+    };
+    templateCaches.set(context, cache);
+    return cache;
+}
+
+function ensureTemplate(context, layerCount) {
+    const count = Math.min(MAX_SHADOW_LAYERS, Math.max(0,
+        Math.trunc(Number(layerCount) || 0)));
+    const cache = getTemplateCache(context);
+    let entry = cache.entries[count];
+    if (entry)
+        return entry;
+    if (!cache.texture) {
+        const pixels = new Uint8Array([255, 255, 255, 255]);
+        cache.texture = Cogl.Texture2D.new_from_data(context, 1, 1,
+            Cogl.PixelFormat.RGBA_8888, 4, pixels);
+    }
+    const {declarations, code} = SHADER_SOURCES[count];
     const snippet = Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT,
-        DECLARATIONS, CODE);
+        declarations, code);
     const template = Cogl.Pipeline.new(context);
     template.add_snippet(snippet);
     template.set_layer_filters(0, Cogl.PipelineFilter.NEAREST,
         Cogl.PipelineFilter.NEAREST);
-    const pixels = new Uint8Array([255, 255, 255, 255]);
-    const texture = Cogl.Texture2D.new_from_data(context, 1, 1,
-        Cogl.PixelFormat.RGBA_8888, 4, pixels);
-    template.set_layer_texture(0, texture);
-    sharedTemplate = {context, template, texture, snippet};
-    return sharedTemplate;
+    template.set_layer_texture(0, cache.texture);
+    entry = {context, template, texture: cache.texture, snippet};
+    cache.entries[count] = entry;
+    return entry;
+}
+
+function shadowSlotForName(name) {
+    if (typeof name !== 'string')
+        return -1;
+    if (name.startsWith('shadowShape'))
+        return Number(name.slice('shadowShape'.length));
+    if (name.startsWith('shadowColor'))
+        return Number(name.slice('shadowColor'.length));
+    return -1;
 }
 
 /**
@@ -280,8 +332,35 @@ class ChromeEffect extends Clutter.Effect {
         this._locations = new Map();
         this._template = null;
         this._pipeline = null;
+        this._pipelineContext = null;
+        this._pipelineLayerCount = -1;
+        this._layerCount = 0;
         this._strips = [];
         this._boxes = [];
+        this._lastOpacity = -1;
+    }
+
+    setShadowLayerCount(count) {
+        const value = Math.min(MAX_SHADOW_LAYERS, Math.max(0,
+            Math.trunc(Number(count) || 0)));
+        if (value === this._layerCount)
+            return;
+        this._layerCount = value;
+        // Drop slots that the new specialized shader no longer declares, so
+        // lowering the layer count cannot leave old colours behind.
+        for (let i = value; i < MAX_SHADOW_LAYERS; i++) {
+            this._uniforms.delete(`shadowShape${i}`);
+            this._uniforms.delete(`shadowColor${i}`);
+        }
+        this._invalidatePipeline();
+    }
+
+    _invalidatePipeline() {
+        this._pipeline = null;
+        this._template = null;
+        this._pipelineContext = null;
+        this._pipelineLayerCount = -1;
+        this._locations.clear();
         this._lastOpacity = -1;
     }
 
@@ -327,12 +406,16 @@ class ChromeEffect extends Clutter.Effect {
     }
 
     _ensurePipeline(actor) {
-        if (this._pipeline)
-            return;
         const context = actor.get_context().get_backend().get_cogl_context();
-        const shared = ensureTemplate(context);
+        const count = this._layerCount;
+        if (this._pipeline && this._pipelineContext === context &&
+            this._pipelineLayerCount === count)
+            return;
+        const shared = ensureTemplate(context, count);
         this._template = shared.template;
         this._pipeline = shared.template.copy();
+        this._pipelineContext = context;
+        this._pipelineLayerCount = count;
         this._locations.clear();
         for (const [name, values] of this._uniforms)
             this._upload(this._pipeline, name, values);
@@ -340,6 +423,9 @@ class ChromeEffect extends Clutter.Effect {
     }
 
     _upload(pipeline, name, values) {
+        const slot = shadowSlotForName(name);
+        if (slot >= 0 && slot >= this._layerCount)
+            return;
         let location = this._locations.get(name);
         if (location === undefined) {
             location = pipeline.get_uniform_location(name);
@@ -380,9 +466,7 @@ class ChromeEffect extends Clutter.Effect {
     }
 
     vfunc_set_actor(actor) {
-        this._pipeline = null;
-        this._locations.clear();
-        this._lastOpacity = -1;
+        this._invalidatePipeline();
         super.vfunc_set_actor(actor);
     }
 });
@@ -543,14 +627,16 @@ export class WindowChrome {
         if (!state)
             return;
         const effect = this.effect;
+        const count = state.layers.length;
+        effect.setShadowLayerCount(count);
         effect.setUniform('radii', state.radii);
         effect.setUniform('outlineColor', state.outlineColor);
         effect.setUniform('outlineWidth', [state.outlineWidth]);
-        effect.setUniform('shadowOpacity', [state.layers.length ? 1 : 0]);
-        for (let i = 0; i < SHADOW_SLOTS; i++) {
+        effect.setUniform('shadowOpacity', [count ? 1 : 0]);
+        for (let i = 0; i < count; i++) {
             const layer = state.layers[i];
-            effect.setUniform(`shadowShape${i}`, layer?.shape ?? [0, 0, 0, 0]);
-            effect.setUniform(`shadowColor${i}`, layer?.color ?? [0, 0, 0, 0]);
+            effect.setUniform(`shadowShape${i}`, layer.shape);
+            effect.setUniform(`shadowColor${i}`, layer.color);
         }
     }
 
@@ -704,6 +790,8 @@ export class WindowChrome {
     }
 
     destroy() {
+        if (this.effect)
+            this.effect._invalidatePipeline();
         if (this.actor) {
             if (this.actor._debug?.windowChrome === this)
                 delete this.actor._debug.windowChrome;

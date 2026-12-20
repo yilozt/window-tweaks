@@ -67,7 +67,7 @@ disable. The rest of the extension is split into explicit layers:
 - `lib/frame.js` owns one window's frame and coordinates the active
   `ChromeMode`, `FrameView`, `Stylist`, controllers and window signal handlers.
   `lib/frame/` holds its supporting pieces: the mode host context
-  (`modeContext.js`), the fullscreen-to-window constraint (`fullscreen.js`) and
+  (`modeContext.js`), the fullscreen-to-window controller and constraint (`fullscreen.js`) and
   the overview/workspace clone layers (`layers.js`).
 - `lib/core/` is logic shared across the extension without Shell UI
   dependencies: geometry decisions, the `ChromeMode` contract, the static mode

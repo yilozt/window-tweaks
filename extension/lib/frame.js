@@ -9,7 +9,6 @@ import {debugLog} from './infra/log.js';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
-import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -24,13 +23,8 @@ import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
     from './core/defaults.js';
 import {DecorationLayers} from './frame/layers.js';
 import {createModeContext} from './frame/modeContext.js';
-import {
-    WINDOW_FULLSCREEN_MIN_HEIGHT,
-    WINDOW_FULLSCREEN_MIN_WIDTH,
-    WINDOW_FULLSCREEN_RESTORE_MS,
-    WINDOW_FULLSCREEN_SHARE,
-    WindowFullscreenConstraint,
-} from './frame/fullscreen.js';
+import {FullscreenController, WINDOW_FULLSCREEN_MIN_HEIGHT,
+    WINDOW_FULLSCREEN_MIN_WIDTH} from './frame/fullscreen.js';
 import {computeFrameDecision, isQuarterTiledRect, normalizeChromeMode}
     from './core/geometry.js';
 import {getMode} from './core/modeRegistry.js';
@@ -120,30 +114,12 @@ export class Frame {
         this._contrastShadow = null;
         this._contrastBackdropShadow = null;
         this._themeMode = null;
-        // "Fullscreen to Window": the mode flag, the window rect it pins the
-        // fullscreen toplevel to, the last normal rect used as that target,
-        // and the external constraint that enforces it.
-        this._windowFullscreen = false;
+        // "Fullscreen to Window" controller owns the mode flag, pinned rect,
+        // remembered normal rect, grab handlers and external constraint.
+        this._fullscreen = new FullscreenController(this);
         this._overlayTitlebar = false;
-        this._windowRect = null;
-        this._normalRect = null;
-        this._windowRectDirty = false;
-        this._constraint = null;
-        this._topResizeActive = false;
-        this._topResizeClamped = false;
-        this._grabBeginId = global.display.connect('grab-op-begin',
-            (_display, win, op) => {
-                if (win === this.win)
-                    this._onGrabOpBegin(op);
-            });
-        this._grabEndId = global.display.connect('grab-op-end',
-            (_display, win) => {
-                if (win === this.win)
-                    this._onGrabOpEnd();
-            });
         this._clientVisibleId = 0;
         this._damagedId = 0;
-        this._restoreId = 0;
         this._square = this._squareState();
         this._accent = options.accent ?? '#3584e4';
         this._autoColors = !this._chromeOnly &&
@@ -213,7 +189,7 @@ export class Frame {
             isOverlay: () => this._overlay,
             isTitlebarOverlayActive: () => this._titlebarOverlayActive(),
             isQuarterTiled: () => this._decision(true).quarterTiled,
-            getRestoreRect: () => this._constrainWindowRect(),
+            getRestoreRect: () => this._fullscreen.constrainWindowRect(),
             getScale: () => this._scale,
             getHeight: () => this.height,
             monitorAt: (x, y) => this._monitorAt(x, y),
@@ -232,7 +208,7 @@ export class Frame {
             getView: () => this._view,
             isDestroyed: () => this._destroyed,
             isWindowFullActive: () => this._windowFullActive(),
-            getWindowRect: () => this._windowRect,
+            getWindowRect: () => this._fullscreen.windowRect,
             getScale: () => this._scale,
             isCompactMode: () => this._compactMode(),
             isOverlay: () => this._overlay,
@@ -305,7 +281,7 @@ export class Frame {
                 this.sync();
             },
             'notify::minimized', () => this.sync(),
-            'notify::fullscreen', () => this._onFullscreenChanged(),
+            'notify::fullscreen', () => this._fullscreen.onFullscreenChanged(),
             'notify::maximized-horizontally', () => this.sync(),
             'notify::maximized-vertically', () => this.sync(),
             'workspace-changed', () => this.sync(),
@@ -472,228 +448,25 @@ export class Frame {
 
     /** Whether the window menu's "Fullscreen to Window" mode is on. */
     get windowFullscreen() {
-        return this._windowFullscreen;
+        return this._fullscreen.enabled;
     }
 
     /** Whether the mode is on and the client is actually fullscreen. */
     _windowFullActive() {
-        if (!this._windowFullscreen || this._destroyed || this._closing)
-            return false;
-        return Boolean(this.win?.is_fullscreen?.());
+        return this._fullscreen.windowFullActive();
     }
 
-    /**
-     * Switch "fullscreen to window" for this window. The client is not
-     * unfullscreened: the mode only decides whether the fullscreen rectangle
-     * is the monitor or the window. Enabling it while the window is already
-     * fullscreen shrinks the window immediately; disabling it expands the
-     * fullscreen window to the monitor again.
-     */
+    /** Switch "fullscreen to window" for this window. */
     setWindowFullscreen(enabled) {
-        if (this._destroyed || Boolean(enabled) === this._windowFullscreen)
-            return;
-        this._windowFullscreen = Boolean(enabled);
-        this._invalidateDecision();
-        if (this._chromeOnly && this._chromeActive !== this._windowFullscreen) {
-            this._chromeActive = this._windowFullscreen;
-            if (this._chromeActive)
-                this._activateChromeView();
-            if (this._chromeActive && this._hoverPollMode() &&
-                this._view?.actor?.visible) {
-                this._hoverController.start();
-            } else {
-                this._hoverController.closeOverlayBar(true);
-                this._hoverController.stop();
-            }
-        }
-        if (this._windowFullscreen) {
-            this._windowRect = {...(this._normalRect ?
-                this._normalRect : this._defaultWindowRect())};
-            this._windowRectDirty = false;
-            this._registerConstraint();
-            if (this.win.is_fullscreen())
-                this._applyWindowRect();
-        } else {
-            this._unregisterConstraint();
-        }
-        this._square = this._squareState();
-        this._stylist.invalidateTitlebar();
-        this._stylist.invalidateShadow();
-        this._lastLayout = null;
-        this.sync();
-        this._applyTitlebarStyle();
-        this._applyFrameStyle();
-        this._layout();
-        this.restack();
-        this._onModeChanged?.();
-        debugLog(`[window-tweaks] window-fullscreen ` +
-            `${this.win.get_id()} ${this._windowFullscreen ? 'on' : 'off'}`);
+        this._fullscreen.setEnabled(enabled);
     }
 
-    _registerConstraint() {
-        if (this._constraint || !this.win)
-            return;
-        this._constraint = new WindowFullscreenConstraint(this);
-        try {
-            this.win.add_external_constraint(this._constraint);
-        } catch (e) {
-            debugLog(`[window-tweaks] constraint failed: ${e}`);
-            this._constraint = null;
-        }
-    }
-
-    _unregisterConstraint() {
-        const constraint = this._constraint;
-        if (!constraint)
-            return;
-        this._constraint = null;
-        try {
-            this.win.remove_external_constraint(constraint);
-        } catch (_e) {
-            // the window is closing
-        }
-        // Without the constraint, fullscreen owns the monitor again; the next
-        // move applies that, so the client is not left at the old window rect.
-        if (!this._destroyed && !this._closing && this.win.is_fullscreen())
-            this._applyWindowRect();
-    }
-
-    /**
-     * A top-edge resize of a reserved window must stop where the titlebar
-     * reaches the work area. Mutter only knows the client rectangle, so
-     * without the constraint it resizes the client under the panel; the frame
-     * then has no room above it, switches to the overlay bar and covers the
-     * top of the content (a tab bar) until the window is dragged down again.
-     */
-    _onGrabOpBegin(op) {
-        if (!this.reserved || this._overlay || this._compactMode() ||
-            this._titlebarOverlayActive() || this._squareState())
-            return;
-        if (op !== Meta.GrabOp.RESIZING_N &&
-            op !== Meta.GrabOp.RESIZING_NW &&
-            op !== Meta.GrabOp.RESIZING_NE)
-            return;
-        this._topResizeActive = true;
-        this._topResizeClamped = false;
-        this._registerConstraint();
-        debugLog(`[window-tweaks] top-resize ` +
-            `${this.win.get_id()} begin`);
-    }
-
-    _onGrabOpEnd() {
-        this._hoverController?.invalidate();
-        if (!this._topResizeActive)
-            return;
-        this._topResizeActive = false;
-        this._topResizeClamped = false;
-        if (!this._windowFullActive())
-            this._unregisterConstraint();
-    }
-
-    _applyWindowRect() {
-        const rect = this._windowRect;
-        if (!rect || this._destroyed || this._closing)
-            return;
-        this._invalidateGeometryCache();
-        this.win.move_resize_frame(true, rect.x, rect.y,
-            rect.width, rect.height);
-        this._invalidateGeometryCache();
-    }
-
-    /** The rect the constraint enforces, clamped to the window's work area. */
-    _constrainWindowRect() {
-        const source = this._windowRect ?? this._normalRect ??
-            this._defaultWindowRect();
-        const area = this._workAreaForRect(source);
-        const minWidth = Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * this._scale);
-        const minHeight =
-            Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * this._scale);
-        let width = Math.max(minWidth, Math.round(source.width));
-        let height = Math.max(minHeight, Math.round(source.height));
-        if (!area) {
-            return new Mtk.Rectangle({x: Math.round(source.x),
-                y: Math.round(source.y), width, height});
-        }
-        // The reserved titlebar lies above the client and has to stay on the
-        // work area too; a compact or transparent-overlay chrome floats over
-        // the client and needs no room above it.
-        const bar = this._compactMode() || this._titlebarOverlayActive()
-            ? 0 : this.height;
-        width = Math.min(width, area.width);
-        height = Math.min(height, Math.max(minHeight, area.height - bar));
-        const x = Math.min(Math.max(Math.round(source.x), area.x),
-            area.x + area.width - width);
-        const y = Math.min(Math.max(Math.round(source.y), area.y + bar),
-            area.y + area.height - height);
-        return new Mtk.Rectangle({x, y, width, height});
-    }
-
+    /** The work area for the monitor containing the middle of a rect. */
     _workAreaForRect(rect) {
         const monitor = this._monitorAt(
             rect.x + Math.round(rect.width / 2),
             rect.y + Math.round(rect.height / 2));
         return monitor === null ? this._workArea() : this._workArea(monitor);
-    }
-
-    /** A fallback window rect for a window that never had a normal one. */
-    _defaultWindowRect() {
-        const area = this._workArea();
-        if (!area)
-            return {x: 0, y: 0, width: 800, height: 600};
-        const width = Math.max(
-            Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * this._scale),
-            Math.round(area.width * WINDOW_FULLSCREEN_SHARE));
-        const height = Math.max(
-            Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * this._scale),
-            Math.round(area.height * WINDOW_FULLSCREEN_SHARE));
-        return {
-            x: area.x + Math.round((area.width - width) / 2),
-            y: area.y + Math.round((area.height - height) / 2),
-            width,
-            height,
-        };
-    }
-
-    /**
-     * The fullscreen state changed. Entering the state with the mode on
-     * needs the window rect the constraint pins; leaving it gives the window
-     * back to Mutter, which restores the rect it saved when fullscreen
-     * began. A user move or resize during window mode is restored after that.
-     */
-    _onFullscreenChanged() {
-        if (this._destroyed)
-            return;
-        if (this.win.is_fullscreen()) {
-            if (this._windowFullscreen && !this._windowRect) {
-                this._windowRect = {...(this._normalRect ?
-                    this._normalRect : this._defaultWindowRect())};
-                this._windowRectDirty = false;
-            }
-        } else if (this._windowFullscreen) {
-            const target = this._windowRectDirty && this._windowRect
-                ? {...this._windowRect} : null;
-            this._windowRect = null;
-            this._windowRectDirty = false;
-            if (target)
-                this._scheduleWindowRestore(target);
-        }
-        this.sync();
-    }
-
-    _scheduleWindowRestore(rect) {
-        if (this._restoreId)
-            GLib.source_remove(this._restoreId);
-        this._restoreId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
-            WINDOW_FULLSCREEN_RESTORE_MS, () => {
-                this._restoreId = 0;
-                if (this._destroyed || this._closing ||
-                    this.win.is_fullscreen() || this.win.minimized)
-                    return GLib.SOURCE_REMOVE;
-                this._normalRect = {...rect};
-                this.win.move_resize_frame(true, rect.x, rect.y,
-                    rect.width, rect.height);
-                return GLib.SOURCE_REMOVE;
-            });
     }
 
     /**
@@ -702,21 +475,14 @@ export class Frame {
      * move on the same frame.
      */
     _moveFrame(x, y) {
-        if (this._windowFullActive() && this._windowRect) {
-            this._windowRect.x = x;
-            this._windowRect.y = y;
-            this._windowRectDirty = true;
-        }
+        this._fullscreen.onMove(x, y);
         this._invalidateGeometryCache();
         this.win.move_frame(true, x, y);
         this._invalidateGeometryCache();
     }
 
     _resizeFrame(x, y, width, height) {
-        if (this._windowFullActive()) {
-            this._windowRect = {x, y, width, height};
-            this._windowRectDirty = true;
-        }
+        this._fullscreen.onResize(x, y, width, height);
         this._invalidateGeometryCache();
         this.win.move_resize_frame(true, x, y, width, height);
         this._invalidateGeometryCache();
@@ -1109,7 +875,7 @@ export class Frame {
             view,
             chrome: view?.chrome ?? null,
             resizeLayer: view?.resizeLayer ?? null,
-            windowFullscreen: this._windowFullscreen,
+            windowFullscreen: this._fullscreen.enabled,
             destroyed: this._destroyed,
             clientActor: this.clientActor,
             height: this.height,
@@ -1693,19 +1459,8 @@ export class Frame {
         this._resizeController?.destroy();
         this._hoverController?.destroy();
         this._sampler?.destroy();
-        if (this._restoreId) {
-            GLib.source_remove(this._restoreId);
-            this._restoreId = 0;
-        }
+        this._fullscreen?.destroy();
         this._removeDirectionLog();
-        if (this._constraint) {
-            try {
-                this.win.remove_external_constraint(this._constraint);
-            } catch (_e) {
-                // the window is already gone
-            }
-            this._constraint = null;
-        }
         try {
             this.win.disconnectObject(this);
         } catch (_e) {
@@ -1726,14 +1481,6 @@ export class Frame {
                 // the actor is already gone
             }
             this._damagedId = 0;
-        }
-        if (this._grabBeginId) {
-            global.display.disconnect(this._grabBeginId);
-            this._grabBeginId = 0;
-        }
-        if (this._grabEndId) {
-            global.display.disconnect(this._grabEndId);
-            this._grabEndId = 0;
         }
         this._dragController?.destroy();
         this._dragController = null;
@@ -1766,7 +1513,7 @@ export class Frame {
         if (this._destroyed)
             return;
         if (this._windowFullActive())
-            this._unregisterConstraint();
+            this._fullscreen.unregisterConstraint();
         // An overlay window (tiled or at the work-area top) keeps the rect
         // Mutter gave it, even when an earlier reserved state set the flag:
         // only a client we moved down ourselves may be moved back up.
@@ -1912,15 +1659,7 @@ export class Frame {
      */
     _rememberNormalRect(r, width = Math.max(1, r.width),
         height = Math.max(1, r.height)) {
-        if (this.win.is_fullscreen() || this.win.minimized ||
-            this.win.is_maximized() ||
-            this.win.maximized_horizontally ||
-            this.win.maximized_vertically ||
-            isQuarterTiledRect(r, this._workArea()))
-            return;
-        this._normalRect = {x: r.x, y: r.y, width, height};
-        if (this._windowFullscreen)
-            this._windowRect = {...this._normalRect};
+        this._fullscreen.rememberNormalRect(r, width, height);
     }
 
     _layout() {
@@ -1995,7 +1734,7 @@ export class Frame {
             this._view?.appLabel?.text ?? '',
             this._chromeOnly ? 1 : 0,
             this._chromeActive ? 1 : 0,
-            this._windowFullscreen ? 1 : 0,
+            this._fullscreen.enabled ? 1 : 0,
             this._square ? 1 : 0,
             this._borderWidth(),
             this._titlebarOverlap(),
@@ -2292,7 +2031,7 @@ export class Frame {
         const decision = this._decision();
         const onScreen = Boolean(this.clientActor?.visible);
         const visible = !win.minimized &&
-            (!win.is_fullscreen() || this._windowFullscreen) &&
+            (!win.is_fullscreen() || this._fullscreen.enabled) &&
             !Main.overview.visible && onScreen;
         const focusWindow = win === global.display.focus_window;
         return [
@@ -2310,7 +2049,7 @@ export class Frame {
             win.is_fullscreen() ? 1 : 0,
             win.maximized_horizontally ? 1 : 0,
             win.maximized_vertically ? 1 : 0,
-            this._windowFullscreen ? 1 : 0,
+            this._fullscreen.enabled ? 1 : 0,
             win.appears_focused ? 1 : 0,
             focusWindow ? 1 : 0,
             this._overlayTitlebar ? 1 : 0,
@@ -2400,7 +2139,7 @@ export class Frame {
         // A maximized window keeps an overlay strip; the titlebar is never
         // moved into the top panel.
         const visible = !win.minimized &&
-            (!win.is_fullscreen() || this._windowFullscreen) &&
+            (!win.is_fullscreen() || this._fullscreen.enabled) &&
             !overviewVisible && onScreen;
         // Hidden, minimized and workspace-offscreen windows, and the stale
         // overview buffers once the overview closes, keep only the buffer

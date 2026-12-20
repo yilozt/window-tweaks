@@ -30,7 +30,7 @@ export class DecorationLayers {
         const win = this._frame.win;
         if (!includeOverview && win.minimized)
             return false;
-        if (win.is_fullscreen() && !this._frame._windowFullscreen)
+        if (win.is_fullscreen() && !this._frame._fullscreen.enabled)
             return false;
         return includeOverview || !Main.overview.visible;
     }

@@ -26,6 +26,10 @@
       <summary>Window corner radius</summary>
       <description>Used when ~/.config/gtk-4.0/gtk.css does not set --window-radius.</description>
     </key>
+    <key name="show-icon" type="b">
+      <default>true</default>
+      <summary>Show the window icon</summary>
+    </key>
     <key name="show-title" type="b">
       <default>true</default>
       <summary>Show the window title</summary>
@@ -45,6 +49,17 @@
       <default>true</default>
       <summary>Round client-side decorated windows</summary>
       <description>Attach the theme's rounded-corner shader to non-libadwaita client-side decorated windows, including their CSD shadow margins. libadwaita/libhandy round themselves and are left alone; maximized, tiled and fullscreen windows stay square. While Rounded Window Corners is enabled, that extension owns CSD rounding and this switch has no effect.</description>
+    </key>
+    <key name="csd-theme-shadow" type="b">
+      <default>true</default>
+      <summary>Draw the theme shadow around CSD windows</summary>
+      <description>Replace a rounded client-side decorated window's own shadow with the desktop theme's window shadow and outline.</description>
+    </key>
+    <key name="csd-corner-radius" type="i">
+      <default>15</default>
+      <range min="0" max="32"/>
+      <summary>CSD window corner radius</summary>
+      <description>Corner radius for client-side decorated windows. Follows the window corner radius until the user sets an explicit value.</description>
     </key>
     <key name="route-launches" type="b">
       <default>true</default>

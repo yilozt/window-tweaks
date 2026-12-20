@@ -17,18 +17,34 @@ export class CsdRounderFeature extends Feature {
     enable(ctx) {
         super.enable(ctx);
         const rounder = new CsdRounder(ctx.settings);
-        rounder.setEnabled(
-            ctx.settings?.get_boolean('round-csd-windows') ?? true);
         rounder.setModeLookup(win => ctx.lookupFrame?.(win) ?? null);
         rounder.setStyle(ctx.userStyle, ctx.systemStyle);
-        rounder.enable();
         this._rounder = rounder;
+        this._syncSettings();
+        rounder.enable();
         ctx.csdRounder = rounder;
     }
 
+    /** Radius, shadow and enable switch, including the global radius override. */
+    _syncSettings() {
+        const settings = this.ctx?.settings;
+        const rounder = this._rounder;
+        if (!settings || !rounder)
+            return;
+        rounder.setEnabled(
+            settings.get_boolean('round-csd-windows') ?? true);
+        rounder.setThemeShadow(
+            settings.get_boolean('csd-theme-shadow') ?? true);
+        let radius = null;
+        if (settings.get_user_value('csd-corner-radius') !== null)
+            radius = settings.get_int('csd-corner-radius');
+        else if (settings.get_user_value('corner-radius') !== null)
+            radius = settings.get_int('corner-radius');
+        rounder.setCornerRadius(radius);
+    }
+
     onSettingsChanged(_config) {
-        this._rounder?.setEnabled(
-            this.ctx.settings?.get_boolean('round-csd-windows') ?? true);
+        this._syncSettings();
         this._rounder?.resync();
     }
 

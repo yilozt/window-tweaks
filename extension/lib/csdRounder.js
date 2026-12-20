@@ -100,6 +100,8 @@ export class CsdRounder {
     constructor(settings = null) {
         this._settings = settings;
         this._enabled = true;
+        this._cornerRadius = null;
+        this._drawShadow = true;
         this._logicalRadii = [DEFAULT_RADIUS, DEFAULT_RADIUS, DEFAULT_RADIUS,
             DEFAULT_RADIUS];
         this._userShadow = null;
@@ -166,6 +168,26 @@ export class CsdRounder {
         if (value === this._enabled)
             return;
         this._enabled = value;
+        this._syncAll();
+    }
+
+    /** An explicit CSD radius, or null to follow the style's radii. */
+    setCornerRadius(radius) {
+        const next = radius === null || radius === undefined
+            ? null
+            : Math.max(0, Math.min(Math.round(Number(radius) || 0), 64));
+        if (next === this._cornerRadius)
+            return;
+        this._cornerRadius = next;
+        this._syncAll();
+    }
+
+    /** Whether the theme shadow and outline replace the window's shadow. */
+    setThemeShadow(enabled) {
+        const value = Boolean(enabled);
+        if (value === this._drawShadow)
+            return;
+        this._drawShadow = value;
         this._syncAll();
     }
 
@@ -403,7 +425,10 @@ export class CsdRounder {
         // The frame/buffer rectangles are logical; the shader's actor
         // coordinates are logical too, so the theme radius is used as it is.
         // The resource scale only antialiases the mask in framebuffer pixels.
-        const radii = this._logicalRadii.map(value => Math.max(0, value));
+        const radii = this._cornerRadius !== null
+            ? [this._cornerRadius, this._cornerRadius, this._cornerRadius,
+                this._cornerRadius]
+            : this._logicalRadii.map(value => Math.max(0, value));
         const offsetX = Math.round(frame.x - actor.x);
         const offsetY = Math.round(frame.y - actor.y);
         const texelScale = actor.get_resource_scale() || 1;
@@ -415,7 +440,7 @@ export class CsdRounder {
             actor.add_effect(record.effect);
             console.log(`[ssd-frame-shell] csd round ${win.get_id()} ` +
                 `toolkit=${record.toolkit ?? 'unknown'} ` +
-                `radius=${Math.round(this._logicalRadii[0])}`);
+                `radius=${Math.round(radii[0])}`);
         }
         record.effect.updateWindow(actorWidth, actorHeight, offsetX, offsetY,
             frame.width, frame.height, radii, texelScale);
@@ -448,7 +473,7 @@ export class CsdRounder {
             outlineColor: look.outlineColor,
             outlineCss: look.outlineCss,
             outlineWidth: look.outlineWidth,
-            layers: look.layers,
+            layers: this._drawShadow ? look.layers : [],
         });
         record.chrome.layout({x: frame.x, y: frame.y, width: frame.width,
             height: frame.height}, {texelScale});

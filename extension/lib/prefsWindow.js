@@ -6,9 +6,11 @@
 
 import Adw from 'gi://Adw';
 import cairo from 'gi://cairo';
+import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
-import Gtk from 'gi://Gtk';
+import Gtk from 'gi://Gtk?version=4.0';
 
 import {readyFile, readWindowList, shellReadyAt, windowListFile}
     from './sessionStatus.js';
@@ -36,53 +38,145 @@ const COLOR_LABELS = ['Window colours', 'Theme colours'];
 
 export const CHROME_MODES = ['always', 'border', 'sliding', 'capsule',
     'hover-transparent'];
-const CHROME_MODE_LABELS = ['Always', 'Compact titlebar', 'Sliding titlebar',
-    'Hover capsule', 'Hover transparent'];
-
-// The mode row keeps its labels short so the selected value never ellipsizes;
-// the group description explains the mode the combo currently shows.
-const MODE_HELP = {
-    always: 'Reserves a titlebar strip above the window content, with the ' +
-        'application icon, title and window controls.',
-    border: 'Reserves a slim titlebar strip with three centred drag dots. ' +
-        'Drag it to move the window, or drag the window edges to resize.',
-    sliding: 'Slides the titlebar over the content when the pointer ' +
-        'reaches the top edge, and hides it when the pointer leaves.',
-    capsule: 'Shows the titlebar on hover as two pills at the left and ' +
-        'right edges: the application icon and title on one side, the ' +
-        'window controls on the other. The content area stays fully visible.',
-    'hover-transparent': 'Overlays a transparent titlebar on the content. ' +
-        'It appears when the pointer reaches the top edge and hides when ' +
-        'the pointer leaves.',
-};
+const MODE_CHOICES = [
+    {value: 'always', title: 'Always', subtitle: 'Reserved titlebar',
+        description: 'Reserved titlebar with icon, title and\ncontrols.'},
+    {value: 'border', title: 'Compact titlebar',
+        subtitle: 'Slim strip with drag dots',
+        description: 'Slim strip with three centred drag dots.'},
+    {value: 'sliding', title: 'Sliding titlebar',
+        subtitle: 'Slides in from the top edge',
+        description: 'Slides in from the top edge on hover.'},
+    {value: 'capsule', title: 'Hover capsule',
+        subtitle: 'Two pills over the content',
+        description: 'Two floating pills over the content.'},
+    {value: 'hover-transparent', title: 'Hover transparent',
+        subtitle: 'Transparent bar at the top edge',
+        description: 'Transparent bar over the content.'},
+];
 
 // Colours for the mode preview, in cairo components. They only have to read
 // as a light or dark window; the real chrome takes its palette from
 // libadwaita.
+// The mode preview is a fixed dark thumbnail of a window, matching the
+// preferences mock regardless of the app's light or dark colour scheme.
 const PREVIEW_PALETTES = {
     light: {
-        content: [0.98, 0.98, 0.99, 1],
-        titlebar: [0.91, 0.91, 0.93, 1],
-        text: [0.35, 0.35, 0.38, 1],
-        outline: [0, 0, 0, 0.22],
-        hairline: [0, 0, 0, 0.10],
-        shadow: [0, 0, 0, 0.16],
-        circle: [0, 0, 0, 0.22],
-        pointerFill: [1, 1, 1, 1],
-        pointerStroke: [0.1, 0.1, 0.1, 1],
-    },
-    dark: {
-        content: [0.13, 0.13, 0.14, 1],
-        titlebar: [0.21, 0.21, 0.23, 1],
-        text: [0.75, 0.75, 0.78, 1],
-        outline: [1, 1, 1, 0.22],
-        hairline: [1, 1, 1, 0.12],
-        shadow: [0, 0, 0, 0.55],
-        circle: [1, 1, 1, 0.28],
-        pointerFill: [1, 1, 1, 1],
-        pointerStroke: [0.08, 0.08, 0.08, 1],
+        stage: [27 / 255, 27 / 255, 27 / 255, 1],
+        stageDot: [1, 1, 1, 0.07],
+        stageBorder: [1, 1, 1, 0.05],
+        content: [38 / 255, 38 / 255, 38 / 255, 1],
+        titlebar: [54 / 255, 54 / 255, 54 / 255, 1],
+        text: [1, 1, 1, 1],
+        outline: [1, 1, 1, 0.26],
+        hairline: [1, 1, 1, 0.08],
+        shadow: [0, 0, 0, 0.45],
+        circle: [210 / 255, 210 / 255, 210 / 255, 1],
+        pointerFill: [0.96, 0.96, 0.96, 1],
+        pointerStroke: [0.07, 0.07, 0.07, 1],
     },
 };
+PREVIEW_PALETTES.dark = PREVIEW_PALETTES.light;
+
+const ICONS_DIR = (() => {
+    try {
+        const file = GLib.filename_from_uri(import.meta.url)[0];
+        return file
+            ? GLib.build_filenamev([GLib.path_get_dirname(file), '..', 'icons'])
+            : null;
+    } catch (_e) {
+        return null;
+    }
+})();
+
+function registerPreviewIcons() {
+    if (!ICONS_DIR)
+        return;
+    try {
+        const display = Gdk.Display.get_default();
+        if (!display)
+            return;
+        const theme = Gtk.IconTheme.get_for_display(display);
+        if (!theme.get_search_path?.().includes(ICONS_DIR))
+            theme.add_search_path(ICONS_DIR);
+    } catch (_e) {
+        // a missing icon path must not stop the preferences window
+    }
+}
+
+const PREFS_CSS = `
+.wt-mode-card-row {
+    padding: 0;
+    margin: 0;
+}
+.wt-mode-card {
+    background-color: #292929;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+}
+.wt-preview-pane {
+    background-color: #171717;
+    border-radius: 11px 0 0 11px;
+    border-right: 1px solid rgba(255, 255, 255, 0.07);
+    padding: 10px 12px 8px 12px;
+}
+.wt-caption-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #f1f1f1;
+}
+.wt-caption-desc {
+    font-size: 10.5px;
+    color: #9e9e9e;
+}
+`;
+
+let prefsCssProvider = null;
+
+function registerPrefsStyle() {
+    if (prefsCssProvider)
+        return;
+    try {
+        const display = Gdk.Display.get_default();
+        if (!display)
+            return;
+        const provider = new Gtk.CssProvider();
+        provider.load_from_data(PREFS_CSS, -1);
+        Gtk.StyleContext.add_provider_for_display(display, provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER);
+        prefsCssProvider = provider;
+    } catch (_e) {
+        // native theme styling still works without the preview stylesheet
+    }
+}
+
+function drawPreviewStage(cr, width, height, palette) {
+    if (width <= 2 || height <= 2)
+        return;
+    const x = 0.5;
+    const y = 0.5;
+    const w = width - 1;
+    const h = height - 1;
+    roundedPath(cr, x, y, w, h, 9);
+    setColour(cr, palette.stage);
+    cr.fill();
+    cr.save();
+    roundedPath(cr, x, y, w, h, 9);
+    cr.clip();
+    setColour(cr, palette.stageDot);
+    for (let gy = 1; gy < height; gy += 12) {
+        for (let gx = 1; gx < width; gx += 12) {
+            cr.newSubPath();
+            cr.arc(gx, gy, 1, 0, Math.PI * 2);
+            cr.fill();
+        }
+    }
+    cr.restore();
+    roundedPath(cr, x, y, w, h, 9);
+    cr.setLineWidth(1);
+    setColour(cr, palette.stageBorder);
+    cr.stroke();
+}
 
 function roundedPath(cr, x, y, width, height, radii) {
     const [tl, tr, br, bl] = Array.isArray(radii)
@@ -110,6 +204,11 @@ function setColour(cr, colour) {
     cr.setSourceRGBA(colour[0], colour[1], colour[2], colour[3]);
 }
 
+function setColourAlpha(cr, colour, alpha) {
+    cr.setSourceRGBA(colour[0], colour[1], colour[2],
+        (colour[3] ?? 1) * alpha);
+}
+
 function clamp(value, low, high) {
     return Math.min(Math.max(value, low), high);
 }
@@ -133,79 +232,102 @@ function drawPointer(cr, x, y, palette) {
 }
 
 /**
- * Draw one chrome mode into a cairo context. Pure so the preferences test can
- * render every mode offscreen and compare the result. The mode is a
- * `CHROME_MODES` entry, `dark` picks the palette and `metrics` carries the
- * titlebar height and corner radius the drawing should follow.
+ * Draw one chrome mode into a cairo context, matching the preferences
+ * preview mock: a dotted stage around a window with a titlebar and content
+ * placeholders. Pure so tests can render every mode offscreen.
  */
 export function drawChromePreview(cr, width, height, mode, dark = false,
     metrics = {}) {
     const palette = PREVIEW_PALETTES[dark ? 'dark' : 'light'];
-    const winWidth = Math.round(Math.max(120, Math.min(width - 48, 430)));
-    const winHeight = Math.round(Math.max(90, Math.min(height - 30, 150)));
+    const showIcon = metrics.showIcon !== false;
+    const showTitle = metrics.showTitle !== false;
+    drawPreviewStage(cr, width, height, palette);
+
+    const winWidth = Math.round(width * 0.87);
+    const winHeight = Math.min(104, Math.round(height * 0.85));
     const x = Math.round((width - winWidth) / 2);
-    const y = Math.round((height - winHeight) / 2) + 3;
-    const radius = clamp(Math.round((metrics.radius ?? 15) * 0.9), 0, 24);
-    const barHeight = clamp(Math.round((metrics.titlebarHeight ?? 37) * 0.72),
-        16, 38);
-    const pillHeight = Math.max(14, barHeight - 2);
+    const y = Math.round((height - winHeight) / 2);
+    const radius = clamp(Math.round((metrics.radius ?? 15) * 0.733), 0,
+        Math.min(24, winWidth / 2, winHeight / 2));
+    const barHeight = clamp(Math.round((metrics.titlebarHeight ?? 37) * 0.676),
+        16, Math.min(32, Math.round(winHeight * 0.4)));
+    const compact = mode === 'border';
+    const stripHeight = compact
+        ? Math.max(9, Math.round(barHeight * 0.36))
+        : barHeight;
+    const bodyRadii = [radius, radius, radius, radius];
 
     cr.save();
-    // A soft drop shadow under the mock window.
     setColour(cr, palette.shadow);
-    roundedPath(cr, x + 1, y + 6, winWidth, winHeight, radius + 1);
+    roundedPath(cr, x + 1, y + 5, winWidth, winHeight,
+        [radius + 1, radius + 1, radius + 1, radius + 1]);
     cr.fill();
     cr.restore();
 
-    const bodyRadii = [radius, radius, radius, radius];
     setColour(cr, palette.content);
     roundedPath(cr, x, y, winWidth, winHeight, bodyRadii);
     cr.fill();
 
-    const drawTitlebar = (barY, barRadius, height = barHeight) => {
+    const contentTop = mode === 'always' || mode === 'border'
+        ? y + stripHeight : y;
+    const contentX = x + 14;
+    const contentW = winWidth - 28;
+    const line1Y = contentTop + 13;
+    const line2Y = line1Y + 5 + 6;
+    const blockY = line2Y + 5 + 6 + 2;
+    setColourAlpha(cr, palette.text, 0.13);
+    roundedPath(cr, contentX, line1Y, contentW * 0.55, 5, 2.5);
+    cr.fill();
+    roundedPath(cr, contentX, line2Y, contentW * 0.35, 5, 2.5);
+    cr.fill();
+    setColourAlpha(cr, palette.text, 0.06);
+    roundedPath(cr, contentX, blockY, contentW, 32, 6);
+    cr.fill();
+
+    const drawTitlebar = (barY, barRadius, barH = barHeight) => {
         cr.save();
-        roundedPath(cr, x, barY, winWidth, height, barRadius);
+        roundedPath(cr, x, barY, winWidth, barH, barRadius);
         cr.clip();
         setColour(cr, palette.titlebar);
-        cr.rectangle(x, barY, winWidth, height);
+        cr.rectangle(x, barY, winWidth, barH);
         cr.fill();
         cr.restore();
     };
     const drawTitlebarContent = (barX, barY, barWidth) => {
         const mid = barY + barHeight / 2;
-        // App dot, a title placeholder and the window controls at the right.
-        setColour(cr, palette.circle);
-        cr.newSubPath();
-        cr.arc(barX + 15, mid, 4.5, 0, Math.PI * 2);
-        cr.fill();
-        setColour(cr, palette.text);
-        cr.save();
-        cr.globalAlpha = 0.55;
-        roundedPath(cr, barX + 25, mid - 2.5,
-            Math.min(74, barWidth * 0.3), 5, 2.5);
-        cr.fill();
-        cr.restore();
+        const padX = 9;
+        if (showIcon) {
+            setColour(cr, palette.circle);
+            cr.newSubPath();
+            cr.arc(barX + padX + 2.5, mid, 2.5, 0, Math.PI * 2);
+            cr.fill();
+        }
+        if (showTitle) {
+            const titleX = barX + padX + (showIcon ? 5 + 4 : 0);
+            setColourAlpha(cr, palette.text, 0.45);
+            roundedPath(cr, titleX, mid - 2, 34, 4, 2);
+            cr.fill();
+        }
+        setColourAlpha(cr, palette.text, 0.55);
         for (let i = 0; i < 3; i++) {
             cr.newSubPath();
-            cr.arc(barX + barWidth - 16 - i * 16, mid, 4, 0, Math.PI * 2);
+            cr.arc(barX + barWidth - padX - 2 - i * 7, mid, 2,
+                0, Math.PI * 2);
             cr.fill();
         }
     };
+    const drawPointerAt = () => {
+        drawPointer(cr, Math.round(x + winWidth * 0.55), y - 3, palette);
+    };
 
-    if (mode === 'always' || mode === 'border') {
-        // Compact titlebar mode reserves a slim strip like always, with only
-        // three centred drag dots instead of the title, icon and controls.
-        const compact = mode === 'border';
-        const stripHeight = compact
-            ? clamp(Math.round(16 * 0.72), 10, 20)
-            : barHeight;
+    if (mode === 'always' || compact) {
         drawTitlebar(y, [radius, radius, 0, 0], stripHeight);
         if (compact) {
             const mid = y + stripHeight / 2;
-            setColour(cr, palette.text);
+            setColourAlpha(cr, palette.text, 0.8);
             for (let i = -1; i <= 1; i++) {
                 cr.newSubPath();
-                cr.arc(x + winWidth / 2 + i * 6.5, mid, 2.1,
+                cr.arc(x + winWidth / 2 + i * 5, mid, 1.25,
                     0, Math.PI * 2);
                 cr.fill();
             }
@@ -215,87 +337,79 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
         setColour(cr, palette.hairline);
         cr.rectangle(x, y + stripHeight - 1, winWidth, 1);
         cr.fill();
-    } else {
-        // The compact modes keep the whole content area and draw a 1 px rim
-        // around it instead of a reserved strip.
-        setColour(cr, palette.outline);
-        cr.setLineWidth(1.4);
-        roundedPath(cr, x + 0.7, y + 0.7, winWidth - 1.4, winHeight - 1.4,
-            bodyRadii.map(value => Math.max(0, value - 1)));
-        cr.stroke();
-
-        if (mode === 'capsule') {
-            // The hover capsule splits into two pills against the two sides
-            // of the window: icon | title over application name on the left,
-            // controls on the right.
-            const titleWidth = Math.round(Math.min(winWidth * 0.46, 140));
-            const controlsWidth = Math.round(Math.min(winWidth * 0.26, 76));
-            const inset = 10;
-            const startX = x + inset;
-            const pillY = y + 9;
-            const mid = pillY + pillHeight / 2;
-            const capsuleRadius = Math.min(radius, pillHeight / 2);
-            const drawPillBody = (pillX, pillWidth) => {
-                cr.save();
-                setColour(cr, palette.shadow);
-                roundedPath(cr, pillX + 1, pillY + 3, pillWidth, pillHeight,
-                    capsuleRadius);
-                cr.fill();
-                cr.restore();
-                setColour(cr, palette.titlebar);
-                roundedPath(cr, pillX, pillY, pillWidth, pillHeight,
-                    capsuleRadius);
-                cr.fill();
-            };
-            drawPillBody(startX, titleWidth);
+    } else if (mode === 'capsule') {
+        const inset = 8;
+        const pillHeight = 22;
+        const pillY = y + inset;
+        const mid = pillY + pillHeight / 2;
+        const pillRadius = 11;
+        const titleWidth = Math.round(winWidth * 0.45);
+        const controlsWidth = Math.round(winWidth * 0.29);
+        const drawPill = (pillX, pillW) => {
+            cr.save();
+            setColourAlpha(cr, [0, 0, 0, 1], 0.35);
+            roundedPath(cr, pillX + 1, pillY + 2, pillW, pillHeight,
+                pillRadius);
+            cr.fill();
+            cr.restore();
+            setColourAlpha(cr, [58 / 255, 58 / 255, 58 / 255, 1], 0.96);
+            roundedPath(cr, pillX, pillY, pillW, pillHeight, pillRadius);
+            cr.fill();
+            roundedPath(cr, pillX + 0.5, pillY + 0.5, pillW - 1,
+                pillHeight - 1, pillRadius);
+            cr.setLineWidth(1);
+            setColourAlpha(cr, palette.text, 0.10);
+            cr.stroke();
+        };
+        const leftX = x + inset;
+        drawPill(leftX, titleWidth);
+        if (showIcon) {
             setColour(cr, palette.circle);
             cr.newSubPath();
-            cr.arc(startX + 14, mid, 4.2, 0, Math.PI * 2);
+            cr.arc(leftX + 7 + 2.5, mid, 2.5, 0, Math.PI * 2);
             cr.fill();
-            setColour(cr, palette.text);
-            roundedPath(cr, startX + 26, mid - 7,
-                Math.max(16, titleWidth - 38), 4.5, 2);
-            cr.fill();
-            cr.save();
-            cr.globalAlpha = 0.5;
-            roundedPath(cr, startX + 26, mid + 2,
-                Math.max(12, titleWidth * 0.5), 4, 2);
-            cr.fill();
-            cr.restore();
-            const controlsX = x + winWidth - inset - controlsWidth;
-            drawPillBody(controlsX, controlsWidth);
-            setColour(cr, palette.text);
-            for (let i = 0; i < 3; i++) {
-                cr.newSubPath();
-                cr.arc(controlsX + controlsWidth - 15 - i * 15, mid, 4,
-                    0, Math.PI * 2);
-                cr.fill();
-            }
-            drawPointer(cr, Math.round(x + winWidth / 2) - 20, y - 2,
-                palette);
-        } else if (mode === 'sliding') {
-            // Show the bar halfway out so the slide reads as motion.
-            const reveal = Math.round(barHeight * 0.82);
-            const barY = y - barHeight + reveal;
-            cr.save();
-            roundedPath(cr, x, y, winWidth, winHeight, bodyRadii);
-            cr.clip();
-            drawTitlebar(barY, [radius, radius, 0, 0]);
-            drawTitlebarContent(x, barY, winWidth);
-            cr.restore();
-            drawPointer(cr, Math.round(x + winWidth / 2) + 14, y - 2,
-                palette);
-        } else if (mode === 'hover-transparent') {
-            // The strip is transparent: the content shows through, with only
-            // the title content and a faint bottom edge over it.
-            drawTitlebarContent(x, y, winWidth);
-            setColour(cr, palette.hairline);
-            cr.rectangle(x, y + barHeight - 1, winWidth, 1);
-            cr.fill();
-            drawPointer(cr, Math.round(x + winWidth / 2) + 14, y - 2,
-                palette);
         }
+        if (showTitle) {
+            const stackX = leftX + 7 + (showIcon ? 5 + 4 : 0);
+            setColourAlpha(cr, palette.text, 0.82);
+            roundedPath(cr, stackX, mid - 4.75, 24, 3.5, 1.75);
+            cr.fill();
+            setColourAlpha(cr, palette.text, 0.42);
+            roundedPath(cr, stackX, mid + 0.75, 16, 2.5, 1.25);
+            cr.fill();
+        }
+        const rightX = x + winWidth - inset - controlsWidth;
+        drawPill(rightX, controlsWidth);
+        setColourAlpha(cr, palette.text, 0.62);
+        for (const cx of [11, Math.round(controlsWidth / 2),
+            controlsWidth - 11]) {
+            cr.newSubPath();
+            cr.arc(rightX + cx, mid, 2, 0, Math.PI * 2);
+            cr.fill();
+        }
+        drawPointerAt();
+    } else if (mode === 'sliding') {
+        const barY = y - Math.round(barHeight * 0.4);
+        cr.save();
+        roundedPath(cr, x, y, winWidth, winHeight, bodyRadii);
+        cr.clip();
+        drawTitlebar(barY, [radius, radius, 0, 0]);
+        drawTitlebarContent(x, barY, winWidth);
+        cr.restore();
+        drawPointerAt();
+    } else if (mode === 'hover-transparent') {
+        drawTitlebarContent(x, y, winWidth);
+        setColourAlpha(cr, palette.text, 0.16);
+        cr.rectangle(x, y + barHeight - 1, winWidth, 1);
+        cr.fill();
+        drawPointerAt();
     }
+
+    setColour(cr, palette.outline);
+    cr.setLineWidth(1);
+    roundedPath(cr, x + 0.5, y + 0.5, winWidth - 1, winHeight - 1,
+        bodyRadii.map(value => Math.max(0, value - 0.5)));
+    cr.stroke();
 }
 
 /**
@@ -306,8 +420,9 @@ export const ChromeModePreview = GObject.registerClass(
 class ChromeModePreview extends Gtk.DrawingArea {
     constructor(mode = 'always', dark = false, metrics = {}) {
         super({
-            height_request: 132,
+            height_request: 136,
             hexpand: true,
+            vexpand: true,
             valign: Gtk.Align.FILL,
         });
         this.set_name('ssd-prefs-preview');
@@ -317,9 +432,13 @@ class ChromeModePreview extends Gtk.DrawingArea {
             titlebarHeight: clamp(metrics.titlebarHeight ?? 37, 0, 64),
             radius: clamp(metrics.radius ?? 15, 0, 32),
         };
+        this._content = {
+            showIcon: metrics.showIcon !== false,
+            showTitle: metrics.showTitle !== false,
+        };
         this.set_draw_func((_area, cr, width, height) => {
             drawChromePreview(cr, width, height, this._mode, this._dark,
-                this._metrics);
+                {...this._metrics, ...this._content});
         });
     }
 
@@ -355,6 +474,147 @@ class ChromeModePreview extends Gtk.DrawingArea {
 
     getMetrics() {
         return {...this._metrics};
+    }
+
+    setContent(content = {}) {
+        const next = {
+            showIcon: content.showIcon !== undefined
+                ? Boolean(content.showIcon) : this._content.showIcon,
+            showTitle: content.showTitle !== undefined
+                ? Boolean(content.showTitle) : this._content.showTitle,
+        };
+        if (next.showIcon === this._content.showIcon &&
+            next.showTitle === this._content.showTitle)
+            return;
+        this._content = next;
+        this.queue_draw();
+    }
+
+    getContent() {
+        return {...this._content};
+    }
+});
+
+/**
+ * Draw the CSD rounding preview: a client-side decorated window with the
+ * chosen corner radius, optional theme shadow and square fallback when
+ * rounding is off. Pure so tests can render it offscreen.
+ */
+export function drawCsdPreview(cr, width, height, options = {}) {
+    const {radius = 15, shadow = true, enabled = true, dark = false} = options;
+    const palette = PREVIEW_PALETTES[dark ? 'dark' : 'light'];
+    drawPreviewStage(cr, width, height, palette);
+    const winWidth = Math.round(Math.max(120, Math.min(width - 64, 300)));
+    const winHeight = Math.round(Math.max(90, Math.min(height - 44, 150)));
+    const x = Math.round((width - winWidth) / 2);
+    const y = Math.round((height - winHeight) / 2) + 2;
+    const r = enabled
+        ? clamp(Number(radius) || 0, 0, Math.min(winWidth, winHeight) / 2)
+        : 0;
+    const radii = [r, r, r, r];
+
+    if (enabled && shadow) {
+        cr.save();
+        setColour(cr, palette.shadow);
+        roundedPath(cr, x + 1, y + 7, winWidth, winHeight,
+            [r + 1, r + 1, r + 1, r + 1]);
+        cr.fill();
+        cr.restore();
+    }
+
+    setColour(cr, palette.content);
+    roundedPath(cr, x, y, winWidth, winHeight, radii);
+    cr.fill();
+
+    const barHeight = Math.min(32, Math.round(winHeight * 0.25));
+    cr.save();
+    roundedPath(cr, x, y, winWidth, winHeight, radii);
+    cr.clip();
+    setColour(cr, palette.titlebar);
+    cr.rectangle(x, y, winWidth, barHeight);
+    cr.fill();
+
+    const mid = y + barHeight / 2;
+    setColour(cr, palette.circle);
+    cr.newSubPath();
+    cr.arc(x + 16, mid, 4.2, 0, Math.PI * 2);
+    cr.fill();
+    setColourAlpha(cr, palette.text, 0.5);
+    roundedPath(cr, x + 26, mid - 2.5, Math.min(70, winWidth * 0.3), 5, 2.5);
+    cr.fill();
+    for (let i = 0; i < 3; i++) {
+        cr.newSubPath();
+        cr.arc(x + winWidth - 16 - i * 16, mid, 3.7, 0, Math.PI * 2);
+        cr.fill();
+    }
+
+    setColourAlpha(cr, palette.text, 0.16);
+    roundedPath(cr, x + 18, y + barHeight + 18, winWidth * 0.42, 6, 3);
+    cr.fill();
+    setColourAlpha(cr, palette.text, 0.10);
+    roundedPath(cr, x + 18, y + barHeight + 32, winWidth * 0.65, 26, 6);
+    cr.fill();
+
+    setColour(cr, palette.hairline);
+    cr.rectangle(x, y + barHeight - 1, winWidth, 1);
+    cr.fill();
+    cr.restore();
+
+    setColour(cr, palette.outline);
+    cr.setLineWidth(1.2);
+    roundedPath(cr, x + 0.6, y + 0.6, winWidth - 1.2, winHeight - 1.2,
+        radii.map(value => Math.max(0, value - 0.6)));
+    cr.stroke();
+}
+
+export const CsdPreview = GObject.registerClass(
+class CsdPreview extends Gtk.DrawingArea {
+    constructor(options = {}) {
+        super({
+            height_request: 190,
+            hexpand: true,
+            valign: Gtk.Align.FILL,
+        });
+        this.set_name('ssd-prefs-csd-preview');
+        this._dark = Boolean(options.dark);
+        this._options = {
+            radius: clamp(options.radius ?? 15, 0, 32),
+            shadow: options.shadow !== false,
+            enabled: options.enabled !== false,
+        };
+        this.set_draw_func((_area, cr, width, height) => {
+            drawCsdPreview(cr, width, height, {
+                ...this._options,
+                dark: this._dark,
+            });
+        });
+    }
+
+    setOptions(options = {}) {
+        const next = {
+            radius: clamp(options.radius ?? this._options.radius, 0, 32),
+            shadow: options.shadow !== undefined
+                ? Boolean(options.shadow) : this._options.shadow,
+            enabled: options.enabled !== undefined
+                ? Boolean(options.enabled) : this._options.enabled,
+        };
+        if (next.radius === this._options.radius &&
+            next.shadow === this._options.shadow &&
+            next.enabled === this._options.enabled)
+            return;
+        this._options = next;
+        this.queue_draw();
+    }
+
+    getOptions() {
+        return {...this._options};
+    }
+
+    setDark(dark) {
+        if (dark === this._dark)
+            return;
+        this._dark = Boolean(dark);
+        this.queue_draw();
     }
 });
 
@@ -556,66 +816,509 @@ class RuleEditor {
     }
 }
 
-function buildSpinRow(name, title, subtitle, lower, upper) {
+function buildInheritSlider({
+    name,
+    title,
+    inheritSubtitle,
+    customLabel,
+    key,
+    settings,
+    group,
+    lower,
+    upper,
+    fallback,
+    onChanged = null,
+    cleanup = [],
+}) {
+    const switchRow = new Adw.SwitchRow({
+        title,
+        subtitle: inheritSubtitle,
+    });
+    switchRow.set_name(name);
+
+    const detailRow = new Adw.PreferencesRow({
+        activatable: false,
+        selectable: false,
+    });
+    detailRow.set_name(`${name}-detail`);
+    const box = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        spacing: 4,
+        margin_bottom: 10,
+        margin_start: 12,
+        margin_end: 12,
+    });
+    const header = new Gtk.Box({
+        orientation: Gtk.Orientation.HORIZONTAL,
+        spacing: 6,
+    });
+    const label = new Gtk.Label({
+        label: customLabel,
+        halign: Gtk.Align.START,
+        hexpand: true,
+        css_classes: ['caption', 'dim-label'],
+    });
+    const valueLabel = new Gtk.Label({
+        label: '',
+        halign: Gtk.Align.END,
+        css_classes: ['caption'],
+    });
+    header.append(label);
+    header.append(valueLabel);
+
     const adjustment = new Gtk.Adjustment({
         lower,
         upper,
         step_increment: 1,
         page_increment: 4,
+        value: fallback,
     });
-    const row = new Adw.SpinRow({
-        title,
-        subtitle,
+    const scale = new Gtk.Scale({
+        orientation: Gtk.Orientation.HORIZONTAL,
         adjustment,
+        draw_value: false,
+        hexpand: true,
         digits: 0,
     });
-    row.set_name(name);
-    return row;
+    scale.set_name(`${name}-scale`);
+    box.append(header);
+    box.append(scale);
+    detailRow.set_child(box);
+
+    group.add(switchRow);
+    group.add(detailRow);
+
+    let syncing = false;
+    const currentValue = () => clamp(Math.round(scale.get_value()), lower, upper);
+    const apply = () => {
+        const inherit = settings.get_user_value(key) === null;
+        const value = clamp(settings.get_int(key), lower, upper);
+        syncing = true;
+        switchRow.active = inherit;
+        switchRow.subtitle = inherit ? inheritSubtitle : 'Custom';
+        detailRow.visible = !inherit;
+        scale.set_value(value);
+        valueLabel.label = `${Math.round(value)} px`;
+        syncing = false;
+        onChanged?.();
+    };
+
+    switchRow.connect('notify::active', () => {
+        if (syncing)
+            return;
+        if (switchRow.active)
+            settings.reset(key);
+        else
+            settings.set_int(key, currentValue());
+    });
+
+    scale.connect('value-changed', () => {
+        if (syncing)
+            return;
+        const value = currentValue();
+        valueLabel.label = `${value} px`;
+        if (!switchRow.active)
+            settings.set_int(key, value);
+        onChanged?.();
+    });
+
+    const changedId = settings.connect(`changed::${key}`, apply);
+    cleanup.push(() => settings.disconnect(changedId));
+    apply();
+    return {switchRow, detailRow, scale, apply};
+}
+
+function buildModeSelector({initialMode, preview, settings, cleanup}) {
+    const row = new Adw.PreferencesRow({
+        activatable: false,
+        selectable: false,
+    });
+    row.set_name('ssd-prefs-chrome-mode');
+    row.add_css_class('wt-mode-card-row');
+
+    const card = new Gtk.Box({
+        orientation: Gtk.Orientation.HORIZONTAL,
+        spacing: 0,
+        homogeneous: true,
+    });
+    card.add_css_class('wt-mode-card');
+
+    const previewCol = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        spacing: 7,
+        hexpand: true,
+    });
+    previewCol.add_css_class('wt-preview-pane');
+    previewCol.append(preview);
+
+    const caption = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        spacing: 1,
+    });
+    const titleLabel = new Gtk.Label({
+        label: '',
+        halign: Gtk.Align.START,
+        xalign: 0,
+        css_classes: ['wt-caption-title'],
+    });
+    titleLabel.set_name('ssd-prefs-mode-caption');
+    const descLabel = new Gtk.Label({
+        label: '',
+        halign: Gtk.Align.START,
+        xalign: 0,
+        wrap: true,
+        max_width_chars: 30,
+        css_classes: ['wt-caption-desc'],
+    });
+    descLabel.set_name('ssd-prefs-mode-description');
+    caption.append(titleLabel);
+    caption.append(descLabel);
+    previewCol.append(caption);
+
+    const list = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        spacing: 2,
+        valign: Gtk.Align.CENTER,
+        hexpand: true,
+        margin_top: 6,
+        margin_bottom: 6,
+        margin_start: 6,
+        margin_end: 6,
+    });
+
+    const checks = new Map();
+    let group = null;
+    let syncing = false;
+
+    const update = value => {
+        const choice = MODE_CHOICES.find(entry => entry.value === value) ??
+            MODE_CHOICES[0];
+        preview.setMode(choice.value);
+        titleLabel.label = choice.title;
+        descLabel.label = choice.description;
+        return choice;
+    };
+
+    const select = value => {
+        const choice = update(value);
+        const check = checks.get(choice.value);
+        if (check && !check.active) {
+            syncing = true;
+            check.active = true;
+            syncing = false;
+        }
+    };
+
+    for (const choice of MODE_CHOICES) {
+        const check = new Gtk.CheckButton({
+            valign: Gtk.Align.CENTER,
+        });
+        check.set_name(`ssd-prefs-mode-${choice.value}`);
+        if (group)
+            check.set_group(group);
+        else
+            group = check;
+        const labels = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: 0,
+        });
+        labels.append(new Gtk.Label({
+            label: choice.title,
+            halign: Gtk.Align.START,
+        }));
+        labels.append(new Gtk.Label({
+            label: choice.subtitle,
+            halign: Gtk.Align.START,
+            css_classes: ['caption', 'dim-label'],
+        }));
+        check.set_child(labels);
+        check.connect('toggled', () => {
+            if (syncing || !check.active)
+                return;
+            settings.set_string('chrome-mode', choice.value);
+            update(choice.value);
+        });
+        list.append(check);
+        checks.set(choice.value, check);
+    }
+
+    card.append(previewCol);
+    card.append(list);
+    row.set_child(card);
+
+    const settingsId = settings.connect('changed::chrome-mode', () => {
+        select(settings.get_string('chrome-mode'));
+    });
+    cleanup.push(() => settings.disconnect(settingsId));
+
+    const initial = MODE_CHOICES.find(entry =>
+        entry.value === initialMode) ?? MODE_CHOICES[0];
+    select(initial.value);
+    return {row, select, checks};
 }
 
 export function buildPreferencesWindow(window, settings) {
-    const appearancePage = new Adw.PreferencesPage({
-        title: 'Appearance',
-        icon_name: 'applications-graphics-symbolic',
-    });
-
-    const statusGroup = new Adw.PreferencesGroup({
-        title: 'Status',
-    });
-    const statusRow = new Adw.ActionRow({
-        title: 'Shell frame',
-    });
-    statusRow.set_name('ssd-prefs-shell-status');
-    const checkButton = new Gtk.Button({
-        label: 'Check again',
-        valign: Gtk.Align.CENTER,
-    });
-    checkButton.set_name('ssd-prefs-check-status');
-    const updateStatus = () => {
-        const ready = shellReadyAt(readyFile());
-        statusRow.subtitle = ready
-            ? 'Active. New windows get the Window Tweaks frame.'
-            : 'Inactive. Enable the extension, then reopen the application.';
-    };
-    checkButton.connect('clicked', updateStatus);
-    statusRow.add_suffix(checkButton);
-    statusGroup.add(statusRow);
-    updateStatus();
-    appearancePage.add(statusGroup);
-
-    // A loaded Rounded Window Corners adds a second corner and shadow pass to
-    // the same windows. It is a common setup, so name the conflict instead of
-    // leaving the double decoration as a surprise.
-    const compatibilityGroup = new Adw.PreferencesGroup({
-        title: 'Compatibility',
-    });
-    compatibilityGroup.set_name('ssd-prefs-compat-group');
-    compatibilityGroup.visible = false;
-    appearancePage.add(compatibilityGroup);
+    registerPreviewIcons();
+    registerPrefsStyle();
+    const cleanup = [];
     let closed = false;
     window.connect('close-request', () => {
         closed = true;
+        for (const fn of cleanup.splice(0))
+            fn();
     });
+
+    const styleManager = Adw.StyleManager.get_default();
+
+    const windowPage = new Adw.PreferencesPage({
+        title: 'Window',
+        icon_name: 'window-tweaks-window-symbolic',
+    });
+    const csdPage = new Adw.PreferencesPage({
+        title: 'CSD windows',
+        icon_name: 'window-tweaks-csd-symbolic',
+    });
+    const rulesPage = new Adw.PreferencesPage({
+        title: 'Applications',
+        icon_name: 'window-tweaks-applications-symbolic',
+    });
+    windowPage.set_name('ssd-prefs-window-page');
+    csdPage.set_name('ssd-prefs-csd-page');
+    rulesPage.set_name('ssd-prefs-rules-page');
+
+    const statusGroup = new Adw.PreferencesGroup();
+    const statusBanner = new Adw.Banner({
+        revealed: false,
+        title: 'Shell frame is active.',
+        button_label: 'Check again',
+    });
+    statusBanner.set_name('ssd-prefs-shell-status');
+    const updateStatus = () => {
+        const ready = shellReadyAt(readyFile());
+        statusBanner.title = ready
+            ? 'Shell frame is active.'
+            : 'Shell frame is inactive. Enable the extension, then reopen ' +
+                'the application.';
+        statusBanner.revealed = !ready;
+        statusGroup.visible = !ready;
+    };
+    statusBanner.connect('button-clicked', updateStatus);
+    statusGroup.add(statusBanner);
+    updateStatus();
+    windowPage.add(statusGroup);
+
+    // A loaded Rounded Window Corners adds a second corner and shadow pass to
+    // the same windows. It owns CSD rounding while enabled, so warn on the
+    // page that controls that rounding.
+    const compatGroup = new Adw.PreferencesGroup();
+    const compatBanner = new Adw.Banner({
+        revealed: false,
+        title: 'Rounded Window Corners is active — corner rounding is paused.',
+        button_label: 'Open',
+    });
+    compatBanner.set_name('ssd-prefs-compat-banner');
+    compatBanner.connect('button-clicked', () => {
+        try {
+            Gio.Subprocess.new([
+                'gnome-extensions', 'prefs', ROUNDED_CORNERS_UUID,
+            ], Gio.SubprocessFlags.NONE);
+        } catch (_e) {
+            // the CLI is missing; the user can open Extensions instead
+        }
+    });
+    compatGroup.add(compatBanner);
+    compatGroup.visible = false;
+    csdPage.add(compatGroup);
+
+    const initialModeValue = settings.get_string('chrome-mode');
+    const initialMode = CHROME_MODES.includes(initialModeValue)
+        ? initialModeValue : 'always';
+    const preview = new ChromeModePreview(initialMode,
+        styleManager.get_dark(), {
+            titlebarHeight: settings.get_int('titlebar-height'),
+            radius: settings.get_int('corner-radius'),
+            showIcon: settings.get_boolean('show-icon'),
+            showTitle: settings.get_boolean('show-title'),
+        });
+    const csdPreview = new CsdPreview({dark: styleManager.get_dark()});
+    const darkId = styleManager.connect('notify::dark', () => {
+        preview.setDark(styleManager.get_dark());
+        csdPreview.setDark(styleManager.get_dark());
+    });
+    cleanup.push(() => {
+        styleManager.disconnect(darkId);
+    });
+
+    const metricsSignal = () => preview.setMetrics({
+        titlebarHeight: settings.get_int('titlebar-height'),
+        radius: settings.get_int('corner-radius'),
+    });
+    for (const key of ['titlebar-height', 'corner-radius']) {
+        const id = settings.connect(`changed::${key}`, metricsSignal);
+        cleanup.push(() => settings.disconnect(id));
+    }
+    const contentSignal = () => preview.setContent({
+        showIcon: settings.get_boolean('show-icon'),
+        showTitle: settings.get_boolean('show-title'),
+    });
+    for (const key of ['show-icon', 'show-title']) {
+        const id = settings.connect(`changed::${key}`, contentSignal);
+        cleanup.push(() => settings.disconnect(id));
+    }
+
+    const chromeGroup = new Adw.PreferencesGroup({title: 'Window mode'});
+    chromeGroup.set_name('ssd-prefs-chrome-group');
+    const modeSelector = buildModeSelector({
+        initialMode,
+        preview,
+        settings,
+        cleanup,
+    });
+    chromeGroup.add(modeSelector.row);
+    windowPage.add(chromeGroup);
+
+    const sizeGroup = new Adw.PreferencesGroup({title: 'Size &amp; shape'});
+    buildInheritSlider({
+        name: 'ssd-prefs-titlebar-height',
+        title: 'Titlebar height',
+        inheritSubtitle: 'Follows the theme headerbar',
+        customLabel: 'Custom height',
+        key: 'titlebar-height',
+        settings,
+        group: sizeGroup,
+        lower: 24,
+        upper: 64,
+        fallback: 37,
+        cleanup,
+    });
+    buildInheritSlider({
+        name: 'ssd-prefs-corner-radius',
+        title: 'Window corner radius',
+        inheritSubtitle: 'Follows the system radius',
+        customLabel: 'Custom radius',
+        key: 'corner-radius',
+        settings,
+        group: sizeGroup,
+        lower: 0,
+        upper: 32,
+        fallback: 15,
+        cleanup,
+    });
+    windowPage.add(sizeGroup);
+
+    const titlebarGroup = new Adw.PreferencesGroup({title: 'Titlebar'});
+    const iconRow = new Adw.SwitchRow({
+        title: 'Show window icon',
+        subtitle: 'Show the application icon on the left.',
+    });
+    iconRow.set_name('ssd-prefs-show-icon');
+    settings.bind('show-icon', iconRow, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    titlebarGroup.add(iconRow);
+
+    const titleRow = new Adw.SwitchRow({
+        title: 'Show window title',
+        subtitle: 'Compact titlebar mode always hides it.',
+    });
+    titleRow.set_name('ssd-prefs-show-title');
+    settings.bind('show-title', titleRow, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    titlebarGroup.add(titleRow);
+
+    const colorsRow = new Adw.SwitchRow({
+        title: 'Match window colours',
+        subtitle: 'Tint the titlebar from the window\'s top edge. Images, ' +
+            'video and translucent content keep the theme titlebar. Use ' +
+            'Hover transparent for a bar over content.',
+    });
+    colorsRow.set_name('ssd-prefs-auto-colors');
+    settings.bind('auto-colors', colorsRow, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    const resampleButton = new Gtk.Button({
+        icon_name: 'view-refresh-symbolic',
+        valign: Gtk.Align.CENTER,
+        tooltip_text: 'Refresh window colours',
+    });
+    resampleButton.add_css_class('flat');
+    resampleButton.set_name('ssd-prefs-resample');
+    settings.bind('auto-colors', resampleButton, 'sensitive',
+        Gio.SettingsBindFlags.GET | Gio.SettingsBindFlags.NO_SENSITIVITY);
+    resampleButton.connect('clicked', () => {
+        // Wrap instead of overflowing the signed int key after a long life.
+        const next = (settings.get_int('resample-colors') + 1) % 2147483647;
+        settings.set_int('resample-colors', next);
+    });
+    colorsRow.add_suffix(resampleButton);
+    titlebarGroup.add(colorsRow);
+    windowPage.add(titlebarGroup);
+
+    const updateCsdPreview = () => {
+        const radius = settings.get_user_value('csd-corner-radius') !== null
+            ? settings.get_int('csd-corner-radius')
+            : settings.get_int('corner-radius');
+        csdPreview.setOptions({
+            radius,
+            shadow: settings.get_boolean('csd-theme-shadow'),
+            enabled: settings.get_boolean('round-csd-windows'),
+        });
+    };
+    for (const key of ['round-csd-windows', 'csd-theme-shadow',
+        'corner-radius', 'csd-corner-radius']) {
+        const id = settings.connect(`changed::${key}`, updateCsdPreview);
+        cleanup.push(() => settings.disconnect(id));
+    }
+
+    const previewGroup = new Adw.PreferencesGroup({title: 'Preview'});
+    const csdPreviewRow = new Adw.PreferencesRow({
+        activatable: false,
+        selectable: false,
+    });
+    csdPreviewRow.set_name('ssd-prefs-csd-preview-row');
+    const csdPreviewBox = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+    });
+    csdPreviewBox.append(csdPreview);
+    csdPreviewRow.set_child(csdPreviewBox);
+    previewGroup.add(csdPreviewRow);
+    csdPage.add(previewGroup);
+
+    const csdGroup = new Adw.PreferencesGroup({title: 'Corner rounding'});
+    const csdRow = new Adw.SwitchRow({
+        title: 'Round client-side windows',
+        subtitle: 'Apply rounded corners and the theme shadow to windows ' +
+            'that draw their own titlebar.',
+    });
+    csdRow.set_name('ssd-prefs-round-csd');
+    settings.bind('round-csd-windows', csdRow, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    csdGroup.add(csdRow);
+
+    const csdShadowRow = new Adw.SwitchRow({
+        title: 'Window shadow',
+        subtitle: 'Replace the window\'s own shadow with the theme shadow.',
+    });
+    csdShadowRow.set_name('ssd-prefs-csd-theme-shadow');
+    settings.bind('csd-theme-shadow', csdShadowRow, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    csdGroup.add(csdShadowRow);
+
+    buildInheritSlider({
+        name: 'ssd-prefs-csd-corner-radius',
+        title: 'Corner radius',
+        inheritSubtitle: 'Follows the window corner radius',
+        customLabel: 'Custom radius',
+        key: 'csd-corner-radius',
+        settings,
+        group: csdGroup,
+        lower: 0,
+        upper: 32,
+        fallback: 15,
+        onChanged: updateCsdPreview,
+        cleanup,
+    });
+    csdPage.add(csdGroup);
+    updateCsdPreview();
+
     try {
         Gio.DBus.session.call(
             'org.gnome.Shell.Extensions',
@@ -635,35 +1338,8 @@ export function buildPreferencesWindow(window, settings) {
                     const conflicts = conflictingExtensions(enabled);
                     if (conflicts.length === 0)
                         return;
-                    const row = new Adw.ActionRow({
-                        title: 'Rounded Window Corners is enabled',
-                        subtitle: 'Window Tweaks pauses its own corner ' +
-                            'rounding while this extension is active. Disable ' +
-                            'it to use Window Tweaks rounding instead.',
-                    });
-                    row.set_name('ssd-prefs-rounded-corners-warning');
-                    row.add_prefix(new Gtk.Image({
-                        icon_name: 'dialog-warning-symbolic',
-                    }));
-                    const openButton = new Gtk.Button({
-                        label: 'Open preferences',
-                        valign: Gtk.Align.CENTER,
-                    });
-                    openButton.set_name('ssd-prefs-open-rounded-corners');
-                    openButton.connect('clicked', () => {
-                        try {
-                            Gio.Subprocess.new([
-                                'gnome-extensions', 'prefs',
-                                ROUNDED_CORNERS_UUID,
-                            ], Gio.SubprocessFlags.NONE);
-                        } catch (_e) {
-                            // the CLI is missing; the user can open the
-                            // Extensions app instead
-                        }
-                    });
-                    row.add_suffix(openButton);
-                    compatibilityGroup.add(row);
-                    compatibilityGroup.visible = true;
+                    compatBanner.revealed = true;
+                    compatGroup.visible = true;
                 } catch (_e) {
                     // no Shell on this bus; nothing to warn about
                 }
@@ -671,175 +1347,6 @@ export function buildPreferencesWindow(window, settings) {
     } catch (_e) {
         // no session bus (for example in a plain test process)
     }
-
-    const chromeGroup = new Adw.PreferencesGroup({
-        title: 'Window chrome',
-        description: 'Changes apply to open windows immediately.',
-    });
-    chromeGroup.set_name('ssd-prefs-chrome-group');
-
-    const initialMode = Math.max(0,
-        CHROME_MODES.indexOf(settings.get_string('chrome-mode')));
-    const preview = new ChromeModePreview(CHROME_MODES[initialMode] ??
-        'always', false, {
-        titlebarHeight: settings.get_int('titlebar-height'),
-        radius: settings.get_int('corner-radius'),
-    });
-    // Follow the system light/dark choice while the window is open.
-    const styleManager = Adw.StyleManager.get_default();
-    preview.setDark(styleManager.get_dark());
-    let darkId = styleManager.connect('notify::dark',
-        () => preview.setDark(styleManager.get_dark()));
-    const metricsSignal = () => preview.setMetrics({
-        titlebarHeight: settings.get_int('titlebar-height'),
-        radius: settings.get_int('corner-radius'),
-    });
-    const heightId = settings.connect('changed::titlebar-height',
-        metricsSignal);
-    const radiusId = settings.connect('changed::corner-radius',
-        metricsSignal);
-
-    const modeRow = new Adw.ComboRow({
-        title: 'Chrome mode',
-        model: Gtk.StringList.new(CHROME_MODE_LABELS),
-        selected: initialMode,
-    });
-    modeRow.set_name('ssd-prefs-chrome-mode');
-    const updateMode = () => {
-        const mode = CHROME_MODES[modeRow.selected] ?? 'always';
-        chromeGroup.description = MODE_HELP[mode];
-        preview.setMode(mode);
-    };
-    modeRow.connect('notify::selected', () => {
-        settings.set_string('chrome-mode',
-            CHROME_MODES[modeRow.selected] ?? 'always');
-        updateMode();
-    });
-    chromeGroup.add(modeRow);
-
-    // A small drawing of the selected mode, so the combo's name is not the
-    // only thing that explains the chrome.
-    const previewRow = new Adw.PreferencesRow({
-        activatable: false,
-        selectable: false,
-    });
-    previewRow.set_name('ssd-prefs-preview-row');
-    const previewBox = new Gtk.Box({
-        orientation: Gtk.Orientation.VERTICAL,
-        margin_top: 6,
-        margin_bottom: 6,
-    });
-    previewBox.append(preview);
-    previewRow.set_child(previewBox);
-    chromeGroup.add(previewRow);
-    updateMode();
-    window.connect('close-request', () => {
-        if (darkId)
-            styleManager.disconnect(darkId);
-        darkId = 0;
-        settings.disconnect(heightId);
-        settings.disconnect(radiusId);
-    });
-
-    const heightRow = buildSpinRow('ssd-prefs-titlebar-height',
-        'Titlebar height',
-        'Follows the theme headerbar until changed.',
-        24, 64);
-    settings.bind('titlebar-height', heightRow.adjustment, 'value',
-        Gio.SettingsBindFlags.DEFAULT);
-    chromeGroup.add(heightRow);
-
-    const resetHeight = new Adw.ActionRow({
-        title: 'Reset titlebar height',
-        subtitle: 'Use the theme headerbar height.',
-    });
-    const resetHeightButton = new Gtk.Button({
-        label: 'Reset',
-        valign: Gtk.Align.CENTER,
-    });
-    resetHeightButton.set_name('ssd-prefs-reset-height');
-    resetHeightButton.connect('clicked',
-        () => settings.reset('titlebar-height'));
-    resetHeight.add_suffix(resetHeightButton);
-    chromeGroup.add(resetHeight);
-
-    const radiusRow = buildSpinRow('ssd-prefs-corner-radius',
-        'Window corner radius',
-        'Follows the system radius until changed.',
-        0, 32);
-    settings.bind('corner-radius', radiusRow.adjustment, 'value',
-        Gio.SettingsBindFlags.DEFAULT);
-    chromeGroup.add(radiusRow);
-
-    const resetRadius = new Adw.ActionRow({
-        title: 'Reset window corner radius',
-        subtitle: 'Use the system radius.',
-    });
-    const resetRadiusButton = new Gtk.Button({
-        label: 'Reset',
-        valign: Gtk.Align.CENTER,
-    });
-    resetRadiusButton.set_name('ssd-prefs-reset-radius');
-    resetRadiusButton.connect('clicked', () => settings.reset('corner-radius'));
-    resetRadius.add_suffix(resetRadiusButton);
-    chromeGroup.add(resetRadius);
-
-    const titleRow = new Adw.SwitchRow({
-        title: 'Show the window title',
-        subtitle: 'Compact titlebar mode always hides it.',
-    });
-    titleRow.set_name('ssd-prefs-show-title');
-    settings.bind('show-title', titleRow, 'active',
-        Gio.SettingsBindFlags.DEFAULT);
-    chromeGroup.add(titleRow);
-
-    const csdRow = new Adw.SwitchRow({
-        title: 'Round client-side windows',
-        subtitle: 'Apply the system corner radius, including shadows. ' +
-            'Paused while Rounded Window Corners is enabled.',
-    });
-    csdRow.set_name('ssd-prefs-round-csd');
-    settings.bind('round-csd-windows', csdRow, 'active',
-        Gio.SettingsBindFlags.DEFAULT);
-    chromeGroup.add(csdRow);
-
-    const colorsRow = new Adw.SwitchRow({
-        title: 'Match window colours',
-        subtitle: 'Tint the titlebar from the window\'s top edge. Images, ' +
-            'video and translucent content keep the theme titlebar. Use ' +
-            'Hover transparent for a bar over content.',
-    });
-    colorsRow.set_name('ssd-prefs-auto-colors');
-    settings.bind('auto-colors', colorsRow, 'active',
-        Gio.SettingsBindFlags.DEFAULT);
-    chromeGroup.add(colorsRow);
-
-    const resampleRow = new Adw.ActionRow({
-        title: 'Refresh window colours',
-        subtitle: 'Sample the open windows again.',
-    });
-    const resampleButton = new Gtk.Button({
-        label: 'Refresh',
-        valign: Gtk.Align.CENTER,
-    });
-    resampleButton.set_name('ssd-prefs-resample');
-    // Sampling has to be on for a refresh to change anything.
-    settings.bind('auto-colors', resampleButton, 'sensitive',
-        Gio.SettingsBindFlags.GET | Gio.SettingsBindFlags.NO_SENSITIVITY);
-    resampleButton.connect('clicked', () => {
-        // Wrap instead of overflowing the signed int key after a long life.
-        const next = (settings.get_int('resample-colors') + 1) % 2147483647;
-        settings.set_int('resample-colors', next);
-    });
-    resampleRow.add_suffix(resampleButton);
-    chromeGroup.add(resampleRow);
-
-    appearancePage.add(chromeGroup);
-
-    const rulesPage = new Adw.PreferencesPage({
-        title: 'Applications',
-        icon_name: 'applications-utilities-symbolic',
-    });
 
     const launchGroup = new Adw.PreferencesGroup({
         title: 'Application launches',
@@ -865,8 +1372,9 @@ export function buildPreferencesWindow(window, settings) {
     new RuleEditor(rulesGroup, settings);
     rulesPage.add(rulesGroup);
 
-    window.add(appearancePage);
+    window.add(windowPage);
+    window.add(csdPage);
     window.add(rulesPage);
-    window.set_default_size(640, 560);
+    window.set_default_size(600, 700);
     return window;
 }

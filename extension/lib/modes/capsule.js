@@ -194,7 +194,7 @@ export class CapsuleMode extends ChromeMode {
         if (view.appLabel)
             view.appLabel.visible = Boolean(view.appLabel.text);
         if (view.icon)
-            view.icon.visible = true;
+            view.icon.visible = ctx.config?.showIcon ?? true;
         if (view.title) {
             view.title.visible = ctx.config?.showTitle ?? true;
             if (ctx.actorAlign)

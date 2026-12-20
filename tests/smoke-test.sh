@@ -753,6 +753,19 @@ NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'restoring the titlebar height restores the client' \
     "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
 
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks show-icon false
+sleep 0.4
+ICON_HIDDEN=$(field 'next((f.get("icon_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'turning the window icon off hides the titlebar icon' \
+    "$([ "$ICON_HIDDEN" = False ] && echo 1 || echo 0)" \
+    "icon=${ICON_HIDDEN:-unknown}"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks show-icon true
+sleep 0.4
+ICON_BACK=$(field 'next((f.get("icon_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'turning the window icon back on restores the titlebar icon' \
+    "$([ "$ICON_BACK" = True ] && echo 1 || echo 0)" \
+    "icon=${ICON_BACK:-unknown}"
+
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules \
     '[{"glob":"*SsdProbeTest*","chrome":"none"}]'
@@ -2568,6 +2581,23 @@ CSD_WV_SHOW=$(field '(lambda v: 1 if v and v.get("shown") and all(c["chrome_visi
 check 'the CSD chrome returns with its client on workspace switch' \
     "$([ "$CSD_WV_SHOW" = 1 ] && echo 1 || echo 0)" \
     "shown=$(field 'str((d.get("workspace_csd_visibility") or {}).get("shown"))')"
+
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks csd-corner-radius 22
+sleep 0.5
+CSD_RADII=$(field 'next(("|".join(str(round(float(x))) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-custom"), "")' 2>/dev/null || true)
+check 'a custom CSD corner radius reaches the shader' \
+    "$([ "$CSD_RADII" = '22|22|22|22' ] && echo 1 || echo 0)" \
+    "radii=${CSD_RADII:-none}"
+"${GSETTINGS[@]}" reset org.gnome.shell.extensions.window-tweaks csd-corner-radius
+sleep 0.4
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks csd-theme-shadow false
+sleep 0.5
+CSD_SHADOW_OFF=$(field 'next(((w.get("chrome") or {}).get("shadow_layers") for w in d["windows"] if w["title"] == "probe-custom"), -1)' 2>/dev/null || true)
+check 'turning the CSD theme shadow off drops the shadow layers' \
+    "$([ "${CSD_SHADOW_OFF:-x}" = 0 ] && echo 1 || echo 0)" \
+    "layers=${CSD_SHADOW_OFF:-unknown}"
+"${GSETTINGS[@]}" reset org.gnome.shell.extensions.window-tweaks csd-theme-shadow
+sleep 0.4
 call "$HOOK.WindowClose" probe-custom
 sleep 0.3
 kill "$CSD_SQUARE_PID" 2>/dev/null || true

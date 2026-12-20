@@ -14,8 +14,8 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
 import {buildPreferencesWindow, conflictingExtensions,
-    drawChromePreview, parseAppRules, ROUNDED_CORNERS_UUID, SCHEMA_ID}
-    from '../extension/lib/prefsWindow.js';
+    drawChromePreview, drawCsdPreview, parseAppRules, ROUNDED_CORNERS_UUID,
+    SCHEMA_ID} from '../extension/lib/prefsWindow.js';
 import {readyFile, readWindowList, shellReadyAt, windowListFile}
     from '../extension/lib/sessionStatus.js';
 
@@ -43,8 +43,11 @@ function find(widget, name) {
 }
 
 const settings = new Gio.Settings({schema_id: SCHEMA_ID});
-for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',
-    'show-title', 'auto-colors', 'resample-colors', 'route-launches'])
+const RESET_KEYS = ['chrome-mode', 'titlebar-height', 'corner-radius',
+    'show-icon', 'show-title', 'auto-colors', 'resample-colors',
+    'round-csd-windows', 'csd-theme-shadow', 'csd-corner-radius',
+    'route-launches'];
+for (const key of RESET_KEYS)
     settings.reset(key);
 settings.set_string('app-rules',
     '[{"glob":"*Foo*","chrome":"none","colors":false}]');
@@ -55,8 +58,10 @@ const window = new Adw.PreferencesWindow();
 buildPreferencesWindow(window, settings);
 
 const status = find(window, 'ssd-prefs-shell-status');
-check('the status row reports the running shell frame',
-    status?.subtitle?.includes('Active') === true);
+const shellReady = shellReadyAt(readyFile());
+check('the status banner mirrors the shell frame readiness',
+    status?.revealed === !shellReady &&
+    status?.title?.includes(shellReady ? 'active' : 'inactive') === true);
 check('a missing runtime directory is not ready',
     shellReadyAt('/nonexistent/ssd-frame-shell-ready') === false);
 check('a marker older than the proxy budget is not ready',
@@ -66,12 +71,23 @@ check('a loaded Rounded Window Corners is reported',
     conflictingExtensions(['a', ROUNDED_CORNERS_UUID]).length === 1);
 check('other extensions are not reported',
     conflictingExtensions(['a', 'b']).length === 0);
-check('the compatibility group exists',
-    find(window, 'ssd-prefs-compat-group') !== null);
+check('the compatibility banner exists',
+    find(window, 'ssd-prefs-compat-banner') !== null);
+check('a CSD page exists', find(window, 'ssd-prefs-csd-preview') !== null);
+check('the pages use the bundled window-tweaks icons',
+    find(window, 'ssd-prefs-window-page')?.icon_name ===
+        'window-tweaks-window-symbolic' &&
+    find(window, 'ssd-prefs-csd-page')?.icon_name ===
+        'window-tweaks-csd-symbolic' &&
+    find(window, 'ssd-prefs-rules-page')?.icon_name ===
+        'window-tweaks-applications-symbolic');
 
-const chromeMode = find(window, 'ssd-prefs-chrome-mode');
-check('the window has a chrome mode row', chromeMode !== null);
-check('the chrome mode shows the default', chromeMode?.selected === 0);
+const chromeCard = find(window, 'ssd-prefs-chrome-mode');
+check('the window has a chrome mode selector', chromeCard !== null);
+const modeButton = mode => find(window, `ssd-prefs-mode-${mode}`);
+check('the chrome mode shows the default',
+    modeButton('always')?.active === true &&
+    modeButton('border')?.active === false);
 const chromeGroup = find(window, 'ssd-prefs-chrome-group');
 check('the window has the chrome settings group', chromeGroup !== null);
 const preview = find(window, 'ssd-prefs-preview');
@@ -81,26 +97,27 @@ check('the preview starts with the current metrics',
     preview?.getMetrics?.().radius === 15);
 check('the preview starts on the default mode',
     preview?.getMode?.() === 'always');
-chromeMode.selected = 1;
+modeButton('border').active = true;
 check('changing the chrome mode writes the setting',
     settings.get_string('chrome-mode') === 'border');
 check('the preview follows the chrome mode',
     preview?.getMode?.() === 'border');
-check('the group description explains the selected mode',
-    chromeGroup?.description?.includes('slim titlebar strip') === true);
-chromeMode.selected = 2;
+check('the mode caption describes the selected mode',
+    find(window, 'ssd-prefs-mode-caption')?.label === 'Compact titlebar' &&
+    find(window, 'ssd-prefs-mode-description')?.label?.includes('Slim strip') === true);
+modeButton('sliding').active = true;
 check('the chrome mode offers the sliding titlebar',
     settings.get_string('chrome-mode') === 'sliding');
-chromeMode.selected = 3;
+modeButton('capsule').active = true;
 check('the chrome mode offers the hover capsule',
     settings.get_string('chrome-mode') === 'capsule');
-check('the capsule description mentions the hover pill',
-    chromeGroup?.description?.includes('pill') === true);
-chromeMode.selected = 4;
+check('the capsule description mentions the hover pills',
+    find(window, 'ssd-prefs-mode-description')?.label?.includes('pills') === true);
+modeButton('hover-transparent').active = true;
 check('the chrome mode offers the hover transparent bar',
     settings.get_string('chrome-mode') === 'hover-transparent');
 check('the transparent description mentions the transparent bar',
-    chromeGroup?.description?.includes('transparent') === true);
+    find(window, 'ssd-prefs-mode-description')?.label?.includes('Transparent') === true);
 
 // The mode preview must draw every mode, and differently: render each one to
 // an offscreen surface and compare the pixels. The optional metrics have to
@@ -164,12 +181,12 @@ check('the five chrome mode previews differ', sums.size === 5,
 const alwaysShot = rendered.always;
 const borderShot = rendered.border;
 check('the preview leaves the row background transparent',
-    alwaysShot ? pixelAt(alwaysShot, 2, 2).a === 0 : false);
+    alwaysShot ? pixelAt(alwaysShot, 0, 0).a === 0 : false);
 check('the preview shows a window', alwaysShot
     ? pixelAt(alwaysShot, 160, 90).a === 255
     : false);
 check('the always preview draws a titlebar strip', alwaysShot && borderShot
-    ? pixelAt(alwaysShot, 160, 40).r < pixelAt(borderShot, 160, 40).r
+    ? pixelAt(alwaysShot, 140, 45).r > pixelAt(borderShot, 140, 45).r
     : false);
 check('the border preview draws the slim three-dot titlebar', borderShot
     ? pixelAt(borderShot, 160, 24).r < 120
@@ -181,48 +198,136 @@ const highMetrics = renderPreview('always', false,
 check('the preview drawing follows the height and radius',
     checksum(lowMetrics) !== checksum(highMetrics));
 
+function renderCsd(options = {}) {
+    const surface = new cairo.ImageSurface(cairo.Format.ARGB32, 320, 190);
+    const cr = new cairo.Context(surface);
+    drawCsdPreview(cr, 320, 190, options);
+    cr.$dispose?.();
+    surface.flush();
+    const path = GLib.build_filenamev([GLib.get_tmp_dir(),
+        `ssd-prefs-csd-${previewSequence++}.png`]);
+    surface.writeToPNG(path);
+    surface.finish();
+    const pixbuf = GdkPixbuf.Pixbuf.new_from_file(path);
+    GLib.unlink(path);
+    return pixbuf;
+}
+const csdRounded = renderCsd({radius: 15, shadow: true, enabled: true});
+const csdSquare = renderCsd({radius: 15, shadow: true, enabled: false});
+const csdNoShadow = renderCsd({radius: 15, shadow: false, enabled: true});
+check('the CSD preview draws every option state',
+    checksum(csdRounded) !== checksum(csdSquare) &&
+    checksum(csdRounded) !== checksum(csdNoShadow));
+
 const height = find(window, 'ssd-prefs-titlebar-height');
-check('the window has a titlebar height row', height !== null);
-check('the titlebar height shows the schema default', height?.value === 37);
-height.value = 44;
+const heightDetail = find(window, 'ssd-prefs-titlebar-height-detail');
+const heightScale = find(window, 'ssd-prefs-titlebar-height-scale');
+check('the window has a titlebar height switch', height !== null);
+check('the titlebar height inherits the theme by default',
+    height?.active === true && heightDetail?.visible === false);
+height.active = false;
+check('turning off inheritance expands the height slider',
+    heightDetail?.visible === true &&
+    settings.get_user_value('titlebar-height') !== null);
+heightScale.set_value(44);
 check('changing the titlebar height writes the setting',
     settings.get_int('titlebar-height') === 44);
 check('the preview follows the titlebar height',
     preview?.getMetrics?.().titlebarHeight === 44);
+height.active = true;
+check('turning inheritance back on resets the height',
+    settings.get_user_value('titlebar-height') === null &&
+    heightDetail?.visible === false);
+check('the preview returns to the theme titlebar height',
+    preview?.getMetrics?.().titlebarHeight === 37);
 
 const radius = find(window, 'ssd-prefs-corner-radius');
-check('the window has a corner radius row', radius !== null);
-check('the corner radius shows the schema default', radius?.value === 15);
-radius.value = 4;
+const radiusDetail = find(window, 'ssd-prefs-corner-radius-detail');
+const radiusScale = find(window, 'ssd-prefs-corner-radius-scale');
+check('the window has a corner radius switch', radius !== null);
+check('the corner radius inherits the system radius by default',
+    radius?.active === true && radiusDetail?.visible === false);
+radius.active = false;
+check('turning off inheritance expands the radius slider',
+    radiusDetail?.visible === true &&
+    settings.get_user_value('corner-radius') !== null);
+radiusScale.set_value(4);
 check('changing the corner radius sets a user value',
     settings.get_int('corner-radius') === 4);
 check('the preview follows the corner radius',
     preview?.getMetrics?.().radius === 4);
-
-const resetRadius = find(window, 'ssd-prefs-reset-radius');
-check('the window offers a system radius reset', resetRadius !== null);
-resetRadius.emit('clicked');
-check('the reset drops the corner radius override',
-    settings.get_user_value('corner-radius') === null);
+radius.active = true;
+check('turning inheritance back on drops the radius override',
+    settings.get_user_value('corner-radius') === null &&
+    radiusDetail?.visible === false);
 check('the preview returns to the system radius',
     preview?.getMetrics?.().radius === 15);
+
+const showIcon = find(window, 'ssd-prefs-show-icon');
+check('the icon switch mirrors the setting', showIcon?.active === true);
+check('the preview starts with the titlebar icon and title',
+    preview?.getContent?.().showIcon === true &&
+    preview?.getContent?.().showTitle === true);
+showIcon.active = false;
+check('turning the icon off writes the setting',
+    settings.get_boolean('show-icon') === false &&
+    preview?.getContent?.().showIcon === false);
+showIcon.active = true;
+check('turning the icon back on writes the setting',
+    settings.get_boolean('show-icon') === true);
 
 const showTitle = find(window, 'ssd-prefs-show-title');
 check('the title switch mirrors the setting', showTitle?.active === true);
 showTitle.active = false;
 check('turning the title off writes the setting',
-    settings.get_boolean('show-title') === false);
+    settings.get_boolean('show-title') === false &&
+    preview?.getContent?.().showTitle === false);
+showTitle.active = true;
 
+const csdPreview = find(window, 'ssd-prefs-csd-preview');
 const roundCsd = find(window, 'ssd-prefs-round-csd');
 check('the window has a CSD rounding switch', roundCsd !== null);
 check('the CSD rounding switch mirrors the setting',
     roundCsd?.active === true);
+check('the CSD preview follows the CSD switch',
+    csdPreview?.getOptions?.().enabled === true);
 roundCsd.active = false;
 check('turning CSD rounding off writes the setting',
     settings.get_boolean('round-csd-windows') === false);
+check('the CSD preview turns square when rounding is off',
+    csdPreview?.getOptions?.().enabled === false);
 roundCsd.active = true;
 check('turning CSD rounding back on writes the setting',
     settings.get_boolean('round-csd-windows') === true);
+
+const csdShadow = find(window, 'ssd-prefs-csd-theme-shadow');
+check('the CSD shadow switch mirrors the setting',
+    csdShadow?.active === true);
+csdShadow.active = false;
+check('turning the CSD theme shadow off writes the setting',
+    settings.get_boolean('csd-theme-shadow') === false &&
+    csdPreview?.getOptions?.().shadow === false);
+csdShadow.active = true;
+check('turning the CSD theme shadow back on writes the setting',
+    settings.get_boolean('csd-theme-shadow') === true);
+
+const csdRadius = find(window, 'ssd-prefs-csd-corner-radius');
+const csdRadiusDetail = find(window, 'ssd-prefs-csd-corner-radius-detail');
+const csdRadiusScale = find(window, 'ssd-prefs-csd-corner-radius-scale');
+check('the CSD corner radius follows the window radius by default',
+    csdRadius?.active === true && csdRadiusDetail?.visible === false);
+csdRadius.active = false;
+check('turning off CSD radius inheritance expands its slider',
+    csdRadiusDetail?.visible === true &&
+    settings.get_user_value('csd-corner-radius') !== null);
+csdRadiusScale.set_value(22);
+check('changing the CSD corner radius writes the setting',
+    settings.get_int('csd-corner-radius') === 22 &&
+    csdPreview?.getOptions?.().radius === 22);
+csdRadius.active = true;
+check('turning CSD radius inheritance back on resets it',
+    settings.get_user_value('csd-corner-radius') === null &&
+    csdPreview?.getOptions?.().radius === 15);
 
 const routeLaunches = find(window, 'ssd-prefs-route-launches');
 check('the window has a launch routing switch', routeLaunches !== null);
@@ -341,8 +446,7 @@ try {
 }
 
 settings.set_string('app-rules', '[]');
-for (const key of ['chrome-mode', 'titlebar-height', 'corner-radius',
-    'show-title', 'auto-colors', 'resample-colors', 'route-launches'])
+for (const key of RESET_KEYS)
     settings.reset(key);
 
 if (failures > 0) {

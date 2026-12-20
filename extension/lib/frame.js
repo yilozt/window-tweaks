@@ -145,6 +145,7 @@ export class Frame {
         this._scale = this._monitorScale();
         this.height = Math.round(this._logicalBarHeight() * this._scale);
         this._settingsRadius = options.radius ?? CORNER_RADIUS;
+        this._showIcon = options.showIcon ?? true;
         this._showTitle = options.showTitle ?? true;
         this._radius = this._settingsRadius;
         this._radii = [this._settingsRadius, this._settingsRadius,
@@ -285,6 +286,7 @@ export class Frame {
             clientActor: actor,
             frame: this,
             chromeOnly: this._chromeOnly,
+            showIcon: this._showIcon,
             showTitle: this._showTitle,
             compactMode: this._compactMode(),
             sideTiled: this._sideTiled(),
@@ -426,6 +428,7 @@ export class Frame {
                     chromeMode: frame._chromeMode,
                     height: frame._baseHeight,
                     radius: frame._settingsRadius,
+                    showIcon: frame._showIcon,
                     showTitle: frame._showTitle,
                     autoColors: frame._autoColors,
                 };
@@ -843,7 +846,7 @@ export class Frame {
         view.capsuleText.visible = false;
         view.appLabel.visible = false;
         if (view.icon)
-            view.icon.visible = true;
+            view.icon.visible = this._showIcon;
         view.title.visible = this._showTitle;
         view.title.x_align = Clutter.ActorAlign.CENTER;
         view.appLabel.x_align = Clutter.ActorAlign.START;
@@ -918,6 +921,7 @@ export class Frame {
             titlebarOverlayActive: this._titlebarOverlayActive(),
             overlay: this._overlay,
             autoColors: this._autoColors,
+            showIcon: this._showIcon,
             showTitle: this._showTitle,
             scale: this._scale,
             height: this.height,
@@ -1338,7 +1342,7 @@ export class Frame {
             `${this._chromeMode} reserved=${this.reserved}`);
     }
 
-    setSettings({height, radius, showTitle, chromeMode, autoColors}) {
+    setSettings({height, radius, showIcon, showTitle, chromeMode, autoColors}) {
         if (this._destroyed)
             return;
         if (chromeMode !== undefined && chromeMode !== this._chromeMode)
@@ -1349,8 +1353,16 @@ export class Frame {
             this._settingsRadius = radius;
             this.applyUserStyle(this._userStyle);
         }
+        let barContentChanged = false;
+        if (showIcon !== undefined && showIcon !== this._showIcon) {
+            this._showIcon = showIcon;
+            barContentChanged = true;
+        }
         if (showTitle !== undefined && showTitle !== this._showTitle) {
             this._showTitle = showTitle;
+            barContentChanged = true;
+        }
+        if (barContentChanged) {
             this._syncBarContent();
             this._lastLayout = null;
             this._layout();

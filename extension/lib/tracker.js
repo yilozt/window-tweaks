@@ -65,6 +65,7 @@ export class FrameTracker {
             chromeMode: 'always',
             height: TITLEBAR_HEIGHT,
             radius: 12,
+            showIcon: true,
             showTitle: true,
             autoColors: false,
             rules: [],
@@ -161,6 +162,7 @@ export class FrameTracker {
                 : 'always',
             height: this._context.effectiveHeight(),
             radius: this._context.effectiveRadius(),
+            showIcon: this._settings.get_boolean('show-icon'),
             showTitle: this._settings.get_boolean('show-title'),
             autoColors: this._settings.get_boolean('auto-colors'),
             rules,
@@ -229,6 +231,7 @@ export class FrameTracker {
             frame.setSettings({
                 height: this._config.height,
                 radius: this._config.radius,
+                showIcon: this._config.showIcon,
                 showTitle: this._config.showTitle,
                 autoColors: false,
             });

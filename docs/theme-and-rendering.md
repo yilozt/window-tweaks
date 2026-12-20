@@ -107,8 +107,10 @@ block around the corners.
 libadwaita and libhandy applications round their own windows and are skipped.
 Bare undecorated surfaces stay square. While the Rounded Window Corners
 extension is enabled, that extension owns CSD rounding and this feature pauses;
-the `round-csd-windows` setting controls the feature. Maximized, tiled and
-fullscreen windows remain square.
+the `round-csd-windows` setting controls the feature. `csd-corner-radius`
+overrides the radius for these windows and follows `corner-radius` when reset,
+and `csd-theme-shadow` controls whether the theme shadow and outline replace
+the window's own shadow. Maximized, tiled and fullscreen windows remain square.
 
 ## Accent and high contrast
 

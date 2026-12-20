@@ -11,10 +11,13 @@ The schema is `org.gnome.shell.extensions.window-tweaks`:
 | `chrome-mode` | `always` | `always`, `border`, `sliding`, `capsule` or `hover-transparent` |
 | `titlebar-height` | `37` | Titlebar height in logical pixels; follows the theme until changed |
 | `corner-radius` | `15` | Corner radius fallback when the theme does not define one |
+| `show-icon` | `true` | Show the window icon |
 | `show-title` | `true` | Show the window title |
 | `auto-colors` | `false` | Tint the titlebar from the window's top edge |
 | `resample-colors` | `0` | Increment to refresh sampled colours immediately |
 | `round-csd-windows` | `true` | Round non-libadwaita CSD windows |
+| `csd-theme-shadow` | `true` | Draw the theme shadow around rounded CSD windows |
+| `csd-corner-radius` | `15` | CSD corner radius override; follows `corner-radius` until changed |
 | `route-launches` | `true` | Route new Shell launches through the session proxy |
 | `app-rules` | `[]` | Per-app rules |
 

@@ -230,6 +230,7 @@ export class StyleWatcherFeature extends Feature {
             frame.setSettings({
                 height: ctx.effectiveHeight(),
                 radius: ctx.config.radius,
+                showIcon: ctx.config.showIcon,
                 showTitle: ctx.config.showTitle,
             });
             frame.setAccent(ctx.accent);

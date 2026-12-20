@@ -57,6 +57,7 @@ export class FrameView {
             clientActor,
             frame = null,
             chromeOnly = false,
+            showIcon = true,
             showTitle = true,
             compactMode = false,
             sideTiled = false,
@@ -206,6 +207,7 @@ export class FrameView {
         this.titlebar.add_child(this.capsuleLayer);
 
         this.icon = makeIcon(win);
+        this.icon.visible = Boolean(showIcon);
         this.title = new St.Label({
             text: titleText,
             style_class: 'ssd-frame-title',

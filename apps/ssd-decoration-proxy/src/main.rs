@@ -51,14 +51,14 @@ use std::{
     io::{Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::net::UnixStream,
+        unix::{fs::MetadataExt, net::UnixStream, process::ExitStatusExt},
     },
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::exit,
     rc::Rc,
     sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering},
+        Mutex, OnceLock,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, SystemTime},
@@ -105,6 +105,39 @@ use wl_proxy::{
     state::{Destructor, RemoteDestructor, State},
 };
 
+/// Detailed protocol logs are opt-in: writing them synchronously from every
+/// client's dispatch thread can block all clients if the supervisor stops
+/// draining stdout.
+fn debug_logging() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        ["SSD_DECORATION_DEBUG", "WL_PROXY_DEBUG"]
+            .iter()
+            .any(|name| matches!(env::var_os(name), Some(value) if value == "1" || value == "true"))
+    })
+}
+
+/// Writes a diagnostic line without panicking on a closed or broken pipe.
+macro_rules! outln {
+    ($($arg:tt)*) => {{
+        let _ = writeln!(std::io::stdout().lock(), $($arg)*);
+    }};
+}
+
+macro_rules! errln {
+    ($($arg:tt)*) => {{
+        let _ = writeln!(std::io::stderr().lock(), $($arg)*);
+    }};
+}
+
+macro_rules! debugln {
+    ($($arg:tt)*) => {{
+        if debug_logging() {
+            outln!($($arg)*);
+        }
+    }};
+}
+
 static NEXT_WIN: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Copy, Clone, Default, PartialEq, Eq)]
@@ -134,7 +167,7 @@ impl DecorationPolicy {
             Ok(value) if value == "gtk-default" => Self::GtkDefault,
             Ok(value) if value == "explicit" => Self::Explicit,
             Ok(value) => {
-                eprintln!(
+                errln!(
                     "[decor] warning: unknown SSD_DECORATION_POLICY={value:?} \
                      (expected gtk-default or explicit); using gtk-default"
                 );
@@ -142,7 +175,7 @@ impl DecorationPolicy {
             }
             Err(env::VarError::NotPresent) => Self::GtkDefault,
             Err(env::VarError::NotUnicode(_)) => {
-                eprintln!(
+                errln!(
                     "[decor] warning: SSD_DECORATION_POLICY is not valid UTF-8; \
                      using gtk-default"
                 );
@@ -297,11 +330,14 @@ impl WinInfo {
 }
 
 fn log_win(win: &Rc<RefCell<WinInfo>>) {
+    if !debug_logging() {
+        return;
+    }
     let win = win.borrow();
     if !win.is_toplevel {
         return;
     }
-    println!("[{}]", win.summary());
+    debugln!("[{}]", win.summary());
 }
 
 /// The Shell extension writes this file and refreshes it every 30 s. A stale
@@ -416,7 +452,7 @@ fn set_tag(state: &ClientState, win: &Rc<RefCell<WinInfo>>, tag: &str, reason: &
     };
     let manager = state.tag_manager.borrow().clone();
     let Some(manager) = manager else {
-        println!(
+        debugln!(
             "[win {}] no tag manager yet, cannot set {tag}",
             win.borrow().id
         );
@@ -432,7 +468,7 @@ fn set_tag(state: &ClientState, win: &Rc<RefCell<WinInfo>>, tag: &str, reason: &
         // re-evaluable so a later set_window_geometry can turn an unrequested
         // toplevel into CSD.
         w.tag = Some(tag.to_string());
-        println!("[win {}] tag={} ({reason})", w.id, tag);
+        debugln!("[win {}] tag={} ({reason})", w.id, tag);
         (w.id, w.app_id.clone(), w.title.clone())
     };
 
@@ -569,7 +605,7 @@ impl WlRegistryHandler for ClientWlRegistry {
                     .set_handler(ClientXdgDecorationManager {
                         state: self.state.clone(),
                     });
-                println!("[client] bind zxdg_decoration_manager_v1");
+                debugln!("[client] bind zxdg_decoration_manager_v1");
             }
             ObjectInterface::OrgKdeKwinServerDecorationManager => {
                 self.state.kde_bound.set(true);
@@ -580,7 +616,7 @@ impl WlRegistryHandler for ClientWlRegistry {
                 });
                 let mode = self.state.policy.kde_default_mode();
                 manager.send_default_mode(mode.0);
-                println!(
+                debugln!(
                     "[client] bind org_kde_kwin_server_decoration_manager (default_mode={})",
                     match mode.0 {
                         2 => "SERVER",
@@ -621,7 +657,7 @@ impl WlRegistryHandler for ClientWlRegistry {
             manager.set_forward_to_client(false);
             slf.send_bind(name, manager.clone());
             *self.state.tag_manager.borrow_mut() = Some(manager);
-            println!("[client] bound xdg_toplevel_tag_manager_v1");
+            debugln!("[client] bound xdg_toplevel_tag_manager_v1");
         }
 
         match interface {
@@ -682,7 +718,7 @@ impl XdgSurfaceHandler for ClientXdgSurface {
             win.is_toplevel = true;
             win.toplevel = Some(id.clone());
         }
-        println!("[win {}] toplevel created", self.win.borrow().id);
+        debugln!("[win {}] toplevel created", self.win.borrow().id);
         id.set_handler(ClientXdgToplevel {
             win: self.win.clone(),
             state: self.state.clone(),
@@ -753,7 +789,7 @@ impl OrgKdeKwinServerDecorationManagerHandler for ClientKdeDecorationManager {
         self.state
             .set_kde_mode(surface, Decor::Server, "kde create");
         id.send_mode(OrgKdeKwinServerDecorationMode::SERVER.0);
-        println!("[kde-deco] create -> reply SERVER");
+        debugln!("[kde-deco] create -> reply SERVER");
     }
 }
 
@@ -781,7 +817,7 @@ impl OrgKdeKwinServerDecorationHandler for ClientKdeDecoration {
         };
         self.state
             .set_kde_mode(&self.surface, decor, "kde request_mode");
-        println!("[kde-deco] request_mode={mode} ({name}) -> reply same");
+        debugln!("[kde-deco] request_mode={mode} ({name}) -> reply same");
         slf.send_mode(mode);
     }
 }
@@ -808,12 +844,12 @@ impl ZxdgDecorationManagerV1Handler for ClientXdgDecorationManager {
         if let Some(win) = &win {
             win.borrow_mut().decor = Decor::Server;
             set_tag(&self.state, win, "ssd-frame:ssd", "xdg server_side");
-            println!(
+            debugln!(
                 "[xdg-deco] get_toplevel_decoration for {}",
                 win.borrow().summary()
             );
         } else {
-            println!("[xdg-deco] get_toplevel_decoration for unknown toplevel");
+            debugln!("[xdg-deco] get_toplevel_decoration for unknown toplevel");
         }
         id.set_handler(ClientXdgDecoration {
             win,
@@ -838,7 +874,7 @@ impl ZxdgToplevelDecorationV1Handler for ClientXdgDecoration {
         slf: &Rc<ZxdgToplevelDecorationV1>,
         mode: ZxdgToplevelDecorationV1Mode,
     ) {
-        println!("[xdg-deco] set_mode={} -> reply same", mode.0);
+        debugln!("[xdg-deco] set_mode={} -> reply same", mode.0);
         if let Some(win) = &self.win {
             let decor = match mode.0 {
                 2 => Decor::Server,
@@ -858,7 +894,7 @@ impl ZxdgToplevelDecorationV1Handler for ClientXdgDecoration {
     }
 
     fn handle_unset_mode(&mut self, slf: &Rc<ZxdgToplevelDecorationV1>) {
-        println!("[xdg-deco] unset_mode -> reply SERVER_SIDE");
+        debugln!("[xdg-deco] unset_mode -> reply SERVER_SIDE");
         if let Some(win) = &self.win {
             win.borrow_mut().decor = Decor::Server;
             set_tag(&self.state, win, "ssd-frame:ssd", "xdg unset_mode");
@@ -948,28 +984,69 @@ fn run_check(args: &[String]) {
             "--display" => match iter.next() {
                 Some(value) => display = Some(value.clone()),
                 None => {
-                    eprintln!("ssd-decoration-proxy: --display needs a name");
+                    errln!("ssd-decoration-proxy: --display needs a name");
                     exit(2);
                 }
             },
             other if !other.starts_with('-') => display = Some(other.to_string()),
             other => {
-                eprintln!("ssd-decoration-proxy: unknown --check argument: {other}");
+                errln!("ssd-decoration-proxy: unknown --check argument: {other}");
                 exit(2);
             }
         }
     }
     let Some(display) = display.or_else(|| env::var("WAYLAND_DISPLAY").ok()) else {
-        eprintln!("ssd-decoration-proxy: --check needs --display NAME or WAYLAND_DISPLAY");
+        errln!("ssd-decoration-proxy: --check needs --display NAME or WAYLAND_DISPLAY");
         exit(2);
     };
     match check_display(&display) {
         Ok(()) => exit(0),
         Err(error) => {
-            eprintln!("ssd-decoration-proxy: {display} is not a working proxy: {error}");
+            errln!("ssd-decoration-proxy: {display} is not a working proxy: {error}");
             exit(1);
         }
     }
+}
+
+/// Resolves a Wayland display name to a socket path without requiring the
+/// path to exist. Relative names live in `XDG_RUNTIME_DIR`; absolute names are
+/// used as is, matching the wl-proxy StateBuilder contract.
+fn display_socket_path(name: &str, runtime_dir: Option<&str>) -> PathBuf {
+    let path = Path::new(name);
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Some(dir) = runtime_dir.filter(|dir| !dir.is_empty()) {
+        Path::new(dir).join(path)
+    } else {
+        path.to_path_buf()
+    };
+    normalize_path(&path)
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(component.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn same_socket_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    let (Ok(meta_a), Ok(meta_b)) = (fs::metadata(a), fs::metadata(b)) else {
+        return false;
+    };
+    meta_a.dev() == meta_b.dev() && meta_a.ino() == meta_b.ino()
 }
 
 /// Picks the Mutter display a listening proxy forwards to.
@@ -983,19 +1060,51 @@ fn resolve_upstream(
     upstream: Option<String>,
     display: Option<String>,
 ) -> Result<String, String> {
+    let runtime_dir = env::var("XDG_RUNTIME_DIR").ok();
+    resolve_upstream_in(listen, upstream, display, runtime_dir.as_deref())
+}
+
+fn resolve_upstream_in(
+    listen: &str,
+    upstream: Option<String>,
+    display: Option<String>,
+    runtime_dir: Option<&str>,
+) -> Result<String, String> {
     let upstream = upstream
         .filter(|value| !value.is_empty())
         .or_else(|| display.filter(|value| !value.is_empty()))
         .ok_or_else(|| {
             "no upstream display: set SSD_DECORATION_UPSTREAM (or WAYLAND_DISPLAY)".to_string()
         })?;
-    if upstream == listen {
+    let listen_path = display_socket_path(listen, runtime_dir);
+    let upstream_path = display_socket_path(&upstream, runtime_dir);
+    if same_socket_path(&listen_path, &upstream_path) {
         return Err(format!(
             "upstream {upstream} is the proxy's own socket; \
              set SSD_DECORATION_UPSTREAM to Mutter's display"
         ));
     }
     Ok(upstream)
+}
+
+/// Re-checks the upstream against the actual listening socket after binding,
+/// catching aliases such as symlinks that lexical path normalization misses.
+fn reject_listener_upstream(
+    listener: &ListenAcceptor,
+    upstream: &str,
+    runtime_dir: Option<&str>,
+) -> Result<(), String> {
+    let Some(listen_path) = listener.socket_path(runtime_dir) else {
+        return Ok(());
+    };
+    let upstream_path = display_socket_path(upstream, runtime_dir);
+    if same_socket_path(&listen_path, &upstream_path) {
+        return Err(format!(
+            "upstream {upstream} is the proxy's own socket; \
+             set SSD_DECORATION_UPSTREAM to Mutter's display"
+        ));
+    }
+    Ok(())
 }
 
 /// Uses the listening socket systemd passes in `LISTEN_FDS`, if any.
@@ -1007,25 +1116,36 @@ fn activated_acceptor(display: &str) -> Result<Option<ListenAcceptor>, String> {
     let Ok(count) = env::var("LISTEN_FDS") else {
         return Ok(None);
     };
-    let count: i32 = count
+    // sd_listen_fds(3) only trusts LISTEN_FDS when LISTEN_PID names this
+    // process. A missing or stale PID belongs to a parent's environment.
+    let Ok(pid) = env::var("LISTEN_PID") else {
+        return Ok(None);
+    };
+    let pid: u32 = pid
         .parse()
-        .map_err(|_| format!("invalid LISTEN_FDS={count:?}"))?;
-    if count < 1 {
+        .map_err(|_| format!("invalid LISTEN_PID={pid:?}"))?;
+    if pid != std::process::id() {
         return Ok(None);
     }
-    if let Ok(pid) = env::var("LISTEN_PID") {
-        let pid: u32 = pid
-            .parse()
-            .map_err(|_| format!("invalid LISTEN_PID={pid:?}"))?;
-        if pid != std::process::id() {
-            return Ok(None);
-        }
+    let count: usize = count
+        .parse()
+        .map_err(|_| format!("invalid LISTEN_FDS={count:?}"))?;
+    if count == 0 {
+        return Ok(None);
+    }
+    if count != 1 {
+        return Err(format!(
+            "expected exactly one socket in LISTEN_FDS, got {count}"
+        ));
+    }
+    if let Err(e) = uapi::fcntl_getfd(3) {
+        return Err(format!("LISTEN_FDS=1 but fd 3 is not open: {e}"));
     }
     // systemd passes the first listening descriptor as fd 3.
     let fd = unsafe { OwnedFd::from_raw_fd(3) };
     let acceptor = ListenAcceptor::from_fd(fd, display)
         .map_err(|e| format!("cannot use the activated socket for {display}: {e}"))?;
-    println!("[decor] using systemd socket activation for {display}");
+    outln!("[decor] using systemd socket activation for {display}");
     Ok(Some(acceptor))
 }
 
@@ -1045,13 +1165,17 @@ impl ListenAcceptor {
     fn new_named(name: &str, non_blocking: bool) -> Result<Self, String> {
         validate_socket_name(name)?;
         let xrd = socket_runtime_dir()?;
+        let path = format!("{xrd}/{name}");
         let socket = create_socket(non_blocking)?;
         let lock_fd = bind_socket(&socket, &xrd, name)?;
-        listen_socket(&socket)?;
+        if let Err(e) = listen_socket(&socket) {
+            let _ = uapi::unlink(path.as_str());
+            return Err(e);
+        }
         Ok(Self {
             socket,
             display: name.to_string(),
-            path: Some(format!("{xrd}/{name}")),
+            path: Some(path),
             _lock_fd: Some(lock_fd),
         })
     }
@@ -1065,11 +1189,15 @@ impl ListenAcceptor {
             let Ok(lock_fd) = bind_socket(&socket, &xrd, &name) else {
                 continue;
             };
-            listen_socket(&socket)?;
+            let path = format!("{xrd}/{name}");
+            if let Err(e) = listen_socket(&socket) {
+                let _ = uapi::unlink(path.as_str());
+                return Err(e);
+            }
             return Ok(Self {
                 socket,
-                display: name.clone(),
-                path: Some(format!("{xrd}/{name}")),
+                display: name,
+                path: Some(path),
                 _lock_fd: Some(lock_fd),
             });
         }
@@ -1078,6 +1206,36 @@ impl ListenAcceptor {
 
     fn from_fd(socket: OwnedFd, display: &str) -> Result<Self, String> {
         validate_socket_name(display)?;
+        let fd = socket.as_raw_fd();
+        let flags = uapi::fcntl_getfd(fd)
+            .map_err(|e| format!("could not read the socket descriptor flags: {e}"))?;
+        uapi::fcntl_setfd(fd, flags | c::FD_CLOEXEC)
+            .map_err(|e| format!("could not set CLOEXEC on the socket: {e}"))?;
+        let stat = uapi::fstat(fd).map_err(|e| format!("could not stat the socket: {e}"))?;
+        if stat.st_mode & c::S_IFMT != c::S_IFSOCK {
+            return Err("the inherited descriptor is not a socket".to_string());
+        }
+        let mut socket_type: c::c_int = 0;
+        uapi::getsockopt(fd, c::SOL_SOCKET, c::SO_TYPE, &mut socket_type)
+            .map_err(|e| format!("could not read the socket type: {e}"))?;
+        if socket_type != c::SOCK_STREAM {
+            return Err(format!(
+                "the inherited socket is not SOCK_STREAM (type {socket_type})"
+            ));
+        }
+        const SO_ACCEPTCONN: c::c_int = 30;
+        let mut accepting: c::c_int = 0;
+        uapi::getsockopt(fd, c::SOL_SOCKET, SO_ACCEPTCONN, &mut accepting)
+            .map_err(|e| format!("could not read the socket listen state: {e}"))?;
+        if accepting == 0 {
+            return Err("the inherited socket is not listening".to_string());
+        }
+        let mut addr: c::sockaddr_un = uapi::pod_zeroed();
+        uapi::getsockname(fd, &mut addr)
+            .map_err(|e| format!("could not read the socket address: {e}"))?;
+        if addr.sun_family as c::c_int != c::AF_UNIX {
+            return Err("the inherited socket is not AF_UNIX".to_string());
+        }
         Ok(Self {
             socket,
             display: display.to_string(),
@@ -1090,7 +1248,16 @@ impl ListenAcceptor {
         &self.display
     }
 
-    fn accept(&self) -> Result<Option<OwnedFd>, String> {
+    fn socket_path(&self, runtime_dir: Option<&str>) -> Option<PathBuf> {
+        if let Some(path) = &self.path {
+            return Some(normalize_path(Path::new(path)));
+        }
+        runtime_dir
+            .filter(|dir| !dir.is_empty())
+            .map(|dir| normalize_path(&Path::new(dir).join(&self.display)))
+    }
+
+    fn accept(&self) -> Result<OwnedFd, String> {
         loop {
             let res = uapi::accept4(
                 self.socket.as_raw_fd(),
@@ -1098,10 +1265,30 @@ impl ListenAcceptor {
                 c::SOCK_CLOEXEC,
             );
             match res {
-                Ok((socket, _)) => return Ok(Some(socket.into())),
-                Err(Errno(c::EAGAIN)) => return Ok(None),
+                Ok((socket, _)) => return Ok(socket.into()),
+                Err(Errno(c::EAGAIN)) => self.wait_readable()?,
                 Err(Errno(c::EINTR)) => {}
+                Err(Errno(c::EMFILE | c::ENFILE | c::ENOMEM | c::ENOBUFS)) => {
+                    thread::sleep(Duration::from_millis(50));
+                }
                 Err(e) => return Err(format!("could not accept a connection: {e}")),
+            }
+        }
+    }
+
+    fn wait_readable(&self) -> Result<(), String> {
+        let mut pfd = c::pollfd {
+            fd: self.socket.as_raw_fd(),
+            events: c::POLLIN,
+            revents: 0,
+        };
+        loop {
+            match uapi::poll(std::slice::from_mut(&mut pfd), -1) {
+                Ok(_) => return Ok(()),
+                Err(Errno(c::EINTR)) => {}
+                Err(e) => {
+                    return Err(format!("could not wait for an incoming connection: {e}"));
+                }
             }
         }
     }
@@ -1164,7 +1351,7 @@ fn bind_socket(socket: &OwnedFd, xrd: &str, name: &str) -> Result<OwnedFd, Strin
     }
     let lock_fd = uapi::open(
         lock_path.as_str(),
-        c::O_CREAT | c::O_CLOEXEC | c::O_RDWR,
+        c::O_CREAT | c::O_CLOEXEC | c::O_RDWR | c::O_NOFOLLOW,
         0o644,
     )
     .map_err(|e| format!("could not open the lock file {lock_path}: {e}"))?;
@@ -1183,6 +1370,10 @@ fn bind_socket(socket: &OwnedFd, xrd: &str, name: &str) -> Result<OwnedFd, Strin
     sun_path[path.len()] = 0;
     uapi::bind(socket.as_raw_fd(), &addr)
         .map_err(|e| format!("could not bind the socket to {path}: {e}"))?;
+    if let Err(e) = uapi::chmod(path.as_str(), 0o600) {
+        let _ = uapi::unlink(path.as_str());
+        return Err(format!("could not set permissions on {path}: {e}"));
+    }
     Ok(lock_fd.into())
 }
 
@@ -1216,6 +1407,16 @@ impl Drop for RemoveDestructor<'_> {
     }
 }
 
+const MAX_CLIENTS: usize = 256;
+
+struct ClientSlot<'a>(&'a AtomicUsize);
+
+impl Drop for ClientSlot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// Accepts every client connection and serves it on its own wl-proxy state.
 fn serve_clients(
     acceptor: &ListenAcceptor,
@@ -1225,36 +1426,45 @@ fn serve_clients(
     static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
     let destructors: DestructorMap = Mutex::new(Some(HashMap::new()));
     let destructors = &destructors;
+    let active_clients = AtomicUsize::new(0);
+    let upstream = upstream.map(str::to_owned);
     thread::scope(|scope| {
         let _clear_destructors = ClearDestructors(destructors);
         loop {
-            let socket = match acceptor.accept() {
-                Ok(Some(socket)) => socket,
-                Ok(None) => continue,
-                Err(e) => return Err(e),
-            };
+            let socket = acceptor.accept()?;
             let id = NEXT_CLIENT.fetch_add(1, Ordering::Relaxed);
+            let active = active_clients.fetch_add(1, Ordering::Relaxed) + 1;
+            if active > MAX_CLIENTS {
+                active_clients.fetch_sub(1, Ordering::Relaxed);
+                debugln!("[decor] rejecting client {id}: {MAX_CLIENTS} clients already connected");
+                continue;
+            }
+            let slot = ClientSlot(&active_clients);
             let name = format!("socket-{id}");
-            let upstream = upstream.map(str::to_owned);
+            let upstream = upstream.as_deref();
             let res = thread::Builder::new()
                 .name(name.clone())
                 .spawn_scoped(scope, move || {
-                    println!("[client] connection");
+                    let _slot = slot;
+                    debugln!("[client] connection");
                     let mut builder = State::builder(Baseline::ALL_OF_THEM).with_log_prefix(&name);
-                    if let Some(upstream) = &upstream {
+                    if let Some(upstream) = upstream {
                         builder = builder.with_server_display_name(upstream);
                     }
                     let state = match builder.build() {
                         Ok(state) => state,
                         Err(e) => {
-                            eprintln!("[decor] could not create state for client {id}: {e}");
+                            errln!("[decor] could not create state for client {id}: {e}");
                             return;
                         }
                     };
+                    // Drop this destructor on every early return so an
+                    // incomplete client never leaks the State reference cycle.
+                    let state_destructor = state.create_destructor();
                     let destructor = match state.create_remote_destructor() {
                         Ok(destructor) => destructor,
                         Err(e) => {
-                            eprintln!(
+                            errln!(
                                 "[decor] could not create remote destructor for client {id}: {e}"
                             );
                             return;
@@ -1273,25 +1483,26 @@ fn serve_clients(
                     let client = match state.add_client(&socket) {
                         Ok(client) => client,
                         Err(e) => {
-                            eprintln!("[decor] could not add client {id}: {e}");
+                            errln!("[decor] could not add client {id}: {e}");
                             return;
                         }
                     };
                     client.set_handler(ProxyClientHandler {
-                        _destructor: state.create_destructor(),
+                        _destructor: state_destructor,
                     });
                     client.display().set_handler(ClientWlDisplay {
                         state: Rc::new(ClientState::new(policy, shell_ready())),
                     });
                     while state.is_not_destroyed() {
                         if let Err(e) = state.dispatch_blocking() {
-                            eprintln!("[decor] client {id} dispatch error: {e}");
+                            errln!("[decor] client {id} dispatch error: {e}");
                             break;
                         }
                     }
                 });
             if let Err(e) = res {
-                return Err(format!("could not spawn a client thread: {e}"));
+                errln!("[decor] could not spawn a client thread: {e}");
+                thread::sleep(Duration::from_millis(50));
             }
         }
     })
@@ -1323,44 +1534,94 @@ fn exit_with_parent_setup() -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Default)]
+struct ModeArgs {
+    listen: Option<String>,
+    exit_with_parent: bool,
+    program: Vec<String>,
+}
+
+fn parse_args(args: &[String]) -> ModeArgs {
+    let mut parsed = ModeArgs::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--listen" => {
+                if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                    parsed.listen = Some(args[i + 1].clone());
+                    i += 2;
+                } else {
+                    parsed.listen = Some("wayland-ssd".into());
+                    i += 1;
+                }
+            }
+            "--exit-with-parent" => {
+                parsed.exit_with_parent = true;
+                i += 1;
+            }
+            "--" => {
+                parsed.program = args[i + 1..].to_vec();
+                break;
+            }
+            _ => {
+                parsed.program = args[i..].to_vec();
+                break;
+            }
+        }
+    }
+    parsed
+}
+
+/// Runs the one-program child and forwards its exit status. The socket is
+/// unlinked before the process exits, since process::exit bypasses Drop.
+fn spawn_child_and_cleanup(
+    command: &mut std::process::Command,
+    cleanup_path: Option<String>,
+) -> Result<(), String> {
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("could not spawn client: {e}"))?;
+    thread::spawn(move || {
+        let status = child.wait();
+        if let Some(path) = cleanup_path {
+            let _ = uapi::unlink(path.as_str());
+        }
+        match status {
+            Ok(status) => {
+                if let Some(code) = status.code() {
+                    exit(code);
+                }
+                if let Some(signal) = status.signal() {
+                    let _ = uapi::raise(signal);
+                    exit(1);
+                }
+                errln!("[decor] child terminated with neither a signal nor an exit code");
+                exit(1);
+            }
+            Err(e) => {
+                errln!("[decor] could not wait for client: {e}");
+                exit(1);
+            }
+        }
+    });
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--check") {
         run_check(&args[1..]);
     }
 
-    let mut listen: Option<String> = None;
-    let mut exit_with_parent = false;
-    let mut program: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--listen" => {
-                if i + 1 < args.len() {
-                    listen = Some(args[i + 1].clone());
-                    i += 2;
-                } else {
-                    listen = Some("wayland-ssd".into());
-                    i += 1;
-                }
-            }
-            "--exit-with-parent" => {
-                exit_with_parent = true;
-                i += 1;
-            }
-            "--" => {
-                program = args[i + 1..].to_vec();
-                break;
-            }
-            _ => {
-                program = args[i..].to_vec();
-                break;
-            }
-        }
-    }
+    let ModeArgs {
+        listen,
+        exit_with_parent,
+        program,
+    } = parse_args(&args);
+    let runtime_dir = env::var("XDG_RUNTIME_DIR").ok();
 
     if exit_with_parent && let Err(error) = exit_with_parent_setup() {
-        eprintln!("[decor] {error}");
+        errln!("[decor] {error}");
         exit(2);
     }
 
@@ -1368,7 +1629,7 @@ fn main() {
     // supervisor) and proxy every client that connects. SSD_DECORATION_UPSTREAM
     // names Mutter's display; WAYLAND_DISPLAY is the fallback.
     if listen.is_none() && program.is_empty() {
-        eprintln!(
+        errln!(
             "usage: ssd-decoration-proxy \
              [--listen [NAME] [--exit-with-parent] | --check [--display NAME] | -- <program> [args...]]"
         );
@@ -1380,12 +1641,12 @@ fn main() {
     // connection, so a proxy started before the extension still decorates
     // clients that connect after it.
     let ready_at_startup = shell_ready();
-    println!(
+    outln!(
         "[decor] decoration policy={} (SSD_DECORATION_POLICY) shell_ready={ready_at_startup}",
         policy.name()
     );
     if !ready_at_startup {
-        println!(
+        outln!(
             "[decor] the Shell extension is not running at startup; a client that connects now keeps CSD"
         );
     }
@@ -1399,14 +1660,14 @@ fn main() {
             ) {
                 Ok(upstream) => upstream,
                 Err(error) => {
-                    eprintln!("[decor] {error}");
+                    errln!("[decor] {error}");
                     exit(2);
                 }
             };
             let activated = match activated_acceptor(name) {
                 Ok(acceptor) => acceptor,
                 Err(error) => {
-                    eprintln!("[decor] {error}");
+                    errln!("[decor] {error}");
                     exit(1);
                 }
             };
@@ -1415,17 +1676,24 @@ fn main() {
                 None => match ListenAcceptor::new_named(name, false) {
                     Ok(listener) => listener,
                     Err(e) => {
-                        eprintln!("[decor] could not create proxy: {e}");
+                        errln!("[decor] could not create proxy: {e}");
                         exit(1);
                     }
                 },
             };
+            if let Err(error) =
+                reject_listener_upstream(&listener, &upstream, runtime_dir.as_deref())
+            {
+                errln!("[decor] {error}");
+                drop(listener);
+                exit(2);
+            }
             (listener, Some(upstream))
         }
         None => match ListenAcceptor::new_auto(1000) {
             Ok(listener) => (listener, None),
             Err(e) => {
-                eprintln!("[decor] could not create proxy: {e}");
+                errln!("[decor] could not create proxy: {e}");
                 exit(1);
             }
         },
@@ -1433,14 +1701,14 @@ fn main() {
 
     match listen.as_deref() {
         Some(_) => {
-            println!(
+            outln!(
                 "[decor] listening on {} (session proxy -> {})",
                 listener.display(),
                 upstream.as_deref().unwrap_or("?")
             );
         }
         None => {
-            println!(
+            outln!(
                 "[decor] WAYLAND_DISPLAY={} -> {}",
                 listener.display(),
                 program.join(" ")
@@ -1452,22 +1720,28 @@ fn main() {
             if env::var_os("SSD_DECORATION_CHILD_DEBUG").is_some() {
                 command.env("WAYLAND_DEBUG", "client");
             }
-            if let Err(e) = command.spawn_and_forward_exit_code() {
-                eprintln!("[decor] could not spawn client: {e}");
+            let cleanup_path = listener.path.clone();
+            if let Err(e) = spawn_child_and_cleanup(&mut command, cleanup_path) {
+                errln!("[decor] {e}");
+                drop(listener);
                 exit(1);
             }
         }
     }
 
     if let Err(err) = serve_clients(&listener, upstream.as_deref(), policy) {
-        eprintln!("[decor] proxy terminated: {err}");
+        errln!("[decor] proxy terminated: {err}");
+        drop(listener);
         exit(1);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ClientState, DecorationPolicy, WinInfo, decide_tag, resolve_upstream};
+    use super::{
+        ClientState, DecorationPolicy, WinInfo, decide_tag, parse_args, resolve_upstream,
+        resolve_upstream_in,
+    };
 
     fn origin_window() -> WinInfo {
         WinInfo {
@@ -1591,5 +1865,47 @@ mod tests {
     fn upstream_requires_a_display() {
         assert!(resolve_upstream("wayland-ssd", None, None).is_err());
         assert!(resolve_upstream("wayland-ssd", Some(String::new()), None).is_err());
+    }
+
+    #[test]
+    fn upstream_rejects_absolute_and_dot_aliases_of_the_listen_socket() {
+        let runtime = "/run/user/1000";
+        for alias in [
+            "/run/user/1000/wayland-ssd",
+            "./wayland-ssd",
+            "/run/user/1000/sub/../wayland-ssd",
+        ] {
+            assert!(
+                resolve_upstream_in(
+                    "wayland-ssd",
+                    Some(alias.into()),
+                    Some("wayland-0".into()),
+                    Some(runtime),
+                )
+                .is_err(),
+                "alias {alias} was accepted"
+            );
+        }
+        assert_eq!(
+            resolve_upstream_in(
+                "wayland-ssd",
+                Some("/run/user/1000/wayland-0".into()),
+                Some("wayland-1".into()),
+                Some(runtime),
+            )
+            .unwrap(),
+            "/run/user/1000/wayland-0"
+        );
+    }
+
+    #[test]
+    fn listen_without_a_name_does_not_consume_the_next_flag() {
+        let parsed = parse_args(&["--listen".into(), "--exit-with-parent".into()]);
+        assert_eq!(parsed.listen.as_deref(), Some("wayland-ssd"));
+        assert!(parsed.exit_with_parent);
+        assert!(parsed.program.is_empty());
+
+        let parsed = parse_args(&["--listen".into(), "wayland-custom".into()]);
+        assert_eq!(parsed.listen.as_deref(), Some("wayland-custom"));
     }
 }

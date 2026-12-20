@@ -17,7 +17,7 @@
 // `--exit-with-parent` ends the child when GNOME Shell itself exits, which
 // ends the Wayland session anyway.
 
-import {debugLog} from '../../infra/log.js';
+import {debugLog, isDebugLoggingEnabled} from '../../infra/log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -130,6 +130,8 @@ class ProxySupervisor {
             });
             launcher.setenv('SSD_DECORATION_UPSTREAM', this._upstream, true);
             launcher.setenv('WAYLAND_DISPLAY', this._upstream, true);
+            launcher.setenv('SSD_DECORATION_DEBUG',
+                isDebugLoggingEnabled() ? '1' : '0', true);
             const proc = launcher.spawnv([
                 binary, '--listen', this._display, '--exit-with-parent',
             ]);
@@ -162,11 +164,23 @@ class ProxySupervisor {
                     let line = null;
                     try {
                         [line] = source.read_line_finish_utf8(result);
-                    } catch (_e) {
+                    } catch (e) {
+                        debugLog(`[window-tweaks] proxy output read failed: ${e}`);
+                        try {
+                            source.close(null);
+                        } catch (_e2) {
+                            // already closed
+                        }
                         return;
                     }
-                    if (line === null || line === undefined)
+                    if (line === null || line === undefined) {
+                        try {
+                            source.close(null);
+                        } catch (_e2) {
+                            // already closed
+                        }
                         return;
+                    }
                     debugLog(line);
                     readNext();
                 });

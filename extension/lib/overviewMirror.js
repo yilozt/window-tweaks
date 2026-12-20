@@ -7,6 +7,10 @@
 // clone + frame clone + chrome clone in client-local coordinates); the
 // overview keeps managing the same clone and its allocation, so preview
 // layout and scaling stay unchanged.
+//
+// The mirror is event-driven: overview showing/shown/hidden cover the initial
+// pass and teardown, while child-added listeners on the overview tree track
+// preview clones as the Shell creates or replaces them.
 
 import Clutter from 'gi://Clutter';
 
@@ -17,6 +21,8 @@ export class OverviewMirror {
         this._frameForActor = frameForActor;
         this._signals = [];
         this._clones = new Map();
+        this._watchers = new Map();
+        this._active = false;
         this._destroyed = false;
     }
 
@@ -24,13 +30,13 @@ export class OverviewMirror {
         if (this._destroyed)
             return;
         this._signals.push([Main.overview, Main.overview.connect(
-            'showing', () => this.sync())]);
+            'showing', () => this._onShowing())]);
         this._signals.push([Main.overview, Main.overview.connect(
-            'shown', () => this.sync())]);
+            'shown', () => this._onShown())]);
         this._signals.push([Main.overview, Main.overview.connect(
-            'hidden', () => this._release())]);
+            'hidden', () => this._onHidden())]);
         if (Main.overview.visible || Main.overview.closing)
-            this.sync();
+            this._onShowing();
     }
 
     destroy() {
@@ -43,7 +49,121 @@ export class OverviewMirror {
             }
         }
         this._signals = [];
+        this._unwatchAll();
         this._release();
+    }
+
+    _onShowing() {
+        if (this._destroyed)
+            return;
+        this._watchOverviewGroup();
+        this.sync();
+    }
+
+    _onShown() {
+        if (this._destroyed)
+            return;
+        this._watchOverviewGroup();
+        this.sync();
+    }
+
+    _onHidden() {
+        if (this._destroyed)
+            return;
+        this._unwatchAll();
+        this._release();
+    }
+
+    _watchOverviewGroup() {
+        const group = Main.layoutManager?.overviewGroup;
+        if (!group)
+            return;
+        this._active = true;
+        this._watchSubtree(group);
+    }
+
+    _watchActor(actor) {
+        if (!actor || this._watchers.has(actor))
+            return;
+        const ids = [];
+        try {
+            ids.push([actor, actor.connect('child-added',
+                (_actor, child) => this._onChildAdded(child))]);
+        } catch (_e) {
+            // older actor without child signals
+        }
+        try {
+            ids.push([actor, actor.connect('destroy', () =>
+                this._unwatchActor(actor))]);
+        } catch (_e) {
+            // the actor is closing
+        }
+        this._watchers.set(actor, ids);
+    }
+
+    _unwatchActor(actor) {
+        const ids = this._watchers.get(actor);
+        if (!ids)
+            return;
+        this._watchers.delete(actor);
+        for (const [obj, id] of ids) {
+            try {
+                obj.disconnect(id);
+            } catch (_e) {
+                // already gone
+            }
+        }
+    }
+
+    _unwatchSubtree(actor) {
+        if (!actor)
+            return;
+        for (const child of actor.get_children?.() ?? [])
+            this._unwatchSubtree(child);
+        this._unwatchActor(actor);
+    }
+
+    _unwatchAll() {
+        this._active = false;
+        for (const actor of [...this._watchers.keys()])
+            this._unwatchActor(actor);
+        this._watchers.clear();
+    }
+
+    _watchSubtree(actor) {
+        if (!actor)
+            return;
+        this._watchActor(actor);
+        for (const child of actor.get_children?.() ?? [])
+            this._watchSubtree(child);
+    }
+
+    _onChildAdded(child) {
+        if (this._destroyed || !this._active)
+            return;
+        this._watchSubtree(child);
+        this._trackSubtree(child);
+        this._syncTracked();
+    }
+
+    _trackSubtree(actor) {
+        if (!actor)
+            return;
+        if (actor instanceof Clutter.Clone) {
+            const source = this._sourceOf(actor);
+            if (source?.meta_window) {
+                const frame = this._frameForActor?.(source);
+                if (frame)
+                    this._track(actor, frame, source);
+            }
+        }
+        for (const child of actor.get_children?.() ?? [])
+            this._trackSubtree(child);
+    }
+
+    _syncTracked() {
+        for (const [clone, record] of [...this._clones])
+            this._syncClone(clone, record);
     }
 
     /**

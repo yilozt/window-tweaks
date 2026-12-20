@@ -50,7 +50,15 @@ class RoundedContentEffect extends Clutter.Effect {
         this._snippet = newContentSnippet();
         this._uniforms = new Map();
         this._locations = new Map();
-        this._windowKey = '';
+        this._windowSet = false;
+        this._actorWidth = 0;
+        this._actorHeight = 0;
+        this._offsetX = 0;
+        this._offsetY = 0;
+        this._width = 0;
+        this._height = 0;
+        this._radii = null;
+        this._scale = 1;
         this._template = null;
         // Most recently drawn first.
         this._buffers = [];
@@ -123,11 +131,33 @@ class RoundedContentEffect extends Clutter.Effect {
      */
     updateWindow(actorWidth, actorHeight, offsetX, offsetY, width, height,
         radii, scale) {
-        const key = JSON.stringify([actorWidth, actorHeight, offsetX, offsetY,
-            width, height, radii, scale]);
-        if (key === this._windowKey)
+        let sameRadii = this._radii === radii;
+        if (!sameRadii && this._radii && radii &&
+            this._radii.length === radii.length) {
+            sameRadii = true;
+            for (let i = 0; i < radii.length; i++) {
+                if (this._radii[i] !== radii[i]) {
+                    sameRadii = false;
+                    break;
+                }
+            }
+        }
+        if (this._windowSet &&
+            this._actorWidth === actorWidth &&
+            this._actorHeight === actorHeight &&
+            this._offsetX === offsetX && this._offsetY === offsetY &&
+            this._width === width && this._height === height &&
+            this._scale === scale && sameRadii)
             return;
-        this._windowKey = key;
+        this._windowSet = true;
+        this._actorWidth = actorWidth;
+        this._actorHeight = actorHeight;
+        this._offsetX = offsetX;
+        this._offsetY = offsetY;
+        this._width = width;
+        this._height = height;
+        this._radii = radii;
+        this._scale = scale;
         this._uniforms.set('actorSize',
             [Math.max(1, actorWidth), Math.max(1, actorHeight)]);
         this._uniforms.set('windowOffset', [offsetX, offsetY]);
@@ -477,6 +507,7 @@ class RoundedContentEffect extends Clutter.Effect {
         this._buffers = [];
         this._misses = [];
         this._last = null;
-        this._windowKey = '';
+        this._windowSet = false;
+        this._radii = null;
     }
 });

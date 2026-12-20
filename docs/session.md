@@ -37,14 +37,21 @@ restart.
 
 ## Launch routing
 
-With `route-launches` enabled, the extension checks whether the proxy socket
-answers a real Wayland round trip and sets `WAYLAND_DISPLAY=wayland-ssd` in
-the Shell process. New application launches from the Shell then go through
-the proxy. Only the Shell process changes; D-Bus activated services stay on
-Mutter.
+With `route-launches` enabled, the extension sets `WAYLAND_DISPLAY=wayland-ssd`
+in the Shell process once the proxy socket is ready. New application launches
+from the Shell then go through the proxy. Only the Shell process changes;
+D-Bus activated services stay on Mutter.
 
-If the socket disappears or stops answering, or the setting is turned off, the
-original Shell display is restored.
+A proxy started by the extension's own supervisor is followed through its
+child lifecycle: after the initial readiness handshake, the supervisor's live
+process is the liveness signal, so no periodic `--check` subprocess is spawned
+while it stays alive. Proxy spawn/exit events and `route-launches` changes
+re-evaluate routing immediately, with a slow socket fallback timer for missed
+external changes. An external proxy (not owned by the supervisor) still gets
+the `--check` Wayland round-trip probe and failure recovery.
+
+If the socket disappears or the proxy stops answering, or the setting is
+turned off, the original Shell display is restored.
 
 ## Disabling the extension
 

@@ -2,7 +2,11 @@
 //
 // FrameView builds every St actor the frame draws and exposes stable handles
 // so Frame and the stylist can lay out or style the tree without knowing how
-// it was assembled. It owns no timers and no window geometry policy.
+// it was assembled. Optional mode-specific pieces (partition bands, hover
+// capsule pills, compact drag dots and resize handles) are built on first
+// use, and a dormant CSD mode frame builds only its root actor and title
+// label until the mode actually turns on. It owns no timers and no window
+// geometry policy.
 
 import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
@@ -69,9 +73,16 @@ export class FrameView {
             onMaximize,
             onClose,
             onResizePress,
+            dormant = false,
         } = options;
 
         this._destroyed = false;
+        this._built = false;
+        this._options = {
+            win, showIcon, showTitle, compactMode, sideTiled, appName,
+            controls, maximizeIcon, onMinimize, onMaximize, onClose,
+            onResizePress,
+        };
         this.win = win;
         this.clientActor = clientActor;
         this.frame = frame;
@@ -80,6 +91,7 @@ export class FrameView {
         this.actor = new St.Widget({
             style_class: 'ssd-frame',
             reactive: false,
+            visible: false,
             layout_manager: new Clutter.FixedLayout(),
         });
         // One analytic chrome actor paints every shadow layer and the inner
@@ -110,34 +122,63 @@ export class FrameView {
                 return Boolean(view.frame?.windowFullscreen);
             },
         };
-        if (compactMode && !chromeOnly)
+
+        // Optional actors, materialized only by the modes that need them.
+        this.partitionBg = null;
+        this.partitionLeft = null;
+        this.partitionLine = null;
+        this.partitionRight = null;
+        this.capsuleLayer = null;
+        this.titlePill = null;
+        this.controlsPill = null;
+        this.appLabel = null;
+        this.capsuleText = null;
+        this.dragDots = null;
+        this.dots = [];
+        this.resizeLayer = null;
+        this.resizeHandles = null;
+
+        // The title label exists even on a dormant frame so the test/debug
+        // entry can still report the window title without building the tree.
+        this.titlebar = null;
+        this.startBox = null;
+        this.dragBox = null;
+        this.endBox = null;
+        this.icon = null;
+        this.buttons = null;
+        this.controls = null;
+        this.minimizeButton = null;
+        this.maximizeButton = null;
+        this.closeButton = null;
+
+        this.title = new St.Label({
+            text: titleText,
+            style_class: 'ssd-frame-title',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this.title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this.title.visible = false;
+        this.actor.add_child(this.title);
+
+        if (!dormant)
+            this.build();
+    }
+
+    /** Build the normal titlebar/control tree. Idempotent. */
+    build() {
+        if (this._built || this._destroyed)
+            return;
+        const options = this._options;
+        const compactMode = Boolean(options.compactMode);
+        const sideTiled = Boolean(options.sideTiled);
+
+        if (compactMode && !this.chromeOnly)
             this.actor.add_style_class_name('ssd-frame-border');
 
-        // Sampled sidebar + divider + content layouts paint the titlebar as
-        // the same column bands, carrying the divider up through the bar.
-        // The three plain widgets sit behind the titlebar inside the frame.
-        this.partitionBg = new St.Widget({
-            style_class: 'ssd-frame-partition',
-            reactive: false,
-            visible: false,
-            layout_manager: new Clutter.FixedLayout(),
-        });
-        this.partitionLeft = new St.Widget({
-            style_class: 'ssd-frame-partition-left',
-            reactive: false,
-        });
-        this.partitionLine = new St.Widget({
-            style_class: 'ssd-frame-partition-border',
-            reactive: false,
-        });
-        this.partitionRight = new St.Widget({
-            style_class: 'ssd-frame-partition-right',
-            reactive: false,
-        });
-        this.partitionBg.add_child(this.partitionLeft);
-        this.partitionBg.add_child(this.partitionLine);
-        this.partitionBg.add_child(this.partitionRight);
-        this.actor.add_child(this.partitionBg);
+        if (this.title.get_parent())
+            this.title.get_parent().remove_child(this.title);
 
         this.titlebar = new St.BoxLayout({
             style_class: 'ssd-frame-titlebar',
@@ -174,6 +215,83 @@ export class FrameView {
         this.titlebar.add_child(this.dragBox);
         this.titlebar.add_child(this.endBox);
 
+        this.icon = makeIcon(options.win);
+        this.icon.visible = Boolean(options.showIcon);
+        this.title.visible = Boolean(options.showTitle);
+        this.dragBox.add_child(this.title);
+
+        // Mutter decides which controls a window may use. Dialogs and
+        // transient children never minimize or maximize, and a non-resizable
+        // window has no maximize button; libadwaita hides them the same way.
+        this.minimizeButton = options.controls.minimize
+            ? makeButton('window-minimize-symbolic', 'ssd-frame-minimize',
+                options.onMinimize, 'Minimize')
+            : null;
+        this.maximizeButton = options.controls.maximize
+            ? makeButton(options.maximizeIcon, 'ssd-frame-maximize',
+                options.onMaximize, 'Maximize')
+            : null;
+        this.closeButton = options.controls.close
+            ? makeButton('window-close-symbolic', 'ssd-frame-close',
+                options.onClose, 'Close')
+            : null;
+        this.buttons = new Map();
+        for (const [name, button] of [['minimize', this.minimizeButton],
+            ['maximize', this.maximizeButton], ['close', this.closeButton]]) {
+            if (button)
+                this.buttons.set(name, button);
+        }
+        this.controls = this.endBox;
+        this._built = true;
+    }
+
+    /**
+     * The sampled sidebar partition bands, built only when sampled colours
+     * actually provide a partition. Inserted below the titlebar.
+     */
+    ensurePartition() {
+        if (this.partitionBg || this._destroyed)
+            return this.partitionBg;
+        const bg = new St.Widget({
+            style_class: 'ssd-frame-partition',
+            reactive: false,
+            visible: false,
+            layout_manager: new Clutter.FixedLayout(),
+        });
+        this.partitionLeft = new St.Widget({
+            style_class: 'ssd-frame-partition-left',
+            reactive: false,
+        });
+        this.partitionLine = new St.Widget({
+            style_class: 'ssd-frame-partition-border',
+            reactive: false,
+        });
+        this.partitionRight = new St.Widget({
+            style_class: 'ssd-frame-partition-right',
+            reactive: false,
+        });
+        bg.add_child(this.partitionLeft);
+        bg.add_child(this.partitionLine);
+        bg.add_child(this.partitionRight);
+        try {
+            this.actor.insert_child_at_index(bg, 0);
+        } catch (_e) {
+            this.actor.add_child(bg);
+        }
+        this.partitionBg = bg;
+        return bg;
+    }
+
+    /**
+     * Hover capsule pieces: the two floating pills, the app label and the
+     * title/app stack. Built the first time a frame enters capsule mode.
+     */
+    ensureCapsule() {
+        if (this.capsuleLayer || this._destroyed)
+            return this.capsuleLayer;
+        if (!this.titlebar)
+            return null;
+        const options = this._options;
         // Hover capsule mode splits the floating titlebar into two separate
         // pills placed against the two sides of the window: one carries the
         // icon and title, the other the window controls. A fixed-layout layer
@@ -206,23 +324,11 @@ export class FrameView {
         this.capsuleLayer.add_child(this.controlsPill);
         this.titlebar.add_child(this.capsuleLayer);
 
-        this.icon = makeIcon(win);
-        this.icon.visible = Boolean(showIcon);
-        this.title = new St.Label({
-            text: titleText,
-            style_class: 'ssd-frame-title',
-            x_expand: true,
-            x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this.title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-        this.title.visible = Boolean(showTitle);
-
         // Hover capsule's title pill: icon + two-line text stack (title over
         // the application name). The stack is only attached in capsule mode;
         // the title returns to dragBox in every other mode.
         this.appLabel = new St.Label({
-            text: appName,
+            text: options.appName,
             style_class: 'ssd-frame-app',
             x_expand: true,
             x_align: Clutter.ActorAlign.START,
@@ -239,9 +345,15 @@ export class FrameView {
             x_align: Clutter.ActorAlign.FILL,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this.dragBox.add_child(this.title);
+        return this.capsuleLayer;
+    }
 
-        // The compact border's drag handle: three dots inside the small pill.
+    /** Compact border drag handle: three dots inside the small pill. */
+    ensureDragDots() {
+        if (this.dragDots || this._destroyed)
+            return this.dragDots;
+        if (!this.dragBox)
+            return null;
         this.dragDots = new St.BoxLayout({
             style_class: 'ssd-frame-dots',
             reactive: false,
@@ -250,7 +362,6 @@ export class FrameView {
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this.dots = [];
         for (let i = 0; i < 3; i++) {
             const dot = new St.Widget({
                 style_class: 'ssd-frame-dot',
@@ -260,34 +371,13 @@ export class FrameView {
             this.dots.push(dot);
         }
         this.dragBox.add_child(this.dragDots);
-
-        // Mutter decides which controls a window may use. Dialogs and
-        // transient children never minimize or maximize, and a non-resizable
-        // window has no maximize button; libadwaita hides them the same way.
-        this.minimizeButton = controls.minimize
-            ? makeButton('window-minimize-symbolic', 'ssd-frame-minimize',
-                onMinimize, 'Minimize')
-            : null;
-        this.maximizeButton = controls.maximize
-            ? makeButton(maximizeIcon, 'ssd-frame-maximize',
-                onMaximize, 'Maximize')
-            : null;
-        this.closeButton = controls.close
-            ? makeButton('window-close-symbolic', 'ssd-frame-close',
-                onClose, 'Close')
-            : null;
-        this.buttons = new Map();
-        for (const [name, button] of [['minimize', this.minimizeButton],
-            ['maximize', this.maximizeButton], ['close', this.closeButton]]) {
-            if (button)
-                this.buttons.set(name, button);
-        }
-        this.controls = this.endBox;
-
-        this._buildResizeLayer(onResizePress);
+        return this.dragDots;
     }
 
-    _buildResizeLayer(onResizePress) {
+    /** Build the invisible edge/corner resize handles on first active layout. */
+    ensureResizeLayer(onResizePress = this._options?.onResizePress) {
+        if (this.resizeLayer || this._destroyed || !this.win)
+            return this.resizeLayer;
         const win = this.win;
         const layer = new St.Widget({
             reactive: false,
@@ -326,6 +416,7 @@ export class FrameView {
         }
         Main.uiGroup.add_child(layer);
         this.resizeLayer = layer;
+        return layer;
     }
 
     /** Stable alias for the active window-controls container. */
@@ -403,6 +494,8 @@ export class FrameView {
         this.win = null;
         this.clientActor = null;
         this.frame = null;
+        this._options = null;
+        this._built = false;
         this.titlebar = null;
         this.startBox = null;
         this.dragBox = null;

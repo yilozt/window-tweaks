@@ -26,6 +26,34 @@ const RESTART_MAX_MS = 5000;
 const STOP_GRACE_MS = 1000;
 const SIGTERM = 15;
 
+const processListeners = new Set();
+
+function notifyProxyProcessChanged() {
+    for (const listener of [...processListeners]) {
+        try {
+            listener();
+        } catch (_e) {
+            // A listener must not break proxy supervision.
+        }
+    }
+}
+
+/** Whether the in-process supervisor owns a live proxy child. */
+export function supervisedProxyAlive() {
+    return Boolean(supervisor?.isAlive?.());
+}
+
+/**
+ * Observe built-in proxy spawn and exit events. Returns a disconnect callback;
+ * external proxies never trigger this and still use the socket probe.
+ */
+export function onProxyProcessChanged(listener) {
+    if (typeof listener !== 'function')
+        return () => {};
+    processListeners.add(listener);
+    return () => processListeners.delete(listener);
+}
+
 /** The client-facing display name the extension's proxy listens on. */
 export function proxyDisplay() {
     return GLib.getenv('SSD_FRAME_SESSION_DISPLAY') || DEFAULT_DISPLAY;
@@ -72,6 +100,10 @@ class ProxySupervisor {
         return runtime ? GLib.build_filenamev([runtime, this._display]) : null;
     }
 
+    isAlive() {
+        return Boolean(this._proc && !this._stopping);
+    }
+
     ensure() {
         if (this._proc || this._restartId)
             return;
@@ -104,6 +136,7 @@ class ProxySupervisor {
                 `${binary} (${this._display} -> ${this._upstream})`);
             proc.wait_async(null, (_process, result) =>
                 this._onExit(proc, result));
+            notifyProxyProcessChanged();
         } catch (e) {
             console.log(`[ssd-frame-shell] could not start proxy: ${e}`);
             this._scheduleRestart();
@@ -175,10 +208,12 @@ class ProxySupervisor {
             // owns the name; a re-enable may already be starting a new proxy.
             if (!supervisor)
                 this._removeSocket();
+            notifyProxyProcessChanged();
             return;
         }
         console.log('[ssd-frame-shell] proxy exited; restarting');
         this._scheduleRestart();
+        notifyProxyProcessChanged();
     }
 
     _scheduleRestart() {

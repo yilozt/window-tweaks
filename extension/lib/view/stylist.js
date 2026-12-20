@@ -65,7 +65,7 @@ function controlSpacing(themeStyle) {
 }
 
 function controlsSide(view) {
-    const count = box => box.get_children()
+    const count = box => (box?.get_children?.() ?? [])
         .filter(child => child instanceof WindowControl).length;
     return count(view.startBox) > count(view.endBox) ? 'start' : 'end';
 }
@@ -83,6 +83,13 @@ export class Stylist {
         this._iconStyle = null;
         this._shadowSource = null;
         this._shadowLayerCache = new Map();
+        this._shadowLastText = null;
+        this._shadowLastRing = null;
+        this._shadowLastLayers = null;
+        this._partitionLayout = null;
+        this._themeClasses = null;
+        this._accentPreview = null;
+        this._accentStyle = null;
         this._controlsThemeStyle = null;
         this._controlsKey = null;
     }
@@ -113,6 +120,13 @@ export class Stylist {
         this._iconStyle = null;
         this._shadowSource = null;
         this._shadowLayerCache = null;
+        this._shadowLastText = null;
+        this._shadowLastRing = null;
+        this._shadowLastLayers = null;
+        this._partitionLayout = null;
+        this._themeClasses = null;
+        this._accentPreview = null;
+        this._accentStyle = null;
         this._controlsThemeStyle = null;
         this._controlsKey = null;
     }
@@ -410,14 +424,17 @@ export class Stylist {
 
     /** Paint the titlebar column bands and carry the divider through them. */
     applyPartitionStyle(view, themeStyle, sampledColors, state) {
-        const bg = view?.partitionBg;
-        if (!bg)
+        if (!view)
             return;
         const data = this.partitionData(themeStyle, sampledColors, state);
         if (!data) {
-            bg.hide();
+            view.partitionBg?.hide();
             return;
         }
+        view.ensurePartition?.();
+        const bg = view.partitionBg;
+        if (!bg)
+            return;
         const segments = data.segments;
         const left = segments[0];
         const right = segments[segments.length - 1];
@@ -450,15 +467,18 @@ export class Stylist {
 
     /** Place the titlebar colour bands inside the frame's full title strip. */
     layoutPartition(view, themeStyle, sampledColors, state) {
-        const bg = view?.partitionBg;
-        if (!bg)
+        if (!view)
             return;
         const data = this.partitionData(themeStyle, sampledColors, state);
         const width = Math.max(0, Math.round(state.titlebarWidth ?? 0));
         if (!data || width < 2) {
-            bg.hide();
+            view.partitionBg?.hide();
             return;
         }
+        view.ensurePartition?.();
+        const bg = view.partitionBg;
+        if (!bg)
+            return;
         const height = Math.max(1, state.height + state.titlebarOverlap);
         const segments = data.segments;
         const left = segments[0];
@@ -470,20 +490,48 @@ export class Stylist {
             Math.round(right.start * width)));
         if (line && rightStart <= leftEnd)
             rightStart = Math.min(width - 1, leftEnd + 1);
+        const rightWidth = Math.max(1, width - rightStart);
+        const lineWidth = Math.max(1, rightStart - leftEnd);
+        const visible = Boolean(state.titlebarVisible) &&
+            !state.titlebarOverlayActive && !state.floatingBar;
+        const hasLine = Boolean(line);
+        const layout = this._partitionLayout;
+        if (layout &&
+            layout.width === width && layout.height === height &&
+            layout.leftEnd === leftEnd && layout.rightStart === rightStart &&
+            layout.rightWidth === rightWidth &&
+            layout.lineWidth === lineWidth && layout.hasLine === hasLine &&
+            layout.visible === visible) {
+            if (bg.visible !== visible)
+                bg.visible = visible;
+            return;
+        }
+        if (!layout) {
+            this._partitionLayout = {
+                width, height, leftEnd, rightStart, rightWidth, lineWidth,
+                hasLine, visible,
+            };
+        } else {
+            layout.width = width;
+            layout.height = height;
+            layout.leftEnd = leftEnd;
+            layout.rightStart = rightStart;
+            layout.rightWidth = rightWidth;
+            layout.lineWidth = lineWidth;
+            layout.hasLine = hasLine;
+            layout.visible = visible;
+        }
         bg.set_position(0, 0);
         bg.set_size(width, height);
         view.partitionLeft.set_position(0, 0);
         view.partitionLeft.set_size(leftEnd, height);
         view.partitionRight.set_position(rightStart, 0);
-        view.partitionRight.set_size(Math.max(1, width - rightStart),
-            height);
+        view.partitionRight.set_size(rightWidth, height);
         if (line) {
             view.partitionLine.set_position(leftEnd, 0);
-            view.partitionLine.set_size(Math.max(1, rightStart - leftEnd),
-                height);
+            view.partitionLine.set_size(lineWidth, height);
         }
-        bg.visible = Boolean(state.titlebarVisible) &&
-            !state.titlebarOverlayActive && !state.floatingBar;
+        bg.visible = visible;
     }
 
     /**
@@ -659,16 +707,24 @@ export class Stylist {
 
     /** Parse and recolour a shadow for a sampled border, cached by both. */
     _sampledShadowLayers(shadowText, sampledRing) {
+        if (this._shadowLastLayers !== null &&
+            this._shadowLastText === shadowText &&
+            this._shadowLastRing === sampledRing)
+            return this._shadowLastLayers;
         const key = `${shadowText ?? ''}\u0000${sampledRing ?? ''}`;
-        if (this._shadowLayerCache?.has(key))
-            return this._shadowLayerCache.get(key);
-        const layers = recolourSampledRings(parseShadowText(shadowText),
-            sampledRing);
-        if (!this._shadowLayerCache)
-            this._shadowLayerCache = new Map();
-        if (this._shadowLayerCache.size >= 16)
-            this._shadowLayerCache.clear();
-        this._shadowLayerCache.set(key, layers);
+        let layers = this._shadowLayerCache?.get(key);
+        if (!layers) {
+            layers = recolourSampledRings(parseShadowText(shadowText),
+                sampledRing);
+            if (!this._shadowLayerCache)
+                this._shadowLayerCache = new Map();
+            if (this._shadowLayerCache.size >= 16)
+                this._shadowLayerCache.clear();
+            this._shadowLayerCache.set(key, layers);
+        }
+        this._shadowLastText = shadowText;
+        this._shadowLastRing = sampledRing;
+        this._shadowLastLayers = layers;
         return layers;
     }
 
@@ -709,7 +765,10 @@ export class Stylist {
         const outlineWidth = Math.max(1, themeStyle?.outlineWidth ?? 1);
         const compactBorder = state.compactMode ? state.borderWidth : 0;
         const border = state.compactMode ? outlineWidth : 0;
-        const cssRadii = radii.map(value => `${value + border}px`).join(' ');
+        const cssBorder = border;
+        const cssRadii = `${radii[0] + cssBorder}px ` +
+            `${radii[1] + cssBorder}px ${radii[2] + cssBorder}px ` +
+            `${radii[3] + cssBorder}px`;
         // The frame actor stays a transparent container for the titlebar;
         // geometry and the CSS radius remain visible to the test hook. All
         // shadow layers and the inner outline are painted by the one chrome
@@ -744,7 +803,10 @@ export class Stylist {
                 shadow ?? this.fallbackShadow(state), sampledRing);
             chromeState = {
                 active: true,
-                radii: radii.map(value => value + compactBorder),
+                radii: [
+                    radii[0] + compactBorder, radii[1] + compactBorder,
+                    radii[2] + compactBorder, radii[3] + compactBorder,
+                ],
                 outlineColor: parsed ? [parsed.r / 255, parsed.g / 255,
                     parsed.b / 255, parsed.a] : [0, 0, 0, 0],
                 outlineCss: color,
@@ -864,8 +926,9 @@ export class Stylist {
 
     /** Toggle the light/dark/high-contrast frame classes. */
     applyThemeClasses(view, mode) {
-        if (!view?.actor)
+        if (!view?.actor || this._themeClasses === mode)
             return;
+        this._themeClasses = mode;
         for (const name of ['ssd-frame-light', 'ssd-frame-dark',
             'ssd-frame-hc'])
             view.actor.remove_style_class_name(name);
@@ -876,8 +939,13 @@ export class Stylist {
     applyAccent(preview, accent) {
         if (!preview)
             return;
-        preview.set_style(
-            `background-color: ${accent}; border: 2px solid ${accent};`);
+        const style = `background-color: ${accent}; ` +
+            `border: 2px solid ${accent};`;
+        if (this._accentPreview === preview && this._accentStyle === style)
+            return;
+        this._accentPreview = preview;
+        this._accentStyle = style;
+        preview.set_style(style);
         preview.opacity = 72;
     }
 }

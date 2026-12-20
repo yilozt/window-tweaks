@@ -84,6 +84,12 @@ Transparent layers are dropped, and the shader supports the theme's shadow
 layer count through uniform slots. Tiled and edge-aligned windows use flat
 edges where appropriate.
 
+State and geometry updates compare fields directly instead of serializing
+temporary keys. The effect reuses one preallocated `Clutter.ActorBox` per ring
+strip across paints and skips uniform uploads when the numeric values did not
+change; the frame actor reuses its style string and cached shadow parse as
+well.
+
 ## Rounded content
 
 A `Clutter.Effect` on the client actor clips the content to the per-corner
@@ -96,6 +102,16 @@ round all four corners.
 Fullscreen and maximized windows drop the content effect and stay square.
 Maximized, natively tiled and fullscreen states use the theme's square state
 rules.
+
+## Lazy actor construction
+
+A frame's base titlebar and window controls are built with its view, while
+mode- or data-specific pieces are created on first use: sampled partition
+bands appear only when a window actually supplies a partition layout, capsule
+pills and the title/app stack only in capsule mode, compact drag dots only in
+border mode, and resize handles on the first active layout. A dormant CSD
+"Fullscreen to Window" frame builds only its hidden root actor and title label
+until the mode is actually enabled.
 
 ## CSD rounding
 

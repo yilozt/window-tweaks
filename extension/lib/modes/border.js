@@ -101,6 +101,7 @@ export class BorderMode extends ChromeMode {
             view.title.visible = false;
         for (const button of view.buttons?.values() ?? [])
             button.visible = false;
+        view.ensureDragDots?.();
         if (view.dragDots)
             view.dragDots.visible = true;
         view.sizeDragDots?.(ctx.scale ?? 1);

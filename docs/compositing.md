@@ -40,6 +40,11 @@ Overview and workspace thumbnails also draw window actors through
 `Clutter.Clone`. `lib/overviewMirror.js` replaces the preview clone source with
 a temporary composite group while the overview is open.
 
+The mirror is driven by the overview's `showing`, `shown` and `hidden` signals
+and by `child-added` notifications on the overview tree, not by the tracker
+poll. New preview clones are tracked incrementally as they appear. Leaving the
+overview restores every preview source and destroys all composite groups.
+
 The composite group sits at zero opacity in the UI group and holds a clone of
 the client content plus clones of the decoration layers, fixed to the content
 size and local coordinates. The preview therefore keeps its allocation while
@@ -68,11 +73,11 @@ Turning the entry on or off while the client is already fullscreen resizes it
 immediately. Leaving fullscreen restores the window where the user left it.
 
 CSD windows use the same entry. Their first menu open creates a dormant mode
-frame with no actor, effect or geometry. When the mode turns on, the frame
-activates the transparent hover titlebar, controls and resize handles while
-the CSD rounding shader keeps the corners and theme shadow. The dormant frame
-is destroyed when the window closes, loses its tag or gets a rule that drops
-chrome.
+frame with only a hidden root actor and title label, no full actor tree,
+effect or geometry. When the mode turns on, the frame builds the transparent
+hover titlebar, controls and resize handles on demand while the CSD rounding
+shader keeps the corners and theme shadow. The dormant frame is destroyed
+when the window closes, loses its tag or gets a rule that drops chrome.
 
 ## Fullscreen and scanout
 

@@ -112,6 +112,7 @@ export class CapsuleMode extends ChromeMode {
         const view = ctx?.view;
         if (!view)
             return;
+        view.ensureCapsule?.();
         if (view.actor)
             view.actor.clip_to_allocation = false;
         view.setOverlayClass?.(false);
@@ -130,6 +131,7 @@ export class CapsuleMode extends ChromeMode {
      */
     arrangeControls(ctx) {
         const view = ctx?.view;
+        view?.ensureCapsule?.();
         if (!view?.titlePill || !view?.controlsPill || !view?.capsuleText)
             return false;
         const controls = new Set(view.buttons?.values?.() ?? []);
@@ -177,6 +179,7 @@ export class CapsuleMode extends ChromeMode {
         const view = ctx?.view;
         if (!view?.titlebar)
             return;
+        view.ensureCapsule?.();
         if (view.actor)
             view.actor.clip_to_allocation = false;
         if (view.startBox)
@@ -219,6 +222,7 @@ export class CapsuleMode extends ChromeMode {
         if (this._destroyed)
             return;
         const view = ctx?.view;
+        view?.ensureCapsule?.();
         if (!view?.titlebar)
             return;
         const scale = Number.isFinite(ctx.scale) ? ctx.scale : 1;

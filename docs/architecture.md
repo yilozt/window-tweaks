@@ -70,8 +70,9 @@ disable. The rest of the extension is split into explicit layers:
 - `lib/core/` is pure logic with no Shell dependency: geometry decisions, the
   `ChromeMode` contract and the static mode registry.
 - `lib/modes/` contains one strategy per chrome mode.
-- `lib/view/` builds the actor tree and turns theme and sampled colours into
-  actor styles.
+- `lib/view/` builds the actor tree (base chrome eagerly, optional pills,
+  partition bands, drag dots and resize handles on first use) and turns theme
+  and sampled colours into cached actor styles.
 - `lib/behavior/` owns timers and pointer state: hover, drag, resize and
   colour sampling.
 - `lib/features/` holds non-mode responsibilities: theme watching, readiness

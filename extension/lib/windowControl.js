@@ -221,7 +221,13 @@ export const WindowControl = GObject.registerClass({
         this._maximized = false;
         this._hover = false;
         this._active = false;
-        this._lastKey = null;
+        this._lastApplied = false;
+        this._lastResolved = null;
+        this._lastScale = NaN;
+        this._lastForeground = null;
+        this._lastBackdrop = false;
+        this._lastContentOpacity = NaN;
+        this._lastFallbackIcon = null;
         this._lastIconStyle = null;
         this._resolvedSource = null;
         this._resolvedVariant = null;
@@ -332,11 +338,21 @@ export const WindowControl = GObject.registerClass({
             this._resolvedState = state;
         }
         const {button, image} = this._resolved;
-        const key = `${variant}:${state}:${JSON.stringify(button)}:` +
-            `${JSON.stringify(image)}:${this._scale}:${this._foreground}`;
-        if (key === this._lastKey)
+        if (this._lastApplied &&
+            this._lastResolved === this._resolved &&
+            this._lastScale === this._scale &&
+            this._lastForeground === this._foreground &&
+            this._lastBackdrop === this._backdrop &&
+            this._lastContentOpacity === this._contentOpacity &&
+            this._lastFallbackIcon === this._fallbackIcon)
             return;
-        this._lastKey = key;
+        this._lastApplied = true;
+        this._lastResolved = this._resolved;
+        this._lastScale = this._scale;
+        this._lastForeground = this._foreground;
+        this._lastBackdrop = this._backdrop;
+        this._lastContentOpacity = this._contentOpacity;
+        this._lastFallbackIcon = this._fallbackIcon;
 
         const imageSpec = imageFor(button) ?? imageFor(image);
         const imageMode = Boolean(imageSpec);
@@ -396,7 +412,13 @@ export const WindowControl = GObject.registerClass({
         this._icon.gicon = null;
         this._icon.icon_name = this._fallbackIcon;
         this._icon.icon_size = 16;
-        this._lastKey = null;
+        this._lastApplied = false;
+        this._lastResolved = null;
+        this._lastScale = NaN;
+        this._lastForeground = null;
+        this._lastBackdrop = false;
+        this._lastContentOpacity = NaN;
+        this._lastFallbackIcon = null;
         this._lastIconStyle = null;
         this._resolvedSource = null;
         this._resolvedVariant = null;

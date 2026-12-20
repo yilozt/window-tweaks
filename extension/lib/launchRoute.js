@@ -14,11 +14,16 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {proxyBinary, proxyDisplay} from './proxyProcess.js';
+import {onProxyProcessChanged, proxyBinary, proxyDisplay,
+    supervisedProxyAlive} from './proxyProcess.js';
 
-const POLL_SECONDS = 1;
+// The settings signal and built-in proxy lifecycle events drive most changes;
+// this slow timer remains only as a fallback for external proxy sockets.
+const POLL_SECONDS = 5;
 const PROBE_INTERVAL_MS = 3000;
 const REVALIDATE_MS = 30_000;
+const SOCKET_RETRY_MS = 250;
+const SOCKET_RETRIES = 8;
 
 export class LaunchRoute {
     constructor(settings, extensionPath) {
@@ -30,6 +35,9 @@ export class LaunchRoute {
         this._probeProcess = null;
         this._lastProbe = 0;
         this._alive = true;
+        this._retryId = 0;
+        this._socketRetries = 0;
+        this._probeGeneration = 0;
         // The smoke test shortens the liveness re-check; production keeps the
         // probe traffic low while still noticing a stopped proxy.
         const revalidate = Number(
@@ -37,12 +45,78 @@ export class LaunchRoute {
         this._revalidateMs = revalidate > 0
             ? revalidate * 1000
             : REVALIDATE_MS;
+        this._proxyListener = onProxyProcessChanged(
+            () => this._onProxyChanged());
         this._timeout = GLib.timeout_add_seconds(
             GLib.PRIORITY_DEFAULT, POLL_SECONDS, () => {
                 this.sync();
                 return GLib.SOURCE_CONTINUE;
             });
         this.sync();
+    }
+
+    /**
+     * The built-in supervisor changed its child. A stopped child restores the
+     * previous display immediately; a fresh spawn invalidates any old probe
+     * and handshakes with the new socket right away, falling back to short
+     * retries instead of waiting for the slow poll.
+     */
+    _onProxyChanged() {
+        if (!this._alive)
+            return;
+        if (!supervisedProxyAlive()) {
+            this._cancelProbe();
+            this._cancelRetry();
+            this._ready = false;
+            this._lastProbe = 0;
+            this._socketRetries = 0;
+            this._restore();
+            return;
+        }
+        // A new child owns the display: the previous readiness and any
+        // in-flight probe against the old socket are stale.
+        this._cancelProbe();
+        this._cancelRetry();
+        this._ready = false;
+        this._lastProbe = 0;
+        this._socketRetries = 0;
+        this.sync();
+    }
+
+    _cancelRetry() {
+        if (!this._retryId)
+            return;
+        GLib.source_remove(this._retryId);
+        this._retryId = 0;
+    }
+
+    _cancelProbe() {
+        this._probeGeneration++;
+        const process = this._probeProcess;
+        this._probeProcess = null;
+        this._probing = false;
+        if (!process)
+            return;
+        try {
+            process.force_exit();
+        } catch (_e) {
+            // already gone
+        }
+    }
+
+    _scheduleSocketRetry() {
+        if (this._retryId || !this._alive || this._ready ||
+            !supervisedProxyAlive() ||
+            this._socketRetries >= SOCKET_RETRIES)
+            return;
+        this._socketRetries++;
+        this._retryId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            SOCKET_RETRY_MS, () => {
+                this._retryId = 0;
+                if (this._alive && this._enabled())
+                    this.sync();
+                return GLib.SOURCE_REMOVE;
+            });
     }
 
     _enabled() {
@@ -64,6 +138,10 @@ export class LaunchRoute {
         if (!this._alive)
             return;
         if (!this._enabled()) {
+            this._cancelProbe();
+            this._cancelRetry();
+            this._socketRetries = 0;
+            this._lastProbe = 0;
             this._ready = false;
             this._restore();
             return;
@@ -78,13 +156,16 @@ export class LaunchRoute {
         if (!GLib.file_test(socket, GLib.FileTest.EXISTS)) {
             this._ready = false;
             this._restore();
+            this._scheduleSocketRetry();
             return;
         }
 
         const binary = this._binary();
         if (this._ready) {
             this._setDisplay(display);
-            if (binary)
+            // A live supervised proxy is watched through its child process;
+            // only external proxies need the periodic Wayland handshake.
+            if (binary && !supervisedProxyAlive())
                 this._probeNow(binary, display, socket, this._revalidateMs);
             return;
         }
@@ -111,36 +192,52 @@ export class LaunchRoute {
     }
 
     _probeDisplay(binary, display, socket) {
+        const generation = ++this._probeGeneration;
         try {
-            this._probeProcess = Gio.Subprocess.new(
+            const process = Gio.Subprocess.new(
                 [binary, '--check', '--display', display],
                 Gio.SubprocessFlags.STDOUT_SILENCE |
                 Gio.SubprocessFlags.STDERR_SILENCE);
-            this._probeProcess.wait_check_async(null, (process, result) => {
+            this._probeProcess = process;
+            process.wait_check_async(null, (proc, result) => {
+                if (generation !== this._probeGeneration)
+                    return;
                 this._probing = false;
                 this._probeProcess = null;
                 if (!this._alive)
                     return;
+                if (!this._enabled()) {
+                    this._ready = false;
+                    this._restore();
+                    return;
+                }
                 let ok = false;
                 try {
-                    ok = process.wait_check_finish(result);
+                    ok = proc.wait_check_finish(result);
                 } catch (_e) {
                     ok = false;
                 }
                 if (!ok || !GLib.file_test(socket, GLib.FileTest.EXISTS)) {
                     this._ready = false;
                     this._restore();
+                    this._lastProbe = 0;
+                    this._scheduleSocketRetry();
                     return;
                 }
+                this._socketRetries = 0;
                 this._ready = true;
                 this._setDisplay(display);
             });
         } catch (e) {
+            if (generation !== this._probeGeneration)
+                return;
             this._probing = false;
             this._probeProcess = null;
             this._ready = false;
+            this._lastProbe = 0;
             this._restore();
             console.log(`[ssd-frame-shell] launch check failed: ${e}`);
+            this._scheduleSocketRetry();
         }
     }
 
@@ -164,15 +261,14 @@ export class LaunchRoute {
 
     destroy() {
         this._alive = false;
+        this._proxyListener?.();
+        this._proxyListener = null;
+        this._cancelRetry();
         if (this._timeout) {
             GLib.source_remove(this._timeout);
             this._timeout = 0;
         }
-        if (this._probeProcess) {
-            this._probeProcess.force_exit();
-            this._probeProcess = null;
-        }
-        this._probing = false;
+        this._cancelProbe();
         this._restore();
     }
 }

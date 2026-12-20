@@ -281,22 +281,45 @@ class ChromeEffect extends Clutter.Effect {
         this._template = null;
         this._pipeline = null;
         this._strips = [];
+        this._boxes = [];
         this._lastOpacity = -1;
     }
 
     setUniform(name, values) {
-        const list = Array.from(values ?? [], value => Number(value) || 0);
+        const length = values?.length ?? 0;
         const old = this._uniforms.get(name);
-        if (old && old.length === list.length &&
-            old.every((value, index) => value === list[index]))
-            return;
+        if (old && old.length === length) {
+            let same = true;
+            for (let i = 0; i < length; i++) {
+                if (old[i] !== (Number(values[i]) || 0)) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same)
+                return;
+        }
+        const list = new Array(length);
+        for (let i = 0; i < length; i++)
+            list[i] = Number(values[i]) || 0;
         this._uniforms.set(name, list);
         if (this._pipeline)
             this._upload(this._pipeline, name, list);
     }
 
     setStrips(strips) {
-        this._strips = strips ?? [];
+        const list = strips ?? [];
+        this._strips = list;
+        const boxes = this._boxes;
+        for (let i = 0; i < list.length; i++) {
+            let box = boxes[i];
+            if (!box) {
+                box = new Clutter.ActorBox();
+                boxes[i] = box;
+            }
+            box.init(...list[i].box);
+            list[i]._box = box;
+        }
     }
 
     queueRepaint() {
@@ -349,9 +372,9 @@ class ChromeEffect extends Clutter.Effect {
         }
         const pipelineNode = Clutter.PipelineNode.new(this._pipeline);
         node.add_child(pipelineNode);
-        for (const strip of this._strips) {
-            const box = new Clutter.ActorBox();
-            box.init(...strip.box);
+        for (let i = 0; i < this._strips.length; i++) {
+            const strip = this._strips[i];
+            const box = strip._box ?? this._boxes[i];
             pipelineNode.add_texture_rectangle(box, ...strip.uv);
         }
     }
@@ -386,36 +409,106 @@ export class WindowChrome {
         this.pads = {left: 0, right: 0, top: 0, bottom: 0};
         this.frameRect = null;
         this._visible = false;
-        this._stateKey = '';
-        this._geometryKey = '';
-        this._stripKey = '';
+        this._stateVersion = 0;
+        this._geometry = {
+            x: NaN, y: NaN, width: NaN, height: NaN,
+            state: null, texelScale: NaN,
+        };
+        this._stripStateVersion = -1;
+        this._stripWidth = -1;
+        this._stripHeight = -1;
         this._actorSize = [0, 0];
         this._texelScale = 1;
     }
 
-    /**
-     * @param {{active?: boolean, radii?: number[],
-     *   outlineColor?: number[], outlineCss?: string, outlineWidth?: number,
-     *   layers?: Array<{shape: number[], color: number[]}>}} state
-     */
-    setState(state) {
-        const radii = (state.radii ?? [0, 0, 0, 0]).map(value =>
-            Math.max(0, Number(value) || 0));
-        const outlineColor = (state.outlineColor ?? [0, 0, 0, 0]).map(value =>
-            Math.min(Math.max(Number(value) || 0, 0), 1));
+    _sameState(state) {
+        const old = this.state;
+        if (!old)
+            return false;
+        const rawRadii = state.radii;
+        for (let i = 0; i < 4; i++) {
+            const value = Math.max(0, Number(rawRadii?.[i] ?? 0) || 0);
+            if (old.radii[i] !== value)
+                return false;
+        }
+        const rawOutline = state.outlineColor;
+        for (let i = 0; i < 4; i++) {
+            const value = Math.min(Math.max(
+                Number(rawOutline?.[i] ?? 0) || 0, 0), 1);
+            if (old.outlineColor[i] !== value)
+                return false;
+        }
         const outlineWidth = Math.max(0, Number(state.outlineWidth) || 0);
-        const layers = (state.layers ?? []).slice(0, MAX_SHADOW_LAYERS)
-            .map(layer => ({
-                shape: (layer.shape ?? [0, 0, 0, 0]).map(value =>
-                    Number(value) || 0),
-                color: (layer.color ?? [0, 0, 0, 0]).map(value =>
-                    Math.min(Math.max(Number(value) || 0, 0), 1)),
-            }))
-            .filter(layer => layer.color[3] > 0);
+        if (old.outlineWidth !== outlineWidth ||
+            old.outlineCss !== (state.outlineCss ?? ''))
+            return false;
+        const rawLayers = state.layers ?? [];
+        const limit = Math.min(rawLayers.length, MAX_SHADOW_LAYERS);
+        let accepted = 0;
+        for (let i = 0; i < limit; i++) {
+            const layer = rawLayers[i];
+            if (!layer)
+                continue;
+            const rawColor = layer.color;
+            const alpha = Math.min(Math.max(
+                Number(rawColor?.[3] ?? 0) || 0, 0), 1);
+            if (alpha <= 0)
+                continue;
+            const previous = old.layers[accepted];
+            if (!previous)
+                return false;
+            const rawShape = layer.shape;
+            for (let j = 0; j < 4; j++) {
+                const value = Number(rawShape?.[j] ?? 0) || 0;
+                if (previous.shape[j] !== value)
+                    return false;
+                const colour = j === 3 ? alpha : Math.min(Math.max(
+                    Number(rawColor?.[j] ?? 0) || 0, 0), 1);
+                if (previous.color[j] !== colour)
+                    return false;
+            }
+            accepted++;
+        }
+        if (accepted !== old.layers.length)
+            return false;
+        const active = Boolean(state.active) &&
+            (old.hasOutline || accepted > 0);
+        return old.active === active;
+    }
+
+    _normalizeState(state) {
+        const radii = new Array(4);
+        for (let i = 0; i < 4; i++)
+            radii[i] = Math.max(0, Number(state.radii?.[i] ?? 0) || 0);
+        const outlineColor = new Array(4);
+        for (let i = 0; i < 4; i++) {
+            outlineColor[i] = Math.min(Math.max(
+                Number(state.outlineColor?.[i] ?? 0) || 0, 0), 1);
+        }
+        const outlineWidth = Math.max(0, Number(state.outlineWidth) || 0);
+        const rawLayers = state.layers ?? [];
+        const layers = [];
+        for (let i = 0; i < rawLayers.length &&
+            layers.length < MAX_SHADOW_LAYERS; i++) {
+            const layer = rawLayers[i];
+            if (!layer)
+                continue;
+            const color = new Array(4);
+            for (let j = 0; j < 4; j++) {
+                color[j] = Math.min(Math.max(
+                    Number(layer.color?.[j] ?? 0) || 0, 0), 1);
+            }
+            if (color[3] <= 0)
+                continue;
+            const shape = new Array(4);
+            for (let j = 0; j < 4; j++)
+                shape[j] = Number(layer.shape?.[j] ?? 0) || 0;
+            layers.push({shape, color});
+        }
         const hasOutline = outlineColor[3] > 0 && outlineWidth > 0;
         const active = Boolean(state.active) && (hasOutline ||
             layers.length > 0);
-        const next = {
+        return {
             active,
             radii,
             outlineColor,
@@ -424,16 +517,22 @@ export class WindowChrome {
             layers,
             hasOutline,
         };
-        const pads = active ? shadowReach(layers) : {left: 0, right: 0,
-            top: 0, bottom: 0};
-        const key = JSON.stringify({
-            active, radii, outlineColor, outlineWidth, layers, pads,
-        });
-        if (key === this._stateKey)
+    }
+
+    /**
+     * @param {{active?: boolean, radii?: number[],
+     *   outlineColor?: number[], outlineCss?: string, outlineWidth?: number,
+     *   layers?: Array<{shape: number[], color: number[]}>}} state
+     */
+    setState(state) {
+        if (this._sameState(state))
             return false;
-        this._stateKey = key;
+        const next = this._normalizeState(state);
         this.state = next;
-        this.pads = active ? pads : {left: 0, right: 0, top: 0, bottom: 0};
+        this._stateVersion++;
+        this.pads = next.active
+            ? shadowReach(next.layers)
+            : {left: 0, right: 0, top: 0, bottom: 0};
         this._uploadState();
         this._updateGeometry();
         return true;
@@ -463,8 +562,14 @@ export class WindowChrome {
      * @param {{texelScale?: number}} [options]
      */
     layout(rect, options = {}) {
-        this.frameRect = {x: rect.x, y: rect.y, width: rect.width,
-            height: rect.height};
+        const frame = this.frameRect ?? {
+            x: 0, y: 0, width: 0, height: 0,
+        };
+        frame.x = rect.x;
+        frame.y = rect.y;
+        frame.width = rect.width;
+        frame.height = rect.height;
+        this.frameRect = frame;
         this._texelScale = Number(options.texelScale) || 1;
         return this._updateGeometry();
     }
@@ -483,15 +588,23 @@ export class WindowChrome {
             pads.right);
         const height = Math.max(1, Math.round(rect.height) + pads.top +
             pads.bottom);
-        const key = JSON.stringify([x, y, width, height, this._stateKey,
-            this._texelScale]);
-        if (key === this._geometryKey)
+        const geometry = this._geometry;
+        if (geometry.x === x && geometry.y === y &&
+            geometry.width === width && geometry.height === height &&
+            geometry.state === state &&
+            geometry.texelScale === this._texelScale)
             return false;
-        this._geometryKey = key;
+        geometry.x = x;
+        geometry.y = y;
+        geometry.width = width;
+        geometry.height = height;
+        geometry.state = state;
+        geometry.texelScale = this._texelScale;
         // The size is only set when it changes; moves update the fixed origin
         // (the BindConstraint replaces it during allocation).
         if (this._actorSize[0] !== width || this._actorSize[1] !== height) {
-            this._actorSize = [width, height];
+            this._actorSize[0] = width;
+            this._actorSize[1] = height;
             this.actor.set_size(width, height);
         }
         this.actor.set_position(x, y);
@@ -500,9 +613,11 @@ export class WindowChrome {
         effect.setUniform('windowOffset', [rect.x - x, rect.y - y]);
         effect.setUniform('windowSize', [rect.width, rect.height]);
         effect.setUniform('texelScale', [this._texelScale]);
-        const stripKey = `${this._stateKey}:${width}x${height}`;
-        if (stripKey !== this._stripKey) {
-            this._stripKey = stripKey;
+        if (this._stripStateVersion !== this._stateVersion ||
+            this._stripWidth !== width || this._stripHeight !== height) {
+            this._stripStateVersion = this._stateVersion;
+            this._stripWidth = width;
+            this._stripHeight = height;
             effect.setStrips(this._buildStrips(width, height, rect, state));
         }
         this._applyVisibility();

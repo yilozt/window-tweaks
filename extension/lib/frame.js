@@ -152,6 +152,10 @@ export class Frame {
         // active with the mode.
         this._chromeOnly = Boolean(options.csdChrome);
         this._chromeActive = !this._chromeOnly;
+        this._dormantView = this._chromeOnly && !this._chromeActive;
+        this._barHandlersConnected = false;
+        this._directionLogged = false;
+        this._directionLogId = 0;
         this._onModeChanged = options.onModeChanged ?? null;
         this._chromeMode = this._chromeOnly
             ? 'hover-transparent'
@@ -225,6 +229,8 @@ export class Frame {
         });
         this._inLayout = false;
         this._layoutPending = false;
+        this._lastLayout = null;
+        this._lastLayoutFrame = null;
         // The frame, its shadow host and its rim follow the client actor's
         // allocation, not only the Meta.Window rectangle: the two can differ
         // for one frame while the compositor moves a dragged window.
@@ -321,6 +327,7 @@ export class Frame {
             onResizePress: (op, event, handle) => {
                 this._resizeController.onResizePress(op, event, handle);
             },
+            dormant: this._dormantView,
         });
         this._stylist = new Stylist();
         // Glue the frame and chrome to the client actor's painted position. A
@@ -339,14 +346,10 @@ export class Frame {
             this._effect = new RoundedContentEffect();
 
         this._titlebarWidth = 0;
-        this._applyControlLayout();
-        this._mode.build(this._modeCtx);
-
-        for (const actor of [this._view.startBox, this._view.dragBox,
-            this._view.endBox, this._view.titlePill,
-            this._view.controlsPill, this._view.titlebar]) {
-            actor.connect('button-press-event',
-                (_actor, event) => this._dragController.onBarPress(event));
+        if (!this._dormantView) {
+            this._applyControlLayout();
+            this._mode.build(this._modeCtx);
+            this._connectBarHandlers();
         }
 
         win.connectObject(
@@ -400,39 +403,104 @@ export class Frame {
             global.window_group.add_child(this._view.chrome.actor);
         this.applyTheme();
 
-        this._reserve();
-        this._layout();
-        this._syncFocus();
-        this.sync();
-        if (this._chromeActive && this._hoverPollMode() &&
-            this._view?.actor?.visible)
-            this._hoverController.start();
-        if (this._autoColors)
-            this._sampler.scheduleSample();
+        if (!this._dormantView) {
+            this._reserve();
+            this._layout();
+            this._syncFocus();
+            this.sync();
+            if (this._chromeActive && this._hoverPollMode() &&
+                this._view?.actor?.visible)
+                this._hoverController.start();
+            if (this._autoColors)
+                this._sampler.scheduleSample();
+        } else {
+            // Dormant frames still remember the normal rect they would
+            // restore to if "Fullscreen to Window" is turned on later.
+            this._layout();
+        }
 
         console.log(`[ssd-frame-shell] ${this._chromeOnly ? 'csd frame' : 'decorate'} ` +
             `${win.get_id()} ` +
             `"${this._title()}" tag=${win.get_tag?.() ?? TAG_SSD} ` +
             `dialog=${this._isDialog} ` +
             `chrome=${this._chromeMode} scale=${this._scale} bar=${this.height}`);
+    }
 
-        // The titlebar mirrors with Clutter's text direction. Log the
-        // allocated sides once, so a test can check that the controls moved
-        // to the left in RTL.
-        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
-            const view = this._view;
-            if (this._destroyed || !view?.titlebar || !view.controls)
+    /** Connect titlebar press handlers once the view tree exists. */
+    _connectBarHandlers() {
+        if (this._barHandlersConnected || !this._view)
+            return;
+        this._barHandlersConnected = true;
+        for (const actor of [this._view.startBox, this._view.dragBox,
+            this._view.endBox, this._view.titlePill,
+            this._view.controlsPill, this._view.titlebar]) {
+            if (actor) {
+                actor.connect('button-press-event',
+                    (_actor, event) => this._dragController.onBarPress(event));
+            }
+        }
+    }
+
+    /**
+     * Build the full CSD mode tree when "Fullscreen to Window" first turns
+     * on. A dormant CSD frame only owns its root actor and title label.
+     */
+    _activateChromeView() {
+        if (!this._dormantView || !this._view)
+            return;
+        this._dormantView = false;
+        this._view.build();
+        this._connectBarHandlers();
+        this._titlebarWidth = 0;
+        this._applyControlLayout();
+        this._mode?.build(this._modeCtx);
+        this._stylist?.invalidateTitlebar();
+        this._stylist?.invalidateShadow();
+        this._layoutSignature = null;
+        this._syncSignature = null;
+        this._lastLayout = null;
+        this._layoutRect = null;
+        this._cachedDecision = null;
+        this._applyTitlebarStyle();
+        this._applyFrameStyle();
+        this._syncFocus();
+    }
+
+    /**
+     * The titlebar mirrors with Clutter's text direction. Log the allocated
+     * sides once after a paint, so a test can check that the controls moved
+     * to the left in RTL.
+     */
+    _scheduleDirectionLog() {
+        if (this._directionLogged || this._directionLogId)
+            return;
+        this._directionLogId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250,
+            () => {
+                this._directionLogId = 0;
+                if (this._destroyed)
+                    return GLib.SOURCE_REMOVE;
+                const view = this._view;
+                if (!view?.titlebar || !view.controls)
+                    return GLib.SOURCE_REMOVE;
+                this._directionLogged = true;
+                this._logDirection();
                 return GLib.SOURCE_REMOVE;
-            const rtl = view.titlebar.get_text_direction() ===
-                Clutter.TextDirection.RTL;
-            console.log(`[ssd-frame-shell] direction ${win.get_id()} ` +
-                `${rtl ? 'rtl' : 'ltr'} controls-x=${Math.round(view.controls.x)} ` +
-                `drag-x=${Math.round(view.dragBox.x)} width=${view.titlebar.width} ` +
-                `start=${view.startBox.width} drag=${view.dragBox.width} ` +
-                `end=${view.endBox.width} title=${view.title.width} ` +
-                `title-x=${Math.round(view.title.x)} icon=${view.icon.width}`);
-            return GLib.SOURCE_REMOVE;
-        });
+            });
+    }
+
+    /** Log the allocated titlebar direction. */
+    _logDirection() {
+        const view = this._view;
+        if (!view?.titlebar || !view.controls)
+            return;
+        const rtl = view.titlebar.get_text_direction() ===
+            Clutter.TextDirection.RTL;
+        console.log(`[ssd-frame-shell] direction ${this.win.get_id()} ` +
+            `${rtl ? 'rtl' : 'ltr'} controls-x=${Math.round(view.controls.x)} ` +
+            `drag-x=${Math.round(view.dragBox.x)} width=${view.titlebar.width} ` +
+            `start=${view.startBox.width} drag=${view.dragBox.width} ` +
+            `end=${view.endBox.width} title=${view.title.width} ` +
+            `title-x=${Math.round(view.title.x)} icon=${view.icon.width}`);
     }
 
     /**
@@ -594,6 +662,8 @@ export class Frame {
         this._invalidateDecision();
         if (this._chromeOnly && this._chromeActive !== this._windowFullscreen) {
             this._chromeActive = this._windowFullscreen;
+            if (this._chromeActive)
+                this._activateChromeView();
             if (this._chromeActive && this._hoverPollMode() &&
                 this._view?.actor?.visible) {
                 this._hoverController.start();
@@ -887,16 +957,22 @@ export class Frame {
         view.startBox.visible = true;
         view.endBox.visible = true;
         view.dragBox.visible = true;
-        view.capsuleLayer.visible = false;
-        view.titlePill.visible = false;
-        view.controlsPill.visible = false;
-        view.capsuleText.visible = false;
-        view.appLabel.visible = false;
+        if (view.capsuleLayer)
+            view.capsuleLayer.visible = false;
+        if (view.titlePill)
+            view.titlePill.visible = false;
+        if (view.controlsPill)
+            view.controlsPill.visible = false;
+        if (view.capsuleText)
+            view.capsuleText.visible = false;
+        if (view.appLabel)
+            view.appLabel.visible = false;
         if (view.icon)
             view.icon.visible = this._showIcon;
         view.title.visible = this._showTitle;
         view.title.x_align = Clutter.ActorAlign.CENTER;
-        view.appLabel.x_align = Clutter.ActorAlign.START;
+        if (view.appLabel)
+            view.appLabel.x_align = Clutter.ActorAlign.START;
         for (const button of view.buttons?.values() ?? [])
             button.visible = true;
         if (view.dragDots)
@@ -915,7 +991,7 @@ export class Frame {
             view.controls = controlsBox;
             return;
         }
-        const count = box => box.get_children()
+        const count = box => (box?.get_children?.() ?? [])
             .filter(child => child instanceof WindowControl).length;
         const startCount = count(view.startBox);
         const endCount = count(view.endBox);
@@ -929,7 +1005,7 @@ export class Frame {
         const view = this._view;
         if (!view)
             return 'end';
-        const count = box => box.get_children()
+        const count = box => (box?.get_children?.() ?? [])
             .filter(child => child instanceof WindowControl).length;
         return count(view.startBox) > count(view.endBox) ? 'start' : 'end';
     }
@@ -1767,6 +1843,10 @@ export class Frame {
             GLib.source_remove(this._restoreId);
             this._restoreId = 0;
         }
+        if (this._directionLogId) {
+            GLib.source_remove(this._directionLogId);
+            this._directionLogId = 0;
+        }
         if (this._constraint) {
             try {
                 this.win.remove_external_constraint(this._constraint);
@@ -1975,9 +2055,32 @@ export class Frame {
             chromeX - buffer.x, chromeY - buffer.y);
     }
 
+    /**
+     * Remember the last normal rect; it is the window a later fullscreen is
+     * pinned to. A dormant CSD frame still tracks it without building a view.
+     */
+    _rememberNormalRect(r, width = Math.max(1, r.width),
+        height = Math.max(1, r.height)) {
+        if (this.win.is_fullscreen() || this.win.minimized ||
+            this.win.is_maximized() ||
+            this.win.maximized_horizontally ||
+            this.win.maximized_vertically)
+            return;
+        this._normalRect = {x: r.x, y: r.y, width, height};
+        if (this._windowFullscreen)
+            this._windowRect = {...this._normalRect};
+    }
+
     _layout() {
         if (this._destroyed)
             return;
+        if (this._dormantView) {
+            this._withGeometryCache(() => {
+                const r = this._frameRect();
+                this._rememberNormalRect(r);
+            });
+            return;
+        }
         // Moving the client emits position-changed synchronously; without
         // this guard the nested layout would finish with the pre-move rect
         // and overwrite the corrected one.
@@ -2055,7 +2158,7 @@ export class Frame {
 
     _layoutOnce() {
         const view = this._view;
-        if (this._destroyed || !view)
+        if (this._destroyed || !view || this._dormantView)
             return;
         if (!this._geometryCache)
             return this._withGeometryCache(() => this._layoutOnce());
@@ -2064,16 +2167,7 @@ export class Frame {
         const height = Math.max(1, r.height);
         this._layoutRect = {x: r.x, y: r.y, width, height};
 
-        // Remember the last normal rect; it is the window a later fullscreen
-        // is pinned to.
-        if (!this.win.is_fullscreen() && !this.win.minimized &&
-            !this.win.is_maximized() &&
-            !this.win.maximized_horizontally &&
-            !this.win.maximized_vertically) {
-            this._normalRect = {x: r.x, y: r.y, width, height};
-            if (this._windowFullscreen)
-                this._windowRect = {...this._normalRect};
-        }
+        this._rememberNormalRect(r, width, height);
 
         // The titlebar height is configured in logical pixels; the stage is in
         // device pixels, so a fractional monitor scale changes both the bar and
@@ -2197,6 +2291,8 @@ export class Frame {
             {width, height, titlebarHidden});
         this._mode.apply(this._modeCtx);
         this._layoutPartition();
+        if (!view.resizeLayer)
+            view.ensureResizeLayer?.();
         this._resizeController.layout();
 
         if (this._effect) {
@@ -2272,10 +2368,12 @@ export class Frame {
         });
         this._hoverController?.invalidate();
         this._syncOverviewCloneSource();
+        if (!this._directionLogged && view.titlebar)
+            this._scheduleDirectionLog();
     }
 
     _syncFocus() {
-        if (this._destroyed || !this._view)
+        if (this._destroyed || !this._view || this._dormantView)
             return;
         const focused = Boolean(this.win.appears_focused);
         const opacity = this._stylist.applyFocus(this._view, this._themeStyle,
@@ -2450,6 +2548,15 @@ export class Frame {
         const view = this._view;
         if (!view)
             return;
+        if (this._dormantView) {
+            if (view.actor)
+                view.actor.visible = false;
+            view.chrome?.setVisible(false);
+            if (view.resizeLayer)
+                view.resizeLayer.visible = false;
+            this._visible = false;
+            return;
+        }
         this._withGeometryCache(() => {
             const signature = this._syncInputSignature(view);
             if (signature === this._syncSignature &&

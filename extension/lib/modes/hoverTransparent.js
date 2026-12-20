@@ -70,7 +70,8 @@ export class HoverTransparentMode extends ChromeMode {
         if (!view?.titlebar)
             return;
         const width = Number.isFinite(geometry.width) ? geometry.width :
-            Math.max(1, ctx.win?.get_frame_rect?.().width ?? 1);
+            Math.max(1, (ctx.frameRect ??
+                ctx.win?.get_frame_rect?.())?.width ?? 1);
         const barHeight = Number.isFinite(ctx.height) ? ctx.height : 0;
         const titlebarHidden = geometry.titlebarHidden ?? ctx.titlebarHidden;
         this._overlayBarGeometry = {x: 0, y: 0, width, height: barHeight};
@@ -134,7 +135,7 @@ export class HoverTransparentMode extends ChromeMode {
             this._close(ctx, true);
             return;
         }
-        const r = ctx.win.get_frame_rect();
+        const r = ctx.frameRect ?? ctx.win.get_frame_rect();
         const inside = x >= r.x && x < r.x + Math.max(1, r.width);
         if (this._overlayBarOpen) {
             const g = this._overlayBarGeometry;
@@ -160,7 +161,7 @@ export class HoverTransparentMode extends ChromeMode {
             ctx.titlebarHidden || this._overlayBarOpen ||
             this._overlayBarClosing)
             return;
-        const r = ctx.win.get_frame_rect();
+        const r = ctx.frameRect ?? ctx.win.get_frame_rect();
         this._overlayBarOpen = true;
         ctx.relayout(true);
         ctx.restack?.();

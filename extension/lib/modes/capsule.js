@@ -37,6 +37,8 @@ export class CapsuleMode extends ChromeMode {
         this._capsuleClosing = false;
         this._capsuleGeometry = null;
         this._capsuleHitRects = null;
+        this._capsuleMetrics = null;
+        this._capsuleMetricsKey = null;
         this._destroyed = false;
     }
 
@@ -220,13 +222,16 @@ export class CapsuleMode extends ChromeMode {
         if (!view?.titlebar)
             return;
         const scale = Number.isFinite(ctx.scale) ? ctx.scale : 1;
+        const frameRect = ctx.frameRect ?? ctx.win?.get_frame_rect?.();
         const width = Number.isFinite(geometry.width) ? geometry.width :
-            Math.max(1, ctx.win?.get_frame_rect?.().width ?? 1);
+            Math.max(1, frameRect?.width ?? 1);
         const height = Number.isFinite(geometry.height) ? geometry.height :
-            Math.max(1, ctx.win?.get_frame_rect?.().height ?? 1);
+            Math.max(1, frameRect?.height ?? 1);
         const titlebarHidden = geometry.titlebarHidden ?? ctx.titlebarHidden;
         const barHeight = Number.isFinite(ctx.height) ? ctx.height : 0;
         if (ctx.decision?.titlebarOverlayActive) {
+            this._capsuleMetrics = null;
+            this._capsuleMetricsKey = null;
             this._capsuleGeometry = {x: 0, y: 0, width, height: barHeight};
             this._capsuleHitRects = null;
             view.titlebar.visible = !titlebarHidden &&
@@ -242,8 +247,12 @@ export class CapsuleMode extends ChromeMode {
         });
         const margin = Math.max(2,
             Math.round(CAPSULE_SIDE_MARGIN * scale));
-        ctx.applyTitlebarStyle?.();
-        const metrics = this._capsuleWidths(ctx, view);
+        const key = this._capsuleInputKey(ctx, view);
+        const cacheHit = Boolean(this._capsuleMetrics) &&
+            this._sameCapsuleKey(key, this._capsuleMetricsKey);
+        if (!cacheHit)
+            ctx.applyTitlebarStyle?.();
+        const metrics = this._capsuleWidths(ctx, view, key);
         const pillHeight = metrics.height;
         const available = Math.max(1, width - 2 * margin);
         const gap = Math.round(CAPSULE_GAP * scale);
@@ -283,13 +292,98 @@ export class CapsuleMode extends ChromeMode {
     }
 
     /**
+     * All inputs that affect the pill's natural size or the titlebar style.
+     * Object references cover parsed theme/system styles and sampled colours;
+     * primitives cover text, actor visibility, icon size, scale, controls,
+     * window flags and theme/style revisions. Two equal keys mean the cached
+     * measurement and style pass are still current.
+     */
+    _capsuleInputKey(ctx, view) {
+        const style = ctx?.style ?? {};
+        const windowState = ctx?.window ?? {};
+        const config = ctx?.config ?? {};
+        const decision = ctx?.decision;
+        const icon = view?.icon;
+        const iconSize = icon?.icon_size ?? icon?.get_icon_size?.() ?? 0;
+        const buttons = [];
+        for (const [name, button] of view?.buttons ?? []) {
+            buttons.push(`${name}:${button?.visible ? 1 : 0}:` +
+                `${button?._control ?? ''}:` +
+                `${button?._decorationSide ?? ''}:` +
+                `${button?._hover ? 1 : 0}:` +
+                `${button?._active ? 1 : 0}:` +
+                `${button?._backdrop ? 1 : 0}:` +
+                `${button?._maximized ? 1 : 0}`);
+        }
+        return [
+            style.themeStyle ?? null,
+            style.systemStyle ?? null,
+            style.contentColors ?? null,
+            style.themeMode ?? '',
+            style.shadow ?? null,
+            style.backdropShadow ?? null,
+            style.contrastShadow ?? null,
+            style.contrastBackdropShadow ?? null,
+            Number.isFinite(ctx?.styleVersion) ? ctx.styleVersion : -1,
+            Number.isFinite(ctx?.themeVersion) ? ctx.themeVersion : -1,
+            Number.isFinite(ctx?.colorVersion) ? ctx.colorVersion : -1,
+            Number.isFinite(ctx?.scale) ? ctx.scale : 1,
+            this._themeScale(ctx),
+            this._controlSpacing(ctx),
+            Number.isFinite(ctx?.height) ? ctx.height : 0,
+            Number.isFinite(ctx?.borderWidth) ? ctx.borderWidth : -1,
+            ctx?.overlay ? 1 : 0,
+            ctx?.titlebarHidden ? 1 : 0,
+            ctx?.win?.appears_focused ? 1 : 0,
+            windowState.maximized ? 1 : 0,
+            windowState.minimized ? 1 : 0,
+            windowState.fullscreen ? 1 : 0,
+            windowState.maximizedHorizontally ? 1 : 0,
+            windowState.maximizedVertically ? 1 : 0,
+            decision?.floatingBar ? 1 : 0,
+            decision?.titlebarOverlayActive ? 1 : 0,
+            decision?.compactMode ? 1 : 0,
+            decision?.square ? 1 : 0,
+            decision?.flatTitlebar ? 1 : 0,
+            (config.showIcon ?? true) ? 1 : 0,
+            (config.showTitle ?? true) ? 1 : 0,
+            (config.autoColors ?? false) ? 1 : 0,
+            view?.titlebar?.get_text_direction?.() ?? '',
+            String(view?.title?.text ??
+                view?.title?.clutter_text?.text ?? ''),
+            view?.title?.visible ? 1 : 0,
+            String(view?.appLabel?.text ?? ''),
+            view?.appLabel?.visible ? 1 : 0,
+            icon?.visible ? 1 : 0,
+            iconSize,
+            Array.isArray(ctx?.radii) ? ctx.radii.join(',') : '',
+            ctx?.rtl ? 1 : 0,
+            buttons.join(','),
+        ];
+    }
+
+    _sameCapsuleKey(a, b) {
+        if (!a || !b || a.length !== b.length)
+            return false;
+        for (let i = 0; i < a.length; i++) {
+            if (!Object.is(a[i], b[i]))
+                return false;
+        }
+        return true;
+    }
+
+    /**
      * Natural metrics of the two hover-capsule pills. Measure the children
      * rather than the pills: a pill already given a manual size reports that
      * size back from get_preferred_width(), which would freeze a stale width.
      * The title pill is icon + title over application name, with the text
      * stack capped at CAPSULE_TITLE_MAX_WIDTH and its own fixed padding.
      */
-    _capsuleWidths(ctx, view) {
+    _capsuleWidths(ctx, view, key = null) {
+        const inputKey = key ?? this._capsuleInputKey(ctx, view);
+        if (this._capsuleMetrics &&
+            this._sameCapsuleKey(inputKey, this._capsuleMetricsKey))
+            return this._capsuleMetrics;
         const padH = CAPSULE_PAD_X * 2;
         const padV = CAPSULE_PAD_Y * 2;
         const buttonGap = this._controlSpacing(ctx);
@@ -348,11 +442,13 @@ export class CapsuleMode extends ChromeMode {
         // independent of the theme's titlebar strip height.
         const height = Math.ceil(Math.max(1, desiredH) * prefScale);
 
-        return {
+        this._capsuleMetricsKey = inputKey;
+        this._capsuleMetrics = {
             titleWidth: Math.ceil(Math.max(1, title) * prefScale),
             controlsWidth: Math.ceil(Math.max(1, controls) * prefScale),
             height,
         };
+        return this._capsuleMetrics;
     }
 
     _controlSpacing(ctx) {
@@ -386,6 +482,8 @@ export class CapsuleMode extends ChromeMode {
         this._capsuleClosing = false;
         this._capsuleGeometry = null;
         this._capsuleHitRects = null;
+        this._capsuleMetrics = null;
+        this._capsuleMetricsKey = null;
         try {
             ctx?.view?.titlebar?.remove_transition?.('opacity');
         } catch (_e) {
@@ -401,14 +499,14 @@ export class CapsuleMode extends ChromeMode {
         if (this._destroyed || !ctx || ctx.destroyed || ctx.closing ||
             ctx.dragging || this._capsuleClosing)
             return;
-        if (!ctx.decision?.floatingBar &&
-            !ctx.decision?.titlebarOverlayActive)
+        const decision = ctx.decision;
+        if (!decision?.floatingBar && !decision?.titlebarOverlayActive)
             return;
         if (ctx.titlebarHidden) {
             this._close(ctx, true);
             return;
         }
-        const r = ctx.win.get_frame_rect();
+        const r = ctx.frameRect ?? ctx.win.get_frame_rect();
         const inside = x >= r.x && x < r.x + Math.max(1, r.width);
         const frameActor = ctx.view?.actor;
         const g = this._capsuleGeometry;
@@ -445,7 +543,7 @@ export class CapsuleMode extends ChromeMode {
         if (this._destroyed || !ctx || ctx.destroyed ||
             ctx.titlebarHidden || this._capsuleOpen || this._capsuleClosing)
             return;
-        const r = ctx.win.get_frame_rect();
+        const r = ctx.frameRect ?? ctx.win.get_frame_rect();
         this._capsuleOpen = true;
         ctx.relayout(true);
         // The compact frame sits under the client while its pills are hidden;

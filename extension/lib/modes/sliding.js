@@ -115,7 +115,8 @@ export class SlidingMode extends ChromeMode {
         if (view.actor && !view.actor.clip_to_allocation)
             view.actor.clip_to_allocation = true;
         if (view.titlebar) {
-            if (!ctx.decision.titlebarOverlayActive) {
+            const decision = ctx.decision;
+            if (!decision.titlebarOverlayActive) {
                 const visible = !ctx.titlebarHidden &&
                     (this._slidingOpen || this._slideClosing);
                 if (view.titlebar.visible !== visible)
@@ -157,7 +158,7 @@ export class SlidingMode extends ChromeMode {
                 this._closeSlide(ctx, true);
             return;
         }
-        const r = ctx.win.get_frame_rect();
+        const r = ctx.frameRect ?? ctx.win.get_frame_rect();
         const inside = x >= r.x && x < r.x + Math.max(1, r.width);
         if (this._slidingOpen) {
             const height = ctx.height;
@@ -177,7 +178,7 @@ export class SlidingMode extends ChromeMode {
         const view = ctx.view;
         if (!view?.titlebar)
             return;
-        const r = ctx.win.get_frame_rect();
+        const r = ctx.frameRect ?? ctx.win.get_frame_rect();
         this._slidingOpen = true;
         ctx.relayout(true);
         const animated = ctx.animationsEnabled;

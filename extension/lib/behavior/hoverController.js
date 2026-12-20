@@ -1,17 +1,69 @@
-// Hover polling and pointer dispatch for one frame.
+// Hover polling and pointer dispatch for frames.
 //
-// Watches the pointer on a 50 ms timer while the active chrome mode needs
-// hover input. The active mode gets the first chance to consume the pointer
-// through onPointer(); otherwise the fallback transparent overlay bar (used
-// by fixed-bar modes when the window is fullscreen into its own rect) opens
-// or closes at the window's top edge. The mode files keep the open/close
-// state transitions themselves.
+// One shared 50 ms timer watches the pointer while any active frame needs
+// hover input. A frame only joins the loop while its chrome mode needs
+// hover polling and its actor is visible. The timer reads the pointer once
+// and skips stationary windows unless a layout/state change marked them
+// dirty, so an idle desktop does not repeat expensive per-window work every
+// tick. The active mode gets the first chance to consume the pointer through
+// onPointer(); otherwise the fallback transparent overlay bar (used by
+// fixed-bar modes when the window is fullscreen into its own rect) opens or
+// closes at the window's top edge. The mode files keep the open/close state
+// transitions themselves.
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 
 const HOVER_POLL_MS = 50;
 const FADE_MS = 120;
+
+const activeControllers = new Set();
+let pollTimerId = 0;
+let lastPointerX = null;
+let lastPointerY = null;
+
+function ensurePollTimer() {
+    if (pollTimerId || activeControllers.size === 0)
+        return;
+    pollTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, HOVER_POLL_MS,
+        () => {
+            if (activeControllers.size === 0) {
+                pollTimerId = 0;
+                lastPointerX = null;
+                lastPointerY = null;
+                return GLib.SOURCE_REMOVE;
+            }
+            const [x, y] = global.get_pointer();
+            const moved = lastPointerX !== x || lastPointerY !== y;
+            lastPointerX = x;
+            lastPointerY = y;
+            for (const controller of [...activeControllers]) {
+                if (controller._destroyed || controller._isDestroyed()) {
+                    controller.stop();
+                    continue;
+                }
+                controller._poll(x, y, moved);
+            }
+            if (activeControllers.size === 0) {
+                pollTimerId = 0;
+                lastPointerX = null;
+                lastPointerY = null;
+                return GLib.SOURCE_REMOVE;
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
+}
+
+function stopPollTimerIfIdle() {
+    if (activeControllers.size > 0)
+        return;
+    if (pollTimerId) {
+        GLib.source_remove(pollTimerId);
+        pollTimerId = 0;
+    }
+    lastPointerX = null;
+    lastPointerY = null;
+}
 
 export class HoverController {
     /**
@@ -20,6 +72,7 @@ export class HoverController {
      * @param {() => object} options.getView live FrameView getter
      * @param {() => object} options.getMode active mode instance getter
      * @param {() => object} options.getModeCtx live mode context getter
+     * @param {() => object} options.getRect cached frame rect getter
      * @param {() => boolean} options.isDestroyed whether the frame is gone
      * @param {() => boolean} options.isClosing whether the window is closing
      * @param {() => boolean} options.isDragging whether a titlebar drag is on
@@ -36,6 +89,8 @@ export class HoverController {
         this._getView = options.getView ?? (() => null);
         this._getMode = options.getMode ?? (() => null);
         this._getModeCtx = options.getModeCtx ?? (() => null);
+        this._getRect = options.getRect ??
+            (() => this._win.get_frame_rect());
         this._isDestroyed = options.isDestroyed ?? (() => false);
         this._isClosing = options.isClosing ?? (() => false);
         this._isDragging = options.isDragging ?? (() => false);
@@ -48,7 +103,9 @@ export class HoverController {
             options.animationsEnabled ?? (() => true);
         this._relayout = options.relayout ?? (() => {});
         this._restack = options.restack ?? (() => {});
-        this._timerId = 0;
+        this._active = false;
+        this._dirty = true;
+        this._wasDragging = false;
         // Fallback transparent overlay bar for modes that do not consume the
         // pointer themselves (fullscreen to window in the fixed-bar modes).
         this._overlayBarOpen = false;
@@ -57,34 +114,56 @@ export class HoverController {
         this._destroyed = false;
     }
 
-    /** Start the 50 ms pointer poll when the current mode wants it. */
+    /** Start polling when the current mode needs it. */
     start() {
-        if (this._timerId || this._destroyed || !this._isHoverPollMode())
+        if (this._active || this._destroyed || !this._isHoverPollMode())
             return;
-        this._timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
-            HOVER_POLL_MS, () => {
-                if (this._destroyed || this._isDestroyed()) {
-                    this._timerId = 0;
-                    return GLib.SOURCE_REMOVE;
-                }
-                if (this._isHoverPollMode() &&
-                    this._getView()?.actor?.visible) {
-                    const [x, y] = global.get_pointer();
-                    const consumed = this._getMode()?.onPointer(
-                        this._getModeCtx(), x, y);
-                    if (!consumed)
-                        this._updateOverlayBar(x, y);
-                }
-                return GLib.SOURCE_CONTINUE;
-            });
+        this._active = true;
+        this._dirty = true;
+        activeControllers.add(this);
+        ensurePollTimer();
     }
 
-    /** Stop the pointer poll, if running. */
+    /** Stop participating in the shared pointer poll, if running. */
     stop() {
-        if (!this._timerId)
+        if (!this._active)
             return;
-        GLib.source_remove(this._timerId);
-        this._timerId = 0;
+        this._active = false;
+        activeControllers.delete(this);
+        stopPollTimerIfIdle();
+    }
+
+    /**
+     * The window's layout or state changed, so the next tick has to evaluate
+     * the pointer even when it has not moved since the previous tick.
+     */
+    invalidate() {
+        if (this._active)
+            this._dirty = true;
+    }
+
+    /** One shared-timer tick for this frame. */
+    _poll(x, y, moved) {
+        if (this._destroyed || this._isDestroyed()) {
+            this.stop();
+            return;
+        }
+        const dragging = this._isDragging();
+        if (dragging !== this._wasDragging) {
+            this._wasDragging = dragging;
+            if (!dragging)
+                this._dirty = true;
+        }
+        if (!this._active || (!moved && !this._dirty))
+            return;
+        const view = this._getView();
+        if (!this._isHoverPollMode() || !view?.actor?.visible)
+            return;
+        this._dirty = false;
+        const consumed = this._getMode()?.onPointer(
+            this._getModeCtx(), x, y);
+        if (!consumed)
+            this._updateOverlayBar(x, y);
     }
 
     /** Close any open mode transition at once, without animation. */
@@ -167,7 +246,7 @@ export class HoverController {
             this._closeOverlayBar(true);
             return;
         }
-        const r = this._win.get_frame_rect();
+        const r = this._getRect();
         const inside = x >= r.x && x < r.x + Math.max(1, r.width);
         if (this._overlayBarOpen) {
             const g = this._overlayBarGeometry;
@@ -193,7 +272,7 @@ export class HoverController {
             this._isTitlebarHidden() || this._overlayBarOpen ||
             this._overlayBarClosing)
             return;
-        const r = this._win.get_frame_rect();
+        const r = this._getRect();
         this._overlayBarOpen = true;
         this._relayout(true);
         this._restack();

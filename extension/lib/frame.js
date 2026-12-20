@@ -134,6 +134,11 @@ export class Frame {
         // rect, monitor scale, work area and FrameDecision instead of
         // querying Mutter and recomputing the decision for every helper.
         this._geometryCache = null;
+        // Spatial decision and frame rectangle last produced by a layout or
+        // state pass. Pointer ticks read these instead of recomputing the
+        // decision or asking Mutter for the rect on every 50 ms poll.
+        this._cachedDecision = null;
+        this._layoutRect = null;
         this._layoutSignature = null;
         this._syncSignature = null;
         this._styleVersion = 0;
@@ -232,12 +237,14 @@ export class Frame {
             getView: () => this._view,
             getMode: () => this._mode,
             getModeCtx: () => this._modeCtx,
+            getRect: () => this._cachedFrameRect(),
             isDestroyed: () => this._destroyed,
             isClosing: () => this._closing,
             isDragging: () => Boolean(this._dragController?.dragging),
-            isHoverPollMode: () => this._hoverPollMode(),
-            isTitlebarOverlayActive: () => this._titlebarOverlayActive(),
-            isTitlebarHidden: () => this._titlebarHidden(),
+            isHoverPollMode: () => this._currentDecision().hoverPollMode,
+            isTitlebarOverlayActive: () =>
+                this._currentDecision().titlebarOverlayActive,
+            isTitlebarHidden: () => this._currentDecision().titlebarHidden,
             getScale: () => this._scale,
             animationsEnabled: () => this._animationsEnabled(),
             relayout: force => {
@@ -399,7 +406,8 @@ export class Frame {
         this._layout();
         this._syncFocus();
         this.sync();
-        if (this._chromeActive)
+        if (this._chromeActive && this._hoverPollMode() &&
+            this._view?.actor?.visible)
             this._hoverController.start();
         if (this._autoColors)
             this._sampler.scheduleSample();
@@ -485,7 +493,19 @@ export class Frame {
                 return frame._geometryState();
             },
             get decision() {
-                return frame._decision();
+                return frame._cachedDecision ?? frame._decision();
+            },
+            get frameRect() {
+                return frame._cachedFrameRect();
+            },
+            get styleVersion() {
+                return frame._styleVersion;
+            },
+            get themeVersion() {
+                return frame._themeVersion;
+            },
+            get colorVersion() {
+                return frame._colorVersion;
             },
             get destroyed() {
                 return frame._destroyed;
@@ -576,7 +596,8 @@ export class Frame {
         this._invalidateDecision();
         if (this._chromeOnly && this._chromeActive !== this._windowFullscreen) {
             this._chromeActive = this._windowFullscreen;
-            if (this._chromeActive) {
+            if (this._chromeActive && this._hoverPollMode() &&
+                this._view?.actor?.visible) {
                 this._hoverController.start();
             } else {
                 this._hoverController.closeOverlayBar(true);
@@ -658,6 +679,7 @@ export class Frame {
     }
 
     _onGrabOpEnd() {
+        this._hoverController?.invalidate();
         if (!this._topResizeActive)
             return;
         this._topResizeActive = false;
@@ -1263,6 +1285,7 @@ export class Frame {
 
     /** The window rect moved/resized or a monitor changed. */
     _invalidateGeometryCache() {
+        this._cachedDecision = null;
         const cache = this._geometryCache;
         if (!cache)
             return;
@@ -1279,6 +1302,7 @@ export class Frame {
     _invalidateDecision() {
         if (this._geometryCache)
             this._geometryCache.decision = null;
+        this._cachedDecision = null;
     }
 
     _frameRect() {
@@ -1288,6 +1312,24 @@ export class Frame {
         if (!cache.rect)
             cache.rect = this.win.get_frame_rect();
         return cache.rect;
+    }
+
+    /**
+     * The frame rectangle as of the last layout. Pointer polling uses this
+     * snapshot; only a frame that has never laid out falls back to Mutter.
+     */
+    _cachedFrameRect() {
+        if (this._layoutRect)
+            return this._layoutRect;
+        const cache = this._geometryCache;
+        if (cache?.rect)
+            return cache.rect;
+        return this.win.get_frame_rect();
+    }
+
+    /** Current spatial decision without recomputing it on every pointer tick. */
+    _currentDecision() {
+        return this._cachedDecision ?? this._decision(true);
     }
 
     _bufferRect() {
@@ -1309,14 +1351,19 @@ export class Frame {
     _decision(spatial = false) {
         const cache = this._geometryCache;
         if (cache) {
-            if (!cache.decision)
+            if (!cache.decision) {
                 cache.decision = computeFrameDecision(
                     this._spatialGeometryState());
+                this._cachedDecision = cache.decision;
+            }
             return cache.decision;
         }
-        return computeFrameDecision(spatial
+        const decision = computeFrameDecision(spatial
             ? this._spatialGeometryState()
             : this._geometryState());
+        if (spatial)
+            this._cachedDecision = decision;
+        return decision;
     }
 
     _spatialGeometryState(extra = {}) {
@@ -1523,7 +1570,7 @@ export class Frame {
         this._layout();
         this.restack();
         this.sync();
-        if (this._hoverPollMode())
+        if (this._hoverPollMode() && this._view?.actor?.visible)
             this._hoverController.start();
         else
             this._hoverController.stop();
@@ -2017,6 +2064,7 @@ export class Frame {
         const r = this._frameRect();
         const width = Math.max(1, r.width);
         const height = Math.max(1, r.height);
+        this._layoutRect = {x: r.x, y: r.y, width, height};
 
         // Remember the last normal rect; it is the window a later fullscreen
         // is pinned to.
@@ -2217,6 +2265,7 @@ export class Frame {
         this._layoutSignature = this._layoutInputSignature({
             rect: r, width, height, buffer, decision: this._decision(),
         });
+        this._hoverController?.invalidate();
         this._syncOverviewCloneSource();
     }
 

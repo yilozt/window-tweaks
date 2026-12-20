@@ -28,7 +28,11 @@ import {CsdRounderFeature} from './features/csdRounder.js';
 import {OverviewMirrorFeature} from './features/overviewMirror.js';
 import {WorkspaceAnimationFeature} from './features/workspaceAnimation.js';
 
-const POLL_MS = 150;
+// Window state, geometry, focus, tag and workspace changes are signal-driven.
+// The poll is a slow safety net for untagged windows and missed state, not a
+// per-150 ms full sync/layout/restack of every managed window.
+const POLL_MS = 1000;
+const FALLBACK_SYNC_TICKS = 2;
 const TAG_TIMEOUT_US = 5_000_000;
 const RULE_CHROME_MODES = new Set(['always', 'border', 'sliding', 'capsule']);
 const FEATURE_CLASSES = [
@@ -251,6 +255,7 @@ export class FrameTracker {
         this._watched = new Set();
         this._seenAt = new Map();
         this._skipped = new Set();
+        this._pollTicks = 0;
         this._layout = this._readLayout();
         this._context = new TrackerContext({
             settings: this._settings,
@@ -539,20 +544,26 @@ export class FrameTracker {
             }
         }
         this._context.poll();
-        this._syncAll();
+        // Normal state changes are handled by their signals; sync and
+        // restack only as slow anomaly fallbacks. Managed frames do not get
+        // an unconditional layout/stack scan on every poll tick.
+        const tick = ++this._pollTicks;
+        if (tick % FALLBACK_SYNC_TICKS === 0)
+            this._syncAll({restack: false});
     }
 
-    _syncAll() {
+    _syncAll({restack = true} = {}) {
+        const canRestack = restack && !Main.overview.visible;
         for (const frame of this._frames.values()) {
             frame.sync();
             // Window actors are reparented during the overview transition;
             // put the frame back under its client once they return.
-            if (!Main.overview.visible)
+            if (canRestack)
                 frame.restack();
         }
         for (const frame of this._csdFrames?.values() ?? []) {
             frame.sync();
-            if (!Main.overview.visible)
+            if (canRestack)
                 frame.restack();
         }
         this._context.syncAll();

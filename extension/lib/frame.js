@@ -129,6 +129,16 @@ export class Frame {
         this._destroyed = false;
         this._closing = false;
         this._overlay = false;
+        this._visible = false;
+        // One synchronous sync/layout round reuses its window rect, buffer
+        // rect, monitor scale, work area and FrameDecision instead of
+        // querying Mutter and recomputing the decision for every helper.
+        this._geometryCache = null;
+        this._layoutSignature = null;
+        this._syncSignature = null;
+        this._styleVersion = 0;
+        this._themeVersion = 0;
+        this._colorVersion = 0;
         // A CSD window has its own chrome; the extension only draws a
         // hover capsule while "fullscreen to window" mode is on. The frame is
         // created dormant (no actors shown, no content effect) and becomes
@@ -197,6 +207,8 @@ export class Frame {
             isVisible: () => Boolean(this._view?.actor?.visible),
             isClosing: () => this._closing,
             onPalette: (palette, changed) => {
+                if (changed)
+                    this._colorVersion++;
                 this._contentColors = palette;
                 if (!changed || this._destroyed)
                     return;
@@ -334,8 +346,15 @@ export class Frame {
         win.connectObject(
             'position-changed', () => this._layout(),
             'size-changed', () => this._layout(),
-            'notify::title', () => this._view.title.set_text(this._title()),
-            'notify::appears-focused', () => this._syncFocus(),
+            'notify::title', () => {
+                this._view.title.set_text(this._title());
+                this._layoutSignature = null;
+                this._layout();
+            },
+            'notify::appears-focused', () => {
+                this._syncFocus();
+                this.sync();
+            },
             'notify::minimized', () => this.sync(),
             'notify::fullscreen', () => this._onFullscreenChanged(),
             'notify::maximized-horizontally', () => this.sync(),
@@ -465,7 +484,7 @@ export class Frame {
                 return frame._geometryState();
             },
             get decision() {
-                return computeFrameDecision(frame._geometryState());
+                return frame._decision();
             },
             get destroyed() {
                 return frame._destroyed;
@@ -553,6 +572,7 @@ export class Frame {
         if (this._destroyed || Boolean(enabled) === this._windowFullscreen)
             return;
         this._windowFullscreen = Boolean(enabled);
+        this._invalidateDecision();
         if (this._chromeOnly && this._chromeActive !== this._windowFullscreen) {
             this._chromeActive = this._windowFullscreen;
             if (this._chromeActive) {
@@ -649,8 +669,10 @@ export class Frame {
         const rect = this._windowRect;
         if (!rect || this._destroyed || this._closing)
             return;
+        this._invalidateGeometryCache();
         this.win.move_resize_frame(true, rect.x, rect.y,
             rect.width, rect.height);
+        this._invalidateGeometryCache();
     }
 
     /** The rect the constraint enforces, clamped to the window's work area. */
@@ -760,7 +782,9 @@ export class Frame {
             this._windowRect.y = y;
             this._windowRectDirty = true;
         }
+        this._invalidateGeometryCache();
         this.win.move_frame(true, x, y);
+        this._invalidateGeometryCache();
     }
 
     _resizeFrame(x, y, width, height) {
@@ -768,7 +792,9 @@ export class Frame {
             this._windowRect = {x, y, width, height};
             this._windowRectDirty = true;
         }
+        this._invalidateGeometryCache();
         this.win.move_resize_frame(true, x, y, width, height);
+        this._invalidateGeometryCache();
     }
 
     /**
@@ -907,18 +933,18 @@ export class Frame {
     /** Plain style inputs shared by the view/stylist layer. */
     _styleState(extra = {}) {
         const win = this.win;
+        const decision = this._decision();
         return {
             winId: win?.get_id?.() ?? 0,
             themeMode: this._themeMode,
             systemStyle: this._systemStyle,
             focused: Boolean(win?.appears_focused),
             maximized: Boolean(win?.is_maximized?.()),
-            compactMode: this._compactMode(),
-            capsuleMode: computeFrameDecision(
-                this._geometryState()).capsuleMode,
-            floatingBar: this._floatingBar(),
-            flatTitlebar: this._flatTitlebar(),
-            titlebarOverlayActive: this._titlebarOverlayActive(),
+            compactMode: decision.compactMode,
+            capsuleMode: decision.capsuleMode,
+            floatingBar: decision.floatingBar,
+            flatTitlebar: decision.flatTitlebar,
+            titlebarOverlayActive: decision.titlebarOverlayActive,
             overlay: this._overlay,
             autoColors: this._autoColors,
             showIcon: this._showIcon,
@@ -988,6 +1014,7 @@ export class Frame {
         if (this._destroyed)
             return;
         this._userStyle = style;
+        this._styleVersion++;
         this._themeStyle = mergeChromeStyles(this._baseStyle, style);
         const theme = this._themeStyle;
         const radius = theme?.radius;
@@ -1129,9 +1156,91 @@ export class Frame {
         };
     }
 
+    /**
+     * Run one synchronous state/layout pass with a shared geometry snapshot.
+     * Nested passes reuse the outer snapshot; it is dropped before returning
+     * to the event loop, so no window state can leak across signals.
+     */
+    _withGeometryCache(fn) {
+        if (this._geometryCache)
+            return fn();
+        this._geometryCache = {
+            rect: null,
+            bufferRect: null,
+            monitor: undefined,
+            scale: null,
+            workAreas: new Map(),
+            monitorAt: new Map(),
+            decision: null,
+        };
+        try {
+            return fn();
+        } finally {
+            this._geometryCache = null;
+        }
+    }
+
+    /** The window rect moved/resized or a monitor changed. */
+    _invalidateGeometryCache() {
+        const cache = this._geometryCache;
+        if (!cache)
+            return;
+        cache.rect = null;
+        cache.bufferRect = null;
+        cache.monitor = undefined;
+        cache.scale = null;
+        cache.workAreas.clear();
+        cache.monitorAt.clear();
+        cache.decision = null;
+    }
+
+    /** Only a decision input (overlay, square, scale, mode) changed. */
+    _invalidateDecision() {
+        if (this._geometryCache)
+            this._geometryCache.decision = null;
+    }
+
+    _frameRect() {
+        const cache = this._geometryCache;
+        if (!cache)
+            return this.win.get_frame_rect();
+        if (!cache.rect)
+            cache.rect = this.win.get_frame_rect();
+        return cache.rect;
+    }
+
+    _bufferRect() {
+        const cache = this._geometryCache;
+        if (!cache)
+            return this.win.get_buffer_rect();
+        if (!cache.bufferRect)
+            cache.bufferRect = this.win.get_buffer_rect();
+        return cache.bufferRect;
+    }
+
+    /**
+     * The FrameDecision for the current state. Inside a cache round the full
+     * spatial decision is computed once and shared by every mode, style and
+     * geometry helper (the non-spatial fields are identical). Outside a round
+     * a caller that only needs spatial-independent flags keeps the old cheap
+     * snapshot without touching the work area.
+     */
+    _decision(spatial = false) {
+        const cache = this._geometryCache;
+        if (cache) {
+            if (!cache.decision)
+                cache.decision = computeFrameDecision(
+                    this._spatialGeometryState());
+            return cache.decision;
+        }
+        return computeFrameDecision(spatial
+            ? this._spatialGeometryState()
+            : this._geometryState());
+    }
+
     _spatialGeometryState(extra = {}) {
         return this._geometryState({
-            rect: this.win.get_frame_rect(),
+            rect: this._frameRect(),
             workArea: this._workArea(),
             ...extra,
         });
@@ -1143,7 +1252,7 @@ export class Frame {
      * rounded corners over the content, and the capsule pill is always round.
      */
     _flatTitlebar() {
-        return computeFrameDecision(this._geometryState()).flatTitlebar;
+        return this._decision().flatTitlebar;
     }
 
     /**
@@ -1154,7 +1263,7 @@ export class Frame {
      * still fills a normal window and keeps the rounded corners.
      */
     _squareState() {
-        return computeFrameDecision(this._geometryState()).square;
+        return this._decision().square;
     }
 
     /**
@@ -1164,7 +1273,7 @@ export class Frame {
      * over it. A top/bottom split keeps the vertical flag and its bar.
      */
     _sideTiled() {
-        return computeFrameDecision(this._geometryState()).sideTiled;
+        return this._decision().sideTiled;
     }
 
     /**
@@ -1175,8 +1284,7 @@ export class Frame {
      * setting Mutter's tile flags.
      */
     _titlebarHidden() {
-        return computeFrameDecision(
-            this._spatialGeometryState()).titlebarHidden;
+        return this._decision(true).titlebarHidden;
     }
 
     /**
@@ -1185,8 +1293,7 @@ export class Frame {
      * it there with move_resize_frame instead of Mutter's tile state.
      */
     _flushBottom() {
-        return computeFrameDecision(
-            this._spatialGeometryState()).flushBottom;
+        return this._decision(true).flushBottom;
     }
 
     /** Corner radii of the frame actor and its shadow layers, in logical px. */
@@ -1215,7 +1322,7 @@ export class Frame {
 
     /** The titlebar is drawn above the client and can change height. */
     _barAbove() {
-        return computeFrameDecision(this._geometryState()).barAbove;
+        return this._decision().barAbove;
     }
 
     /**
@@ -1224,8 +1331,7 @@ export class Frame {
      * both use this geometry.
      */
     _titlebarOverlayActive() {
-        return computeFrameDecision(
-            this._geometryState()).titlebarOverlayActive;
+        return this._decision().titlebarOverlayActive;
     }
 
     /**
@@ -1233,7 +1339,7 @@ export class Frame {
      * titlebar into two floating pills with their own edge and radius.
      */
     _floatingBar() {
-        return computeFrameDecision(this._geometryState()).floatingBar;
+        return this._decision().floatingBar;
     }
 
     /**
@@ -1242,11 +1348,11 @@ export class Frame {
      * Compact border mode reserves a slim titlebar strip like always.
      */
     _compactMode() {
-        return computeFrameDecision(this._geometryState()).compactMode;
+        return this._decision().compactMode;
     }
 
     _hoverPollMode() {
-        return computeFrameDecision(this._geometryState()).hoverPollMode;
+        return this._decision().hoverPollMode;
     }
 
     /**
@@ -1288,6 +1394,7 @@ export class Frame {
         }
         this._chromeMode = next;
         this._mode = getMode(next).create(this._modeCtx);
+        this._invalidateDecision();
         const view = this._view;
         const viewTitlebar = view?.titlebar;
         if (view)
@@ -1295,6 +1402,7 @@ export class Frame {
         const newHeight = Math.round(this._logicalBarHeight() * this._scale);
         const deltaHeight = newHeight - oldHeight;
         this.height = newHeight;
+        this._invalidateDecision();
         this._applyControlLayout();
         const noStrip = this._compactMode() || this._titlebarOverlayActive();
         view?.setBorderClass(this._compactMode());
@@ -1303,7 +1411,7 @@ export class Frame {
                 viewTitlebar.visible = false;
             if (this.reserved && !this._overlay && !this._squareState() &&
                 !this._windowFullActive() && !this.win.minimized) {
-                const r = this.win.get_frame_rect();
+                const r = this._frameRect();
                 this._moveFrame(r.x, r.y - oldHeight);
             }
             this.reserved = false;
@@ -1313,7 +1421,7 @@ export class Frame {
             if (this.reserved) {
                 if (deltaHeight !== 0 && this._barAbove() &&
                     !this.win.minimized) {
-                    const r = this.win.get_frame_rect();
+                    const r = this._frameRect();
                     this._moveFrame(r.x, r.y + deltaHeight);
                 }
             } else {
@@ -1377,8 +1485,9 @@ export class Frame {
                 `${this._baseHeight} -> ${height} delta=${delta}`);
             this._baseHeight = height;
             this.height = newHeight;
+            this._invalidateDecision();
             if (this._barAbove() && delta !== 0) {
-                const r = this.win.get_frame_rect();
+                const r = this._frameRect();
                 // A drag keeps its grab point on the bar, so its baseline
                 // moves with the strip as well.
                 this._dragController.adjustWinY(delta);
@@ -1410,6 +1519,7 @@ export class Frame {
         }
         this._sampler.disable();
         this._contentColors = null;
+        this._colorVersion++;
         console.log(`[ssd-frame-shell] colours ${this.win.get_id()} off`);
         this._stylist.invalidateTitlebar();
         this._stylist.invalidateShadow();
@@ -1444,6 +1554,7 @@ export class Frame {
             : true;
         const highContrast = Boolean(settings.highContrast);
         const mode = highContrast ? 'hc' : (dark ? 'dark' : 'light');
+        this._themeVersion++;
         this._stylist.applyThemeClasses(this._view, mode);
         if (this._themeMode !== mode) {
             this._themeMode = mode;
@@ -1457,7 +1568,7 @@ export class Frame {
 
     /** Whether the frame actor paints above its client actor. */
     _frameAboveClient() {
-        return computeFrameDecision(this._geometryState()).frameAboveClient;
+        return this._decision().frameAboveClient;
     }
 
     /** Keep the frame above the client, or below it for closed compact chrome. */
@@ -1477,9 +1588,9 @@ export class Frame {
         // compact capsule and a revealed border/sliding bar also float over
         // the content; their hidden frame stays below it.
         const above = this._frameAboveClient();
-        // The poll calls this every 150 ms; reordering an already correct
-        // stack would still move the actor and queue a relayout, so check the
-        // neighbours first.
+        // State changes and the display's restacked signal call this; reordering
+        // an already correct stack would still move the actor and queue a
+        // relayout, so check the neighbours first.
         const children = parent.get_children();
         const frameIndex = children.indexOf(frameActor);
         const clientIndex = children.indexOf(actor);
@@ -1592,7 +1703,7 @@ export class Frame {
         // only a client we moved down ourselves may be moved back up.
         if (this.reserved && !this._overlay && !this._squareState() &&
             !this.win.minimized && !this.win.is_fullscreen()) {
-            const r = this.win.get_frame_rect();
+            const r = this._frameRect();
             this._moveFrame(r.x, r.y - this.height);
             console.log(`[ssd-frame-shell] release ${this.win.get_id()} ` +
                 `y ${r.y} -> ${r.y - this.height}`);
@@ -1613,7 +1724,7 @@ export class Frame {
         // where Mutter put it and draw the bar over the first strip instead.
         if (this._overlayMode())
             return;
-        const r = this.win.get_frame_rect();
+        const r = this._frameRect();
         this._moveFrame(r.x, r.y + this.height);
         this.reserved = true;
         console.log(`[ssd-frame-shell] reserve ${this.win.get_id()} ` +
@@ -1625,41 +1736,66 @@ export class Frame {
     // for the scale or the work area of that stale index trips its own
     // assertions, so clamp it to a monitor that exists.
     _monitor() {
+        const cache = this._geometryCache;
+        if (cache && cache.monitor !== undefined)
+            return cache.monitor;
         const count = global.display.get_n_monitors();
-        if (count <= 0)
-            return -1;
-        const monitor = this.win.get_monitor();
-        if (monitor >= 0 && monitor < count)
-            return monitor;
-        return Math.min(Math.max(monitor, 0), count - 1);
+        let result = -1;
+        if (count > 0) {
+            const monitor = this.win.get_monitor();
+            result = monitor >= 0 && monitor < count
+                ? monitor
+                : Math.min(Math.max(monitor, 0), count - 1);
+        }
+        if (cache)
+            cache.monitor = result;
+        return result;
     }
 
-    _workArea(monitor = this._monitor()) {
+    _workArea(monitor) {
+        const target = monitor === undefined ? this._monitor() : monitor;
         const count = global.display.get_n_monitors();
-        if (monitor < 0 || count <= 0)
+        if (target < 0 || count <= 0)
             return null;
         // Query the display, not the window: the window-based work area getter
         // walks the window's workspace list, which Mutter has already torn
         // down when a closing window emits its last state signals.
-        const index = Math.min(monitor, count - 1);
+        const index = Math.min(target, count - 1);
+        const cache = this._geometryCache;
+        if (cache) {
+            if (cache.workAreas.has(index))
+                return cache.workAreas.get(index);
+            const workspace =
+                global.workspace_manager.get_active_workspace();
+            const area = workspace.get_work_area_for_monitor(index);
+            cache.workAreas.set(index, area);
+            return area;
+        }
         const workspace = global.workspace_manager.get_active_workspace();
         return workspace.get_work_area_for_monitor(index);
     }
 
     _monitorScale() {
+        const cache = this._geometryCache;
+        if (cache && cache.scale !== null)
+            return cache.scale;
         const monitor = this._monitor();
-        if (monitor < 0)
-            return 1;
-        try {
-            return Math.max(1, global.display.get_monitor_scale(monitor));
-        } catch (_e) {
-            return 1;
+        let scale = 1;
+        if (monitor >= 0) {
+            try {
+                scale = Math.max(1,
+                    global.display.get_monitor_scale(monitor));
+            } catch (_e) {
+                scale = 1;
+            }
         }
+        if (cache)
+            cache.scale = scale;
+        return scale;
     }
 
     _overlayMode() {
-        return computeFrameDecision(
-            this._spatialGeometryState()).overlayMode;
+        return this._decision(true).overlayMode;
     }
 
     /**
@@ -1713,7 +1849,7 @@ export class Frame {
         }
         this._inLayout = true;
         try {
-            this._layoutOnce();
+            this._withGeometryCache(() => this._layoutOnce());
         } finally {
             this._inLayout = false;
         }
@@ -1723,11 +1859,69 @@ export class Frame {
         }
     }
 
+    /**
+     * Every input the full layout consumes. An unchanged signature means the
+     * actors, chrome, partition, resize layer, effect state and overview
+     * clone source already match, so steady sync/poll passes can skip the
+     * whole layout. Clearing `_lastLayout` (the historical force-relayout
+     * sentinel) bypasses this check.
+     */
+    _layoutInputSignature({rect, width, height, buffer, decision}) {
+        const area = this._workArea();
+        const transition = this._mode?.transitionState?.() ?? null;
+        const transitionKey = transition
+            ? Object.keys(transition).sort()
+                .map(name => `${name}:${transition[name] ? 1 : 0}`)
+                .join(',')
+            : '';
+        return [
+            this._chromeMode,
+            this._mode?.id ?? '',
+            rect.x, rect.y, width, height,
+            buffer.x, buffer.y, buffer.width, buffer.height,
+            this._scale,
+            area ? `${area.x},${area.y},${area.width},${area.height}` : '-',
+            this._monitor(),
+            this._themeScale(),
+            this.clientActor?.get_resource_scale?.() || 1,
+            decision.borderMode, decision.sliding, decision.capsuleMode,
+            decision.transparentHoverMode, decision.floatingBar,
+            decision.compactMode, decision.hoverPollMode,
+            decision.windowFullActive, decision.titlebarOverlayActive,
+            decision.square, decision.sideTiled, decision.titlebarHidden,
+            decision.flushBottom, decision.barAbove, decision.flatTitlebar,
+            decision.overlayMode, decision.frameAboveClient,
+            this._overlay,
+            this.height,
+            this._baseHeight,
+            this._settingsRadius,
+            this._showIcon ? 1 : 0,
+            this._showTitle ? 1 : 0,
+            this._decorationLayout,
+            this._title(),
+            this._view?.appLabel?.text ?? '',
+            this._chromeOnly ? 1 : 0,
+            this._chromeActive ? 1 : 0,
+            this._windowFullscreen ? 1 : 0,
+            this._square ? 1 : 0,
+            this._borderWidth(),
+            this._titlebarOverlap(),
+            transitionKey,
+            this._styleVersion,
+            this._themeVersion,
+            this._colorVersion,
+            this._effect ? 1 : 0,
+            this._effectAttached ? 1 : 0,
+        ].join('|');
+    }
+
     _layoutOnce() {
         const view = this._view;
         if (this._destroyed || !view)
             return;
-        const r = this.win.get_frame_rect();
+        if (!this._geometryCache)
+            return this._withGeometryCache(() => this._layoutOnce());
+        const r = this._frameRect();
         const width = Math.max(1, r.width);
         const height = Math.max(1, r.height);
 
@@ -1746,17 +1940,20 @@ export class Frame {
         // device pixels, so a fractional monitor scale changes both the bar and
         // the reserved strip.
         const scale = this._monitorScale();
+        let scaleChanged = false;
         if (scale !== this._scale) {
+            scaleChanged = true;
             const oldScale = this._scale;
             this._scale = scale;
             const newHeight = Math.round(
                 this._logicalBarHeight() * scale);
             const delta = newHeight - this.height;
             this.height = newHeight;
+            this._invalidateDecision();
             console.log(`[ssd-frame-shell] scale ${this.win.get_id()} ` +
                 `${oldScale} -> ${scale} bar=${this.height}`);
             if (this._barAbove()) {
-                const current = this.win.get_frame_rect();
+                const current = this._frameRect();
                 // A drag across monitors keeps the grabbed point on the bar;
                 // without this the next motion would undo the strip move.
                 this._dragController.adjustWinY(delta);
@@ -1764,9 +1961,24 @@ export class Frame {
             }
         }
 
-        const overlay = this._overlayMode();
+        let decision = this._decision();
+        const overlay = decision.overlayMode;
+        if (!scaleChanged && this._lastLayout != null &&
+            overlay === this._overlay) {
+            const buffer = this._bufferRect();
+            if (this._layoutInputSignature({rect: r, width, height,
+                buffer, decision}) === this._layoutSignature) {
+                // Steady state: keep the cheap actor followers and overview
+                // mirror consistent without rebuilding the layout.
+                this._syncChromeFollow();
+                this._syncOverviewCloneSource();
+                return;
+            }
+        }
+
         if (overlay !== this._overlay) {
             this._overlay = overlay;
+            this._invalidateDecision();
             // A tiled/top-edge bar is flush with the monitor edge; modes with
             // a floating bar can override the class.
             view.setOverlayClass(this._mode.overlayClass(overlay));
@@ -1778,16 +1990,20 @@ export class Frame {
                 `${overlay ? 'overlay' : 'reserved'}`);
         }
 
-        const titlebarHidden = this._titlebarHidden();
-        const titlebarHeight = this.height + this._titlebarOverlap();
+        decision = this._decision();
+        const titlebarHidden = decision.titlebarHidden;
+        const titlebarOverlap = this._titlebarOverlap();
+        const titlebarHeight = this.height + titlebarOverlap;
+        const border = this._borderWidth();
+        const overlayTitlebar = decision.titlebarOverlayActive;
         const geometry = this._mode.geometry({
             ...this._geometryState(),
             rect: {x: r.x, y: r.y, width, height},
             height: this.height,
             overlay,
             titlebarHidden,
-            titlebarOverlayActive: this._titlebarOverlayActive(),
-            borderWidth: this._borderWidth(),
+            titlebarOverlayActive: overlayTitlebar,
+            borderWidth: border,
         });
         const frameX = geometry.x;
         const frameY = geometry.y;
@@ -1802,19 +2018,16 @@ export class Frame {
         // The compact chrome always outlines the whole decorated client,
         // even when the frame actor itself is only the floating title strip
         // of an open sliding bar (overlay branch above).
-        const chromeRect = this._compactMode()
-            ? (() => {
-                const border = this._borderWidth();
-                return {x: r.x - border, y: r.y - border,
-                    width: width + 2 * border,
-                    height: height + 2 * border};
-            })()
+        const chromeRect = decision.compactMode
+            ? {x: r.x - border, y: r.y - border,
+                width: width + 2 * border,
+                height: height + 2 * border}
             : {x: frameX, y: frameY, width: frameWidth, height: frameHeight};
         // The client actor paints at its buffer rectangle; the decorated
         // origin is that rectangle plus the mode offset. Taking the offset
         // from the buffer rectangle, not from the actor's current allocation,
         // keeps it stable while a move is still queued for the next frame.
-        const buffer = this.win.get_buffer_rect();
+        const buffer = this._bufferRect();
         this._titlebarWidth = width;
         this._lastLayoutFrame = {x: frameX, y: frameY, buffer,
             chrome: chromeRect};
@@ -1827,7 +2040,7 @@ export class Frame {
         const modeLaysOutTitlebar =
             typeof this._mode.layoutTitlebar === 'function';
         if (!modeLaysOutTitlebar) {
-            if (this._titlebarOverlayActive()) {
+            if (overlayTitlebar) {
                 // Fallback transparent overlay bar (fullscreen to window in
                 // modes that do not lay out their own overlay titlebar).
                 const overlayVisible = this._hoverController.layoutFallback(
@@ -1893,20 +2106,24 @@ export class Frame {
             `${r.x},${r.y},${width}x${height}`;
         if (this._lastLayout !== key) {
             this._lastLayout = key;
-            const border = this._compactMode() ? this._borderWidth() : 0;
-            const left = this._overlay ? r.x : r.x - border;
+            const layoutBorder = decision.compactMode ? border : 0;
+            const left = this._overlay ? r.x : r.x - layoutBorder;
             const top = this._overlay
                 ? r.y
-                : (this._compactMode() ? r.y - border : r.y - this.height);
-            const outerWidth = width + 2 * border;
+                : (decision.compactMode
+                    ? r.y - layoutBorder : r.y - this.height);
+            const outerWidth = width + 2 * layoutBorder;
             const outerHeight = this._overlay
                 ? this.height
-                : (this._compactMode() ? height + 2 * border
+                : (decision.compactMode ? height + 2 * layoutBorder
                     : height + this.height);
             console.log(`[ssd-frame-shell] layout ${this.win.get_id()} ` +
                 `${this._chromeMode} ${left},${top} ` +
                 `${outerWidth}x${outerHeight}`);
         }
+        this._layoutSignature = this._layoutInputSignature({
+            rect: r, width, height, buffer, decision: this._decision(),
+        });
         this._syncOverviewCloneSource();
     }
 
@@ -2023,12 +2240,80 @@ export class Frame {
         this._overviewCloneGroup = null;
     }
 
+    /**
+     * Every input _syncState() and the layout it may run depend on. A steady
+     * frame keeps the same signature, so sync() skips the whole pass instead of
+     * re-reading window state, rebuilding styles or re-running a layout.
+     */
+    _syncInputSignature(view) {
+        const win = this.win;
+        const r = this._frameRect();
+        const width = Math.max(1, r.width);
+        const height = Math.max(1, r.height);
+        const buffer = this._bufferRect();
+        const decision = this._decision();
+        const onScreen = Boolean(this.clientActor?.visible);
+        const visible = !win.minimized &&
+            (!win.is_fullscreen() || this._windowFullscreen) &&
+            !Main.overview.visible && onScreen;
+        const focusWindow = win === global.display.focus_window;
+        return [
+            this._layoutInputSignature({rect: r, width, height, buffer,
+                decision}),
+            this._chromeOnly ? 1 : 0,
+            this._chromeActive ? 1 : 0,
+            this._visible ? 1 : 0,
+            visible ? 1 : 0,
+            onScreen ? 1 : 0,
+            Main.overview.visible ? 1 : 0,
+            win.minimized ? 1 : 0,
+            win.is_maximized() ? 1 : 0,
+            win.is_fullscreen() ? 1 : 0,
+            win.maximized_horizontally ? 1 : 0,
+            win.maximized_vertically ? 1 : 0,
+            this._windowFullscreen ? 1 : 0,
+            win.appears_focused ? 1 : 0,
+            focusWindow ? 1 : 0,
+            this._overlayTitlebar ? 1 : 0,
+            this._square ? 1 : 0,
+            this._reserved ? 1 : 0,
+            this._overlay ? 1 : 0,
+            view.actor?.visible ? 1 : 0,
+            view.chrome?.active ? 1 : 0,
+            view.resizeLayer?.visible ? 1 : 0,
+            this._autoColors ? 1 : 0,
+            this._showIcon ? 1 : 0,
+            this._showTitle ? 1 : 0,
+            this._baseHeight,
+            this._settingsRadius,
+            this._radii?.join(',') ?? '',
+            this._decorationLayout,
+            this._mode?.id ?? '',
+            decision.square ? 1 : 0,
+            decision.overlayMode ? 1 : 0,
+            decision.titlebarOverlayActive ? 1 : 0,
+            decision.titlebarHidden ? 1 : 0,
+        ].join('|');
+    }
+
     sync() {
         if (this._destroyed || this._closing)
             return;
         const view = this._view;
         if (!view)
             return;
+        this._withGeometryCache(() => {
+            const signature = this._syncInputSignature(view);
+            if (signature === this._syncSignature &&
+                this._lastLayout != null) {
+                return;
+            }
+            this._syncState(view);
+            this._syncSignature = this._syncInputSignature(view);
+        });
+    }
+
+    _syncState(view) {
         // A CSD mode frame is dormant until its menu entry turns the mode
         // on: no actor, no effects, no geometry.
         if (this._chromeOnly && !this._chromeActive) {
@@ -2037,6 +2322,7 @@ export class Frame {
             view.chrome?.setVisible(false);
             if (view.resizeLayer)
                 view.resizeLayer.visible = false;
+            this._visible = false;
             this._hoverController.closeModeImmediate();
             this._hoverController.closeOverlayBar(true);
             return;
@@ -2076,6 +2362,10 @@ export class Frame {
         }
         view.actor.visible = visible;
         view.chrome?.setVisible(visible && view.chrome.active);
+        const visibilityChanged = visible !== this._visible;
+        this._visible = visible;
+        if (visibilityChanged && !Main.overview.visible)
+            this.restack();
         if (view.maximizeButton) {
             view.maximizeButton.setFallbackIcon(this._maximizeIcon());
             view.maximizeButton.setMaximized(win.is_maximized());
@@ -2087,6 +2377,8 @@ export class Frame {
         const square = this._squareState();
         const squareChanged = square !== this._square;
         this._square = square;
+        if (squareChanged)
+            this._invalidateDecision();
         if (this._titlebarHidden()) {
             this._hoverController.closeModeImmediate();
             this._hoverController.closeOverlayBar(true);
@@ -2099,16 +2391,18 @@ export class Frame {
         if (!this._square && !win.minimized && !this.reserved &&
             !this._titlebarOverlayActive() && !this._compactMode() &&
             !this._overlay && !this._windowFullActive()) {
-            const before = this.win.get_frame_rect();
+            const before = this._frameRect();
             this._reserve();
             // A reserve during a drag moves the window; keep the grab
             // baseline on the moved frame so the next motion does not undo it.
             if (this._dragController.dragging) {
-                const after = this.win.get_frame_rect();
+                const after = this._frameRect();
                 this._dragController.adjustWinY(after.y - before.y);
             }
         }
         if (squareChanged) {
+            if (!Main.overview.visible)
+                this.restack();
             this._stylist.invalidateTitlebar();
             this._applyTitlebarStyle();
             this._stylist.invalidateShadow();
@@ -2139,13 +2433,22 @@ export class Frame {
     }
 
     _monitorAt(x, y) {
+        const cache = this._geometryCache;
+        const key = cache ? `${x},${y}` : null;
+        if (cache && cache.monitorAt.has(key))
+            return cache.monitorAt.get(key);
+        let result = null;
         for (let i = 0; i < global.display.get_n_monitors(); i++) {
             const g = global.display.get_monitor_geometry(i);
             if (x >= g.x && x < g.x + g.width &&
-                y >= g.y && y < g.y + g.height)
-                return i;
+                y >= g.y && y < g.y + g.height) {
+                result = i;
+                break;
+            }
         }
-        return null;
+        if (cache)
+            cache.monitorAt.set(key, result);
+        return result;
     }
 
     /**

@@ -1922,6 +1922,84 @@ check 'the frame returns after the mode-off fullscreen' \
 call "$HOOK.WindowMove" probe-default "$X" "$Y"
 sleep 0.5
 
+echo "== lock screen =="
+# The extension stays enabled across the lock screen session mode; its
+# content effect must keep painting without a resize recreating the buffer.
+MARK=$(wc -l < "$LOG")
+call "$HOOK.SetLocked" true
+sleep 0.6
+LOCK_MODE=$(field 'd.get("session_mode")')
+LOCK_WINDOWS=$(field 'd.get("window_group_visible")')
+check 'locking enters the unlock-dialog session mode' \
+    "$([ "$LOCK_MODE" = unlock-dialog ] && echo 1 || echo 0)" \
+    "mode=${LOCK_MODE:-unknown}"
+check 'the lock screen hides the window group' \
+    "$([ "$LOCK_WINDOWS" = False ] && echo 1 || echo 0)" \
+    "visible=${LOCK_WINDOWS:-unknown}"
+call "$HOOK.SetLocked" false
+sleep 0.8
+check 'unlocking returns to the user session mode' \
+    "$(field '1 if d.get("session_mode") == "user" and d.get("window_group_visible") else 0')"
+check 'the extension stays enabled across the lock screen' \
+    "$(! tail -n +$((MARK + 1)) "$LOG" |
+        grep -q '\[window-tweaks\] disabled' && echo 1 || echo 0)"
+LOCK_FRAME=$(field 'next("%s %s %d" % ("yes" if f.get("visible") else "no", f.get("window_fullscreen"), f.get("shadow_layers", 0)) for f in d["frames"] if f.get("title") == "probe-default")')
+read -r LOCK_VISIBLE LOCK_W2W LOCK_SHADOW <<<"$LOCK_FRAME"
+check 'the frame and chrome return after unlock' \
+    "$([ "$LOCK_VISIBLE" = yes ] && [ "$LOCK_SHADOW" -gt 0 ] && echo 1 || echo 0)" \
+    "frame=$LOCK_FRAME"
+LOCK_EFFECT=$(field 'next((w.get("effect_state") or {}) for w in d["windows"] if w["title"] == "probe-default")')
+LOCK_EFFECT_OK=$(python3 - "$LOCK_EFFECT" <<'PYEOF'
+import ast, sys
+state = ast.literal_eval(sys.argv[1])
+print(1 if state and state.get('enabled') and state.get('buffers', 0) > 0 else 0)
+PYEOF
+)
+check 'the content effect repaints after unlock' \
+    "$LOCK_EFFECT_OK" "effect=${LOCK_EFFECT:-none}"
+LOCK_RADII=$(field 'next(("|".join(str(round(float(x))) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-default"), "")')
+check 'the unlocked content keeps its rounded corners' \
+    "$([ -n "$LOCK_RADII" ] && [ "$LOCK_RADII" != '0|0|0|0' ] && echo 1 || echo 0)" \
+    "radii=${LOCK_RADII:-none}"
+
+# Fullscreen-to-window must survive the lock screen too, not just the effect.
+call "$HOOK.ShowWindowMenu" probe-default
+sleep 0.3
+call "$HOOK.ActivateWindowMenuItem" 'Fullscreen to Window'
+sleep 0.3
+call "$HOOK.Key" 65307
+sleep 0.2
+call "$HOOK.SetFullscreen" probe-default true
+sleep 0.7
+W2W_LOCK_RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+call "$HOOK.SetLocked" true
+sleep 0.6
+call "$HOOK.SetLocked" false
+sleep 0.8
+W2W_LOCK_MODE=$(field 'next((f.get("window_fullscreen") for f in d["frames"] if f.get("title") == "probe-default"), None)')
+W2W_LOCK_VISIBLE=$(field 'next(("yes" if f.get("visible") else "no") for f in d["frames"] if f.get("title") == "probe-default")')
+W2W_LOCK_RECT2=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+W2W_LOCK_EFFECT=$(field 'd["windows"][0].get("effect_count", -1)')
+check 'fullscreen to window survives the lock screen' \
+    "$([ "$W2W_LOCK_MODE" = True ] && [ "$W2W_LOCK_VISIBLE" = yes ] &&
+        echo 1 || echo 0)" "mode=${W2W_LOCK_MODE:-unknown} frame=${W2W_LOCK_VISIBLE:-unknown}"
+check 'the locked fullscreen window keeps its rect' \
+    "$([ "$W2W_LOCK_RECT2" = "$W2W_LOCK_RECT" ] && echo 1 || echo 0)" \
+    "window=$W2W_LOCK_RECT2 before=$W2W_LOCK_RECT"
+check 'fullscreen to window keeps its content effect after unlock' \
+    "$([ "${W2W_LOCK_EFFECT:-0}" -ge 1 ] && echo 1 || echo 0)" \
+    "effects=${W2W_LOCK_EFFECT:-unknown}"
+call "$HOOK.SetFullscreen" probe-default false
+sleep 0.6
+call "$HOOK.ShowWindowMenu" probe-default
+sleep 0.3
+call "$HOOK.ActivateWindowMenuItem" 'Fullscreen to Window'
+sleep 0.3
+call "$HOOK.Key" 65307
+sleep 0.2
+call "$HOOK.WindowMove" probe-default "$X" "$Y"
+sleep 0.4
+
 echo "== CSD fullscreen to window =="
 MARK=$(wc -l < "$LOG")
 SSD_DECORATION_TEST_CSD_ONLY=1 SSD_DECORATION_TEST_STAY=1 \

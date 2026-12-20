@@ -396,6 +396,20 @@ export class CsdRounder {
         this._syncAll();
     }
 
+    /** Recreate cached offscreen buffers after the screen unlocks. */
+    refreshEffects() {
+        if (this._destroyed)
+            return;
+        for (const record of this._windows.values()) {
+            if (!record.effect)
+                continue;
+            record.effect.reset();
+            record.syncSignature = null;
+            record.chrome?.effect?.queueRepaint();
+            this._sync(record);
+        }
+    }
+
     /**
      * Recheck each window's inputs after a tracker sync. Unchanged records
      * return before parsing shadows or updating chrome, so the low-frequency

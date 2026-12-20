@@ -53,6 +53,15 @@ the `--check` Wayland round-trip probe and failure recovery.
 If the socket disappears or the proxy stops answering, or the setting is
 turned off, the original Shell display is restored.
 
+## Lock screen
+
+The extension declares `session-modes: ["user", "unlock-dialog"]`, so it stays
+enabled when GNOME Shell pushes the lock-screen session mode. Frames, chrome,
+the fullscreen-to-window constraint and its window rect survive the lock
+instead of being torn down and rebuilt. On unlock the tracker drops the cached
+offscreen buffers of every content effect and forces a relayout, so rounded
+corners and shadows repaint immediately without waiting for a resize.
+
 ## Disabling the extension
 
 The proxy is the Wayland display of every connected SSD client, so stopping it

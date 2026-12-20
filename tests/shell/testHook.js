@@ -98,6 +98,10 @@ const IFACE_XML = `<node>
       <arg type="b" direction="in"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="SetLocked">
+      <arg type="b" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
     <method name="SetTextDirection">
       <arg type="b" direction="in"/>
       <arg type="b" direction="out"/>
@@ -306,6 +310,7 @@ export class TestHook {
         this._workspaceCsdVisibility = null;
         this._workspaceAnimation = null;
         this._workspaceAnimationWatchId = 0;
+        this._lockGrab = null;
     }
 
     // ------------------------------------------------------------------
@@ -459,6 +464,22 @@ export class TestHook {
                         item?._uniforms?.get?.('radii'));
                     return effect ? [...effect._uniforms.get('radii')] : [];
                 })(),
+                effect_state: (() => {
+                    const effects = win.get_compositor_private?.()
+                        ?.get_effects?.() ?? [];
+                    const effect = effects.find(item =>
+                        item?._uniforms?.get?.('windowSize'));
+                    if (!effect)
+                        return null;
+                    return {
+                        enabled: Boolean(effect.enabled),
+                        buffers: effect._buffers?.length ?? -1,
+                        misses: effect._misses?.length ?? -1,
+                        has_last: Boolean(effect._last),
+                        window_set: Boolean(effect._windowSet),
+                        bypass: Boolean(effect._bypass),
+                    };
+                })(),
                 effect_window: (() => {
                     const effects = win.get_compositor_private?.()
                         ?.get_effects?.() ?? [];
@@ -484,6 +505,8 @@ export class TestHook {
 
         return {
             shell_version: Config.PACKAGE_VERSION,
+            session_mode: Main.sessionMode.currentMode,
+            window_group_visible: Boolean(global.window_group.visible),
             stage: {
                 width: Math.round(global.stage.width),
                 height: Math.round(global.stage.height),
@@ -1551,6 +1574,32 @@ export class TestHook {
         else
             Main.overview.hide();
         return true;
+    }
+
+    SetLocked(locked) {
+        if (!this._enabled)
+            return false;
+        try {
+            if (locked) {
+                if (this._lockGrab)
+                    return true;
+                this._lockGrab = Main.pushModal(Main.uiGroup, {
+                    actionMode: Shell.ActionMode.LOCK_SCREEN,
+                });
+                Main.sessionMode.pushMode('unlock-dialog');
+            } else {
+                if (!this._lockGrab)
+                    return true;
+                if (Main.sessionMode.currentMode === 'unlock-dialog')
+                    Main.sessionMode.popMode('unlock-dialog');
+                Main.popModal(this._lockGrab);
+                this._lockGrab = null;
+            }
+            return true;
+        } catch (e) {
+            console.log(`[ssd-frame] test hook: SetLocked failed: ${e}`);
+            return false;
+        }
     }
 
     SetTextDirection(rtl) {

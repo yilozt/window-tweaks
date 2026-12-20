@@ -7,5 +7,6 @@
   "gettext-domain": "window-tweaks",
   "url": "https://github.com/yilozt/window-tweaks",
   "version": 2,
-  "version-name": "2"
+  "version-name": "2",
+  "session-modes": ["user", "unlock-dialog"]
 }

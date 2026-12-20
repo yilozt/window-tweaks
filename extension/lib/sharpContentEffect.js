@@ -103,6 +103,18 @@ class RoundedContentEffect extends Clutter.Effect {
     }
 
     /**
+     * Drop every cached buffer and derived pipeline, keeping the configured
+     * window uniforms. Used after the compositor comes back from a lock
+     * screen: an offscreen buffer created before the lock can outlive its
+     * stage view or GL context and draw nothing until the next resize
+     * recreates it. The next paint allocates a fresh buffer.
+     */
+    reset() {
+        this._release();
+        this.queue_repaint();
+    }
+
+    /**
      * Drop every cached buffer except the one most recently drawn. Called
      * when a window is hidden or leaves the overview/workspace, and after a
      * quiet period, so a steady window keeps only its current density.

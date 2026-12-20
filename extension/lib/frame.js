@@ -907,6 +907,26 @@ export class Frame {
     }
 
     /**
+     * Drop cached offscreen buffers and repaint after the screen unlocks.
+     * The frame stays alive across the lock screen session mode, so its
+     * content effect may still hold buffers from before the lock; forcing a
+     * relayout recreates them with the current geometry and scale.
+     */
+    refreshEffects() {
+        if (this._destroyed || this._closing)
+            return;
+        if (this._effect) {
+            this._effect.reset();
+            this._layoutSignature = null;
+            this._lastLayout = null;
+        }
+        if (this._view?.chrome?.effect)
+            this._view.chrome.effect.queueRepaint();
+        if (!this._dormantView)
+            this._layout();
+    }
+
+    /**
      * Put the icon and the controls on the sides the user's decoration layout
      * names. A control the window cannot use is dropped by the layout parser;
      * the icon takes the side opposite the controls when the layout does not

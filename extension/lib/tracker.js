@@ -258,6 +258,7 @@ export class FrameTracker {
         this._seenAt = new Map();
         this._skipped = new Set();
         this._pollTicks = 0;
+        this._sessionLocked = Boolean(Main.sessionMode.isLocked);
         this._syncDebugLogging();
         this._layout = this._readLayout();
         this._context = new TrackerContext({
@@ -307,6 +308,11 @@ export class FrameTracker {
                 () => this._syncAll())],
             [Main.overview, Main.overview.connect('hidden',
                 () => this._syncAll())],
+            // The extension stays enabled on the lock screen. Cached
+            // offscreen effect buffers can outlive the stage state they were
+            // rendered for, so rebuild them once the desktop is back.
+            [Main.sessionMode, Main.sessionMode.connect('updated',
+                () => this._onSessionModeUpdated())],
         ];
 
         this._settingsId = this._settings?.connect('changed',
@@ -578,6 +584,21 @@ export class FrameTracker {
                 frame.restack();
         }
         this._context.syncAll();
+    }
+
+    _onSessionModeUpdated() {
+        if (this._destroyed)
+            return;
+        const locked = Boolean(Main.sessionMode.isLocked);
+        const unlocked = this._sessionLocked && !locked;
+        this._sessionLocked = locked;
+        if (!unlocked)
+            return;
+        for (const frame of this._frames.values())
+            frame.refreshEffects();
+        for (const frame of this._csdFrames?.values() ?? [])
+            frame.refreshEffects();
+        this._context.csdRounder?.refreshEffects?.();
     }
 
     _restackAll() {

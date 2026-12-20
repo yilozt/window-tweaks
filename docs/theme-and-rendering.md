@@ -25,10 +25,10 @@ Precedence is:
 ## CSS cascade
 
 `lib/style/` turns the stylesheets into the frame style: `cssSyntax.js` parses
-the structure, `cssSelector.js` matches a selector matcher, `styleValues.js`
-evaluates value grammars, `chromeStyle.js` runs the cascade and
-`userStyle.js` reads and merges the user's `gtk.css` over the libadwaita base.
-The cascade targets a small virtual GTK tree:
+the structure, `cssSelector.js` matches selectors, `styleValues.js` evaluates
+value grammars, `chromeStyle.js` runs the cascade and `userStyle.js` reads and
+merges the user's `gtk.css` over the libadwaita base. The cascade targets a
+small virtual GTK tree:
 
 ```
 window > headerbar > windowhandle > box > windowcontrols > button > image

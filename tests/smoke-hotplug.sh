@@ -10,16 +10,16 @@
 # critical.
 #
 # Usage:
-#   extension/script/smoke-hotplug.sh
-#   extension/script/smoke-hotplug.sh --name my-hotplug-test
+#   tests/smoke-hotplug.sh
+#   tests/smoke-hotplug.sh --name my-hotplug-test
 
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
-RUN_SHELL=$ROOT/extension/test/run-test-shell.sh
+ROOT=$(cd "$HERE/.." && pwd)
+RUN_SHELL=$ROOT/tests/run-test-shell.sh
 PROBE=$ROOT/target/debug/ssd-decoration-proxy
-CLIENT=$ROOT/apps/ssd-decoration-proxy/test/test-client
+CLIENT=$ROOT/tests/clients/test-client
 SET_LAYOUT=$HERE/set-monitor-layout.gjs
 NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-hotplug-$$}
 SIZE=1280x800
@@ -97,9 +97,9 @@ echo "== building =="
 CARGO=${CARGO:-cargo}
 "$CARGO" build -p ssd-decoration-proxy >/dev/null || die "could not build the proxy"
 if [ ! -x "$CLIENT" ] ||
-    [ "$ROOT/apps/ssd-decoration-proxy/test/test-client.c" -nt "$CLIENT" ]; then
+    [ "$ROOT/tests/clients/test-client.c" -nt "$CLIENT" ]; then
     # shellcheck disable=SC2046
-    cc -O2 -o "$CLIENT" "$ROOT/apps/ssd-decoration-proxy/test/test-client.c" \
+    cc -O2 -o "$CLIENT" "$ROOT/tests/clients/test-client.c" \
         $(pkg-config --cflags --libs gtk4) || die "could not build the client"
 fi
 

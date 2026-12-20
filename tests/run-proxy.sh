@@ -6,17 +6,18 @@
 # appear on the real desktop:
 #
 #   . /tmp/ssd-frame-test-$(id -u)-ssd-frame/env.sh
-#   apps/ssd-decoration-proxy/run-test.sh gtk
-#   apps/ssd-decoration-proxy/run-test.sh qt
-#   apps/ssd-decoration-proxy/run-test.sh -- gnome-calculator
+#   tests/run-proxy.sh gtk
+#   tests/run-proxy.sh qt
+#   tests/run-proxy.sh -- gnome-calculator
 #
 # SSD_DECORATION_POLICY=gtk-default|explicit selects the decoration
 # policy. --policy VALUE is a shorthand for the same environment variable:
 #
-#   apps/ssd-decoration-proxy/run-test.sh --policy explicit gtk
+#   tests/run-proxy.sh --policy explicit gtk
 #
 set -e
-cd "$(dirname "$0")/../.."
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -45,8 +46,8 @@ if [ "${1:-}" = "--" ]; then
 fi
 
 case "${1:-gtk}" in
-    gtk) client=./apps/ssd-decoration-proxy/test/test-client ;;
-    qt)  client=./apps/ssd-decoration-proxy/test/test-client-qt ;;
+    gtk) client=./tests/clients/test-client ;;
+    qt)  client=./tests/clients/test-client-qt ;;
     *)   client=$1 ;;
 esac
 

@@ -89,7 +89,7 @@
  * Exit status is 0 for close/key/click/timeout/max-frames, 1 for a display or
  * protocol error, 2 for a configuration error, and SIGSEGV for the crash test.
  *
- * Build with extension/test/build-probe.sh.
+ * Build with tests/build-probe.sh.
  */
 
 #define _GNU_SOURCE

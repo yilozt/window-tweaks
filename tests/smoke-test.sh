@@ -18,8 +18,8 @@
 # desktop: the shell, its D-Bus session and its Wayland socket are private.
 #
 # Usage:
-#   extension/script/smoke-test.sh
-#   extension/script/smoke-test.sh --name my-shell-test
+#   tests/smoke-test.sh
+#   tests/smoke-test.sh --name my-shell-test
 #
 # State, screenshots and logs stay under
 # ${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-<name>.
@@ -27,11 +27,11 @@
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
-RUN_SHELL=$ROOT/extension/test/run-test-shell.sh
+ROOT=$(cd "$HERE/.." && pwd)
+RUN_SHELL=$ROOT/tests/run-test-shell.sh
 PROBE=$ROOT/target/debug/ssd-decoration-proxy
 export SSD_DECORATION_BIN=${SSD_DECORATION_BIN:-$PROBE}
-CLIENT=$ROOT/apps/ssd-decoration-proxy/test/test-client
+CLIENT=$ROOT/tests/clients/test-client
 NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-smoke-$$}
 SIZE=1280x800
 EXT_UUID=window-tweaks@yilozt
@@ -66,7 +66,7 @@ usage() {
 Run the Shell frame headless smoke test.
 
 Usage:
-  extension/script/smoke-test.sh [--name NAME] [--size WxH]
+  tests/smoke-test.sh [--name NAME] [--size WxH]
 
 Options:
   --name NAME   private shell name (default ssd-shell-smoke-<pid>)
@@ -272,9 +272,9 @@ PROBE_LOG=$STATE/probe.log
 echo "== building =="
 CARGO=${CARGO:-cargo}
 "$CARGO" build -p ssd-decoration-proxy >/dev/null || die "could not build ssd-decoration-proxy"
-if [ ! -x "$CLIENT" ] || [ "$ROOT/apps/ssd-decoration-proxy/test/test-client.c" -nt "$CLIENT" ]; then
+if [ ! -x "$CLIENT" ] || [ "$ROOT/tests/clients/test-client.c" -nt "$CLIENT" ]; then
     # shellcheck disable=SC2046
-    cc -O2 -o "$CLIENT" "$ROOT/apps/ssd-decoration-proxy/test/test-client.c" \
+    cc -O2 -o "$CLIENT" "$ROOT/tests/clients/test-client.c" \
         $(pkg-config --cflags --libs gtk4) || die "could not build the GTK client"
 fi
 
@@ -501,7 +501,7 @@ check 'the published list marks the decorated window' \
 
 echo "== real-session check =="
 SESSION_LOG=$STATE/check-session.log
-if "$ROOT/extension/script/check-session.sh" >"$SESSION_LOG" 2>&1; then
+if "$ROOT/tests/check-session.sh" >"$SESSION_LOG" 2>&1; then
     SESSION_OK=1
 else
     SESSION_OK=0
@@ -1002,6 +1002,21 @@ call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 2))"
 sleep 0.5
 check 'hovering the top edge opens the capsule' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'capsule .* open' && echo 1 || echo 0)"
+CAPSULE_PILL_X=$(field 'next(f["controls_pill"]["x"] + f["controls_pill"]["width"] // 2 for f in d["frames"] if f["title"] == "probe-default" and f.get("controls_pill") and f["controls_pill"]["visible"])')
+CAPSULE_PILL_TOP=$(field 'next(f["controls_pill"]["y"] for f in d["frames"] if f["title"] == "probe-default" and f.get("controls_pill") and f["controls_pill"]["visible"])')
+CAPSULE_PILL_Y=$(field 'next(f["controls_pill"]["y"] + f["controls_pill"]["height"] // 2 for f in d["frames"] if f["title"] == "probe-default" and f.get("controls_pill") and f["controls_pill"]["visible"])')
+check 'the capsule controls pill is laid out on screen' \
+    "$([ -n "$CAPSULE_PILL_X" ] && [ -n "$CAPSULE_PILL_TOP" ] && [ -n "$CAPSULE_PILL_Y" ] && echo 1 || echo 0)" \
+    "pill=${CAPSULE_PILL_X:-?},${CAPSULE_PILL_TOP:-?},${CAPSULE_PILL_Y:-?}"
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$CAPSULE_PILL_X" "$((CAPSULE_PILL_TOP - 1))"
+sleep 0.3
+check 'the capsule stays open while crossing the gap to its pills' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'capsule .* close' && echo 0 || echo 1)"
+call "$HOOK.PointerMove" "$CAPSULE_PILL_X" "$CAPSULE_PILL_Y"
+sleep 0.3
+check 'the capsule stays open over the controls pill' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'capsule .* close' && echo 0 || echo 1)"
 CAPSULE_SPLIT=$(field 'next(("yes" if f.get("title_pill") and f.get("controls_pill") and f["title_pill"]["visible"] and f["controls_pill"]["visible"] and f["title_pill"]["width"] > 0 and f["controls_pill"]["width"] > 0 and f["title_pill"]["x"] <= f.get("icon_x", -1) and f.get("icon_x", -1) + f.get("icon_width", 0) <= f["title_pill"]["x"] + f["title_pill"]["width"] and f["title_pill"]["x"] <= f.get("title_x", -1) and f.get("title_x", -1) + f.get("title_width", 0) <= f["title_pill"]["x"] + f["title_pill"]["width"] and f["controls_pill"]["x"] >= f["title_pill"]["x"] + f["title_pill"]["width"] and len(f.get("button_rects", [])) > 0 and all(b.get("visible") and b["x"] >= f["controls_pill"]["x"] and b["x"] + b["width"] <= f["controls_pill"]["x"] + f["controls_pill"]["width"] for b in f.get("button_rects", [])) else "no") for f in d["frames"] if f["title"] == "probe-default")')
 check 'the capsule splits into a title pill and a window-controls pill' \
     "$([ "$CAPSULE_SPLIT" = yes ] && echo 1 || echo 0)" \
@@ -1019,6 +1034,28 @@ check 'the capsule pills are sized to their own contents' \
     "$([ "$CAPSULE_SIZED" = yes ] && echo 1 || echo 0)" \
     "sized=$CAPSULE_SIZED"
 call "$HOOK.CaptureStage" "$STATE/chrome-capsule.png"
+
+MARK=$(wc -l < "$LOG")
+CAPSULE_DRAG_X=$((SLID_X + SLID_W / 2))
+CAPSULE_DRAG_Y=$((SLID_Y + 19))
+call "$HOOK.PointerMove" "$CAPSULE_DRAG_X" "$CAPSULE_DRAG_Y"
+sleep 0.2
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((CAPSULE_DRAG_X + 40))" "$((CAPSULE_DRAG_Y + 24))"
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+CAPSULE_NEW_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+CAPSULE_NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+check 'dragging the capsule top trigger strip moves the window' \
+    "$([ $((CAPSULE_NEW_X - SLID_X)) -ge 38 ] && \
+        [ $((CAPSULE_NEW_X - SLID_X)) -le 42 ] && \
+        [ $((CAPSULE_NEW_Y - SLID_Y)) -ge 22 ] && \
+        [ $((CAPSULE_NEW_Y - SLID_Y)) -le 26 ] && echo 1 || echo 0)" \
+    "dx=$((CAPSULE_NEW_X - SLID_X)) dy=$((CAPSULE_NEW_Y - SLID_Y))"
+SLID_X=$CAPSULE_NEW_X
+SLID_Y=$CAPSULE_NEW_Y
 
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 200))"
@@ -1045,6 +1082,12 @@ HT_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if 
 check 'the hover transparent titlebar starts hidden' \
     "$([ "$HT_BAR" = False ] && echo 1 || echo 0)" \
     "titlebar_visible=${HT_BAR:-unknown}"
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 5))"
+sleep 0.3
+check 'the transparent titlebar ignores the area below its trigger' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'transparent .* open' && echo 0 || echo 1)"
 
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((SLID_X + SLID_W / 2))" "$((SLID_Y + 2))"
@@ -2246,13 +2289,13 @@ done
 check 'the close button closes the client' "$CLOSED"
 
 echo "== Qt client =="
-QT_BIN=$ROOT/apps/ssd-decoration-proxy/test/test-client-qt
+QT_BIN=$ROOT/tests/clients/test-client-qt
 if pkg-config --exists Qt6Widgets; then
     if [ ! -x "$QT_BIN" ] ||
-        [ "$ROOT/apps/ssd-decoration-proxy/test/test-client-qt.cpp" -nt "$QT_BIN" ]; then
+        [ "$ROOT/tests/clients/test-client-qt.cpp" -nt "$QT_BIN" ]; then
         # shellcheck disable=SC2046
         g++ -std=c++17 -fPIC -O2 -o "$QT_BIN" \
-            "$ROOT/apps/ssd-decoration-proxy/test/test-client-qt.cpp" \
+            "$ROOT/tests/clients/test-client-qt.cpp" \
             $(pkg-config --cflags --libs Qt6Widgets) ||
             die "could not build the Qt client"
     fi
@@ -2737,7 +2780,7 @@ check 'the extension restarts a crashed proxy' \
 sleep 0.3
 
 echo "== extension installer =="
-if "$ROOT/extension/script/check-install.sh" \
+if "$ROOT/tests/check-install.sh" \
     >"$STATE/install-check.log" 2>&1; then
     check 'the extension installer installs and uninstalls its files' 1
 else

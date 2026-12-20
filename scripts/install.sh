@@ -20,18 +20,18 @@
 # enabling is per user.
 #
 # Usage:
-#   extension/script/install.sh [--bin PATH] [--enable]
-#   extension/script/install.sh --uninstall
-#   extension/script/install.sh --system [--prefix /usr] [--destdir ROOT]
-#                                [--bin PATH]
-#   extension/script/install.sh --system --uninstall [--prefix /usr]
-#                                                    [--destdir ROOT]
+#   scripts/install.sh [--bin PATH] [--enable]
+#   scripts/install.sh --uninstall
+#   scripts/install.sh --system [--prefix /usr] [--destdir ROOT]
+#                            [--bin PATH]
+#   scripts/install.sh --system --uninstall [--prefix /usr]
+#                                        [--destdir ROOT]
 
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-SRC=$(cd "$HERE/.." && pwd)
-ROOT=$(cd "$SRC/.." && pwd)
+ROOT=$(cd "$HERE/.." && pwd)
+SRC=$ROOT/extension
 UUID=window-tweaks@yilozt
 SCHEMA_ID=org.gnome.shell.extensions.window-tweaks
 SYSTEM=0
@@ -168,7 +168,6 @@ fi
 
 if [ -z "$BIN" ]; then
     for candidate in \
-        "$SRC/bin/ssd-decoration-proxy" \
         "$ROOT/target/x86_64-unknown-linux-musl/release/ssd-decoration-proxy" \
         "$ROOT/target/release/ssd-decoration-proxy"; do
         if [ -x "$candidate" ]; then
@@ -196,8 +195,8 @@ if [ "$SYSTEM" = 1 ]; then
     install -m 644 "$SRC/schemas/$SCHEMA_ID.gschema.xml" \
         "$(stage "$SCHEMA_DIR")/$SCHEMA_ID.gschema.xml"
     mkdir -p "$(stage "$DOC_DIR")"
-    for doc in shell-frame.md system-packaging.md latency.md; do
-        install -m 644 "$ROOT/docs/$doc" "$(stage "$DOC_DIR")/$doc"
+    for doc in "$ROOT"/docs/*.md; do
+        install -m 644 "$doc" "$(stage "$DOC_DIR")/$(basename "$doc")"
     done
 
     if [ -n "$DESTDIR" ]; then

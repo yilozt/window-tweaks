@@ -6,7 +6,5 @@
 __pycache__/
 *.pyc
 /.cargo/
-# Built proxy staged into the extension for local installs/CI artifacts.
-/extension/bin/
 /dist/
 /window-tweaks-*.tar.gz

@@ -9,7 +9,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
+ROOT=$(cd "$HERE/.." && pwd)
 
 CC=${CC:-gcc}
 WAYLAND_SCANNER=${WAYLAND_SCANNER:-wayland-scanner}

@@ -13,8 +13,8 @@ Usage:
     latency-report.py FILE [FILE ...]
     latency-report.py --json FILE [...]      # machine readable
 
-With several files, each gets its own section, which is what
-script/latency-baseline.sh uses to compare native / SSD / Xwayland.
+With several files, each gets its own section, which
+`tests/latency-check.sh` uses to compare native and proxy routes.
 """
 
 from __future__ import annotations

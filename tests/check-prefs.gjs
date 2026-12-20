@@ -15,9 +15,9 @@ import Gtk from 'gi://Gtk';
 
 import {buildPreferencesWindow, conflictingExtensions,
     drawChromePreview, parseAppRules, ROUNDED_CORNERS_UUID, SCHEMA_ID}
-    from '../lib/prefsWindow.js';
+    from '../extension/lib/prefsWindow.js';
 import {readyFile, readWindowList, shellReadyAt, windowListFile}
-    from '../lib/sessionStatus.js';
+    from '../extension/lib/sessionStatus.js';
 
 Gtk.init();
 Adw.init();

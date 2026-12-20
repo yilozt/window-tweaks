@@ -9,7 +9,7 @@
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
+ROOT=$(cd "$HERE/.." && pwd)
 ART=${WINDOW_TWEAKS_INSTALL_ART:-${TMPDIR:-/tmp}/window-tweaks-install-$$}
 FAILURES=0
 
@@ -95,7 +95,7 @@ INSTALLED_PROXY=$EXTENSION/bin/ssd-decoration-proxy
 
 echo
 echo "== user install =="
-if ! "$HERE/install.sh" --bin "$FAKE_PROXY" >"$ART/install.out" 2>&1; then
+if ! "$ROOT/scripts/install.sh" --bin "$FAKE_PROXY" >"$ART/install.out" 2>&1; then
     fail "extension installer failed"
 fi
 cat "$ART/install.out"
@@ -121,7 +121,7 @@ check "installer does not enable the extension without --enable" \
 
 echo
 echo "== user uninstall =="
-if ! "$HERE/install.sh" --uninstall >"$ART/uninstall.out" 2>&1; then
+if ! "$ROOT/scripts/install.sh" --uninstall >"$ART/uninstall.out" 2>&1; then
     fail "extension uninstaller failed"
 fi
 cat "$ART/uninstall.out"
@@ -133,7 +133,7 @@ echo
 echo "== system layout for a package =="
 SYS_STAGE=$ART/sys-stage
 : >"$WINDOW_TWEAKS_FAKE_GNOME_EXTENSIONS_LOG"
-if ! "$HERE/install.sh" --system --prefix /usr --destdir "$SYS_STAGE" \
+if ! "$ROOT/scripts/install.sh" --system --prefix /usr --destdir "$SYS_STAGE" \
     --bin "$FAKE_PROXY" >"$ART/install-system.out" 2>&1; then
     fail "system installer failed"
 fi
@@ -163,7 +163,7 @@ else
     echo "skip staged schema compile (glib-compile-schemas not installed)"
 fi
 check "system install writes the documentation" \
-    test -f "$SYS_STAGE/usr/share/doc/ssd-frame/shell-frame.md"
+    test -f "$SYS_STAGE/usr/share/doc/ssd-frame/architecture.md"
 check "system install writes no system-manager unit" \
     test ! -e "$SYS_STAGE/etc/systemd/system"
 check "system install writes no systemd user units" \
@@ -175,7 +175,7 @@ check "system install leaves the caller's home alone" \
 check "system install does not call gnome-extensions" \
     bash -c '! test -s "$1"' _ "$WINDOW_TWEAKS_FAKE_GNOME_EXTENSIONS_LOG"
 
-if ! "$HERE/install.sh" --system --prefix /usr --destdir "$SYS_STAGE" \
+if ! "$ROOT/scripts/install.sh" --system --prefix /usr --destdir "$SYS_STAGE" \
     --uninstall >"$ART/uninstall-system.out" 2>&1; then
     fail "system uninstaller failed"
 fi
@@ -190,7 +190,7 @@ check "system uninstall leaves the caller's home alone" \
 echo
 echo "== quiet system layout =="
 SYS_STAGE_QUIET=$ART/sys-stage-quiet
-if ! "$HERE/install.sh" --system --prefix /usr --destdir "$SYS_STAGE_QUIET" \
+if ! "$ROOT/scripts/install.sh" --system --prefix /usr --destdir "$SYS_STAGE_QUIET" \
     --bin "$FAKE_PROXY" >"$ART/install-system-quiet.out" 2>&1; then
     fail "quiet system installer failed"
 fi

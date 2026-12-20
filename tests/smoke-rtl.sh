@@ -6,15 +6,15 @@
 # move to the left and the title to the right.
 #
 # Usage:
-#   extension/script/smoke-rtl.sh [--name NAME]
+#   tests/smoke-rtl.sh [--name NAME]
 
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
-RUN_SHELL=$ROOT/extension/test/run-test-shell.sh
+ROOT=$(cd "$HERE/.." && pwd)
+RUN_SHELL=$ROOT/tests/run-test-shell.sh
 PROBE=$ROOT/target/debug/ssd-decoration-proxy
-CLIENT=$ROOT/apps/ssd-decoration-proxy/test/test-client
+CLIENT=$ROOT/tests/clients/test-client
 NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-rtl-$$}
 EXT_UUID=window-tweaks@yilozt
 HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
@@ -81,9 +81,9 @@ LOG=$STATE/shell.log
 CARGO=${CARGO:-cargo}
 "$CARGO" build -p ssd-decoration-proxy >/dev/null || die "could not build the proxy"
 if [ ! -x "$CLIENT" ] ||
-    [ "$ROOT/apps/ssd-decoration-proxy/test/test-client.c" -nt "$CLIENT" ]; then
+    [ "$ROOT/tests/clients/test-client.c" -nt "$CLIENT" ]; then
     # shellcheck disable=SC2046
-    cc -O2 -o "$CLIENT" "$ROOT/apps/ssd-decoration-proxy/test/test-client.c" \
+    cc -O2 -o "$CLIENT" "$ROOT/tests/clients/test-client.c" \
         $(pkg-config --cflags --libs gtk4) || die "could not build the client"
 fi
 

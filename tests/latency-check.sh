@@ -6,20 +6,20 @@
 # ssd-decoration-proxy (the Shell frame route). The client is the same, and
 # the proxy does not render, so the delta is the route's overhead.
 #
-# The acceptance from docs/shell-frame.md is p50 <= native + 1 ms and
+# The acceptance from docs/latency.md is p50 <= native + 1 ms and
 # p95 <= native + 2 ms.
 #
 # Usage:
-#   extension/script/latency-check.sh
-#   SSD_FRAME_LATENCY_FRAMES=300 extension/script/latency-check.sh
+#   tests/latency-check.sh
+#   SSD_FRAME_LATENCY_FRAMES=300 tests/latency-check.sh
 
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
-RUN_SHELL=$ROOT/extension/test/run-test-shell.sh
-BUILD_PROBE=$ROOT/extension/test/build-probe.sh
-REPORT=$ROOT/extension/test/latency-report.py
+ROOT=$(cd "$HERE/.." && pwd)
+RUN_SHELL=$ROOT/tests/run-test-shell.sh
+BUILD_PROBE=$ROOT/tests/build-probe.sh
+REPORT=$ROOT/tests/latency-report.py
 PROXY=$ROOT/target/debug/ssd-decoration-proxy
 PROBE=$ROOT/target/probe/client-probe
 NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-latency-$$}

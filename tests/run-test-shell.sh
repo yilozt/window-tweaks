@@ -11,10 +11,10 @@
 #   * it only stops the shell it started, never another agent's shell
 #
 # Usage:
-#   extension/test/run-test-shell.sh --name ssd-frame
-#   extension/test/run-test-shell.sh --name ssd-frame --devkit
-#   extension/test/run-test-shell.sh --name ssd-frame --exec ./app
-#   extension/test/run-test-shell.sh --name ssd-frame --stop
+#   tests/run-test-shell.sh --name ssd-frame
+#   tests/run-test-shell.sh --name ssd-frame --devkit
+#   tests/run-test-shell.sh --name ssd-frame --exec ./app
+#   tests/run-test-shell.sh --name ssd-frame --stop
 #
 # Afterwards:
 #   source /tmp/ssd-frame-test-<uid>-<name>/env.sh
@@ -43,8 +43,8 @@ usage() {
 Start a disposable GNOME Shell for the ssd-frame tests.
 
 Usage:
-  extension/test/run-test-shell.sh --name NAME [options]
-  extension/test/run-test-shell.sh --name NAME --stop
+  tests/run-test-shell.sh --name NAME [options]
+  tests/run-test-shell.sh --name NAME --stop
 
 Options:
   --name NAME        unique per-agent name (or SSD_FRAME_TEST_NAME)
@@ -304,17 +304,10 @@ rm -rf "$DATA/gnome-shell/extensions/$EXT_UUID"
 mkdir -p "$DATA/gnome-shell/extensions"
 cp -a "$EXT_SRC" "$DATA/gnome-shell/extensions/$EXT_UUID" ||
     fail "could not install the extension into $DATA"
-rm -rf "$DATA/gnome-shell/extensions/$EXT_UUID/script"
 if [ -n "$EXTRA_EXTENSION" ] && [ -n "$EXTRA_EXTENSION_SRC" ]; then
     rm -rf "$DATA/gnome-shell/extensions/$EXTRA_EXTENSION"
     cp -a "$EXTRA_EXTENSION_SRC" "$DATA/gnome-shell/extensions/$EXTRA_EXTENSION" ||
         fail "could not install the extra extension $EXTRA_EXTENSION"
-    # The in-tree test harness is not part of the extension payload. Only
-    # remove it when this really is the in-tree extension, never from another
-    # extra extension that happens to ship a test/ directory.
-    if [ -f "$DATA/gnome-shell/extensions/$EXTRA_EXTENSION/test/run-test-shell.sh" ]; then
-        rm -rf "$DATA/gnome-shell/extensions/$EXTRA_EXTENSION/test"
-    fi
     # Extension.getSettings() loads the schema from the extension directory.
     extra_schemas=("$DATA/gnome-shell/extensions/$EXTRA_EXTENSION"/schemas/*.gschema.xml)
     if [ -e "${extra_schemas[0]}" ]; then

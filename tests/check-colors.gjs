@@ -9,7 +9,7 @@
 import GdkPixbuf from 'gi://GdkPixbuf';
 
 import {analyzeTopStrip, confirmSampleKind, stripMotion, stripVerdict}
-    from '../lib/colourSample.js';
+    from '../extension/lib/colourSample.js';
 import {
     borderShift,
     chromeContrast,
@@ -20,7 +20,7 @@ import {
     recolourSampledRings,
     shiftColor,
     toHex,
-} from '../lib/contentColors.js';
+} from '../extension/lib/contentColors.js';
 
 let failures = 0;
 

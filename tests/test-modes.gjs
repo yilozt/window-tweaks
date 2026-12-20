@@ -1,15 +1,15 @@
 // Standalone pure-logic tests for the chrome mode interface and registry.
 //
-// Run with: gjs -m extension/script/test-modes.gjs
+// Run with: gjs -m tests/test-modes.gjs
 // No GNOME Shell, GI module or display is touched.
 
-import {ChromeMode} from '../lib/core/mode.js';
-import {getMode, registerMode} from '../lib/core/modeRegistry.js';
-import {AlwaysMode} from '../lib/modes/always.js';
-import {BorderMode} from '../lib/modes/border.js';
-import {SlidingMode} from '../lib/modes/sliding.js';
-import {CapsuleMode} from '../lib/modes/capsule.js';
-import {HoverTransparentMode} from '../lib/modes/hoverTransparent.js';
+import {ChromeMode} from '../extension/lib/core/mode.js';
+import {getMode, registerMode} from '../extension/lib/core/modeRegistry.js';
+import {AlwaysMode} from '../extension/lib/modes/always.js';
+import {BorderMode} from '../extension/lib/modes/border.js';
+import {SlidingMode} from '../extension/lib/modes/sliding.js';
+import {CapsuleMode} from '../extension/lib/modes/capsule.js';
+import {HoverTransparentMode} from '../extension/lib/modes/hoverTransparent.js';
 
 let checks = 0;
 
@@ -371,7 +371,7 @@ function check(value, expected, label) {
         },
     });
     const view = {
-        actor: {clip_to_allocation: true, x: 0, y: 0},
+        actor: {clip_to_allocation: true, x: 99, y: 99},
         titlebar: sized(),
         startBox: {visible: true, get_children: () => []},
         endBox: {visible: true, get_children: () => []},
@@ -450,6 +450,22 @@ function check(value, expected, label) {
         'capsule controls pill has width');
     check(view.titlePill.x + view.titlePill.width <=
         view.controlsPill.x, true, 'capsule pills do not overlap');
+
+    const pillX = Math.round(view.actor.x + view.titlebar.x +
+        view.controlsPill.x + view.controlsPill.width / 2);
+    const pillTop = view.actor.y + view.titlebar.y +
+        view.controlsPill.y;
+    const pillY = Math.round(pillTop + view.controlsPill.height / 2);
+    check(mode.onPointer(ctx, pillX, pillTop - 1), true,
+        'capsule consumes pointer in the top gap');
+    check(mode.transitionState().capsuleOpen, true,
+        'capsule stays open across the top gap');
+    check(mode.transitionState().capsuleClosing, false,
+        'capsule does not start closing in the top gap');
+    check(mode.onPointer(ctx, pillX, pillY), true,
+        'capsule consumes pointer over the controls pill');
+    check(mode.transitionState().capsuleOpen, true,
+        'capsule stays open over the controls pill');
 
     animationsEnabled = true;
     check(mode.onPointer(ctx, 500, 500), true, 'capsule consumes leave');
@@ -575,6 +591,13 @@ function check(value, expected, label) {
     check(overlayClass, false, 'hover-transparent clears overlay class');
     mode.apply(ctx);
     check(titlebar.visible, false, 'hover-transparent starts hidden');
+
+    check(mode.onPointer(ctx, 500, 104), true,
+        'hover-transparent consumes pointer below the trigger');
+    check(titlebar.visible, false,
+        'hover-transparent ignores the area below its 4 px trigger');
+    check(relayouts, 0,
+        'hover-transparent below-trigger pointer does not relayout');
 
     check(mode.onPointer(ctx, 500, 102), true,
         'hover-transparent consumes pointer');

@@ -1,6 +1,6 @@
 // Standalone pure-logic tests for lib/core/geometry.js.
 //
-// Run with: gjs -m extension/script/test-geometry.gjs
+// Run with: gjs -m tests/test-geometry.gjs
 // No GNOME Shell, GI module or display is touched.
 
 import {
@@ -23,7 +23,7 @@ import {
     isTitlebarOverlayActive,
     isTransparentHoverMode,
     normalizeChromeMode,
-} from '../lib/core/geometry.js';
+} from '../extension/lib/core/geometry.js';
 
 let checks = 0;
 

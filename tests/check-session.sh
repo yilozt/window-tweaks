@@ -8,8 +8,8 @@
 # the proxy the extension starts itself. It changes nothing.
 #
 # Usage:
-#   extension/script/check-session.sh
-#   extension/script/check-session.sh --strict   # a skip is a failure
+#   tests/check-session.sh
+#   tests/check-session.sh --strict   # a skip is a failure
 #
 # Exit status: 0 when every required check passes (skips are allowed), 1 when
 # one fails, or 2 on bad usage.
@@ -207,7 +207,7 @@ Real-session checks that need a human:
     the frame must follow, with no Mutter warnings in the journal.
 
 Capture a frame with the GPU debugger if a pixel looks wrong; the shader and
-the actor geometry are documented in docs/shell-frame.md.
+the actor geometry are documented in docs/theme-and-rendering.md.
 EOF
 
 [ "$FAILURES" -eq 0 ]

@@ -13,6 +13,8 @@ import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
 import {CloneSourceGroup} from './cloneSource.js';
 import {RoundedMaskMap} from './decorationEffect.js';
 import {RoundedContentEffect} from './sharpContentEffect.js';
@@ -318,7 +320,8 @@ export class CsdRounder {
         if (!actor)
             return;
         const record = {win, actor, effect: null, map: null, chrome: null,
-            toolkit: null, probing: true, syncSignature: null};
+            toolkit: null, probing: true, syncSignature: null,
+            overviewActive: false};
         this._windows.set(win, record);
         win.connectObject(
             'notify::tag', () => this._sync(record),
@@ -485,6 +488,10 @@ export class CsdRounder {
             Boolean(this._modeLookup?.(win)?.windowFullscreen);
         const visible = !minimized && actor.visible &&
             actor.get_parent?.() === global.window_group;
+        const overviewActive = Boolean(Main.overview.visible ||
+            Main.overview.closing);
+        const overviewClosed = record.overviewActive && !overviewActive;
+        record.overviewActive = overviewActive;
         // Skip every style parse, effect update and chrome state/geometry
         // rebuild while the window, actor, style and visibility are steady.
         const signature = [
@@ -499,23 +506,28 @@ export class CsdRounder {
             this._rwcEnabled ? 1 : 0, this._suspendedLogged ? 1 : 0,
             record.probing ? 1 : 0,
             this._drawShadow ? 1 : 0, visible ? 1 : 0,
+            overviewActive ? 1 : 0,
             record.effect ? 1 : 0, record.chrome ? 1 : 0,
             record.toolkit ?? '',
         ].join('|');
         if (record.syncSignature === signature)
             return;
 
-        if (!record.effect) {
-            record.effect = new RoundedContentEffect();
+        if (!record.map) {
             record.map = new RoundedMaskMap();
             actor.add_effect(record.map);
+        }
+        if (!record.effect) {
+            record.effect = new RoundedContentEffect();
             actor.add_effect(record.effect);
             console.log(`[ssd-frame-shell] csd round ${win.get_id()} ` +
                 `toolkit=${record.toolkit ?? 'unknown'} ` +
                 `radius=${Math.round(radii[0])}`);
         }
-        record.effect.updateWindow(actorWidth, actorHeight, offsetX, offsetY,
-            frame.width, frame.height, radii, texelScale);
+        // A zero radius still masks the frame as a square through the shader,
+        // clipping the application's own square shadow margin.
+        record.effect.updateWindow(actorWidth, actorHeight, offsetX,
+            offsetY, frame.width, frame.height, radii, texelScale);
         // Clip the offscreen mask to the visible frame rect so a CSD client's
         // square shadow margin is neither rendered nor buffered.
         const clip = [offsetX, offsetY, offsetX + frame.width,
@@ -551,6 +563,12 @@ export class CsdRounder {
         record.chrome.setVisible(visible);
         if (visible)
             record.chrome.restackAbove(actor);
+        if (record.effect) {
+            record.effect.setBufferHold(overviewActive);
+            if (!overviewActive &&
+                (overviewClosed || !visible || minimized))
+                record.effect.trimBuffers();
+        }
         record.syncSignature = signature;
     }
 

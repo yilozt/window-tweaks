@@ -130,6 +130,7 @@ export class Frame {
         this._closing = false;
         this._overlay = false;
         this._visible = false;
+        this._overviewActive = false;
         // One synchronous sync/layout round reuses its window rect, buffer
         // rect, monitor scale, work area and FrameDecision instead of
         // querying Mutter and recomputing the decision for every helper.
@@ -334,11 +335,8 @@ export class Frame {
         // provides the hover capsule, the drag and the resize strips.
         this._effect = null;
         this._effectAttached = false;
-        if (!this._chromeOnly) {
+        if (!this._chromeOnly)
             this._effect = new RoundedContentEffect();
-            this.clientActor.add_effect(this._effect);
-            this._effectAttached = true;
-        }
 
         this._titlebarWidth = 0;
         this._applyControlLayout();
@@ -2212,35 +2210,42 @@ export class Frame {
             // a square bottom edge.
             const radii = this._effectRadii()
                 .map(value => Math.max(0, value));
-            // The window actor can be larger than its frame when the client
-            // still paints a CSD shadow; mask the visible frame, not the
-            // shadow margins. The buffer rectangle is where the actor paints,
-            // so the offset does not depend on a queued allocation.
-            const actorWidth = Math.max(1, buffer.width);
-            const actorHeight = Math.max(1, buffer.height);
-            const offsetX = Math.round(r.x - buffer.x);
-            const offsetY = Math.round(r.y - buffer.y);
-            this._effect.updateWindow(actorWidth, actorHeight, offsetX,
-                offsetY, width, height, radii, texelScale);
-            const effectEnabled = !this._square;
-            if (this._effectAttached !== effectEnabled) {
+            // A zero effective radius leaves nothing for the shader to mask,
+            // so disable the effect to avoid its full-window buffer. Keep it
+            // attached outside the square state so the rounded-content effect
+            // stays observable with its zero radii.
+            const effectEnabled = !this._square &&
+                radii.some(radius => radius > 0);
+            const effectAttached = !this._square;
+            if (effectAttached) {
+                // The window actor can be larger than its frame when the client
+                // still paints a CSD shadow; mask the visible frame, not the
+                // shadow margins. The buffer rectangle is where the actor
+                // paints, so the offset does not depend on a queued allocation.
+                const actorWidth = Math.max(1, buffer.width);
+                const actorHeight = Math.max(1, buffer.height);
+                const offsetX = Math.round(r.x - buffer.x);
+                const offsetY = Math.round(r.y - buffer.y);
+                this._effect.updateWindow(actorWidth, actorHeight, offsetX,
+                    offsetY, width, height, radii, texelScale);
+            }
+            this._effect.enabled = effectEnabled;
+            if (this._effectAttached !== effectAttached) {
                 // Fullscreen and square states keep the actor effect-free, so
                 // Mutter has a clean client buffer for direct scanout; a
                 // disabled effect that stays attached still costs the check.
-                this._effect.enabled = effectEnabled;
                 try {
-                    if (effectEnabled)
+                    if (effectAttached)
                         this.clientActor.add_effect(this._effect);
                     else
                         this.clientActor.remove_effect(this._effect);
-                    this._effectAttached = effectEnabled;
+                    this._effectAttached = effectAttached;
                 } catch (_e) {
                     // the actor is closing
                 }
                 console.log(`[ssd-frame-shell] effect ${this.win.get_id()} ` +
-                    `${effectEnabled ? 'on' : 'off'}`);
+                    `${effectAttached ? 'on' : 'off'}`);
             }
-            this._effect.enabled = effectEnabled;
         }
 
         const key = `${this._chromeMode}:${overlay}:` +
@@ -2408,6 +2413,7 @@ export class Frame {
             visible ? 1 : 0,
             onScreen ? 1 : 0,
             Main.overview.visible ? 1 : 0,
+            Main.overview.closing ? 1 : 0,
             win.minimized ? 1 : 0,
             win.is_maximized() ? 1 : 0,
             win.is_fullscreen() ? 1 : 0,
@@ -2486,11 +2492,25 @@ export class Frame {
         // The client actor is hidden for windows on other workspaces, which
         // is the same signal without touching that state.
         const onScreen = this.clientActor && this.clientActor.visible;
+        const overviewVisible = Boolean(Main.overview.visible);
+        const overviewActive = overviewVisible ||
+            Boolean(Main.overview.closing);
+        const overviewClosed = this._overviewActive && !overviewActive;
+        this._overviewActive = overviewActive;
         // A maximized window keeps an overlay strip; the titlebar is never
         // moved into the top panel.
         const visible = !win.minimized &&
             (!win.is_fullscreen() || this._windowFullscreen) &&
-            !Main.overview.visible && onScreen;
+            !overviewVisible && onScreen;
+        // Hidden, minimized and workspace-offscreen windows, and the stale
+        // overview buffers once the overview closes, keep only the buffer
+        // still needed for display.
+        if (this._effect) {
+            this._effect.setBufferHold(overviewActive);
+            if (!overviewActive &&
+                (overviewClosed || !visible || win.minimized))
+                this._effect.trimBuffers();
+        }
         if (!visible) {
             this._hoverController.closeModeImmediate();
             this._hoverController.closeOverlayBar(true);

@@ -22,8 +22,10 @@ import {newContentSnippet} from './decorationEffect.js';
 const BUFFERS = 3;
 // Places remembered while none of them is rendered.
 const MISSES = 4;
-// A buffer last drawn this long before the window's last frame is dropped, unless it's the sharpest.
-const KEEP_USEC = 2 * GLib.USEC_PER_SEC;
+// A non-current buffer left unused this long is dropped; a short grace period
+// keeps buffers across an ongoing animation without retaining them once idle.
+const IDLE_PRUNE_MS = 300;
+const KEEP_USEC = IDLE_PRUNE_MS * 1000;
 // A buffer drawn this recently counts as shown.
 const SHOWN_USEC = 100 * 1000;
 // A window whose size changed this recently counts as being resized, even when frames are slow.
@@ -57,6 +59,8 @@ class RoundedContentEffect extends Clutter.Effect {
         this._point = new Graphene.Vec4();
         this._color = new Cogl.Color();
         this._bypass = false;
+        this._pruneId = 0;
+        this._bufferHold = false;
     }
 
     /**
@@ -69,6 +73,43 @@ class RoundedContentEffect extends Clutter.Effect {
             return;
         this._bypass = value;
         this.queue_repaint();
+    }
+
+    /**
+     * Keep extra buffers while a multi-place consumer such as the overview is
+     * active; releasing the hold schedules the normal idle trim.
+     */
+    setBufferHold(hold) {
+        const value = Boolean(hold);
+        if (value === this._bufferHold)
+            return;
+        this._bufferHold = value;
+        if (value) {
+            if (this._pruneId) {
+                GLib.source_remove(this._pruneId);
+                this._pruneId = 0;
+            }
+        } else {
+            this._scheduleIdlePrune();
+        }
+    }
+
+    /**
+     * Drop every cached buffer except the one most recently drawn. Called
+     * when a window is hidden or leaves the overview/workspace, and after a
+     * quiet period, so a steady window keeps only its current density.
+     */
+    trimBuffers() {
+        if (this._pruneId) {
+            GLib.source_remove(this._pruneId);
+            this._pruneId = 0;
+        }
+        if (this._buffers.length <= 1)
+            return;
+        const [current, ...extra] = this._buffers;
+        this._buffers = [current];
+        for (const buffer of extra)
+            this._disposeBuffer(buffer);
     }
 
     /** The whole actor is the window (the reserved SSD titlebar case). */
@@ -257,8 +298,16 @@ class RoundedContentEffect extends Clutter.Effect {
             drawn: 0,
         };
         this._uploadToBuffer(buffer);
+        const dropped = this._buffers.slice(BUFFERS - 1);
         this._buffers = [buffer, ...this._buffers.slice(0, BUFFERS - 1)];
+        for (const old of dropped)
+            this._disposeBuffer(old);
         return buffer;
+    }
+
+    _disposeBuffer(buffer) {
+        buffer.framebuffer = null;
+        buffer.pipeline = null;
     }
 
     // Renders the window into the buffer, unless it already holds it at that place.
@@ -352,18 +401,45 @@ class RoundedContentEffect extends Clutter.Effect {
             this._buffers = [buffer,
                 ...this._buffers.filter(b => b !== buffer)];
         }
+        this._scheduleIdlePrune();
     }
 
-    // Only after a pause, when every buffer the window shows was drawn in its last frame.
-    _prune() {
-        const latest = Math.max(...this._buffers.map(buffer => buffer.drawn));
-        if (GLib.get_monotonic_time() - latest < SHOWN_USEC ||
-            this._buffers.every(buffer => latest - buffer.drawn < KEEP_USEC))
+    // Keeps extra buffers only while frames are still being produced; once a
+    // transition has been quiet for the grace period, only the current
+    // buffer remains.
+    _scheduleIdlePrune() {
+        if (this._bufferHold || this._buffers.length <= 1 ||
+            this._pruneId)
             return;
-        const kept = this._sharpest(
-            this._buffers.filter(buffer => buffer.place.aligned));
-        this._buffers = this._buffers.filter(buffer =>
-            buffer === kept || latest - buffer.drawn < KEEP_USEC);
+        this._armIdlePrune(IDLE_PRUNE_MS);
+    }
+
+    _armIdlePrune(delayMs) {
+        this._pruneId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs,
+            () => {
+                this._pruneId = 0;
+                if (this._buffers.length <= 1)
+                    return GLib.SOURCE_REMOVE;
+                const elapsed =
+                    GLib.get_monotonic_time() - this._buffers[0].drawn;
+                if (elapsed < KEEP_USEC) {
+                    this._armIdlePrune(Math.max(1,
+                        Math.ceil((KEEP_USEC - elapsed) / 1000)));
+                    return GLib.SOURCE_REMOVE;
+                }
+                this.trimBuffers();
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    // Safety net for a paint after a long pause when the idle timer has not
+    // run yet: drop stale non-current buffers before choosing a source.
+    _prune() {
+        if (this._bufferHold || this._buffers.length <= 1)
+            return;
+        const latest = this._buffers[0].drawn;
+        if (GLib.get_monotonic_time() - latest >= KEEP_USEC)
+            this.trimBuffers();
     }
 
     _uploadToBuffers() {
@@ -391,6 +467,12 @@ class RoundedContentEffect extends Clutter.Effect {
     }
 
     _release() {
+        if (this._pruneId) {
+            GLib.source_remove(this._pruneId);
+            this._pruneId = 0;
+        }
+        for (const buffer of this._buffers)
+            this._disposeBuffer(buffer);
         this._template = null;
         this._buffers = [];
         this._misses = [];

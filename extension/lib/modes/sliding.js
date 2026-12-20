@@ -270,8 +270,11 @@ export class SlidingMode extends ChromeMode {
         const view = ctx?.view;
         if (!view?.actor || this._destroyed || ctx.destroyed)
             return;
+        const source = ctx.radii ?? [0, 0, 0, 0];
+        const radii = [Math.max(0, source[0] ?? 0),
+            Math.max(0, source[1] ?? 0), 0, 0];
         const active = (this._slidingOpen || this._slideClosing) &&
-            !ctx.squareState;
+            !ctx.squareState && (radii[0] > 0 || radii[1] > 0);
         if (!active) {
             if (this._slideClip)
                 this._slideClip.enabled = false;
@@ -284,11 +287,10 @@ export class SlidingMode extends ChromeMode {
             view.actor.add_effect(this._slideClip);
         }
         const texelScale = view.clientActor?.get_resource_scale?.() || 1;
-        const radii = ctx.radii ?? [0, 0, 0, 0];
         const width = Math.max(1, Math.round(view.actor.width ?? 1));
         const height = Math.max(1, Math.round(view.actor.height ?? 1));
         this._slideClip.updateWindow(width, height, 0, 0, width, height,
-            [radii[0], radii[1], 0, 0], texelScale);
+            radii, texelScale);
         this._slideClip.enabled = true;
     }
 

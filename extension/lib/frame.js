@@ -8,7 +8,6 @@
 import {debugLog} from './log.js';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
-import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
@@ -23,6 +22,15 @@ import {ResizeController} from './behavior/resizeController.js';
 import {CloneSourceGroup} from './cloneSource.js';
 import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
     from './core/defaults.js';
+import {DecorationLayers} from './frame/layers.js';
+import {createModeContext} from './frame/modeContext.js';
+import {
+    WINDOW_FULLSCREEN_MIN_HEIGHT,
+    WINDOW_FULLSCREEN_MIN_WIDTH,
+    WINDOW_FULLSCREEN_RESTORE_MS,
+    WINDOW_FULLSCREEN_SHARE,
+    WindowFullscreenConstraint,
+} from './frame/fullscreen.js';
 import {computeFrameDecision, isQuarterTiledRect, normalizeChromeMode}
     from './core/geometry.js';
 import {getMode} from './core/modeRegistry.js';
@@ -41,76 +49,6 @@ const TITLEBAR_OVERLAP = 1;
 const CORNER_RADIUS = DEFAULT_CORNER_RADIUS;
 const BORDER_WIDTH = 1;
 
-// "Fullscreen to Window": a fullscreen toplevel keeps the window size it had
-// before, so the client's fullscreen content fills that window instead of the
-// monitor. The rect is clamped to the work area and never smaller than this.
-const WINDOW_FULLSCREEN_MIN_WIDTH = 200;
-const WINDOW_FULLSCREEN_MIN_HEIGHT = 120;
-const WINDOW_FULLSCREEN_SHARE = 0.7;
-const WINDOW_FULLSCREEN_RESTORE_MS = 80;
-
-/**
- * The constraint that keeps a window in "fullscreen to window" mode at its
- * window rectangle while the client is fullscreen. Mutter runs external
- * constraints after the fullscreen constraint, so this is the supported way
- * to give a fullscreen toplevel a size other than the monitor: the client
- * still sees `fullscreen`, the video or page fills the window, and the frame
- * keeps its titlebar and rounded corners.
- *
- * The same constraint keeps a top-edge resize from pushing the reserved
- * titlebar above the work area. Without it the client can be resized under the
- * panel, the frame sees no room above it, switches to the overlay bar and
- * covers the top of the content (an editor tab bar) until it is dragged back
- * down.
- */
-const WindowFullscreenConstraint = GObject.registerClass({
-    Implements: [Meta.ExternalConstraint],
-}, class WindowFullscreenConstraint extends GObject.Object {
-    _init(frame) {
-        super._init();
-        this._frame = frame;
-    }
-
-    vfunc_constrain(_window, info) {
-        const frame = this._frame;
-        if (!frame || frame._destroyed)
-            return true;
-        if (frame._windowFullActive()) {
-            info.set_rect(frame._constrainWindowRect());
-            return true;
-        }
-        if (!frame._topResizeActive)
-            return true;
-        const area = frame._workArea();
-        const rect = info.new_rect;
-        if (!area || !rect) {
-            if (!frame._topResizeClamped) {
-                frame._topResizeClamped = true;
-                debugLog(`[window-tweaks] top-resize ` +
-                    `${frame.win.get_id()} no proposed rect`);
-            }
-            return true;
-        }
-        const bar = frame._compactMode() ? 0 : frame.height;
-        const minY = area.y + bar;
-        if (rect.y >= minY)
-            return true;
-        const bottom = rect.y + rect.height;
-        info.set_rect(new Mtk.Rectangle({
-            x: rect.x,
-            y: minY,
-            width: rect.width,
-            height: Math.max(1, bottom - minY),
-        }));
-        if (!frame._topResizeClamped) {
-            frame._topResizeClamped = true;
-            debugLog(`[window-tweaks] top-resize ` +
-                `${frame.win.get_id()} clamp y ${rect.y} -> ${minY}`);
-        }
-        return true;
-    }
-});
-
 /**
  * A frame is created only once a window carries the SSD tag. It owns:
  *   - the titlebar actor (input: drag, double-click, right-click menu,
@@ -127,6 +65,7 @@ export class Frame {
         this.clientActor = actor;
         this.reserved = false;
         this._destroyed = false;
+        this._layers = new DecorationLayers(this);
         this._closing = false;
         this._overlay = false;
         this._visible = false;
@@ -160,7 +99,7 @@ export class Frame {
         this._chromeMode = this._chromeOnly
             ? 'hover-transparent'
             : normalizeChromeMode(options.chromeMode);
-        this._modeCtx = this._createModeContext();
+        this._modeCtx = createModeContext(this);
         this._mode = getMode(this._chromeMode).create(this._modeCtx);
         this._baseHeight = options.height ?? DEFAULT_TITLEBAR_HEIGHT;
         this._scale = this._monitorScale();
@@ -235,7 +174,6 @@ export class Frame {
         // allocation, not only the Meta.Window rectangle: the two can differ
         // for one frame while the compositor moves a dragged window.
         this._follow = [];
-        this._overviewCloneGroup = null;
         this._isDialog = win.get_window_type() !== Meta.WindowType.NORMAL ||
             Boolean(win.get_transient_for?.());
 
@@ -527,129 +465,6 @@ export class Frame {
      * a mode always reads the frame's current config, window flags and style
      * without Frame having to rebuild the context on every change.
      */
-    _createModeContext() {
-        const frame = this;
-        return {
-            get view() {
-                return frame._view;
-            },
-            get win() {
-                return frame.win;
-            },
-            get config() {
-                return {
-                    chromeMode: frame._chromeMode,
-                    height: frame._baseHeight,
-                    radius: frame._settingsRadius,
-                    showIcon: frame._showIcon,
-                    showTitle: frame._showTitle,
-                    autoColors: frame._autoColors,
-                };
-            },
-            get window() {
-                const win = frame.win;
-                return {
-                    minimized: Boolean(win?.minimized),
-                    maximized: Boolean(win?.is_maximized?.()),
-                    fullscreen: Boolean(win?.is_fullscreen?.()),
-                    maximizedHorizontally: Boolean(win?.maximized_horizontally),
-                    maximizedVertically: Boolean(win?.maximized_vertically),
-                };
-            },
-            get style() {
-                return {
-                    themeStyle: frame._themeStyle,
-                    contentColors: frame._contentColors,
-                    themeMode: frame._themeMode,
-                    systemStyle: frame._systemStyle,
-                    shadow: frame._shadow,
-                    backdropShadow: frame._backdropShadow,
-                    contrastShadow: frame._contrastShadow,
-                    contrastBackdropShadow: frame._contrastBackdropShadow,
-                };
-            },
-            get scale() {
-                return frame._scale;
-            },
-            get height() {
-                return frame.height;
-            },
-            get state() {
-                return frame._geometryState();
-            },
-            get decision() {
-                return frame._cachedDecision ?? frame._decision();
-            },
-            get frameRect() {
-                return frame._cachedFrameRect();
-            },
-            get styleVersion() {
-                return frame._styleVersion;
-            },
-            get themeVersion() {
-                return frame._themeVersion;
-            },
-            get colorVersion() {
-                return frame._colorVersion;
-            },
-            get destroyed() {
-                return frame._destroyed;
-            },
-            get closing() {
-                return frame._closing;
-            },
-            get dragging() {
-                return Boolean(frame._dragController?.dragging);
-            },
-            get titlebarHidden() {
-                return frame._titlebarHidden();
-            },
-            get squareState() {
-                return frame._squareState();
-            },
-            get radii() {
-                return frame._radii;
-            },
-            get animationsEnabled() {
-                return frame._animationsEnabled();
-            },
-            get animationMode() {
-                return Clutter.AnimationMode;
-            },
-            get actorAlign() {
-                return Clutter.ActorAlign;
-            },
-            get rtl() {
-                return frame._view?.titlebar?.get_text_direction?.() ===
-                    Clutter.TextDirection.RTL;
-            },
-            get borderWidth() {
-                return frame._borderWidth();
-            },
-            get themeScale() {
-                return frame._themeScale();
-            },
-            createRoundedEffect() {
-                return new RoundedContentEffect();
-            },
-            applyTitlebarStyle() {
-                if (!frame._destroyed)
-                    frame._applyTitlebarStyle();
-            },
-            relayout(force = false) {
-                if (frame._destroyed)
-                    return;
-                if (force)
-                    frame._lastLayout = null;
-                frame._layout();
-            },
-            restack() {
-                if (!frame._destroyed)
-                    frame.restack();
-            },
-        };
-    }
-
     /** Logical titlebar height for the active mode. */
     _logicalBarHeight(height = this._baseHeight) {
         return this._mode?.barHeight({height}) ?? height;
@@ -1873,7 +1688,7 @@ export class Frame {
         if (this._destroyed)
             return;
         this._destroyed = true;
-        this._destroyOverviewCloneSource();
+        this._layers.destroy();
         this._dragController?.endDrag();
         this._resizeController?.destroy();
         this._hoverController?.destroy();
@@ -2241,7 +2056,7 @@ export class Frame {
                 // Steady state: keep the cheap actor followers and overview
                 // mirror consistent without rebuilding the layout.
                 this._syncChromeFollow();
-                this._syncOverviewCloneSource();
+                this._layers.syncOverviewCloneSource();
                 return;
             }
         }
@@ -2419,7 +2234,7 @@ export class Frame {
             rect: r, width, height, buffer, decision: this._decision(),
         });
         this._hoverController?.invalidate();
-        this._syncOverviewCloneSource();
+        this._layers.syncOverviewCloneSource();
         if (!this._directionLogged && view.titlebar)
             this._scheduleDirectionLog();
     }
@@ -2443,98 +2258,24 @@ export class Frame {
         this._applyFrameStyle();
     }
 
-    /**
-     * Whether the decoration actors belong to the window on its own
-     * workspace, leaving aside whether that workspace is the active one. A
-     * workspace slide clones windows from both sides while their client
-     * actors are hidden, so the mirror asks this instead of reading
-     * actor.visible. The overview preview also paints windows minimized or
-     * hidden by the overview itself, so it keeps their decoration too.
-     */
-    _cloneLayersShown(includeOverview = false) {
-        if (this._destroyed || this._closing)
-            return false;
-        if (this._chromeOnly && !this._chromeActive)
-            return false;
-        const win = this.win;
-        if (!includeOverview && win.minimized)
-            return false;
-        if (win.is_fullscreen() && !this._windowFullscreen)
-            return false;
-        return includeOverview || !Main.overview.visible;
-    }
-
-    /**
-     * The decoration actors that must be cloned next to the window actor in a
-     * Shell clone, with their stacking side relative to the content. The
-     * frame actor's content area is transparent, so putting its clone above
-     * the client clone matches the reserved, overlay and compact modes. The
-     * chrome actor always paints above both.
-     */
-    _decorationLayers(includeOverview = false) {
-        if (!this._cloneLayersShown(includeOverview))
-            return [];
-        const layers = [];
-        const view = this._view;
-        if (view?.actor) {
-            layers.push({actor: view.actor, kind: 'frame',
-                above: this._frameAboveClient()});
-        }
-        if (view?.chrome?.actor && view.chrome.active)
-            layers.push({actor: view.chrome.actor, kind: 'chrome',
-                above: true});
-        return layers;
-    }
-
     /** Decoration layers for a workspace slide's window clone. */
     animationLayers() {
-        return this._decorationLayers(false);
+        return this._layers.animationLayers();
     }
 
     /** Decoration layers for an overview preview's window clone. */
     overviewLayers() {
-        return this._decorationLayers(true);
+        return this._layers.overviewLayers();
     }
 
-    /**
-     * A temporary composite group used as the source of the Shell's overview
-     * window preview clone: a clone of the client actor plus clones of the
-     * titlebar/frame (with its border) and chrome (shadow and outline), in
-     * the client actor's local coordinates. The group has the content size as
-     * its preferred size, so the overview layout keeps the same preferred
-     * size as the plain window actor, while the decoration extends outside
-     * that box and scales with the preview. It is created only while the
-     * overview owns preview clones and destroyed on leaving the overview.
-     */
+    /** Temporary composite source for the Shell's overview preview clone. */
     overviewCloneSource() {
-        if (this._destroyed || !this.clientActor || !this._view?.actor)
-            return null;
-        if (!this._overviewCloneGroup) {
-            this._overviewCloneGroup = new CloneSourceGroup(
-                this.clientActor, {
-                    win: this.win,
-                    frame: this,
-                    layers: () => this.overviewLayers(),
-                });
-        }
-        this._syncOverviewCloneSource();
-        return this._overviewCloneGroup.group;
-    }
-
-    _syncOverviewCloneSource() {
-        if (this._destroyed || !this._overviewCloneGroup)
-            return;
-        this._overviewCloneGroup.sync();
+        return this._layers.overviewCloneSource();
     }
 
     /** Destroy the temporary overview clone-source group, if any. */
     releaseOverviewCloneSource() {
-        this._destroyOverviewCloneSource();
-    }
-
-    _destroyOverviewCloneSource() {
-        this._overviewCloneGroup?.destroy();
-        this._overviewCloneGroup = null;
+        this._layers.releaseOverviewCloneSource();
     }
 
     /**

@@ -64,25 +64,47 @@ disable. The rest of the extension is split into explicit layers:
 - `lib/tracker.js` is the composition root. It owns the window table, tag
   polling, layout and stacking, settings and per-app rules, and registers
   features.
-- `lib/frame.js` owns one window's frame: it assembles `FrameView`, the active
-  `ChromeMode`, `Stylist`, controllers, the fullscreen-to-window constraint and
-  window signal handlers.
-- `lib/core/` is pure logic with no Shell dependency: geometry decisions, the
-  `ChromeMode` contract and the static mode registry.
+- `lib/frame.js` owns one window's frame and coordinates the active
+  `ChromeMode`, `FrameView`, `Stylist`, controllers and window signal handlers.
+  `lib/frame/` holds its supporting pieces: the mode host context
+  (`modeContext.js`), the fullscreen-to-window constraint (`fullscreen.js`) and
+  the overview/workspace clone layers (`layers.js`).
+- `lib/core/` is logic shared across the extension without Shell UI
+  dependencies: geometry decisions, the `ChromeMode` contract, the static mode
+  registry, decoration tags, default sizes, decoration-layout parsing and
+  toolkit detection.
 - `lib/modes/` contains one strategy per chrome mode.
 - `lib/view/` builds the actor tree (base chrome eagerly, optional pills,
-  partition bands, drag dots and resize handles on first use) and turns theme
-  and sampled colours into cached actor styles.
+  partition bands, drag dots and resize handles on first use), window controls
+  and the cached actor styles computed from theme and sampled colours.
 - `lib/behavior/` owns timers and pointer state: hover, drag, resize and
   colour sampling.
-- `lib/features/` holds non-mode responsibilities: theme watching, readiness
-  files, launch routing, bundled proxy supervision, disable guard, CSD
-  rounding, workspace and overview mirrors and fullscreen-to-window.
+- `lib/style/` holds the theme pipeline: libadwaita probing and parsing, the
+  CSS syntax tree and selector matcher, value grammars, the decoration cascade
+  and user `gtk.css` reading/merging.
+- `lib/color/` owns the sampling analysis pipeline (CPU and GPU strip
+  analysis and window colour readback).
+- `lib/chrome/` holds the analytic shadow/outline chrome and the rounded
+  content effects and clone sources.
+- `lib/features/` holds non-mode responsibilities. Self-contained features are
+  single files; features with their own implementation live in a directory
+  with the feature lifecycle in `index.js` (CSD rounding, disable guard,
+  overview and workspace mirrors) or as a shared domain (`features/proxy/`).
+  `windowMenu.js` owns the single Shell window-menu patch; features contribute
+  entries through it instead of patching the menu themselves.
+- `lib/prefs/` contains the preferences application: window construction,
+  previews, rule editor, CSS and shared constants. It is only imported by
+  `prefs.js` and prefs tests, never by the Shell extension runtime.
+- `lib/infra/` holds logging, i18n and the session/readiness status files.
+- `lib/probe/adw-probe.js` is the short-lived gjs probe that dumps the
+  installed libadwaita stylesheet; it ships with the extension and is invoked
+  by `style/adwaitaStyle.js`.
 
 A new chrome mode is a file under `lib/modes/` plus a registry entry. A new
 non-mode responsibility is a feature under `lib/features/` plus one entry in
 the feature list. `Frame` does not branch on mode names; the active mode
-provides geometry, titlebar arrangement and transitions.
+provides geometry, titlebar arrangement and transitions through the host
+context.
 
 ## Extension points
 

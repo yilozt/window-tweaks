@@ -24,8 +24,11 @@ Precedence is:
 
 ## CSS cascade
 
-`lib/userStyle.js` merges theme values with a structure parser, a selector
-matcher and a cascade over a small virtual GTK tree:
+`lib/style/` turns the stylesheets into the frame style: `cssSyntax.js` parses
+the structure, `cssSelector.js` matches a selector matcher, `styleValues.js`
+evaluates value grammars, `chromeStyle.js` runs the cascade and
+`userStyle.js` reads and merges the user's `gtk.css` over the libadwaita base.
+The cascade targets a small virtual GTK tree:
 
 ```
 window > headerbar > windowhandle > box > windowcontrols > button > image

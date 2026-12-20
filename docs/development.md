@@ -7,8 +7,9 @@ Test output, screenshots, Shell logs and proxy logs stay under
 
 ## Layout
 
-- `extension/` holds only the production extension: entry points, `lib/`,
-  schema, stylesheet and the runtime style probe.
+- `extension/` holds only the production extension: entry points, `lib/`
+  (including the runtime style probe under `lib/probe/`), schema and
+  stylesheet.
 - `scripts/install.sh` installs or uninstalls the extension and bundled proxy.
 - `tests/` holds the test runners, the private test-shell harness, checks and
   test clients. `tests/clients/` carries the GTK and Qt test windows.

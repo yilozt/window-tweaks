@@ -24,8 +24,7 @@ changes and polls.
 ## Workspace animation
 
 The Shell workspace slide clones each `Meta.WindowActor`, so a normal clone
-would leave the decoration behind. `lib/workspaceAnimation.js` watches the
-Shell's animation groups and, for each cloned decorated window, creates a
+would leave the decoration behind. `lib/features/workspaceAnimation/mirror.js` watches the Shell's animation groups and, for each cloned decorated window, creates a
 temporary decoration-only clone source containing the frame, titlebar, border
 and shadow or the CSD chrome actor.
 
@@ -37,8 +36,8 @@ animation group down.
 ## Overview previews
 
 Overview and workspace thumbnails also draw window actors through
-`Clutter.Clone`. `lib/overviewMirror.js` replaces the preview clone source with
-a temporary composite group while the overview is open.
+`Clutter.Clone`. `lib/features/overviewMirror/mirror.js` replaces the preview clone source
+with a temporary composite group while the overview is open.
 
 The mirror is driven by the overview's `showing`, `shown` and `hidden` signals
 and by `child-added` notifications on the overview tree, not by the tracker

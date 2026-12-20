@@ -13,6 +13,37 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Sync metadata version from tag
+        run: |
+          python3 - "$GITHUB_REF_NAME" extension/metadata.json <<'PY'
+          import json
+          import re
+          import sys
+
+          tag, path = sys.argv[1], sys.argv[2]
+          version = tag[1:] if tag[:1].lower() == "v" else tag
+          if not version.isdigit():
+              sys.exit(f"release tag must be v<number>, got {tag}")
+          text = open(path, encoding="utf-8").read()
+          pattern = re.compile(
+              r'("version"\s*:\s*)\d+'
+              r'(\s*,\s*"version-name"\s*:\s*)"[^"]*"'
+          )
+          updated, count = pattern.subn(
+              lambda match: (
+                  f'{match.group(1)}{int(version)}'
+                  f'{match.group(2)}"{version}"'
+              ),
+              text,
+              count=1,
+          )
+          if count != 1:
+              sys.exit(f"{path} needs numeric version and version-name fields")
+          json.loads(updated)
+          with open(path, "w", encoding="utf-8") as target:
+              target.write(updated)
+          PY
+          git diff -- extension/metadata.json
       - name: Install build tools and Rust targets
         run: |
           sudo apt-get update

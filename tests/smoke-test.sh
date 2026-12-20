@@ -1164,13 +1164,16 @@ check 'the sample is the client dark blue' \
 check 'dark content picks the dark chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q 'colours .* dark rgb=' && echo 1 || echo 0)"
-check 'the sampled titlebar and border colour are logged' \
+check 'the sampled titlebar colour is logged' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -qE 'colours [0-9]+ #[0-9a-f]{6} dark rgb=[0-9]+,[0-9]+,[0-9]+ border=#[0-9a-f]{6} fg=#[0-9a-f]{6}' &&
+        grep -qE 'colours [0-9]+ #[0-9a-f]{6} dark rgb=[0-9]+,[0-9]+,[0-9]+ fg=#[0-9a-f]{6}' &&
         echo 1 || echo 0)"
-check 'the sampled rim is computed from the sampled colour' \
+# The default light session uses the fixture headerbar #7a1f1f and the
+# libadwaita white 7% outline; the sampled #243447 titlebar inherits that
+# theme titlebar-to-border HSL offset.
+check 'the sampled rim carries the theme titlebar-to-border offset' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgb\(51, 66, 84\)' &&
+        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgb\(53, 65, 79\)' &&
         echo 1 || echo 0)"
 check 'the sampled top strip is logged as uniform' \
     "$(tail -n +$((MARK + 1)) "$LOG" |

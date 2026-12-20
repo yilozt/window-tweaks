@@ -306,7 +306,7 @@ export class ColorSampler {
             coverage: sample.coverage,
             average: sample.average,
         } : null;
-        const {dark, border} = uniform ? contentColors : derived;
+        const dark = derived.dark;
         const partitionKey = partition
             ? partition.segments.map(segment =>
                 `${segment.role}:${segment.start.toFixed(4)}:` +
@@ -324,14 +324,14 @@ export class ColorSampler {
                   `${segment.start.toFixed(4)}-${segment.end.toFixed(4)}`)
                   .join('/')}`
             : '';
-        const key = `${titlebarBg}:${titlebarFg}:${border}:${dark}:${partitionKey}`;
+        const key = `${titlebarBg}:${titlebarFg}:${dark}:${partitionKey}`;
         const changed = resample || key !== this._sampleKey;
         if (changed) {
             this._sampleKey = key;
             debugLog(`[window-tweaks] colours ${this.win.get_id()} ` +
                 `${titlebarBg} ${dark ? 'dark' : 'light'} ` +
                 `rgb=${sample.color.r},${sample.color.g},${sample.color.b} ` +
-                `border=${border} fg=${titlebarFg} ` +
+                `fg=${titlebarFg} ` +
                 `uniform=${uniform ? 'yes' : 'no'} ` +
                 `coverage=${sample.coverage.toFixed(2)} ` +
                 `colors=${sample.colors ?? '?'} ` +

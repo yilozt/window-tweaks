@@ -21,7 +21,7 @@ and rounded corners to windows.
 Then install and enable the extension:
 
 ```sh
-cargo build --release --target x86_64-unknown-linux-musl -p ssd-decoration-proxy
+scripts/build-proxy.sh
 scripts/install.sh \
     --bin target/x86_64-unknown-linux-musl/release/ssd-decoration-proxy \
     --enable

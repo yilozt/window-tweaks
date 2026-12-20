@@ -62,14 +62,14 @@ libc or libgcc:
 
 ```sh
 rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-CC_x86_64_unknown_linux_musl=clang \
-CFLAGS_x86_64_unknown_linux_musl=--target=x86_64-unknown-linux-musl \
-cargo build --release --locked --target x86_64-unknown-linux-musl \
-    -p ssd-decoration-proxy
+scripts/build-proxy.sh x86_64-unknown-linux-musl
+scripts/build-proxy.sh aarch64-unknown-linux-musl
 ```
 
-Verify the result has no dynamic library dependencies before bundling it.
-Distribution recipes may use a musl toolchain instead of clang if they prefer.
+The script selects `clang` as the target C compiler, uses the Rust toolchain's
+`rust-lld` linker and passes the target triple to C dependencies. Verify the
+result is static with no `NEEDED` entries before bundling it. Distribution
+recipes may use a musl toolchain instead of clang if they prefer.
 
 ## Distributor notes
 

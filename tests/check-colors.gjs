@@ -24,7 +24,7 @@ import {
     parseCssColor,
     shiftColor,
     toHex,
-} from '../extension/lib/contentColors.js';
+} from '../extension/lib/style/contentColors.js';
 
 let failures = 0;
 

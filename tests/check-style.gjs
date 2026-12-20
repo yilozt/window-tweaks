@@ -13,17 +13,17 @@ import {
     normalizeShadow,
     parseLibadwaitaStyle,
     shadowLayers,
-} from '../extension/lib/adwaitaStyle.js';
-import {parseStylesheet} from '../extension/lib/cssSyntax.js';
+} from '../extension/lib/style/adwaitaStyle.js';
+import {parseStylesheet} from '../extension/lib/style/cssSyntax.js';
 import {parseDecorationLayout} from '../extension/lib/decorations.js';
 import {SELF_ROUNDING, toolkitFromMaps} from '../extension/lib/toolkit.js';
+import {computeChromeStyle} from '../extension/lib/style/chromeStyle.js';
 import {
-    computeChromeStyle,
     mergeChromeStyles,
     mergeControlStyles,
     parseUserStyle,
     readUserStyle,
-} from '../extension/lib/userStyle.js';
+} from '../extension/lib/style/userStyle.js';
 
 let failures = 0;
 

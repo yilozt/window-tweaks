@@ -28,7 +28,7 @@ import {computeFrameDecision, isQuarterTiledRect, normalizeChromeMode}
 import {getMode} from './core/modeRegistry.js';
 import {RoundedContentEffect} from './sharpContentEffect.js';
 import {parseDecorationLayout} from './decorations.js';
-import {mergeChromeStyles} from './userStyle.js';
+import {mergeChromeStyles} from './style/userStyle.js';
 import {FrameView} from './view/frameView.js';
 import {Stylist} from './view/stylist.js';
 import {WindowControl} from './windowControl.js';

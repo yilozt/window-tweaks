@@ -10,7 +10,7 @@ import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
 import {borderShift, chromeContrast, parseCssColor,
-    shiftColor} from '../contentColors.js';
+    shiftColor} from '../style/contentColors.js';
 import {parseShadowText} from '../windowChrome.js';
 import {WindowControl} from '../windowControl.js';
 

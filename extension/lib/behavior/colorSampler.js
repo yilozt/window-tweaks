@@ -8,7 +8,7 @@
 import {debugLog} from '../log.js';
 import GLib from 'gi://GLib';
 
-import {deriveChromeColors, toHex} from '../contentColors.js';
+import {deriveChromeColors, toHex} from '../style/contentColors.js';
 import {confirmSampleKind, stripVerdict} from '../colourSample.js';
 import {sampleWindowTop} from '../windowColors.js';
 

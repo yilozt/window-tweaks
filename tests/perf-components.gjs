@@ -21,7 +21,7 @@ if (!ok) {
     imports.system.exit(2);
 }
 const baseCss = new TextDecoder().decode(bytes);
-const {computeChromeStyle} = await import(`file://${extDir}/lib/userStyle.js`);
+const {computeChromeStyle} = await import(`file://${extDir}/lib/style/chromeStyle.js`);
 
 const CONTROL_NAMES = ['close', 'minimize', 'maximize'];
 const VARIANTS = ['normal', 'maximized'];

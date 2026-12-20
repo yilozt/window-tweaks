@@ -76,13 +76,22 @@ STAGE=$(mktemp -d "${TMPDIR:-/tmp}/window-tweaks-release.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/bin"
 for item in extension.js prefs.js metadata.json stylesheet.css \
-    lib tools schemas icons locale; do
+    lib tools schemas icons; do
     [ -e "$ROOT/extension/$item" ] || continue
     cp -a "$ROOT/extension/$item" "$STAGE/"
 done
 command -v glib-compile-schemas >/dev/null 2>&1 ||
     die "glib-compile-schemas is required to compile the GSettings schema"
 glib-compile-schemas "$STAGE/schemas"
+for po in "$ROOT"/po/*.po; do
+    [ -e "$po" ] || continue
+    command -v msgfmt >/dev/null 2>&1 ||
+        die "msgfmt (gettext) is required to compile translations"
+    lang=${po##*/}
+    lang=${lang%.po}
+    mkdir -p "$STAGE/locale/$lang/LC_MESSAGES"
+    msgfmt --check -o "$STAGE/locale/$lang/LC_MESSAGES/window-tweaks.mo" "$po"
+done
 install -m 755 "$BIN" "$STAGE/bin/ssd-decoration-proxy"
 
 mkdir -p "$OUT_DIR"

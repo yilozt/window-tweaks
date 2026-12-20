@@ -180,15 +180,32 @@ fi
 copy_extension() {
     local dest=$1
     mkdir -p "$dest/bin"
-    for item in extension.js prefs.js metadata.json stylesheet.css lib tools icons locale; do
+    for item in extension.js prefs.js metadata.json stylesheet.css lib tools icons; do
         cp -a "$SRC/$item" "$dest/"
     done
     install -m 755 "$BIN" "$dest/bin/ssd-decoration-proxy"
 }
 
+compile_translations() {
+    local dest=$1
+    [ -d "$ROOT/po" ] || return 0
+    if ! command -v msgfmt >/dev/null 2>&1; then
+        echo "warning: msgfmt not found; translations were not compiled" >&2
+        return 0
+    fi
+    for po in "$ROOT"/po/*.po; do
+        [ -e "$po" ] || continue
+        local lang=${po##*/}
+        lang=${lang%.po}
+        mkdir -p "$dest/locale/$lang/LC_MESSAGES"
+        msgfmt --check -o "$dest/locale/$lang/LC_MESSAGES/window-tweaks.mo" "$po"
+    done
+}
+
 if [ "$SYSTEM" = 1 ]; then
     mkdir -p "$(stage "$DEST")" "$(stage "$SCHEMA_DIR")"
     copy_extension "$(stage "$DEST")"
+    compile_translations "$(stage "$DEST")"
     install -m 644 "$SRC/schemas/$SCHEMA_ID.gschema.xml" \
         "$(stage "$SCHEMA_DIR")/$SCHEMA_ID.gschema.xml"
 
@@ -211,6 +228,7 @@ command -v glib-compile-schemas >/dev/null 2>&1 ||
 rm -rf "$DEST"
 mkdir -p "$DEST"
 copy_extension "$DEST"
+compile_translations "$DEST"
 cp -a "$SRC/schemas" "$DEST/"
 glib-compile-schemas "$DEST/schemas"
 

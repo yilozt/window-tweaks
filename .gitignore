@@ -9,3 +9,4 @@ __pycache__/
 /dist/
 /window-tweaks-*.tar.gz
 /extension/schemas/gschemas.compiled
+*.mo

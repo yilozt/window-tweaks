@@ -41,7 +41,7 @@ Building from source needs the static musl target and `clang`:
 
 ```sh
 rustup target add x86_64-unknown-linux-musl
-sudo pacman -S clang   # or: sudo apt install clang
+sudo pacman -S clang gettext   # or: sudo apt install clang gettext
 ```
 
 Build the proxy and install:

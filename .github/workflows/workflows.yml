@@ -76,7 +76,7 @@ jobs:
           set -eu
           sysroot_bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
           env_name="${TARGET//-/_}"
-          linker_env="CARGO_TARGET_${TARGET^^}_LINKER"
+          linker_env="CARGO_TARGET_${env_name^^}_LINKER"
           export PATH="$sysroot_bin:$PATH"
           env "CC_${env_name}=clang" \
               "CFLAGS_${env_name}=--target=${TARGET}" \

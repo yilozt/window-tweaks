@@ -63,9 +63,11 @@ behavior.
 ## Resizing
 
 Eight invisible edge and corner handles lie above the decorated rect and start
-Mutter's native resize grabs with the matching cursors. The top handle covers
-the outer edge of the titlebar, so the whole decorated window resizes as one
-surface.
+Mutter's native resize grabs with the matching cursors. The grip extends into
+the shadow outside the frame, clamped to the work area so it never covers the
+panel or a dock, and keeps a wide band inside the frame edge and corners. The
+top handle covers the outer edge of the titlebar, so the whole decorated window
+resizes as one surface.
 
 Mutter only knows the client rectangle, so a north-edge resize could push the
 client under the panel and leave the frame in overlay mode. The frame applies

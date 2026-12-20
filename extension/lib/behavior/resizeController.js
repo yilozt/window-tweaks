@@ -8,6 +8,14 @@
 import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
 
+// Resize grip sizes in logical pixels. The grip extends into the shadow outside
+// the frame so it does not swallow content clicks, while the band from the
+// layer's outer edge still leaves a comfortable 6 px inside along every edge
+// (16 px at the corners) when the shadow is available.
+const GRIP_EDGE = 14;
+const GRIP_CORNER = 24;
+const GRIP_OUTSET = 8;
+
 export class ResizeController {
     /**
      * @param {object} options
@@ -194,20 +202,43 @@ export class ResizeController {
             ? r.height
             : (this._isCompactMode() ? r.height + 2 * border
                 : r.height + barHeight);
+        const x0 = r.x - border;
         const width = Math.max(1, r.width + 2 * border);
-        const edge = Math.max(2, Math.round(6 * scale));
-        const corner = Math.max(3, Math.round(10 * scale));
-        layer.set_position(r.x - border, top);
-        layer.set_size(width, height);
+        const edge = Math.max(2, Math.round(GRIP_EDGE * scale));
+        const corner = Math.max(3, Math.round(GRIP_CORNER * scale));
+        const outset = Math.max(1, Math.round(GRIP_OUTSET * scale));
+        // Let the layer grow into the shadow, but never over the panel or a
+        // dock: clamping keeps the invisible strips from stealing clicks
+        // outside the work area.
+        const area = this._workAreaForRect({x: x0, y: top, width, height});
+        let growLeft = outset;
+        let growTop = outset;
+        let growRight = outset;
+        let growBottom = outset;
+        if (area) {
+            growLeft = Math.min(growLeft, Math.max(0, x0 - area.x));
+            growTop = Math.min(growTop, Math.max(0, top - area.y));
+            growRight = Math.min(growRight,
+                Math.max(0, area.x + area.width - (x0 + width)));
+            growBottom = Math.min(growBottom,
+                Math.max(0, area.y + area.height - (top + height)));
+        }
+        const layerWidth = width + growLeft + growRight;
+        const layerHeight = height + growTop + growBottom;
+        layer.set_position(x0 - growLeft, top - growTop);
+        layer.set_size(layerWidth, layerHeight);
         const rects = {
             nw: [0, 0, corner, corner],
-            n: [corner, 0, Math.max(1, width - 2 * corner), edge],
-            ne: [width - corner, 0, corner, corner],
-            w: [0, corner, edge, Math.max(1, height - 2 * corner)],
-            e: [width - edge, corner, edge, Math.max(1, height - 2 * corner)],
-            sw: [0, height - corner, corner, corner],
-            s: [corner, height - edge, Math.max(1, width - 2 * corner), edge],
-            se: [width - corner, height - corner, corner, corner],
+            n: [corner, 0, Math.max(1, layerWidth - 2 * corner), edge],
+            ne: [layerWidth - corner, 0, corner, corner],
+            w: [0, corner, edge,
+                Math.max(1, layerHeight - 2 * corner)],
+            e: [layerWidth - edge, corner, edge,
+                Math.max(1, layerHeight - 2 * corner)],
+            sw: [0, layerHeight - corner, corner, corner],
+            s: [corner, layerHeight - edge,
+                Math.max(1, layerWidth - 2 * corner), edge],
+            se: [layerWidth - corner, layerHeight - corner, corner, corner],
         };
         for (const [kind, handle] of view.resizeHandles) {
             const [x, y, w, h] = rects[kind];

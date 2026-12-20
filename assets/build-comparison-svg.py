@@ -40,12 +40,12 @@ def build_svg(before_png, after_png):
     line_keys = ";".join(f"{value:g}" for value in (0, 0.25, 0.26, 0.49, 0.5, 0.75, 0.76, 0.99, 1))
     line_opacity = ";".join(str(value) for value in (0, 0, 1, 1, 0, 0, 1, 1, 0))
     label_keys = [0, 0.25, 0.35, 0.5, 0.75, 0.88, 1]
-    before_badge = badge("Before", 24, 96, [0, 0, 1, 1, 1, 0, 0], label_keys)
-    after_badge = badge("After", 1492, 84, [1, 1, 0, 0, 0, 1, 1], label_keys)
+    after_badge = badge("After", 24, 84, [0, 0, 1, 1, 1, 0, 0], label_keys)
+    before_badge = badge("Before", 1480, 96, [1, 1, 0, 0, 0, 1, 1], label_keys)
     return f'''<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" width="{WIDTH}" height="{HEIGHT}" role="img" aria-labelledby="t d">
   <title id="t">Window Tweaks before and after</title>
-  <desc id="d">A simple vertical split line sweeps across with fast ends and a very slow pass through the centre, revealing the full desktop without Window Tweaks and then the full desktop with Window Tweaks enabled.</desc>
+  <desc id="d">A simple vertical split line sweeps across with fast ends and a very slow pass through the centre, revealing the full desktop with Window Tweaks enabled and then the full desktop without Window Tweaks.</desc>
   <defs>
     <clipPath id="split-clip" clipPathUnits="userSpaceOnUse">
       <rect x="0" y="0" width="0" height="{HEIGHT}">
@@ -53,9 +53,9 @@ def build_svg(before_png, after_png):
       </rect>
     </clipPath>
   </defs>
-  <image href="data:image/png;base64,{after}" x="0" y="0" width="{WIDTH}" height="{HEIGHT}" preserveAspectRatio="none"/>
+  <image href="data:image/png;base64,{before}" x="0" y="0" width="{WIDTH}" height="{HEIGHT}" preserveAspectRatio="none"/>
   <g clip-path="url(#split-clip)">
-    <image href="data:image/png;base64,{before}" x="0" y="0" width="{WIDTH}" height="{HEIGHT}" preserveAspectRatio="none"/>
+    <image href="data:image/png;base64,{after}" x="0" y="0" width="{WIDTH}" height="{HEIGHT}" preserveAspectRatio="none"/>
   </g>
   <g transform="translate(0 0)" pointer-events="none">
     <animateTransform attributeName="transform" type="translate" values="0 0;0 0;{WIDTH} 0;{WIDTH} 0;0 0" keyTimes="{keys}" dur="{DURATION}s" calcMode="spline" keySplines="{key_splines}" repeatCount="indefinite"/>

@@ -1,7 +1,11 @@
-# Window Tweaks
+<h1 align="center">Window Tweaks</h1>
 
-Window Tweaks is a GNOME Shell extension that adds server-side decorations
-and rounded corners to windows.
+<p align="center"><em>Adds server-side decorations and rounded corners to GNOME Shell 51 windows.</em></p>
+
+![Window Tweaks before and after](assets/window-tweaks-comparison.svg)
+
+> [!NOTE]
+> Only GNOME Shell 51 is supported currently.
 
 ## Features
 
@@ -17,6 +21,17 @@ and rounded corners to windows.
 > [!IMPORTANT]
 > Build the bundled proxy first. It is required to act as the Wayland
 > connection proxy between applications and Mutter.
+
+The proxy build needs the static musl target and `clang` as its C compiler:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+sudo pacman -S clang   # or: sudo apt install clang
+```
+
+You can point the script at another compiler with `CC=...`. See
+[`docs/system-packaging.md`](docs/system-packaging.md) for other targets,
+musl toolchains and packaging details.
 
 Then install and enable the extension:
 
@@ -46,3 +61,13 @@ under [`docs/`](docs), including the development and test guide at
   for this extension's rendering.
 - [wl-proxy](https://github.com/mahkoh/wl-proxy): its Wayland connection proxy
   library handles the protocol forwarding underneath the decoration proxy.
+
+## License
+
+Window Tweaks is licensed under the GNU General Public License v3.0; see
+[`LICENSE`](LICENSE).
+
+The bundled [wl-proxy](https://github.com/mahkoh/wl-proxy) crate in `wl-proxy/`
+is licensed under either the MIT License or the Apache License 2.0, at your
+option; see [`wl-proxy/LICENSE-MIT`](wl-proxy/LICENSE-MIT) and
+[`wl-proxy/LICENSE-APACHE`](wl-proxy/LICENSE-APACHE).

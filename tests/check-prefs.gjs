@@ -13,11 +13,14 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
-import {buildPreferencesWindow, conflictingExtensions,
-    drawChromePreview, drawCsdPreview, parseAppRules, ROUNDED_CORNERS_UUID,
-    SCHEMA_ID} from '../extension/lib/prefsWindow.js';
 import {readyFile, readWindowList, shellReadyAt, windowListFile}
     from '../extension/lib/sessionStatus.js';
+
+// Keep the expectation strings English regardless of the user's locale.
+GLib.setenv('LANGUAGE', 'C', true);
+const {buildPreferencesWindow, conflictingExtensions, drawChromePreview,
+    drawCsdPreview, parseAppRules, ROUNDED_CORNERS_UUID, SCHEMA_ID} =
+    await import('../extension/lib/prefsWindow.js');
 
 Gtk.init();
 Adw.init();

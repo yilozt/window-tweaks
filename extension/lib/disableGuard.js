@@ -13,6 +13,7 @@
 // (session mode, Shell shutdown, another extension's rebase) leaves the
 // proxy alive instead of silently killing clients.
 
+import {_} from './i18n.js';
 import {debugLog} from './log.js';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -198,15 +199,16 @@ export class DisableGuard {
     _showDialog(apps) {
         const canReopen = apps.some(app => app.relaunch);
         const content = new Dialog.MessageDialogContent({
-            title: 'Disable Window Tweaks?',
+            title: _('Disable Window Tweaks?'),
             description: canReopen
-                ? 'Save your work first. These apps will close; Reopen and ' +
-                    'Disable relaunches them with client-side decorations.'
-                : 'Save your work first. These apps will close and not reopen.',
+                ? _('Save your work first. These apps will close; Reopen and ' +
+                    'Disable relaunches them with client-side decorations.')
+                : _('Save your work first. These apps will close and not ' +
+                    'reopen.'),
         });
 
         const heading = new St.Label({
-            text: 'Applications using the Shell frame',
+            text: _('Applications using the Shell frame'),
             style_class: 'wt-disable-apps-heading',
             x_align: Clutter.ActorAlign.START,
         });
@@ -234,7 +236,7 @@ export class DisableGuard {
                 y_align: Clutter.ActorAlign.CENTER,
             });
             const title = new St.Label({
-                text: app.title || app.name || 'Application',
+                text: app.title || app.name || _('Application'),
                 style_class: 'wt-disable-app-title',
                 x_expand: true,
             });
@@ -280,19 +282,19 @@ export class DisableGuard {
         });
         dialog.contentLayout.add_child(content);
         const cancel = dialog.addButton({
-            label: 'Cancel',
+            label: _('Cancel'),
             action: () => this._cancelDialog(),
             default: true,
             key: Clutter.KEY_Escape,
         });
         if (canReopen) {
             dialog.addButton({
-                label: 'Reopen and Disable',
+                label: _('Reopen and Disable'),
                 action: () => this._confirm(true, apps),
             });
         }
         const closeButton = dialog.addButton({
-            label: 'Close and Disable',
+            label: _('Close and Disable'),
             action: () => this._confirm(false, apps),
         });
         closeButton.add_style_class_name('wt-disable-danger');

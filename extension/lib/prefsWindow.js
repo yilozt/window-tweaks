@@ -12,6 +12,7 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk?version=4.0';
 
+import {_, ngettext} from './i18n.js';
 import {readyFile, readWindowList, shellReadyAt, windowListFile}
     from './sessionStatus.js';
 
@@ -32,27 +33,35 @@ export function conflictingExtensions(uuids) {
 
 const RULE_CHROME_VALUES = ['full', 'none', 'always', 'border', 'sliding',
     'capsule', 'hover-transparent'];
-const RULE_CHROME_LABELS = ['Default', 'No chrome', 'Always', 'Compact',
-    'Sliding', 'Capsule', 'Transparent'];
-const COLOR_LABELS = ['Window colours', 'Theme colours'];
+const RULE_CHROME_LABELS = [
+    _('Use default'), _('No decorations'), _('Fixed titlebar'),
+    _('Compact titlebar'), _('Sliding titlebar'), _('Hover capsule'),
+    _('Transparent titlebar'),
+];
+const COLOR_LABELS = [_('Window colours'), _('Theme colours')];
 
 export const CHROME_MODES = ['always', 'border', 'sliding', 'capsule',
     'hover-transparent'];
 const MODE_CHOICES = [
-    {value: 'always', title: 'Always', subtitle: 'Reserved titlebar',
-        description: 'Reserved titlebar with icon, title and\ncontrols.'},
-    {value: 'border', title: 'Compact titlebar',
-        subtitle: 'Slim strip with drag dots',
-        description: 'Slim strip with three centred drag dots.'},
-    {value: 'sliding', title: 'Sliding titlebar',
-        subtitle: 'Slides in from the top edge',
-        description: 'Slides in from the top edge on hover.'},
-    {value: 'capsule', title: 'Hover capsule',
-        subtitle: 'Two pills over the content',
-        description: 'Two floating pills over the content.'},
-    {value: 'hover-transparent', title: 'Hover transparent',
-        subtitle: 'Transparent bar at the top edge',
-        description: 'Transparent bar over the content.'},
+    {value: 'always', title: _('Fixed titlebar'),
+        subtitle: _('Always visible'),
+        description: _('Shows the window icon, title and controls in a ' +
+            'titlebar above the window')},
+    {value: 'border', title: _('Compact titlebar'),
+        subtitle: _('Slim strip with drag dots'),
+        description: _('Slim strip with three centred drag dots')},
+    {value: 'sliding', title: _('Sliding titlebar'),
+        subtitle: _('Reveals at the top edge'),
+        description: _('Slides in from the top edge when the pointer ' +
+            'reaches it')},
+    {value: 'capsule', title: _('Hover capsule'),
+        subtitle: _('Title and controls in two pills'),
+        description: _('Shows the title and window controls in two pills ' +
+            'that float over the content')},
+    {value: 'hover-transparent', title: _('Transparent titlebar'),
+        subtitle: _('Reveals over the content'),
+        description: _('Transparent titlebar over the content, revealed ' +
+            'when the pointer reaches the top edge')},
 ];
 
 // Colours for the mode preview, in cairo components. They only have to read
@@ -651,8 +660,8 @@ class RuleEditor {
         // The expander lists the applications the extension has published, so
         // a rule does not start with a class or application id to look up.
         this._pickRow = new Adw.ExpanderRow({
-            title: 'Add rule from open window',
-            subtitle: 'Choose a running application.',
+            title: _('Add rule from an open window'),
+            subtitle: _('Choose a running application'),
         });
         this._pickRow.set_name('ssd-prefs-pick-window');
         this._pickRow.connect('notify::expanded', () => {
@@ -660,7 +669,7 @@ class RuleEditor {
                 this._fillPicker();
         });
         this._addRow = new Adw.ButtonRow({
-            title: 'Add rule',
+            title: _('Add rule'),
             start_icon_name: 'list-add-symbolic',
         });
         this._addRow.set_name('ssd-prefs-add-rule');
@@ -701,8 +710,8 @@ class RuleEditor {
         }
         if (seen.size === 0) {
             const row = new Adw.ActionRow({
-                title: 'No open windows',
-                subtitle: 'Open an application, then try again.',
+                title: _('No open windows'),
+                subtitle: _('Open an application, then try again'),
                 sensitive: false,
             });
             row.set_name('ssd-prefs-pick-empty');
@@ -711,10 +720,12 @@ class RuleEditor {
             return;
         }
         for (const entry of seen.values()) {
+            const windows = ngettext('%d window', '%d windows', entry.count)
+                .replace('%d', String(entry.count));
             const row = new Adw.ActionRow({
                 title: entry.title || entry.key,
                 subtitle: entry.count > 1
-                    ? `${entry.key} · ${entry.count} windows`
+                    ? `${entry.key} · ${windows}`
                     : entry.key,
                 activatable: true,
             });
@@ -745,7 +756,7 @@ class RuleEditor {
 
         for (const [index, rule] of this._read().entries()) {
             const row = new Adw.EntryRow({
-                title: 'Application ID',
+                title: _('Application ID'),
                 text: rule.glob,
             });
             row.set_name('ssd-prefs-rule');
@@ -755,7 +766,7 @@ class RuleEditor {
                 selected: Math.max(0,
                     RULE_CHROME_VALUES.indexOf(rule.chrome)),
                 valign: Gtk.Align.CENTER,
-                tooltip_text: 'Chrome mode for this application',
+                tooltip_text: _('Titlebar mode for this application'),
             });
             chrome.set_name('ssd-prefs-rule-chrome');
             chrome.connect('notify::selected', () => {
@@ -772,7 +783,7 @@ class RuleEditor {
                 model: Gtk.StringList.new(COLOR_LABELS),
                 selected: rule.colors ? 0 : 1,
                 valign: Gtk.Align.CENTER,
-                tooltip_text: 'Colour source for this application',
+                tooltip_text: _('Colour source for this application'),
             });
             colors.set_name('ssd-prefs-rule-colors');
             colors.connect('notify::selected', () => {
@@ -787,7 +798,7 @@ class RuleEditor {
             const remove = new Gtk.Button({
                 icon_name: 'user-trash-symbolic',
                 valign: Gtk.Align.CENTER,
-                tooltip_text: 'Remove rule',
+                tooltip_text: _('Remove rule'),
             });
             remove.add_css_class('flat');
             remove.set_name('ssd-prefs-remove-rule');
@@ -895,7 +906,7 @@ function buildInheritSlider({
         const value = clamp(settings.get_int(key), lower, upper);
         syncing = true;
         switchRow.active = inherit;
-        switchRow.subtitle = inherit ? inheritSubtitle : 'Custom';
+        switchRow.subtitle = inherit ? inheritSubtitle : _('Custom');
         detailRow.visible = !inherit;
         scale.set_value(value);
         valueLabel.label = `${Math.round(value)} px`;
@@ -1071,15 +1082,15 @@ export function buildPreferencesWindow(window, settings) {
     const styleManager = Adw.StyleManager.get_default();
 
     const windowPage = new Adw.PreferencesPage({
-        title: 'Window',
+        title: _('Window'),
         icon_name: 'window-tweaks-window-symbolic',
     });
     const csdPage = new Adw.PreferencesPage({
-        title: 'CSD windows',
+        title: _('Client-side windows'),
         icon_name: 'window-tweaks-csd-symbolic',
     });
     const rulesPage = new Adw.PreferencesPage({
-        title: 'Applications',
+        title: _('Applications'),
         icon_name: 'window-tweaks-applications-symbolic',
     });
     windowPage.set_name('ssd-prefs-window-page');
@@ -1089,16 +1100,16 @@ export function buildPreferencesWindow(window, settings) {
     const statusGroup = new Adw.PreferencesGroup();
     const statusBanner = new Adw.Banner({
         revealed: false,
-        title: 'Shell frame is active.',
-        button_label: 'Check again',
+        title: _('Window Tweaks is active'),
+        button_label: _('Check again'),
     });
     statusBanner.set_name('ssd-prefs-shell-status');
     const updateStatus = () => {
         const ready = shellReadyAt(readyFile());
         statusBanner.title = ready
-            ? 'Shell frame is active.'
-            : 'Shell frame is inactive. Enable the extension, then reopen ' +
-                'the application.';
+            ? _('Window Tweaks is active')
+            : _('Window Tweaks is inactive. Enable the extension, then ' +
+                'reopen the application.');
         statusBanner.revealed = !ready;
         statusGroup.visible = !ready;
     };
@@ -1113,8 +1124,9 @@ export function buildPreferencesWindow(window, settings) {
     const compatGroup = new Adw.PreferencesGroup();
     const compatBanner = new Adw.Banner({
         revealed: false,
-        title: 'Rounded Window Corners is active — corner rounding is paused.',
-        button_label: 'Open',
+        title: _('Corner rounding is paused while Rounded Window Corners ' +
+            'is active'),
+        button_label: _('Open settings'),
     });
     compatBanner.set_name('ssd-prefs-compat-banner');
     compatBanner.connect('button-clicked', () => {
@@ -1166,7 +1178,7 @@ export function buildPreferencesWindow(window, settings) {
         cleanup.push(() => settings.disconnect(id));
     }
 
-    const chromeGroup = new Adw.PreferencesGroup({title: 'Window mode'});
+    const chromeGroup = new Adw.PreferencesGroup({title: _('Titlebar mode')});
     chromeGroup.set_name('ssd-prefs-chrome-group');
     const modeSelector = buildModeSelector({
         initialMode,
@@ -1177,12 +1189,12 @@ export function buildPreferencesWindow(window, settings) {
     chromeGroup.add(modeSelector.row);
     windowPage.add(chromeGroup);
 
-    const sizeGroup = new Adw.PreferencesGroup({title: 'Size &amp; shape'});
+    const sizeGroup = new Adw.PreferencesGroup({title: _('Size and shape')});
     buildInheritSlider({
         name: 'ssd-prefs-titlebar-height',
-        title: 'Titlebar height',
-        inheritSubtitle: 'Follows the theme headerbar',
-        customLabel: 'Custom height',
+        title: _('Titlebar height'),
+        inheritSubtitle: _('Uses the theme headerbar height'),
+        customLabel: _('Custom height'),
         key: 'titlebar-height',
         settings,
         group: sizeGroup,
@@ -1193,9 +1205,9 @@ export function buildPreferencesWindow(window, settings) {
     });
     buildInheritSlider({
         name: 'ssd-prefs-corner-radius',
-        title: 'Window corner radius',
-        inheritSubtitle: 'Follows the system radius',
-        customLabel: 'Custom radius',
+        title: _('Window corner radius'),
+        inheritSubtitle: _('Uses the system corner radius'),
+        customLabel: _('Custom radius'),
         key: 'corner-radius',
         settings,
         group: sizeGroup,
@@ -1206,10 +1218,10 @@ export function buildPreferencesWindow(window, settings) {
     });
     windowPage.add(sizeGroup);
 
-    const titlebarGroup = new Adw.PreferencesGroup({title: 'Titlebar'});
+    const titlebarGroup = new Adw.PreferencesGroup({title: _('Titlebar')});
     const iconRow = new Adw.SwitchRow({
-        title: 'Show window icon',
-        subtitle: 'Show the application icon on the left.',
+        title: _('Show window icon'),
+        subtitle: _('Shows the application icon on the left'),
     });
     iconRow.set_name('ssd-prefs-show-icon');
     settings.bind('show-icon', iconRow, 'active',
@@ -1217,8 +1229,8 @@ export function buildPreferencesWindow(window, settings) {
     titlebarGroup.add(iconRow);
 
     const titleRow = new Adw.SwitchRow({
-        title: 'Show window title',
-        subtitle: 'Compact titlebar mode always hides it.',
+        title: _('Show window title'),
+        subtitle: _('Compact titlebar mode always hides it'),
     });
     titleRow.set_name('ssd-prefs-show-title');
     settings.bind('show-title', titleRow, 'active',
@@ -1226,10 +1238,10 @@ export function buildPreferencesWindow(window, settings) {
     titlebarGroup.add(titleRow);
 
     const colorsRow = new Adw.SwitchRow({
-        title: 'Match window colours',
-        subtitle: 'Tint the titlebar from the window\'s top edge. Images, ' +
-            'video and translucent content keep the theme titlebar. Use ' +
-            'Hover transparent for a bar over content.',
+        title: _('Match window colours'),
+        subtitle: _('Tints the titlebar from the window\'s top edge. ' +
+            'Images, video and translucent content keep the theme ' +
+            'titlebar.'),
     });
     colorsRow.set_name('ssd-prefs-auto-colors');
     settings.bind('auto-colors', colorsRow, 'active',
@@ -1237,7 +1249,7 @@ export function buildPreferencesWindow(window, settings) {
     const resampleButton = new Gtk.Button({
         icon_name: 'view-refresh-symbolic',
         valign: Gtk.Align.CENTER,
-        tooltip_text: 'Refresh window colours',
+        tooltip_text: _('Refresh window colours'),
     });
     resampleButton.add_css_class('flat');
     resampleButton.set_name('ssd-prefs-resample');
@@ -1253,15 +1265,15 @@ export function buildPreferencesWindow(window, settings) {
     windowPage.add(titlebarGroup);
 
     const diagnosticsGroup = new Adw.PreferencesGroup({
-        title: 'Diagnostics',
-        description: 'Detailed extension and decoration-proxy events for ' +
-            'troubleshooting. Leave off for normal use; enabling it can ' +
-            'write many lines to the system journal.',
+        title: _('Diagnostics'),
+        description: _('Detailed extension and proxy events for ' +
+            'troubleshooting. Enabling this can write many lines to the ' +
+            'system journal.'),
     });
     const debugLoggingRow = new Adw.SwitchRow({
-        title: 'Debug logging',
-        subtitle: 'Log layout, hover/mode transitions, colour sampling and ' +
-            'proxy events.',
+        title: _('Debug logging'),
+        subtitle: _('Writes layout, mode transitions, colour sampling and ' +
+            'proxy events to the journal'),
     });
     debugLoggingRow.set_name('ssd-prefs-debug-logging');
     settings.bind('debug-logging', debugLoggingRow, 'active',
@@ -1285,7 +1297,7 @@ export function buildPreferencesWindow(window, settings) {
         cleanup.push(() => settings.disconnect(id));
     }
 
-    const previewGroup = new Adw.PreferencesGroup({title: 'Preview'});
+    const previewGroup = new Adw.PreferencesGroup({title: _('Preview')});
     const csdPreviewRow = new Adw.PreferencesRow({
         activatable: false,
         selectable: false,
@@ -1299,11 +1311,11 @@ export function buildPreferencesWindow(window, settings) {
     previewGroup.add(csdPreviewRow);
     csdPage.add(previewGroup);
 
-    const csdGroup = new Adw.PreferencesGroup({title: 'Corner rounding'});
+    const csdGroup = new Adw.PreferencesGroup({title: _('Corner rounding')});
     const csdRow = new Adw.SwitchRow({
-        title: 'Round client-side windows',
-        subtitle: 'Apply rounded corners and the theme shadow to windows ' +
-            'that draw their own titlebar.',
+        title: _('Round client-side windows'),
+        subtitle: _('Adds rounded corners and the theme shadow to windows ' +
+            'that draw their own titlebar'),
     });
     csdRow.set_name('ssd-prefs-round-csd');
     settings.bind('round-csd-windows', csdRow, 'active',
@@ -1311,8 +1323,8 @@ export function buildPreferencesWindow(window, settings) {
     csdGroup.add(csdRow);
 
     const csdShadowRow = new Adw.SwitchRow({
-        title: 'Window shadow',
-        subtitle: 'Replace the window\'s own shadow with the theme shadow.',
+        title: _('Window shadow'),
+        subtitle: _('Replaces the window\'s own shadow with the theme shadow'),
     });
     csdShadowRow.set_name('ssd-prefs-csd-theme-shadow');
     settings.bind('csd-theme-shadow', csdShadowRow, 'active',
@@ -1321,9 +1333,9 @@ export function buildPreferencesWindow(window, settings) {
 
     buildInheritSlider({
         name: 'ssd-prefs-csd-corner-radius',
-        title: 'Corner radius',
-        inheritSubtitle: 'Follows the window corner radius',
-        customLabel: 'Custom radius',
+        title: _('Corner radius'),
+        inheritSubtitle: _('Uses the window corner radius'),
+        customLabel: _('Custom radius'),
         key: 'csd-corner-radius',
         settings,
         group: csdGroup,
@@ -1366,13 +1378,13 @@ export function buildPreferencesWindow(window, settings) {
     }
 
     const launchGroup = new Adw.PreferencesGroup({
-        title: 'Application launches',
-        description: 'Applications launched from the Shell use the Window ' +
+        title: _('Application launches'),
+        description: _('Applications launched from the Shell use the Window ' +
             'Tweaks proxy while it is running. D-Bus services are not ' +
-            'affected.',
+            'affected.'),
     });
     const launchRow = new Adw.SwitchRow({
-        title: 'Route new application launches',
+        title: _('Launch applications through the proxy'),
     });
     launchRow.set_name('ssd-prefs-route-launches');
     settings.bind('route-launches', launchRow, 'active',
@@ -1381,10 +1393,10 @@ export function buildPreferencesWindow(window, settings) {
     rulesPage.add(launchGroup);
 
     const rulesGroup = new Adw.PreferencesGroup({
-        title: 'Per-application rules',
-        description: 'Rules match window class, instance or application ID; ' +
-            '* and ? are wildcards, and the first match wins. Use the picker ' +
-            'to add a running application.',
+        title: _('Per-application rules'),
+        description: _('Rules match the window class, instance or ' +
+            'application ID. Use * and ? as wildcards; the first match ' +
+            'wins.'),
     });
     new RuleEditor(rulesGroup, settings);
     rulesPage.add(rulesGroup);

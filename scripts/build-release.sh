@@ -76,7 +76,7 @@ STAGE=$(mktemp -d "${TMPDIR:-/tmp}/window-tweaks-release.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/bin"
 for item in extension.js prefs.js metadata.json stylesheet.css \
-    lib tools schemas icons; do
+    lib tools schemas icons locale; do
     [ -e "$ROOT/extension/$item" ] || continue
     cp -a "$ROOT/extension/$item" "$STAGE/"
 done

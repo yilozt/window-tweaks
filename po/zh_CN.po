@@ -1,0 +1,258 @@
+# Simplified Chinese translations for Window Tweaks.
+msgid ""
+msgstr ""
+"Project-Id-Version: window-tweaks\n"
+"Report-Msgid-Bugs-To: https://github.com/yilozt/window-tweaks/issues\n"
+"POT-Creation-Date: 2026-12-20 18:52+0800\n"
+"PO-Revision-Date: 2026-12-20 18:52+0800\n"
+"Last-Translator: Window Tweaks contributors\n"
+"Language-Team: Chinese (Simplified)\n"
+"Language: zh_CN\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "%d window"
+msgid_plural "%d windows"
+msgstr[0] "%d 个窗口"
+
+msgid "Add rule"
+msgstr "添加规则"
+
+msgid "Add rule from an open window"
+msgstr "从已打开的窗口添加规则"
+
+msgid "Adds rounded corners and the theme shadow to windows that draw their own titlebar"
+msgstr "为自行绘制标题栏的窗口添加圆角和主题阴影"
+
+msgid "Always visible"
+msgstr "始终可见"
+
+msgid "Application ID"
+msgstr "应用 ID"
+
+msgid "Application launches"
+msgstr "应用启动"
+
+msgid "Applications"
+msgstr "应用"
+
+msgid "Applications launched from the Shell use the Window Tweaks proxy while it is running. D-Bus services are not affected."
+msgstr "从 Shell 启动的应用会使用 Window Tweaks 代理，D-Bus 服务不受影响。"
+
+msgid "Check again"
+msgstr "再次检查"
+
+msgid "Choose a running application"
+msgstr "选择正在运行的应用"
+
+msgid "Client-side windows"
+msgstr "客户端窗口"
+
+msgid "Colour source for this application"
+msgstr "此应用的颜色来源"
+
+msgid "Compact titlebar"
+msgstr "紧凑标题栏"
+
+msgid "Compact titlebar mode always hides it"
+msgstr "紧凑标题栏模式下始终隐藏"
+
+msgid "Corner radius"
+msgstr "圆角半径"
+
+msgid "Corner rounding"
+msgstr "圆角"
+
+msgid "Corner rounding is paused while Rounded Window Corners is active"
+msgstr "Rounded Window Corners 已启用，圆角处理已暂停"
+
+msgid "Custom"
+msgstr "自定义"
+
+msgid "Custom height"
+msgstr "自定义高度"
+
+msgid "Custom radius"
+msgstr "自定义半径"
+
+msgid "Debug logging"
+msgstr "调试日志"
+
+msgid "Detailed extension and proxy events for troubleshooting. Enabling this can write many lines to the system journal."
+msgstr "用于排查问题的扩展和代理详细事件。启用后会向系统日志写入大量内容。"
+
+msgid "Diagnostics"
+msgstr "诊断"
+
+msgid "Fixed titlebar"
+msgstr "固定标题栏"
+
+msgid "Fullscreen to Window"
+msgstr "全屏转窗口"
+
+msgid "Hover capsule"
+msgstr "悬停胶囊"
+
+msgid "Launch applications through the proxy"
+msgstr "通过代理启动应用"
+
+msgid "Match window colours"
+msgstr "匹配窗口颜色"
+
+msgid "No decorations"
+msgstr "无装饰"
+
+msgid "No open windows"
+msgstr "没有已打开的窗口"
+
+msgid "Open an application, then try again"
+msgstr "打开应用后再试"
+
+msgid "Open settings"
+msgstr "打开设置"
+
+msgid "Per-application rules"
+msgstr "按应用规则"
+
+msgid "Preview"
+msgstr "预览"
+
+msgid "Refresh window colours"
+msgstr "刷新窗口颜色"
+
+msgid "Remove rule"
+msgstr "移除规则"
+
+msgid "Replaces the window's own shadow with the theme shadow"
+msgstr "用主题阴影替换窗口自带的阴影"
+
+msgid "Reveals at the top edge"
+msgstr "在顶部边缘显示"
+
+msgid "Reveals over the content"
+msgstr "在内容上方显示"
+
+msgid "Round client-side windows"
+msgstr "为客户端窗口添加圆角"
+
+msgid "Rules match the window class, instance or application ID. Use * and ? as wildcards; the first match wins."
+msgstr "规则匹配窗口类、实例或应用 ID。可使用 * 和 ? 通配符，首个匹配的规则生效。"
+
+msgid "Show window icon"
+msgstr "显示窗口图标"
+
+msgid "Show window title"
+msgstr "显示窗口标题"
+
+msgid "Shows the application icon on the left"
+msgstr "在左侧显示应用图标"
+
+msgid "Shows the title and window controls in two pills that float over the content"
+msgstr "在内容上方显示分别放置标题和控制按钮的两枚悬浮胶囊"
+
+msgid "Shows the window icon, title and controls in a titlebar above the window"
+msgstr "在窗口上方显示图标、标题和控制按钮"
+
+msgid "Size and shape"
+msgstr "尺寸与形状"
+
+msgid "Slides in from the top edge when the pointer reaches it"
+msgstr "指针到达窗口顶部时，标题栏从顶部边缘滑入"
+
+msgid "Sliding titlebar"
+msgstr "滑动标题栏"
+
+msgid "Slim strip with drag dots"
+msgstr "带拖动圆点的细条"
+
+msgid "Slim strip with three centred drag dots"
+msgstr "居中显示三个拖动圆点的细条"
+
+msgid "Theme colours"
+msgstr "主题颜色"
+
+msgid "Tints the titlebar from the window's top edge. Images, video and translucent content keep the theme titlebar."
+msgstr "根据窗口顶部边缘的颜色为标题栏着色。图片、视频和半透明内容保持主题标题栏。"
+
+msgid "Title and controls in two pills"
+msgstr "标题与控制按钮分为两枚胶囊"
+
+msgid "Titlebar"
+msgstr "标题栏"
+
+msgid "Titlebar height"
+msgstr "标题栏高度"
+
+msgid "Titlebar mode"
+msgstr "标题栏模式"
+
+msgid "Titlebar mode for this application"
+msgstr "此应用的标题栏模式"
+
+msgid "Transparent titlebar"
+msgstr "透明标题栏"
+
+msgid "Transparent titlebar over the content, revealed when the pointer reaches the top edge"
+msgstr "指针到达窗口顶部时，在内容上方显示透明标题栏"
+
+msgid "Use default"
+msgstr "使用默认值"
+
+msgid "Uses the system corner radius"
+msgstr "使用系统圆角半径"
+
+msgid "Uses the theme headerbar height"
+msgstr "使用主题顶栏高度"
+
+msgid "Uses the window corner radius"
+msgstr "使用窗口圆角半径"
+
+msgid "Window"
+msgstr "窗口"
+
+msgid "Window Settings"
+msgstr "窗口设置"
+
+msgid "Window Tweaks is active"
+msgstr "Window Tweaks 正在运行"
+
+msgid "Window Tweaks is inactive. Enable the extension, then reopen the application."
+msgstr "Window Tweaks 未运行。请启用扩展，然后重新打开应用。"
+
+msgid "Window colours"
+msgstr "窗口颜色"
+
+msgid "Window corner radius"
+msgstr "窗口圆角半径"
+
+msgid "Window shadow"
+msgstr "窗口阴影"
+
+msgid "Writes layout, mode transitions, colour sampling and proxy events to the journal"
+msgstr "将布局、模式切换、颜色采样和代理事件写入系统日志"
+
+msgid "Application"
+msgstr "应用"
+
+msgid "Applications using the Shell frame"
+msgstr "正在使用 Shell 窗口装饰的应用"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Close and Disable"
+msgstr "关闭并禁用"
+
+msgid "Disable Window Tweaks?"
+msgstr "禁用 Window Tweaks？"
+
+msgid "Reopen and Disable"
+msgstr "重新打开并禁用"
+
+msgid "Save your work first. These apps will close and not reopen."
+msgstr "请先保存工作。这些应用将关闭且不会重新打开。"
+
+msgid "Save your work first. These apps will close; Reopen and Disable relaunches them with client-side decorations."
+msgstr "请先保存工作。这些应用将关闭；“重新打开并禁用”会以客户端装饰重新启动它们。"

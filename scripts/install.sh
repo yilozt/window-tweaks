@@ -180,7 +180,7 @@ fi
 copy_extension() {
     local dest=$1
     mkdir -p "$dest/bin"
-    for item in extension.js prefs.js metadata.json stylesheet.css lib tools icons; do
+    for item in extension.js prefs.js metadata.json stylesheet.css lib tools icons locale; do
         cp -a "$SRC/$item" "$dest/"
     done
     install -m 755 "$BIN" "$dest/bin/ssd-decoration-proxy"

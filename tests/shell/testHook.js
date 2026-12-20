@@ -142,6 +142,20 @@ const IFACE_XML = `<node>
       <arg type="s" direction="in"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="StartFrameProbe">
+      <arg type="b" direction="out"/>
+    </method>
+    <method name="StopFrameProbe">
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="DragWindow">
+      <arg type="s" direction="in"/>
+      <arg type="i" direction="in"/>
+      <arg type="i" direction="in"/>
+      <arg type="u" direction="in"/>
+      <arg type="u" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
     <method name="StartAlignmentProbe">
       <arg type="b" direction="out"/>
     </method>
@@ -284,6 +298,9 @@ export class TestHook {
         this._deviceErrorLogged = false;
         this._alignmentId = 0;
         this._alignment = null;
+        this._frameProbeId = 0;
+        this._frameSamples = [];
+        this._frameProbeStartedUs = 0;
         this._workspaceWatches = [];
         this._workspaceVisibility = null;
         this._workspaceCsdVisibility = null;
@@ -344,6 +361,11 @@ export class TestHook {
         this._exported = null;
 
         this._clearWorkspaceWatches();
+        if (this._frameProbeId) {
+            global.stage.disconnect(this._frameProbeId);
+            this._frameProbeId = 0;
+            this._frameSamples = [];
+        }
         if (this._alignmentId) {
             global.stage.disconnect(this._alignmentId);
             this._alignmentId = 0;
@@ -522,6 +544,91 @@ export class TestHook {
     }
 
     /**
+     * Record the timestamps of stage updates (after allocation, just before
+     * painting). StopFrameProbe returns p50/p95/p99/max intervals between
+     * consecutive frames and the paint rate over the probe span.
+     */
+    StartFrameProbe() {
+        if (!this._enabled)
+            return false;
+        if (this._frameProbeId) {
+            global.stage.disconnect(this._frameProbeId);
+            this._frameProbeId = 0;
+        }
+        this._frameSamples = [];
+        this._frameProbeStartedUs = GLib.get_monotonic_time();
+        this._frameProbeId = global.stage.connect('after-update', () => {
+            this._frameSamples.push(GLib.get_monotonic_time());
+        });
+        return true;
+    }
+
+    StopFrameProbe() {
+        if (this._frameProbeId) {
+            global.stage.disconnect(this._frameProbeId);
+            this._frameProbeId = 0;
+        }
+        const samples = this._frameSamples;
+        this._frameSamples = [];
+        const intervals = [];
+        for (let i = 1; i < samples.length; i++)
+            intervals.push((samples[i] - samples[i - 1]) / 1000);
+        if (intervals.length === 0)
+            return JSON.stringify({samples: samples.length, frames: 0});
+        const sorted = [...intervals].sort((a, b) => a - b);
+        const at = p => sorted[Math.min(sorted.length - 1,
+            Math.floor((sorted.length - 1) * p))];
+        const spanMs = (samples[samples.length - 1] - samples[0]) / 1000;
+        const mean = intervals.reduce((sum, value) => sum + value, 0) /
+            intervals.length;
+        return JSON.stringify({
+            samples: samples.length,
+            frames: intervals.length,
+            span_ms: Number(spanMs.toFixed(2)),
+            fps: Number((intervals.length / Math.max(spanMs / 1000, 0.001))
+                .toFixed(2)),
+            mean_ms: Number(mean.toFixed(2)),
+            p50_ms: Number(at(0.5).toFixed(2)),
+            p95_ms: Number(at(0.95).toFixed(2)),
+            p99_ms: Number(at(0.99).toFixed(2)),
+            max_ms: Number(sorted[sorted.length - 1].toFixed(2)),
+            over_20ms: intervals.filter(value => value > 20).length,
+            over_34ms: intervals.filter(value => value > 34).length,
+        });
+    }
+
+    /**
+     * Drag a window by its titlebar with synthetic pointer motion, as a real
+     * drag does, for the frame-time probe. Returns when the button is released.
+     */
+    async DragWindow(match, dx, dy, steps = 60, intervalMs = 16) {
+        if (!this._enabled || !this._ensureDevices())
+            return false;
+        const win = this._findWindow(match);
+        if (!win)
+            return false;
+        const rect = win.get_frame_rect();
+        const x = Math.round(rect.x + rect.width / 2);
+        const y = Math.round(rect.y - 18);
+        const count = Math.max(1, Math.min(600, Number(steps) || 60));
+        const interval = Math.max(4, Math.min(100, Number(intervalMs) || 16));
+        const totalX = Number(dx) || 0;
+        const totalY = Number(dy) || 0;
+        this._move(x, y);
+        await this._wait(40);
+        this._button(1, true);
+        await this._wait(40);
+        for (let i = 1; i <= count; i++) {
+            this._move(Math.round(x + totalX * i / count),
+                Math.round(y + totalY * i / count));
+            await this._wait(interval);
+        }
+        this._button(1, false);
+        await this._wait(50);
+        return true;
+    }
+
+    /**
      * Watch every allocation pass that paints. The stage emits `after-update`
      * once its scene is allocated and just before it is painted, so reading
      * the frame and client actor origins here is reading what the next paint
@@ -608,6 +715,7 @@ export class TestHook {
             const resizeLayer = actorDebug?.resizeLayer ??
                 state?.resizeLayer ?? null;
             const frame = {
+                window_id: state?.window?.get_id?.() ?? 0,
                 title: '',
                 handle_opacity: -1,
                 buttons: [],

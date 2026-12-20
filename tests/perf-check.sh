@@ -11,6 +11,11 @@
 #     and RSS over a fixed idle window
 #   * the same 8 windows in "capsule" mode (all frames poll the pointer)
 #
+#   * real-pointer titlebar drag and overview transition frame intervals
+#   * per-Shell GPU engine time, VRAM and GTT from DRM fdinfo
+#   * fullscreen effect/frame state (scanout eligibility; KMS planes need a
+#     real session)
+#
 # Nothing touches the real desktop. State and logs stay under $TMPDIR.
 #
 # Usage:
@@ -206,67 +211,19 @@ echo "== component benchmarks =="
 measure_components base "$BASE_WT/extension" "$STATE/base-components.json"
 measure_components head "$HEAD_WT/extension" "$STATE/head-components.json"
 
-# Sample /proc before and after a fixed idle window. The Shell PID itself is
-# the main thread; total process CPU includes compositor helper threads.
+# Sample /proc CPU, context switches, RSS and DRM fdinfo GPU engine/VRAM
+# before and after a fixed window. The Shell PID itself is the main thread;
+# process CPU includes compositor helper threads.
 sample_shell() {
-    local label=$1 scenario=$2 pid=$3 seconds=$4 out=$5
-    python3 - "$label" "$scenario" "$pid" "$seconds" >> "$out" <<'PY'
-import json
-import os
-import sys
-import time
-
-label, scenario, pid, seconds = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
-hz = os.sysconf(os.sysconf_names["SC_CLK_TCK"])
-proc = f"/proc/{pid}"
-main = f"/proc/{pid}/task/{pid}"
-
-def stat(prefix):
-    text = open(f"{prefix}/stat", encoding="utf-8").read()
-    rest = text[text.rfind(")") + 2:].split()
-    return int(rest[11]), int(rest[12])  # utime, stime
-
-def status(prefix):
-    values = {}
-    for line in open(f"{prefix}/status", encoding="utf-8"):
-        if line.startswith(("voluntary_ctxt_switches:",
-                            "nonvoluntary_ctxt_switches:", "VmRSS:")):
-            key, value = line.split(":", 1)
-            values[key] = int(value.strip().split()[0])
-    return values
-
-p_start = stat(proc)
-m_start = stat(main)
-s_start = status(main)
-t0 = time.monotonic()
-time.sleep(seconds)
-t1 = time.monotonic()
-p_end = stat(proc)
-m_end = stat(main)
-s_end = status(main)
-dt = max(t1 - t0, 0.001)
-p_delta = (p_end[0] - p_start[0] + p_end[1] - p_start[1]) / hz
-m_delta = (m_end[0] - m_start[0] + m_end[1] - m_start[1]) / hz
-m_user = (m_end[0] - m_start[0]) / hz
-m_sys = (m_end[1] - m_start[1]) / hz
-v_delta = s_end.get("voluntary_ctxt_switches", 0) - s_start.get(
-    "voluntary_ctxt_switches", 0)
-n_delta = s_end.get("nonvoluntary_ctxt_switches", 0) - s_start.get(
-    "nonvoluntary_ctxt_switches", 0)
-result = {
-    "variant": label,
-    "scenario": scenario,
-    "seconds": round(dt, 3),
-    "main_cpu_pct": round(m_delta / dt * 100, 3),
-    "main_user_cpu_pct": round(m_user / dt * 100, 3),
-    "main_sys_cpu_pct": round(m_sys / dt * 100, 3),
-    "process_cpu_pct": round(p_delta / dt * 100, 3),
-    "main_voluntary_ctxt_switches_per_s": round(v_delta / dt, 2),
-    "main_nonvoluntary_ctxt_switches_per_s": round(n_delta / dt, 2),
-    "rss_kb": s_end.get("VmRSS", 0),
+    local scenario=$1 pid=$2 seconds=$3 out=$4 label=$5
+    python3 "$ROOT/tests/perf-shell-probe.py" idle \
+        "$pid" "$seconds" "$label" "$scenario" >> "$out"
 }
-print(json.dumps(result))
-PY
+
+run_action() {
+    local action=$1 pid=$2 label=$3 out=$4
+    python3 "$ROOT/tests/perf-shell-probe.py" "$action" \
+        "$pid" "$label" >> "$out"
 }
 
 # Run one extension variant in an isolated subshell: start a private headless
@@ -327,7 +284,7 @@ run_variant() {
         # Scenario 0: no decorated windows, measures the Shell + extension
         # floor without per-window work.
         sleep 2
-        sample_shell "$label" empty "$SHELL_PID" "$EMPTY_SECONDS" "$metrics"
+        sample_shell empty "$SHELL_PID" "$EMPTY_SECONDS" "$metrics" "$label"
 
         # shellcheck disable=SC1090
         . "$run_state/env.sh"
@@ -368,16 +325,20 @@ run_variant() {
                  "got $ssd_count SSD + $csd_count CSD" >&2
         fi
 
-        sample_shell "$label" always "$SHELL_PID" \
-            "$SECONDS_PER_SCENARIO" "$metrics"
+        sample_shell always "$SHELL_PID" "$SECONDS_PER_SCENARIO" "$metrics" "$label"
+        run_action drag "$SHELL_PID" "$label" "$metrics"
 
         local schema_dir="$run_state/data/gnome-shell/extensions/$EXT_UUID/schemas"
         gsettings --schemadir "$schema_dir" set \
             org.gnome.shell.extensions.window-tweaks chrome-mode capsule \
             >/dev/null 2>&1 || echo "!! could not switch to capsule mode for $label" >&2
         sleep 2
-        sample_shell "$label" capsule "$SHELL_PID" \
-            "$SECONDS_PER_SCENARIO" "$metrics"
+        sample_shell capsule "$SHELL_PID" "$SECONDS_PER_SCENARIO" "$metrics" "$label"
+
+        # Overview transition frame times and buffer retention, then the
+        # fullscreen effect/frame state used for scanout eligibility.
+        run_action overview "$SHELL_PID" "$label" "$metrics"
+        run_action fullscreen "$SHELL_PID" "$label" "$metrics"
     ) || {
         echo "!! variant $label failed" >&2
         return 1
@@ -441,9 +402,10 @@ for key, title, _ in component_rows:
     print(f"{title:44s} base={before:10.3f}  head={after:10.3f}  "
           f"delta={change(before, after)}")
 
-print("\n== headless Shell: main-thread CPU / switches / process CPU ==")
+print("\n== headless Shell: CPU / switches / GPU engine / VRAM ==")
 print(f"{'scenario':10s} {'metric':36s} {'base':>10s} {'head':>10s} {'delta':>9s}")
-for scenario in ("empty", "always", "capsule"):
+scenarios = ("empty", "always", "capsule", "drag", "overview", "fullscreen")
+for scenario in scenarios:
     b = base_m.get(scenario)
     h = head_m.get(scenario)
     if not b or not h:
@@ -454,20 +416,70 @@ for scenario in ("empty", "always", "capsule"):
         ("process_cpu_pct", "process CPU %", "pct"),
         ("main_voluntary_ctxt_switches_per_s",
          "main voluntary ctxt switches/s", "num"),
-        ("rss_kb", "Shell RSS (KB)", "kb"),
+        ("gpu_engine_gfx_pct", "GPU gfx engine time % of wall", "pct"),
+        ("gpu_vram_mb", "GPU VRAM (MB)", "num"),
+        ("gpu_gtt_mb", "GPU GTT (MB)", "num"),
+        ("rss_kb", "Shell RSS (MB)", "kb"),
     ]
     for key, title, kind in metrics:
+        if key not in b or key not in h:
+            continue
         before = b.get(key)
         after = h.get(key)
         if kind == "kb":
             before = float(before) / 1024.0
             after = float(after) / 1024.0
             title = "Shell RSS (MB)"
-            print(f"{scenario:10s} {title:36s} {before:10.2f} {after:10.2f} "
-                  f"{change(before, after):>9s}")
-        else:
-            print(f"{scenario:10s} {title:36s} {before:10.2f} {after:10.2f} "
-                  f"{change(before, after):>9s}")
+        print(f"{scenario:10s} {title:36s} {before:10.2f} {after:10.2f} "
+              f"{change(before, after):>9s}")
+
+print("\n== drag / overview frame timing and buffer retention ==")
+frame_rows = [
+    ("drag", "frame", "drag frame"),
+    ("overview", "overview_show", "overview show"),
+    ("overview", "overview_hide", "overview hide"),
+]
+print(f"{'scenario':22s} {'metric':20s} {'base':>10s} {'head':>10s} {'delta':>9s}")
+for scenario, prefix, title in frame_rows:
+    b = base_m.get(scenario)
+    h = head_m.get(scenario)
+    if not b or not h:
+        continue
+    for suffix, label in (("frames", "frames"), ("fps", "fps"),
+                          ("p50_ms", "p50 ms"), ("p95_ms", "p95 ms"),
+                          ("p99_ms", "p99 ms"), ("max_ms", "max ms"),
+                          ("over_20ms", ">20ms frames")):
+        key = f"{prefix}_{suffix}"
+        if key not in b or key not in h:
+            continue
+        before, after = b[key], h[key]
+        print(f"{title:22s} {label:20s} {before:10.2f} {after:10.2f} "
+              f"{(after - before):+9.2f}")
+
+b = base_m.get("overview")
+h = head_m.get("overview")
+if b and h:
+    for key, title in (
+        ("gpu_vram_open_mb", "VRAM while overview open (MB)"),
+        ("gpu_vram_hide_500ms_mb", "VRAM 0.5s after close (MB)"),
+        ("gpu_vram_hide_2500ms_mb", "VRAM 2.5s after close (MB)"),
+    ):
+        if key in b and key in h:
+            print(f"{'overview':22s} {title:20s} {b[key]:10.2f} "
+                  f"{h[key]:10.2f} {change(b[key], h[key]):>9s}")
+
+b = base_m.get("fullscreen")
+h = head_m.get("fullscreen")
+if b and h:
+    print(f"{'fullscreen':22s} {'scanout eligible':20s} "
+          f"{str(bool(b.get('scanout_eligible'))):>10s} "
+          f"{str(bool(h.get('scanout_eligible'))):>10s}")
+    print(f"{'fullscreen':22s} {'effect count':20s} "
+          f"{b.get('fullscreen_effect_count'):>10} "
+          f"{h.get('fullscreen_effect_count'):>10}")
+    print(f"{'fullscreen':22s} {'frame visible':20s} "
+          f"{str(bool(b.get('fullscreen_frame_visible'))):>10s} "
+          f"{str(bool(h.get('fullscreen_frame_visible'))):>10s}")
 
 summary = {
     "components": {"base": base_c, "head": head_c},

@@ -294,15 +294,44 @@ export function detectSidebarPartition(pixbuf) {
                 .join(','));
         return null;
     }
-    // Two or three flat colour bands: the middle is the divider, so it must
-    // be one colour band too (a couple of 1 px antialias columns around it
-    // are transitions, not extra bands). Width plays no part in the choice.
+    // Two flat colour blocks (sidebar and content), with at most a thin
+    // divider between them. A wide middle band is another UI region, such as
+    // an active tab between a code editor's activity bar and tab strip, not a
+    // divider: fold it into the side it resembles so the titlebar still has
+    // only the two colour blocks of the surrounding layout.
     const middleSolid = middle.filter(run => run.count >= 2);
     if (middleSolid.length > 1) {
         debug(`middle bands=${middleSolid.length} runs=` +
             outer.map(run => `${run.x1}-${run.x2}:${run.count}`).join(','));
         return null;
     }
+    const maxBorder = Math.max(6, Math.min(18,
+        Math.round(viewWidth * 0.012)));
+    const wideMiddle = middleWidth > maxBorder;
+    if (wideMiddle) {
+        const core = middle.reduce((best, run) =>
+            !best || run.count > best.count ? run : best, null);
+        const leftDiff = core
+            ? channelDiff(core.color, left.color) : Number.POSITIVE_INFINITY;
+        const rightDiff = core
+            ? channelDiff(core.color, right.color) : Number.POSITIVE_INFINITY;
+        let foldRight;
+        if (leftDiff !== rightDiff)
+            foldRight = rightDiff < leftDiff;
+        else
+            foldRight = rightWidth >= leftWidth;
+        if (foldRight)
+            right.x1 = left.x2;
+        else
+            left.x2 = right.x1;
+        debug(`wide middle=${middleWidth} max=${maxBorder} ` +
+            `fold=${foldRight ? 'content' : 'sidebar'} ` +
+            `runs=${outer.map(run => `${run.x1}-${run.x2}:${run.count}`)
+                .join(',')}`);
+    }
+    const effectiveMiddleWidth = right.x1 - left.x2;
+    if (!wideMiddle && effectiveMiddleWidth < 0)
+        return null;
     if (left.flat / left.count < PARTITION_FLAT_SHARE ||
         right.flat / right.count < PARTITION_FLAT_SHARE) {
         debug(`flat left=${left.flat}/${left.count} ` +
@@ -331,7 +360,7 @@ export function detectSidebarPartition(pixbuf) {
         end: left.x2 / viewWidth,
         color: left.color,
     });
-    if (middleWidth > 0) {
+    if (!wideMiddle && effectiveMiddleWidth > 0) {
         // The middle band can include an antialiased transition column on
         // either side of a 1 px divider. Keep the colour furthest from both
         // neighbouring bands as the inherited divider colour.

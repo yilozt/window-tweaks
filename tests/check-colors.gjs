@@ -320,6 +320,29 @@ check('the internal separator does not stretch into the divider', (() => {
         Math.abs(p.segments[2].start - 21 / 64) < 0.001;
 })());
 
+// A wide middle band (for example an active tab between an editor's activity
+// bar and tab strip) is not a divider: the titlebar keeps two colour blocks
+// and folds the band into the side it resembles.
+const wideMiddle = analyzeTopStrip(bands([
+    [0, 7, 0x333333ff],
+    [7, 24, 0x1e1e1eff],
+    [24, 64, 0x252526ff],
+], 64, 4));
+check('a wide middle band still makes a fixed sidebar layout',
+    wideMiddle.uniform === true && wideMiddle.stable === 'uniform');
+check('a wide middle band renders only two colour blocks',
+    wideMiddle.partition?.segments.length === 2 &&
+    wideMiddle.partition?.border === null);
+check('a wide middle band folds into the closer content block', (() => {
+    const p = wideMiddle.partition;
+    return p?.segments[0].role === 'sidebar' &&
+        p.segments[0].color.r === 0x33 &&
+        Math.abs(p.segments[0].end - 7 / 64) < 0.001 &&
+        p.segments[1].role === 'content' &&
+        p.segments[1].color.r === 0x25 &&
+        Math.abs(p.segments[1].start - 7 / 64) < 0.001;
+})());
+
 // A titlebar is mostly one background with a lighter active tab, tab labels
 // and a couple of icons on it. The background must still count as the main
 // colour; a photo has several similar shares and no leader.

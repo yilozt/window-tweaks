@@ -37,10 +37,13 @@ top edge, possibly with the sidebar on either physical side for LTR and RTL
 layouts. The sampler detects this flat column layout before the general
 colour-family rule.
 
-It keeps the reserved strip and paints the titlebar in the same physical
-bands, including the divider border and its sampled colour. No fixed sidebar
-width ratio is assumed; a narrow internal separator inside a same-colour side
-folds into that side so it does not stretch across the bar.
+It keeps the reserved strip and paints the titlebar in the same two physical
+colour blocks, plus a thin divider border when one is present. No fixed
+sidebar width ratio is assumed; a narrow internal separator inside a
+same-colour side folds into that side so it does not stretch across the bar.
+A wide third band, such as an active tab between an activity bar and a tab
+strip, is not a divider and folds into the side whose colour it resembles, so
+the titlebar never paints three colour blocks.
 
 ## How the colours are applied
 

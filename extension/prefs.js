@@ -3,7 +3,7 @@ import GLib from 'gi://GLib';
 import {debugLog, setDebugLogging} from './lib/log.js';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
-import {buildPreferencesWindow} from './lib/prefsWindow.js';
+import {buildPreferencesWindow} from './lib/prefs/window.js';
 
 export default class SsdFramePreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {

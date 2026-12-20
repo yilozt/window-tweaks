@@ -18,9 +18,11 @@ import {readyFile, readWindowList, shellReadyAt, windowListFile}
 
 // Keep the expectation strings English regardless of the user's locale.
 GLib.setenv('LANGUAGE', 'C', true);
-const {buildPreferencesWindow, conflictingExtensions, drawChromePreview,
-    drawCsdPreview, parseAppRules, ROUNDED_CORNERS_UUID, SCHEMA_ID} =
-    await import('../extension/lib/prefsWindow.js');
+const {buildPreferencesWindow, conflictingExtensions, ROUNDED_CORNERS_UUID,
+    SCHEMA_ID} = await import('../extension/lib/prefs/window.js');
+const {drawChromePreview, drawCsdPreview} =
+    await import('../extension/lib/prefs/previews.js');
+const {parseAppRules} = await import('../extension/lib/prefs/rules.js');
 
 Gtk.init();
 Adw.init();

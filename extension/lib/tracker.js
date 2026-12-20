@@ -23,6 +23,7 @@ import {Frame} from './frame.js';
 import {TrackerContext} from './features/feature.js';
 import {StyleWatcherFeature} from './features/styleWatcher.js';
 import {WindowListFeature} from './features/windowList.js';
+import {WindowMenuFeature} from './features/windowMenu.js';
 import {LaunchRouteFeature} from './features/proxy/launchRouteFeature.js';
 import {WindowFullscreenFeature} from './features/windowFullscreen.js';
 import {WindowSettingsFeature} from './features/windowSettings.js';
@@ -43,6 +44,7 @@ const FEATURE_CLASSES = [
     StyleWatcherFeature,
     WindowListFeature,
     LaunchRouteFeature,
+    WindowMenuFeature,
     WindowFullscreenFeature,
     WindowSettingsFeature,
     DisableGuardFeature,

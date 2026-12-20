@@ -98,6 +98,8 @@ export class TrackerContext {
         this.accent = '';
         // Shared CSD decorator service, owned by CsdRounderFeature.
         this.csdRounder = null;
+        // Window menu hook service, owned by WindowMenuFeature.
+        this.windowMenu = null;
         this._features = [];
     }
 

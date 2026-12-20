@@ -1,8 +1,8 @@
 // The "Window Settings" entry in the Shell window menu.
 //
-// The Shell builds a fresh window menu for every right click. Patch the
-// builder once and add the settings item just before the final separator and
-// Close entry, the way application menus carry their own settings action.
+// Registers a contribution with WindowMenuFeature and adds the settings item
+// just before the final separator and Close entry, the way application menus
+// carry their own settings action.
 // Activating it asks the Shell Extensions service to open this extension's
 // prefs dialog, so prefs.js stays the single prefs entry point.
 
@@ -11,7 +11,6 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
-import {WindowMenu} from 'resource:///org/gnome/shell/ui/windowMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {Feature} from './feature.js';
@@ -60,35 +59,21 @@ export class WindowSettingsFeature extends Feature {
     constructor(openPrefs = null) {
         super();
         this._openPrefs = openPrefs;
-        this._buildMenu = null;
+        this._menuHandler = null;
     }
 
     enable(ctx = this.ctx) {
         super.enable(ctx);
         this._openPrefs ??= openExtensionPrefs;
-        this._patchWindowMenu();
+        this._menuHandler = menu => this._addItem(menu);
+        ctx?.windowMenu?.add(this._menuHandler);
     }
 
     disable() {
-        if (this._buildMenu && WindowMenu.prototype._buildMenu)
-            WindowMenu.prototype._buildMenu = this._buildMenu;
-        this._buildMenu = null;
+        this.ctx?.windowMenu?.remove(this._menuHandler);
+        this._menuHandler = null;
         this._openPrefs = null;
         super.disable();
-    }
-
-    _patchWindowMenu() {
-        if (this._buildMenu)
-            return;
-        const original = WindowMenu.prototype._buildMenu;
-        if (typeof original !== 'function')
-            return;
-        this._buildMenu = original;
-        const feature = this;
-        WindowMenu.prototype._buildMenu = function(window) {
-            original.call(this, window);
-            feature._addItem(this);
-        };
     }
 
     _addItem(menu) {

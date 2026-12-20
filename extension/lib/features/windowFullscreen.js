@@ -11,7 +11,6 @@
 // on disable.
 
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
-import {WindowMenu} from 'resource:///org/gnome/shell/ui/windowMenu.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
@@ -36,23 +35,23 @@ export class WindowFullscreenFeature extends Feature {
         super();
         this._frameForWindow = frameForWindow;
         this._lookupFrame = lookupFrame;
-        this._buildMenu = null;
         this._layout = null;
         this._updateActorVisibility = null;
+        this._menuHandler = null;
     }
 
     enable(ctx = this.ctx) {
         super.enable(ctx);
         this._frameForWindow ??= ctx?.frameForWindow ?? null;
         this._lookupFrame ??= ctx?.lookupFrame ?? this._frameForWindow;
-        this._patchWindowMenu();
+        this._menuHandler = (menu, window) => this._addItem(menu, window);
+        ctx?.windowMenu?.add(this._menuHandler);
         this._patchPanelVisibility();
     }
 
     disable() {
-        if (this._buildMenu && WindowMenu.prototype._buildMenu)
-            WindowMenu.prototype._buildMenu = this._buildMenu;
-        this._buildMenu = null;
+        this.ctx?.windowMenu?.remove(this._menuHandler);
+        this._menuHandler = null;
         if (this._layout && this._updateActorVisibility) {
             try {
                 delete this._layout._updateActorVisibility;
@@ -63,23 +62,8 @@ export class WindowFullscreenFeature extends Feature {
         }
         this._layout = null;
         this._updateActorVisibility = null;
+        this._menuHandler = null;
         super.disable();
-    }
-
-    _patchWindowMenu() {
-        if (this._buildMenu)
-            return;
-        const original = WindowMenu.prototype._buildMenu;
-        if (typeof original !== 'function')
-            return;
-        this._buildMenu = original;
-        // The Shell builds a fresh menu for every right click and only the
-        // build step sees the window, so the entry is added here.
-        const feature = this;
-        WindowMenu.prototype._buildMenu = function(window) {
-            original.call(this, window);
-            feature._addItem(this, window);
-        };
     }
 
     _addItem(menu, window) {

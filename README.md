@@ -18,28 +18,14 @@
 
 ## Install
 
-> [!IMPORTANT]
-> Build the bundled proxy first. It is required to act as the Wayland
-> connection proxy between applications and Mutter.
+Download the zip for your architecture from the
+[latest release](https://github.com/yilozt/window-tweaks/releases/latest).
 
-The proxy build needs the static musl target and `clang` as its C compiler:
-
-```sh
-rustup target add x86_64-unknown-linux-musl
-sudo pacman -S clang   # or: sudo apt install clang
-```
-
-You can point the script at another compiler with `CC=...`. See
-[`docs/system-packaging.md`](docs/system-packaging.md) for other targets,
-musl toolchains and packaging details.
-
-Then install and enable the extension:
+Install and enable it:
 
 ```sh
-scripts/build-proxy.sh
-scripts/install.sh \
-    --bin target/x86_64-unknown-linux-musl/release/ssd-decoration-proxy \
-    --enable
+gnome-extensions install --force window-tweaks-<arch>.zip
+gnome-extensions enable window-tweaks@yilozt
 ```
 
 Log out and back in once after the first install so a running GNOME Shell loads
@@ -49,7 +35,32 @@ the extension. Open the settings window with:
 gnome-extensions prefs window-tweaks@yilozt
 ```
 
-For system packages, build requirements and uninstall details, see
+## Build
+
+Building from source needs the static musl target and `clang`:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+sudo pacman -S clang   # or: sudo apt install clang
+```
+
+Build the proxy and install:
+
+```sh
+scripts/build-proxy.sh
+scripts/install.sh \
+    --bin target/x86_64-unknown-linux-musl/release/ssd-decoration-proxy \
+    --enable
+```
+
+Or build an installable release zip:
+
+```sh
+scripts/build-release.sh
+```
+
+You can point the scripts at another compiler with `CC=...`. For other
+targets, system packages and uninstall details, see
 [`docs/system-packaging.md`](docs/system-packaging.md). More documentation is
 under [`docs/`](docs), including the development and test guide at
 [`docs/development.md`](docs/development.md).

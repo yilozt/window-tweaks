@@ -64,6 +64,7 @@ export class TrackerContext {
     constructor({
         settings = null,
         extensionPath = '',
+        uuid = '',
         defaultHeight = 0,
         frames = new Map(),
         csdFrames = new Map(),
@@ -75,6 +76,7 @@ export class TrackerContext {
     } = {}) {
         this.settings = settings;
         this.extensionPath = extensionPath;
+        this.uuid = uuid;
         this.defaultHeight = defaultHeight;
         this.frames = frames;
         this.csdFrames = csdFrames;

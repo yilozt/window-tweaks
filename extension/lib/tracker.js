@@ -21,6 +21,7 @@ import {StyleWatcherFeature} from './features/styleWatcher.js';
 import {WindowListFeature} from './features/windowList.js';
 import {LaunchRouteFeature} from './features/launchRoute.js';
 import {WindowFullscreenFeature} from './features/windowFullscreen.js';
+import {WindowSettingsFeature} from './features/windowSettings.js';
 import {DisableGuardFeature} from './features/disableGuard.js';
 import {ProxySessionFeature} from './features/proxySession.js';
 import {CsdRounderFeature} from './features/csdRounder.js';
@@ -35,6 +36,7 @@ const FEATURE_CLASSES = [
     WindowListFeature,
     LaunchRouteFeature,
     WindowFullscreenFeature,
+    WindowSettingsFeature,
     DisableGuardFeature,
     ProxySessionFeature,
     CsdRounderFeature,
@@ -51,9 +53,10 @@ function globToRegExp(glob) {
 }
 
 export class FrameTracker {
-    constructor(settings, extensionPath) {
+    constructor(settings, extensionPath, uuid = '') {
         this._settings = settings;
         this._extensionPath = extensionPath;
+        this._uuid = uuid;
         this._context = null;
         this._layout = '';
         this._colorToken = 0;
@@ -249,6 +252,7 @@ export class FrameTracker {
         this._context = new TrackerContext({
             settings: this._settings,
             extensionPath: this._extensionPath,
+            uuid: this._uuid,
             defaultHeight: TITLEBAR_HEIGHT,
             frames: this._frames,
             csdFrames: this._csdFrames,

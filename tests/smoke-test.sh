@@ -1571,6 +1571,10 @@ check 'a right click opens the Shell window menu' \
 MENU_ITEMS=$(field 'len(d["window_menus"][0]["items"]) if d.get("window_menus") else 0')
 check 'the window menu carries the Shell entries' \
     "$([ "$MENU_ITEMS" -ge 8 ] && echo 1 || echo 0)" "items=$MENU_ITEMS"
+MENU_SETTINGS=$(field 'next(("yes" if "Window Settings" in m.get("items", []) else "no") for m in d.get("window_menus", []))')
+check 'the window menu offers window settings' \
+    "$([ "$MENU_SETTINGS" = yes ] && echo 1 || echo 0)" \
+    "item=${MENU_SETTINGS:-missing}"
 MENU_AT=$(field 'next("%d %d" % (m["x"], m["y"]) for m in d.get("window_menus", []))')
 read -r MENU_X MENU_Y <<<"$MENU_AT"
 check 'the window menu opens at the click' \

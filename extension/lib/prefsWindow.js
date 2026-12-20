@@ -32,7 +32,7 @@ const RULE_CHROME_VALUES = ['full', 'none', 'always', 'border', 'sliding',
     'capsule', 'hover-transparent'];
 const RULE_CHROME_LABELS = ['Default', 'No chrome', 'Always', 'Compact',
     'Sliding', 'Capsule', 'Transparent'];
-const COLOR_LABELS = ['Sampled', 'Theme'];
+const COLOR_LABELS = ['Window colours', 'Theme colours'];
 
 export const CHROME_MODES = ['always', 'border', 'sliding', 'capsule',
     'hover-transparent'];
@@ -42,23 +42,18 @@ const CHROME_MODE_LABELS = ['Always', 'Compact titlebar', 'Sliding titlebar',
 // The mode row keeps its labels short so the selected value never ellipsizes;
 // the group description explains the mode the combo currently shows.
 const MODE_HELP = {
-    always: 'Reserves a titlebar strip above the content, with the icon, ' +
-        'title and window controls. The client sits below it as one window.',
-    border: 'Reserves a slim titlebar strip above the content, like the ' +
-        'always mode but much shorter. It shows no title, icon or window ' +
-        'controls; only three centred drag dots, always visible. Drag it or ' +
-        'use Super+drag to move the window, and the edge strips resize it.',
-    sliding: 'Draws the same compact frame and slides a titlebar out over ' +
-        'the content when the pointer reaches the top edge. It retracts by ' +
-        'itself when the pointer leaves.',
-    capsule: 'Draws the compact frame and splits the floating titlebar into ' +
-        'two pills pinned to the left and right sides of the content on ' +
-        'hover: one with the application icon and the title over the ' +
-        'application name; the other with the window controls, so ' +
-        'the window keeps its full content area.',
-    'hover-transparent': 'Reserves no strip and overlays a transparent ' +
-        'full-width titlebar on the content. It appears when the pointer ' +
-        'reaches the top edge or the bar and hides again when it leaves.',
+    always: 'Reserves a titlebar strip above the window content, with the ' +
+        'application icon, title and window controls.',
+    border: 'Reserves a slim titlebar strip with three centred drag dots. ' +
+        'Drag it to move the window, or drag the window edges to resize.',
+    sliding: 'Slides the titlebar over the content when the pointer ' +
+        'reaches the top edge, and hides it when the pointer leaves.',
+    capsule: 'Shows the titlebar on hover as two pills at the left and ' +
+        'right edges: the application icon and title on one side, the ' +
+        'window controls on the other. The content area stays fully visible.',
+    'hover-transparent': 'Overlays a transparent titlebar on the content. ' +
+        'It appears when the pointer reaches the top edge and hides when ' +
+        'the pointer leaves.',
 };
 
 // Colours for the mode preview, in cairo components. They only have to read
@@ -396,8 +391,8 @@ class RuleEditor {
         // The expander lists the applications the extension has published, so
         // a rule does not start with a class or application id to look up.
         this._pickRow = new Adw.ExpanderRow({
-            title: 'Add a rule for an open window',
-            subtitle: 'Choose an application that is running now.',
+            title: 'Add rule from open window',
+            subtitle: 'Choose a running application.',
         });
         this._pickRow.set_name('ssd-prefs-pick-window');
         this._pickRow.connect('notify::expanded', () => {
@@ -405,7 +400,7 @@ class RuleEditor {
                 this._fillPicker();
         });
         this._addRow = new Adw.ButtonRow({
-            title: 'Add a rule',
+            title: 'Add rule',
             start_icon_name: 'list-add-symbolic',
         });
         this._addRow.set_name('ssd-prefs-add-rule');
@@ -447,7 +442,7 @@ class RuleEditor {
         if (seen.size === 0) {
             const row = new Adw.ActionRow({
                 title: 'No open windows',
-                subtitle: 'Open an application, then look again.',
+                subtitle: 'Open an application, then try again.',
                 sensitive: false,
             });
             row.set_name('ssd-prefs-pick-empty');
@@ -490,7 +485,7 @@ class RuleEditor {
 
         for (const [index, rule] of this._read().entries()) {
             const row = new Adw.EntryRow({
-                title: 'Application id',
+                title: 'Application ID',
                 text: rule.glob,
             });
             row.set_name('ssd-prefs-rule');
@@ -500,8 +495,7 @@ class RuleEditor {
                 selected: Math.max(0,
                     RULE_CHROME_VALUES.indexOf(rule.chrome)),
                 valign: Gtk.Align.CENTER,
-                tooltip_text: 'Use the default mode, drop the chrome, or give ' +
-                    'this application its own mode',
+                tooltip_text: 'Chrome mode for this application',
             });
             chrome.set_name('ssd-prefs-rule-chrome');
             chrome.connect('notify::selected', () => {
@@ -518,8 +512,7 @@ class RuleEditor {
                 model: Gtk.StringList.new(COLOR_LABELS),
                 selected: rule.colors ? 0 : 1,
                 valign: Gtk.Align.CENTER,
-                tooltip_text: 'Tint this application from its window colours, ' +
-                    'or keep the theme colours',
+                tooltip_text: 'Colour source for this application',
             });
             colors.set_name('ssd-prefs-rule-colors');
             colors.connect('notify::selected', () => {
@@ -534,7 +527,7 @@ class RuleEditor {
             const remove = new Gtk.Button({
                 icon_name: 'user-trash-symbolic',
                 valign: Gtk.Align.CENTER,
-                tooltip_text: 'Remove the rule',
+                tooltip_text: 'Remove rule',
             });
             remove.add_css_class('flat');
             remove.set_name('ssd-prefs-remove-rule');
@@ -594,17 +587,15 @@ export function buildPreferencesWindow(window, settings) {
     });
     statusRow.set_name('ssd-prefs-shell-status');
     const checkButton = new Gtk.Button({
-        label: 'Check',
+        label: 'Check again',
         valign: Gtk.Align.CENTER,
-        tooltip_text: 'Read the readiness marker again',
     });
     checkButton.set_name('ssd-prefs-check-status');
     const updateStatus = () => {
         const ready = shellReadyAt(readyFile());
         statusRow.subtitle = ready
-            ? 'Answering: new application windows get the shell frame.'
-            : 'Not answering: new windows keep their own decorations. ' +
-                'Enable the extension and open the application again.';
+            ? 'Active. New windows get the Window Tweaks frame.'
+            : 'Inactive. Enable the extension, then reopen the application.';
     };
     checkButton.connect('clicked', updateStatus);
     statusRow.add_suffix(checkButton);
@@ -646,20 +637,17 @@ export function buildPreferencesWindow(window, settings) {
                         return;
                     const row = new Adw.ActionRow({
                         title: 'Rounded Window Corners is enabled',
-                        subtitle: 'It adds its own corners and shadow to CSD ' +
-                            'windows, so Window Tweaks leaves CSD rounding to it. ' +
-                            'Turn it off to let Window Tweaks round ' +
-                            'non-libadwaita CSD windows.',
+                        subtitle: 'Window Tweaks pauses its own corner ' +
+                            'rounding while this extension is active. Disable ' +
+                            'it to use Window Tweaks rounding instead.',
                     });
                     row.set_name('ssd-prefs-rounded-corners-warning');
                     row.add_prefix(new Gtk.Image({
                         icon_name: 'dialog-warning-symbolic',
                     }));
                     const openButton = new Gtk.Button({
-                        label: 'Open',
+                        label: 'Open preferences',
                         valign: Gtk.Align.CENTER,
-                        tooltip_text: 'Open the Rounded Window Corners ' +
-                            'preferences',
                     });
                     openButton.set_name('ssd-prefs-open-rounded-corners');
                     openButton.connect('clicked', () => {
@@ -755,15 +743,15 @@ export function buildPreferencesWindow(window, settings) {
 
     const heightRow = buildSpinRow('ssd-prefs-titlebar-height',
         'Titlebar height',
-        'Follows the theme headerbar until you change it.',
+        'Follows the theme headerbar until changed.',
         24, 64);
     settings.bind('titlebar-height', heightRow.adjustment, 'value',
         Gio.SettingsBindFlags.DEFAULT);
     chromeGroup.add(heightRow);
 
     const resetHeight = new Adw.ActionRow({
-        title: 'Follow the theme titlebar height',
-        subtitle: 'Drop the override and use the theme headerbar again.',
+        title: 'Reset titlebar height',
+        subtitle: 'Use the theme headerbar height.',
     });
     const resetHeightButton = new Gtk.Button({
         label: 'Reset',
@@ -777,15 +765,15 @@ export function buildPreferencesWindow(window, settings) {
 
     const radiusRow = buildSpinRow('ssd-prefs-corner-radius',
         'Window corner radius',
-        'Follows the libadwaita radius until you change it.',
+        'Follows the system radius until changed.',
         0, 32);
     settings.bind('corner-radius', radiusRow.adjustment, 'value',
         Gio.SettingsBindFlags.DEFAULT);
     chromeGroup.add(radiusRow);
 
     const resetRadius = new Adw.ActionRow({
-        title: 'Follow the system radius',
-        subtitle: 'Drop the override and use libadwaita again.',
+        title: 'Reset window corner radius',
+        subtitle: 'Use the system radius.',
     });
     const resetRadiusButton = new Gtk.Button({
         label: 'Reset',
@@ -798,8 +786,7 @@ export function buildPreferencesWindow(window, settings) {
 
     const titleRow = new Adw.SwitchRow({
         title: 'Show the window title',
-        subtitle: 'Off keeps only the icon and the window controls. The ' +
-            'compact titlebar mode always hides the title.',
+        subtitle: 'Compact titlebar mode always hides it.',
     });
     titleRow.set_name('ssd-prefs-show-title');
     settings.bind('show-title', titleRow, 'active',
@@ -807,10 +794,9 @@ export function buildPreferencesWindow(window, settings) {
     chromeGroup.add(titleRow);
 
     const csdRow = new Adw.SwitchRow({
-        title: 'Round CSD windows',
-        subtitle: 'Apply the theme radius to non-libadwaita client-side ' +
-            'decorated windows, including their shadow margins. Deferred ' +
-            'while Rounded Window Corners is enabled.',
+        title: 'Round client-side windows',
+        subtitle: 'Apply the system corner radius, including shadows. ' +
+            'Paused while Rounded Window Corners is enabled.',
     });
     csdRow.set_name('ssd-prefs-round-csd');
     settings.bind('round-csd-windows', csdRow, 'active',
@@ -818,12 +804,10 @@ export function buildPreferencesWindow(window, settings) {
     chromeGroup.add(csdRow);
 
     const colorsRow = new Adw.SwitchRow({
-        title: 'Sample the window colours',
-        subtitle: 'Follow the window\'s top edge. A fixed colour tints the ' +
-            'reserved titlebar strip; a photo, a video or a translucent ' +
-            'strip keeps the theme titlebar. Use the hover transparent ' +
-            'chrome mode for a bar over the content. The theme still owns ' +
-            'the geometry, spacing and control art.',
+        title: 'Match window colours',
+        subtitle: 'Tint the titlebar from the window\'s top edge. Images, ' +
+            'video and translucent content keep the theme titlebar. Use ' +
+            'Hover transparent for a bar over content.',
     });
     colorsRow.set_name('ssd-prefs-auto-colors');
     settings.bind('auto-colors', colorsRow, 'active',
@@ -831,9 +815,8 @@ export function buildPreferencesWindow(window, settings) {
     chromeGroup.add(colorsRow);
 
     const resampleRow = new Adw.ActionRow({
-        title: 'Refresh the window colours',
-        subtitle: 'Sample the open windows again, for example after their ' +
-            'content changed.',
+        title: 'Refresh window colours',
+        subtitle: 'Sample the open windows again.',
     });
     const resampleButton = new Gtk.Button({
         label: 'Refresh',
@@ -860,15 +843,12 @@ export function buildPreferencesWindow(window, settings) {
 
     const launchGroup = new Adw.PreferencesGroup({
         title: 'Application launches',
-        description: 'Only the Shell process changes: new application ' +
-            'launches use the decoration proxy while it is running, and the ' +
-            'previous display comes back when it stops. D-Bus activated ' +
-            'services stay on Mutter.',
+        description: 'Applications launched from the Shell use the Window ' +
+            'Tweaks proxy while it is running. D-Bus services are not ' +
+            'affected.',
     });
     const launchRow = new Adw.SwitchRow({
         title: 'Route new application launches',
-        subtitle: 'Set WAYLAND_DISPLAY in the Shell while the decoration ' +
-            'proxy answers.',
     });
     launchRow.set_name('ssd-prefs-route-launches');
     settings.bind('route-launches', launchRow, 'active',
@@ -878,13 +858,9 @@ export function buildPreferencesWindow(window, settings) {
 
     const rulesGroup = new Adw.PreferencesGroup({
         title: 'Per-application rules',
-        description: 'A rule matches the window class, instance or application ' +
-            'id (for example firefox or org.gnome.Nautilus). * and ? are ' +
-            'wildcards; the first match wins. Expand the picker to add a rule ' +
-            'for an application that is running now. A rule can keep the ' +
-            'default mode, drop the chrome, or give the application its own ' +
-            'mode; the colour choice can keep the theme colours when window ' +
-            'sampling is on.',
+        description: 'Rules match window class, instance or application ID; ' +
+            '* and ? are wildcards, and the first match wins. Use the picker ' +
+            'to add a running application.',
     });
     new RuleEditor(rulesGroup, settings);
     rulesPage.add(rulesGroup);

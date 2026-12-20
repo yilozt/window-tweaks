@@ -56,7 +56,7 @@ buildPreferencesWindow(window, settings);
 
 const status = find(window, 'ssd-prefs-shell-status');
 check('the status row reports the running shell frame',
-    status?.subtitle?.includes('Answering') === true);
+    status?.subtitle?.includes('Active') === true);
 check('a missing runtime directory is not ready',
     shellReadyAt('/nonexistent/ssd-frame-shell-ready') === false);
 check('a marker older than the proxy budget is not ready',

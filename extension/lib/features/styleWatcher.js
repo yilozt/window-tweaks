@@ -214,26 +214,31 @@ export class StyleWatcherFeature extends Feature {
         const ctx = this.ctx;
         this._readStyle();
         this._watchStyleFiles();
+        const settings = {
+            height: ctx.effectiveHeight(),
+            radius: ctx.config.radius,
+        };
         for (const frame of ctx.frames.values()) {
-            frame.setSystemStyle(ctx.systemStyle);
-            frame.setBaseStyle(null);
-            frame.applyUserStyle(ctx.userStyle);
-            frame.setSettings({
-                height: ctx.effectiveHeight(),
-                radius: ctx.config.radius,
+            frame.applyStyleUpdate({
+                systemStyle: ctx.systemStyle,
+                baseStyle: null,
+                userStyle: ctx.userStyle,
+                settings,
+                accent: ctx.accent,
             });
-            frame.setAccent(ctx.accent);
         }
+        const csdSettings = {
+            ...settings,
+            showIcon: ctx.config.showIcon,
+            showTitle: ctx.config.showTitle,
+        };
         for (const frame of ctx.csdFrames?.values() ?? []) {
-            frame.setSystemStyle(ctx.systemStyle);
-            frame.applyUserStyle(ctx.userStyle);
-            frame.setSettings({
-                height: ctx.effectiveHeight(),
-                radius: ctx.config.radius,
-                showIcon: ctx.config.showIcon,
-                showTitle: ctx.config.showTitle,
+            frame.applyStyleUpdate({
+                systemStyle: ctx.systemStyle,
+                userStyle: ctx.userStyle,
+                settings: csdSettings,
+                accent: ctx.accent,
             });
-            frame.setAccent(ctx.accent);
         }
         this._logStyle();
         ctx.themeReloaded(ctx.userStyle);
@@ -242,14 +247,16 @@ export class StyleWatcherFeature extends Feature {
     _syncTheme() {
         if (this._destroyed)
             return;
+        const ctx = this.ctx;
+        // Update the frame theme classes before the one style pass selects
+        // the new palette; the style reload then applies everything once.
+        for (const frame of ctx.frames.values())
+            frame.syncThemeMode();
+        for (const frame of ctx.csdFrames?.values() ?? [])
+            frame.syncThemeMode();
         // The user stylesheet can carry its own light and dark palettes, so a
         // scheme switch has to read it again, not only reapply its classes.
         this._applyStyle();
-        const ctx = this.ctx;
-        for (const frame of ctx.frames.values())
-            frame.applyTheme();
-        for (const frame of ctx.csdFrames?.values() ?? [])
-            frame.applyTheme();
     }
 
     onThemeChanged(_theme) {

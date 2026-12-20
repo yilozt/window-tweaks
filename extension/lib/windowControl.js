@@ -223,6 +223,10 @@ export const WindowControl = GObject.registerClass({
         this._active = false;
         this._lastKey = null;
         this._lastIconStyle = null;
+        this._resolvedSource = null;
+        this._resolvedVariant = null;
+        this._resolvedState = null;
+        this._resolved = null;
 
         this.connect('notify::hover', () => {
             const hover = Boolean(this.hover);
@@ -248,7 +252,10 @@ export const WindowControl = GObject.registerClass({
 
     /** The control map from userStyle.js, or null for the CSS fallback. */
     setThemeStyle(controlStyle) {
-        this._controlStyle = controlStyle ?? null;
+        const next = controlStyle ?? null;
+        if (next === this._controlStyle)
+            return;
+        this._controlStyle = next;
         this._apply();
     }
 
@@ -316,8 +323,15 @@ export const WindowControl = GObject.registerClass({
             this.opacity = 255;
             return;
         }
-        const {button, image} = resolvedState(this._controlStyle, variant,
-            state);
+        if (this._resolvedSource !== this._controlStyle ||
+            this._resolvedVariant !== variant ||
+            this._resolvedState !== state) {
+            this._resolved = resolvedState(this._controlStyle, variant, state);
+            this._resolvedSource = this._controlStyle;
+            this._resolvedVariant = variant;
+            this._resolvedState = state;
+        }
+        const {button, image} = this._resolved;
         const key = `${variant}:${state}:${JSON.stringify(button)}:` +
             `${JSON.stringify(image)}:${this._scale}:${this._foreground}`;
         if (key === this._lastKey)
@@ -384,6 +398,10 @@ export const WindowControl = GObject.registerClass({
         this._icon.icon_size = 16;
         this._lastKey = null;
         this._lastIconStyle = null;
+        this._resolvedSource = null;
+        this._resolvedVariant = null;
+        this._resolvedState = null;
+        this._resolved = null;
         this._icon.opacity = 255;
     }
 });

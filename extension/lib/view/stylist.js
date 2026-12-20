@@ -75,15 +75,25 @@ export class Stylist {
         this._titlebarStyle = null;
         this._titlePillStyle = null;
         this._controlsPillStyle = null;
+        this._titleStyle = null;
+        this._appLabelStyle = null;
+        this._frameStyle = null;
         this._titlebarContrast = null;
         this._titlebarInfo = null;
         this._iconStyle = null;
         this._shadowSource = null;
+        this._shadowLayerCache = new Map();
+        this._controlsThemeStyle = null;
+        this._controlsKey = null;
     }
 
     /** Drop the cached titlebar style; the next pass re-applies it. */
     invalidateTitlebar() {
         this._titlebarStyle = null;
+        this._titleStyle = null;
+        this._appLabelStyle = null;
+        this._controlsThemeStyle = null;
+        this._controlsKey = null;
     }
 
     /** Drop the cached shadow log key; the next pass logs and applies it. */
@@ -95,10 +105,16 @@ export class Stylist {
         this._titlebarStyle = null;
         this._titlePillStyle = null;
         this._controlsPillStyle = null;
+        this._titleStyle = null;
+        this._appLabelStyle = null;
+        this._frameStyle = null;
         this._titlebarContrast = null;
         this._titlebarInfo = null;
         this._iconStyle = null;
         this._shadowSource = null;
+        this._shadowLayerCache = null;
+        this._controlsThemeStyle = null;
+        this._controlsKey = null;
     }
 
     libadwaitaPalette(state) {
@@ -181,11 +197,18 @@ export class Stylist {
             parts.push(`font-size: ${title.fontSize};`);
         if (title?.fontWeight)
             parts.push(`font-weight: ${title.fontWeight};`);
-        view.title.set_style(parts.join(' '));
+        const titleStyle = parts.join(' ');
+        if (this._titleStyle !== titleStyle) {
+            this._titleStyle = titleStyle;
+            view.title.set_style(titleStyle);
+        }
         if (view.appLabel) {
-            const appParts = ['padding: 0;',
-                'font-size: 10px;', 'font-weight: 500;'];
-            view.appLabel.set_style(appParts.join(' '));
+            const appStyle = 'padding: 0; font-size: 10px; ' +
+                'font-weight: 500;';
+            if (this._appLabelStyle !== appStyle) {
+                this._appLabelStyle = appStyle;
+                view.appLabel.set_style(appStyle);
+            }
         }
     }
 
@@ -216,9 +239,72 @@ export class Stylist {
         }
     }
 
+    /**
+     * Inputs that determine every control's appearance. Comparing them lets a
+     * repeated apply (focus, sync, titlebar relayout) skip the whole group
+     * while leaving WindowControl's own hover/active state handling untouched.
+     */
+    _controlStyleKey(view, themeStyle, sampledColors, state) {
+        const styles = state.themeMode === 'hc'
+            ? null : themeStyle?.controls;
+        const metrics = themeStyle?.metrics;
+        const opacity = themeStyle?.contentOpacity ?? 0.5;
+        const foreground = this.effectiveForeground(themeStyle,
+            sampledColors, state);
+        const buttons = [];
+        for (const [name, button] of view.buttons) {
+            const parent = button.get_parent?.();
+            const place = parent === view.startBox ? 's'
+                : parent === view.endBox ? 'e'
+                    : parent === view.controlsPill ? 'p'
+                        : parent === view.controls ? 'c' : 'o';
+            buttons.push(`${name}:${button._decorationSide ?? ''}:${place}`);
+        }
+        const controlsChildren = [];
+        for (const child of view.controls?.get_children?.() ?? []) {
+            if (child instanceof WindowControl) {
+                controlsChildren.push(
+                    `${child._control}:${child._decorationSide ?? ''}`);
+            }
+        }
+        const iconParent = view.icon?.get_parent?.();
+        const iconPlace = iconParent === view.titlePill ? 'p'
+            : iconParent === view.dragBox ? 'd'
+                : iconParent === view.capsuleText ? 'c' : 'o';
+        return [
+            state.themeMode,
+            state.focused ? 1 : 0,
+            state.maximized ? 1 : 0,
+            state.scale ?? '',
+            state.capsuleMode ? 1 : 0,
+            state.controlsSide ?? '',
+            styles ? 1 : 0,
+            opacity,
+            foreground ?? '',
+            metrics?.controlsPadding ?? '',
+            metrics?.controlsMargin ?? '',
+            controlSpacing(themeStyle),
+            view.titlebar?.get_text_direction?.() ?? '',
+            view.controls === view.startBox ? 's'
+                : view.controls === view.endBox ? 'e'
+                    : view.controls === view.controlsPill ? 'p' : 'o',
+            view.icon?._decorationSide ?? '',
+            iconPlace,
+            buttons.join(','),
+            controlsChildren.join(','),
+        ].join('|');
+    }
+
     applyControlStyles(view, themeStyle, sampledColors, state) {
         if (!view || view._destroyed || !view.buttons)
             return;
+        const key = this._controlStyleKey(view, themeStyle,
+            sampledColors, state);
+        if (this._controlsThemeStyle === themeStyle &&
+            this._controlsKey === key)
+            return;
+        this._controlsThemeStyle = themeStyle;
+        this._controlsKey = key;
         this.applyControlBoxStyle(view, themeStyle, state);
         const styles = state.themeMode === 'hc'
             ? null : themeStyle?.controls;
@@ -571,6 +657,21 @@ export class Stylist {
             '0 3px 12px 3px rgba(0, 0, 0, 0.22)';
     }
 
+    /** Parse and recolour a shadow for a sampled border, cached by both. */
+    _sampledShadowLayers(shadowText, sampledRing) {
+        const key = `${shadowText ?? ''}\u0000${sampledRing ?? ''}`;
+        if (this._shadowLayerCache?.has(key))
+            return this._shadowLayerCache.get(key);
+        const layers = recolourSampledRings(parseShadowText(shadowText),
+            sampledRing);
+        if (!this._shadowLayerCache)
+            this._shadowLayerCache = new Map();
+        if (this._shadowLayerCache.size >= 16)
+            this._shadowLayerCache.clear();
+        this._shadowLayerCache.set(key, layers);
+        return layers;
+    }
+
     applyFrame(view, themeStyle, sampledColors, state) {
         if (!view || view._destroyed)
             return;
@@ -578,7 +679,10 @@ export class Stylist {
         // chrome is rounded by the CSD shader, and only the hover capsule is
         // ours.
         if (view.chromeOnly) {
-            view.actor.set_style('');
+            if (this._frameStyle !== '') {
+                this._frameStyle = '';
+                view.actor.set_style('');
+            }
             view.chrome?.setVisible(false);
             return;
         }
@@ -636,9 +740,8 @@ export class Stylist {
             // reserved one; only the strip above the content is gone. Its
             // border is the outer outline band, measured in actor pixels so
             // it fills the frame expansion on scaled monitors.
-            const layers = recolourSampledRings(
-                parseShadowText(shadow ?? this.fallbackShadow(state)),
-                sampledRing);
+            const layers = this._sampledShadowLayers(
+                shadow ?? this.fallbackShadow(state), sampledRing);
             chromeState = {
                 active: true,
                 radii: radii.map(value => value + compactBorder),
@@ -667,8 +770,7 @@ export class Stylist {
             const borderColor = sampledRing ?? rimColor;
             ring = borderColor;
             const shadowText = shadow ?? this.fallbackShadow(state);
-            const layers = recolourSampledRings(parseShadowText(shadowText),
-                sampledRing);
+            const layers = this._sampledShadowLayers(shadowText, sampledRing);
             const parsed = parseCssColor(borderColor);
             chromeState = {
                 active: Boolean(parsed || layers.length),
@@ -681,7 +783,10 @@ export class Stylist {
             };
             layerCount = layers.length;
         }
-        view.actor.set_style(style);
+        if (this._frameStyle !== style) {
+            this._frameStyle = style;
+            view.actor.set_style(style);
+        }
         if (view.chrome) {
             view.chrome.setState(chromeState);
             state.syncChromeFollow?.();

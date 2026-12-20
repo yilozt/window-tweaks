@@ -1156,10 +1156,14 @@ function mediaListMatches(media, scheme) {
     });
 }
 
-function prepareSheet(css, origin, scheme, fallbackDefines = null) {
-    if (!css)
-        return {defines: new Map(fallbackDefines ?? []), rules: []};
-    const ast = parseStylesheet(css);
+const BASE_SHEET_CACHE_LIMIT = 4;
+// The installed libadwaita sheet is ~450 KB and the same text is parsed on
+// every reload and scheme change. Keep its syntax tree and per-scheme prepared
+// rules keyed by the source text; the user sheet is still prepared per call.
+const BASE_SHEET_CACHE = new Map();
+
+function prepareSheetFromAst(ast, origin, scheme, fallbackDefines = null,
+    selectorCache = null) {
     const defines = new Map(fallbackDefines ?? []);
     for (const define of ast.defines) {
         if (mediaListMatches(define.media, scheme))
@@ -1169,7 +1173,17 @@ function prepareSheet(css, origin, scheme, fallbackDefines = null) {
     for (const rule of ast.rules) {
         if (!mediaListMatches(rule.media, scheme))
             continue;
-        const selectors = parseSelectorList(rule.selector);
+        let selectors;
+        if (selectorCache) {
+            if (selectorCache.has(rule)) {
+                selectors = selectorCache.get(rule);
+            } else {
+                selectors = parseSelectorList(rule.selector);
+                selectorCache.set(rule, selectors);
+            }
+        } else {
+            selectors = parseSelectorList(rule.selector);
+        }
         if (selectors.length === 0)
             continue;
         rules.push({
@@ -1181,6 +1195,41 @@ function prepareSheet(css, origin, scheme, fallbackDefines = null) {
         });
     }
     return {defines, rules};
+}
+
+function prepareSheet(css, origin, scheme, fallbackDefines = null) {
+    if (!css)
+        return {defines: new Map(fallbackDefines ?? []), rules: []};
+    return prepareSheetFromAst(parseStylesheet(css), origin, scheme,
+        fallbackDefines);
+}
+
+function prepareBaseSheet(css, scheme) {
+    if (!css)
+        return {defines: new Map(), rules: []};
+    let entry = BASE_SHEET_CACHE.get(css);
+    if (entry) {
+        BASE_SHEET_CACHE.delete(css);
+        BASE_SHEET_CACHE.set(css, entry);
+    } else {
+        entry = {
+            ast: parseStylesheet(css),
+            selectors: new Map(),
+            schemes: new Map(),
+        };
+        BASE_SHEET_CACHE.set(css, entry);
+        while (BASE_SHEET_CACHE.size > BASE_SHEET_CACHE_LIMIT) {
+            const oldest = BASE_SHEET_CACHE.keys().next().value;
+            BASE_SHEET_CACHE.delete(oldest);
+        }
+    }
+    let prepared = entry.schemes.get(scheme);
+    if (!prepared) {
+        prepared = prepareSheetFromAst(entry.ast, 0, scheme, null,
+            entry.selectors);
+        entry.schemes.set(scheme, prepared);
+    }
+    return prepared;
 }
 
 /** Expand @name references, but leave var() for the per-node custom map. */
@@ -1667,15 +1716,30 @@ function readControlStyle(tree) {
     };
 }
 
-function controlSides(control, variant, state, index, direction, defines) {
-    const sides = {};
-    for (const side of ['start', 'end']) {
-        const tree = buildTree({side, control, maximized: variant ===
-            'maximized', state, direction});
-        computeNodeMaps(tree.window, index, {direction, defines});
-        sides[side] = readControlStyle(tree);
-    }
-    return sides;
+function controlSideStyle(control, variant, state, side, index, direction,
+    defines) {
+    const tree = buildTree({side, control, maximized: variant ===
+        'maximized', state, direction});
+    computeNodeMaps(tree.window, index, {direction, defines});
+    return readControlStyle(tree);
+}
+
+/** Define an enumerable property that computes its value on first access. */
+function lazyProperty(target, key, compute) {
+    Object.defineProperty(target, key, {
+        enumerable: true,
+        configurable: true,
+        get() {
+            const value = compute();
+            Object.defineProperty(target, key, {
+                enumerable: true,
+                configurable: true,
+                writable: true,
+                value,
+            });
+            return value;
+        },
+    });
 }
 
 /**
@@ -1686,7 +1750,7 @@ function controlSides(control, variant, state, index, direction, defines) {
  */
 export function computeChromeStyle({baseCss = null, userCss = null,
     scheme = 'light', direction = 'ltr'} = {}) {
-    const base = prepareSheet(baseCss, 0, scheme, null);
+    const base = prepareBaseSheet(baseCss, scheme);
     const user = prepareSheet(userCss, 1, scheme, base.defines);
     const rules = [...base.rules, ...user.rules];
     if (rules.length === 0 && user.defines.size === 0)
@@ -1844,23 +1908,47 @@ export function computeChromeStyle({baseCss = null, userCss = null,
                 : Number(match[1]), 0, 1);
     }
 
+    // Controls are read one button/state/side at a time by the stylist and
+    // by hover changes. Build each cascade tree only when its state is asked
+    // for, then remember the result for this style. The top-level
+    // `controls[name][variant][state]` mirrors the end side as before.
     const controls = {};
     for (const control of CONTROL_NAMES) {
-        controls[control] = {sides: {start: {}, end: {}}};
-        for (const variant of CONTROL_VARIANTS) {
-            controls[control][variant] = {};
-            for (const [stateName, flags] of Object.entries(
-                CONTROL_STATE_KEYS)) {
-                const sides = controlSides(control, variant, stateName, index,
-                    direction, defines);
-                controls[control][variant][stateName] = sides.end;
-                controls[control].sides.start[variant] ??= {};
-                controls[control].sides.end[variant] ??= {};
-                controls[control].sides.start[variant][stateName] =
-                    sides.start;
-                controls[control].sides.end[variant][stateName] = sides.end;
+        const computed = {
+            start: {normal: {}, maximized: {}},
+            end: {normal: {}, maximized: {}},
+        };
+        const sideStyle = (side, variant, stateName) => {
+            if (!(stateName in computed[side][variant])) {
+                computed[side][variant][stateName] =
+                    controlSideStyle(control, variant, stateName, side, index,
+                        direction, defines);
+            }
+            return computed[side][variant][stateName];
+        };
+        const entry = {
+            sides: {
+                start: {normal: {}, maximized: {}},
+                end: {normal: {}, maximized: {}},
+            },
+            normal: {},
+            maximized: {},
+        };
+        for (const side of ['start', 'end']) {
+            for (const variant of CONTROL_VARIANTS) {
+                for (const stateName of Object.keys(CONTROL_STATE_KEYS)) {
+                    lazyProperty(entry.sides[side][variant], stateName,
+                        () => sideStyle(side, variant, stateName));
+                }
             }
         }
+        for (const variant of CONTROL_VARIANTS) {
+            for (const stateName of Object.keys(CONTROL_STATE_KEYS)) {
+                lazyProperty(entry[variant], stateName,
+                    () => sideStyle('end', variant, stateName));
+            }
+        }
+        controls[control] = entry;
     }
 
     const style = {

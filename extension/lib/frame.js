@@ -139,6 +139,7 @@ export class Frame {
         this._styleVersion = 0;
         this._themeVersion = 0;
         this._colorVersion = 0;
+        this._themeStyleDirty = false;
         // A CSD window has its own chrome; the extension only draws a
         // hover capsule while "fullscreen to window" mode is on. The frame is
         // created dormant (no actors shown, no content effect) and becomes
@@ -1014,8 +1015,12 @@ export class Frame {
         if (this._destroyed)
             return;
         this._userStyle = style;
+        this._applyUserStyleNow();
+    }
+
+    _applyUserStyleNow() {
         this._styleVersion++;
-        this._themeStyle = mergeChromeStyles(this._baseStyle, style);
+        this._themeStyle = mergeChromeStyles(this._baseStyle, this._userStyle);
         const theme = this._themeStyle;
         const radius = theme?.radius;
         this._radius = radius !== null && radius !== undefined
@@ -1036,7 +1041,8 @@ export class Frame {
         this._contrastBackdropShadow =
             this._systemStyle?.contrastBackdropShadow ?? null;
 
-        this._applyControlStyles();
+        if (!this._view?.titlebar)
+            this._applyControlStyles();
         this._applyTitlebarStyle();
         this._applyFrameStyle();
         this._layout();
@@ -1058,6 +1064,81 @@ export class Frame {
             return;
         this._systemStyle = style ?? null;
         this.applyUserStyle(this._userStyle);
+    }
+
+    /**
+     * Apply a stylesheet reload (base/user style, system shadow palette,
+     * radius/height and accent) in one pass. Storing every input first avoids
+     * the repeated style parse, stylist pass and layout that separate setter
+     * calls would run on each open frame.
+     */
+    applyStyleUpdate({systemStyle, baseStyle, userStyle, settings = {},
+        accent} = {}) {
+        if (this._destroyed)
+            return;
+        let styleDirty = this._themeStyleDirty;
+        this._themeStyleDirty = false;
+        if (systemStyle !== undefined &&
+            (systemStyle ?? null) !== this._systemStyle) {
+            this._systemStyle = systemStyle ?? null;
+            styleDirty = true;
+        }
+        if (baseStyle !== undefined &&
+            (baseStyle ?? null) !== this._baseStyle) {
+            this._baseStyle = baseStyle ?? null;
+            styleDirty = true;
+        }
+        if (userStyle !== undefined && userStyle !== this._userStyle) {
+            this._userStyle = userStyle;
+            styleDirty = true;
+        }
+        const {height, radius, showIcon, showTitle} = settings;
+        if (radius !== undefined && radius !== this._settingsRadius) {
+            this._settingsRadius = radius;
+            styleDirty = true;
+        }
+        let barContentChanged = false;
+        if (showIcon !== undefined && showIcon !== this._showIcon) {
+            this._showIcon = showIcon;
+            barContentChanged = true;
+        }
+        if (showTitle !== undefined && showTitle !== this._showTitle) {
+            this._showTitle = showTitle;
+            barContentChanged = true;
+        }
+        let heightChanged = false;
+        if (height !== undefined && height !== this._baseHeight) {
+            const newHeight = Math.round(
+                this._logicalBarHeight(height) * this._scale);
+            const delta = newHeight - this.height;
+            console.log(`[ssd-frame-shell] height ${this.win.get_id()} ` +
+                `${this._baseHeight} -> ${height} delta=${delta}`);
+            this._baseHeight = height;
+            this.height = newHeight;
+            this._invalidateDecision();
+            if (this._barAbove() && delta !== 0) {
+                const r = this._frameRect();
+                // A drag keeps its grab point on the bar, so its baseline
+                // moves with the strip as well.
+                this._dragController.adjustWinY(delta);
+                this._moveFrame(r.x, r.y + delta);
+            }
+            this._stylist.invalidateTitlebar();
+            this._lastLayout = null;
+            heightChanged = true;
+        }
+        if (barContentChanged) {
+            this._syncBarContent();
+            this._lastLayout = null;
+        }
+        if (styleDirty)
+            this._applyUserStyleNow();
+        else if (barContentChanged || heightChanged)
+            this._layout();
+        if (accent !== undefined) {
+            this._accent = accent || '#3584e4';
+            this._applyAccent();
+        }
     }
 
     /** The actor tree construction and stable handles of this frame. */
@@ -1542,11 +1623,12 @@ export class Frame {
     }
 
     /**
-     * Follow the Shell's colour scheme and high-contrast setting.
+     * Read the Shell's colour scheme and high-contrast classes without
+     * applying styles yet, so a style reload can include them in one pass.
      */
-    applyTheme() {
+    syncThemeMode() {
         if (this._destroyed || !this._view?.actor)
-            return;
+            return false;
         const settings = St.Settings.get();
         const scheme = St.SystemColorScheme;
         const dark = scheme
@@ -1555,13 +1637,24 @@ export class Frame {
         const highContrast = Boolean(settings.highContrast);
         const mode = highContrast ? 'hc' : (dark ? 'dark' : 'light');
         this._themeVersion++;
+        this._themeStyleDirty = true;
         this._stylist.applyThemeClasses(this._view, mode);
         if (this._themeMode !== mode) {
             this._themeMode = mode;
             console.log(`[ssd-frame-shell] theme ${this.win.get_id()} ${mode}`);
         }
+        return true;
+    }
+
+    /**
+     * Follow the Shell's colour scheme and high-contrast setting.
+     */
+    applyTheme() {
+        if (!this.syncThemeMode())
+            return;
         // The sampled palette is skipped in high contrast, so a theme switch
         // has to reapply the titlebar colours as well.
+        this._themeStyleDirty = false;
         this._applyTitlebarStyle();
         this._applyFrameStyle();
     }

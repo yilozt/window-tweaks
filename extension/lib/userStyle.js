@@ -889,6 +889,7 @@ export function mergeChromeStyles(base, user) {
         borderColor: pick('borderColor'),
         contentOpacity: pick('contentOpacity'),
         controlsSpacing: pick('controlsSpacing'),
+        borders: pick('borders'),
         controls: mergeControlStyles(base.controls, user.controls),
         title: {...(base.title ?? {}), ...(user.title ?? {})},
         metrics: mergeMetrics(base.metrics, user.metrics),

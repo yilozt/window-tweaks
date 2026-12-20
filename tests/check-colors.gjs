@@ -16,22 +16,12 @@ import {
     stripVerdict,
 } from '../extension/lib/colourSample.js';
 import {
-    applyHslOffset,
-    borderOffset,
     borderShift,
     chromeContrast,
-    compositeOver,
     deriveChromeColors,
-    hasVisibleOffset,
-    hslOffset,
-    hslToRgb,
-    layerBorderOffset,
     luminance,
     mix,
-    offsetBorderColor,
     parseCssColor,
-    recolourSampledRings,
-    rgbToHsl,
     shiftColor,
     toHex,
 } from '../extension/lib/contentColors.js';
@@ -124,76 +114,6 @@ check('a translucent black rim darkens a light background', (() => {
     const shift = borderShift('#f0f0f0', 'rgba(0, 0, 0, 0.2)');
     return shift.r === -48 && shift.g === -48 && shift.b === -48;
 })());
-check('the sampled border recolours only the hard ring layers', (() => {
-    const layers = [
-        {shape: [0, 3, 0, 3], color: [0, 0, 0, 0.2]},
-        {shape: [0, 0, 2, 0], color: [0, 0, 0, 0.1]},
-        {shape: [0, 0, 1, 0], color: [0, 0, 0, 0.75]},
-    ];
-    const out = recolourSampledRings(layers, 'rgb(51, 66, 84)');
-    return out.length === 3 &&
-        out[0].color.join(',') === layers[0].color.join(',') &&
-        Math.abs(out[1].color[0] - 51 / 255) < 0.001 &&
-        out[1].color[3] === 0.1 &&
-        Math.abs(out[2].color[2] - 84 / 255) < 0.001 &&
-        out[2].color[3] === 0.75;
-})());
-
-// The sampled border carries the theme's titlebar-to-border offset in HSL,
-// not a direct white/black tint of the sampled colour.
-const darkOffset = borderOffset('#2e2e32', 'rgba(255, 255, 255, 0.07)');
-check('a translucent white theme rim raises the titlebar lightness',
-    darkOffset && Math.abs(darkOffset.h) < 0.001 &&
-    Math.abs(darkOffset.s) < 0.02 && darkOffset.l > 0.04);
-const sampledBorder = offsetBorderColor('#243447', darkOffset);
-check('the theme border offset produces a distinct sampled border',
-    sampledBorder && sampledBorder !== 'rgb(36, 52, 71)');
-check('an HSL round-trip restores a sampled colour', (() => {
-    const hsl = rgbToHsl('#243447');
-    return hsl && Math.abs(hsl.h - 212.57) < 0.1 &&
-        Math.abs(hsl.s - 0.327) < 0.01 &&
-        Math.abs(hsl.l - 0.210) < 0.01 &&
-        toHex(hslToRgb(hsl)) === '#243447';
-})());
-check('an opaque border offset maps its theme titlebar to the border',
-    (() => {
-        const offset = borderOffset('#1a3366', '#3366cc');
-        const mapped = applyHslOffset('#1a3366', offset);
-        const expected = parseCssColor('#3366cc');
-        return mapped && Math.abs(mapped.r - expected.r) <= 1 &&
-            Math.abs(mapped.g - expected.g) <= 1 &&
-            Math.abs(mapped.b - expected.b) <= 1;
-    })());
-check('a near-grey theme border relation does not rotate the sampled hue',
-    (() => {
-        const sampled = rgbToHsl('#243447');
-        const applied = rgbToHsl(applyHslOffset('#243447', darkOffset));
-        return sampled && applied && Math.abs(applied.h - sampled.h) < 1;
-    })());
-check('a translucent border is measured after compositing over the titlebar',
-    (() => {
-        const blended = compositeOver('#202020',
-            'rgba(255, 255, 255, 0.07)');
-        return blended && blended.r === 48 && blended.g === 48 &&
-            blended.b === 48;
-    })());
-check('a white outline on a white titlebar has no visible offset',
-    !hasVisibleOffset(borderOffset('#ffffff',
-        'rgba(255, 255, 255, 0.07)')));
-check('the hard shadow border supplies an offset when the outline is invisible',
-    (() => {
-        const offset = layerBorderOffset('#ffffff', [0, 0, 6 / 255, 0.05]);
-        return hasVisibleOffset(offset) && offset.l < -0.04 &&
-            offsetBorderColor('#243447', offset) !== 'rgb(36, 52, 71)';
-    })());
-check('a grey titlebar to grey border keeps a neutral hue offset', (() => {
-    const offset = hslOffset('#202020', '#303030');
-    return offset && offset.h === 0 && offset.s === 0 &&
-        Math.abs(offset.l - 0.0627) < 0.001;
-})());
-check('an unreadable sampled border leaves the theme rings alone',
-    recolourSampledRings([{shape: [0, 0, 1, 0],
-        color: [0, 0, 0, 0.75]}], 'transparent')[0].color[3] === 0.75);
 check('parseCssColor reads GTK rgb with a slash', (() => {
     const c = parseCssColor('rgb(0 0 6 / 80%)');
     return c.r === 0 && c.g === 0 && c.b === 6;

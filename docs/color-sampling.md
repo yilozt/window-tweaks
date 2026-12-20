@@ -55,18 +55,14 @@ The sampled strip colour supplies the titlebar background and foreground.
 Text luminance chooses light or dark text. Geometry, spacing and control art
 remain theme-provided.
 
-The border is derived from the theme's titlebar-to-border relationship rather
-than tinting the sampled colour with the outline directly. The theme's
-titlebar background and its rendered border (the outline composited over that
-titlebar) are converted to HSL; the signed hue, saturation and lightness
-offsets between them are applied to the sampled titlebar colour. Near-grey
-theme colours do not contribute a hue direction. If the outline is invisible
-over the theme titlebar, such as a white outline on a white headerbar, the
-theme's hard shadow border ring supplies the offset instead.
+The border comes from the same GTK theme's matching scheme rather than being
+tinted from the sampled colour. A dark sampled titlebar uses the theme's dark
+border definition; a light sampled titlebar uses the light one. The border is
+taken intact, so a theme that draws several borders on one window — an inner
+outline plus multiple hard `box-shadow` rings — keeps every line, colour,
+alpha and width. The compact border composites the selected outline over that
+scheme's window background because it sits outside the client.
 
-The rim keeps the theme outline width and shadow geometry. The inner outline
-and the hard shadow border rings are recoloured with the derived border while
-keeping their alpha and width; blurred drop shadows keep the theme colours.
 High contrast keeps its own palette and does not sample.
 
 A sampled titlebar draws no headerbar separator.

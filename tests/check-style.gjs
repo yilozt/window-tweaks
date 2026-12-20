@@ -343,6 +343,40 @@ same('a window rule supplies the rim', windowRule.outline,
 same('a window rule supplies the shadow', windowRule.shadow,
     '0 0 0 1px rgba(0, 0, 0, 0.2)');
 
+// A theme can draw several borders on one window, and the dark and light
+// variants can differ. Both outlines and every hard shadow ring stay intact.
+const multiBorderCss = `
+window.csd {
+    outline: 1px solid rgba(255, 255, 255, 0.07);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+@media (prefers-color-scheme: dark) {
+    window.csd {
+        outline: 1px solid #ff00ff;
+        box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.1),
+            0 0 0 1px rgba(0, 0, 0, 0.75);
+    }
+}
+`;
+const lightBorderStyle = parseUserStyle(multiBorderCss, 'light');
+const darkBorderStyle = parseUserStyle(multiBorderCss, 'dark');
+same('a light theme border keeps its outline',
+    lightBorderStyle.outline, 'rgba(255, 255, 255, 0.07)');
+check('a light theme border keeps its one hard ring',
+    shadowLayers(lightBorderStyle.shadow).length === 1);
+same('a dark theme border keeps its own outline',
+    darkBorderStyle.outline, '#ff00ff');
+check('a dark theme border keeps both hard rings',
+    shadowLayers(darkBorderStyle.shadow).length === 2 &&
+    darkBorderStyle.shadow.includes('0 0 0 2px') &&
+    darkBorderStyle.shadow.includes('0 0 0 1px'));
+const mergedBorders = mergeChromeStyles(lightBorderStyle, {
+    borders: {light: lightBorderStyle, dark: darkBorderStyle},
+});
+check('the merged style carries the per-scheme border set',
+    mergedBorders.borders?.light === lightBorderStyle &&
+    mergedBorders.borders?.dark === darkBorderStyle);
+
 // Window controls: sizes, spacing, the image circle, hover and backdrop.
 // GTK4's GtkWindowControls builds `button.image-button.<control>`; a theme's
 // older `button.titlebutton` block describes its GTK3 window only.

@@ -9,9 +9,8 @@ import {debugLog} from '../log.js';
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
-import {borderOffset, borderShift, chromeContrast, hasVisibleOffset,
-    layerBorderOffset, offsetBorderColor, parseCssColor,
-    recolourSampledRings, shiftColor} from '../contentColors.js';
+import {borderShift, chromeContrast, parseCssColor,
+    shiftColor} from '../contentColors.js';
 import {parseShadowText} from '../windowChrome.js';
 import {WindowControl} from '../windowControl.js';
 
@@ -84,10 +83,6 @@ export class Stylist {
         this._titlebarInfo = null;
         this._iconStyle = null;
         this._shadowSource = null;
-        this._shadowLayerCache = new Map();
-        this._shadowLastText = null;
-        this._shadowLastRing = null;
-        this._shadowLastLayers = null;
         this._partitionLayout = null;
         this._themeClasses = null;
         this._accentPreview = null;
@@ -121,10 +116,6 @@ export class Stylist {
         this._titlebarInfo = null;
         this._iconStyle = null;
         this._shadowSource = null;
-        this._shadowLayerCache = null;
-        this._shadowLastText = null;
-        this._shadowLastRing = null;
-        this._shadowLastLayers = null;
         this._partitionLayout = null;
         this._themeClasses = null;
         this._accentPreview = null;
@@ -673,61 +664,24 @@ export class Stylist {
     }
 
     /**
-     * The theme's titlebar background for the current focus state. This is
-     * the reference colour a sampled border is transformed from.
+     * The theme borders for a sampled titlebar. A dark titlebar uses the
+     * current GTK theme's dark-scheme border definition, a light titlebar its
+     * light-scheme one. The whole definition stays intact, including every
+     * hard border ring the theme draws on the window.
      */
-    themeTitlebarColor(themeStyle, state) {
-        const style = state.themeMode === 'hc' ? null : themeStyle;
-        const focused = Boolean(state.focused);
-        const system = this.libadwaitaPalette(state);
-        const themeBg = focused ? style?.headerbarBg
-            : (style?.headerbarBackdrop ?? style?.headerbarBg);
-        const systemBg = focused ? system?.headerbarBg
-            : (system?.headerbarBackdrop ?? system?.headerbarBg);
-        let bg = parseCssColor(themeBg) ? themeBg
-            : (parseCssColor(systemBg) ? systemBg : null);
-        if (!bg) {
-            const fallback = style?.windowBg ?? system?.windowBg ??
-                state.systemStyle?.windowBg;
-            bg = parseCssColor(fallback) ? fallback : null;
-        }
-        return bg;
-    }
-
-    /**
-     * The theme titlebar-to-border offset in HSL. The outline is composited
-     * over the theme titlebar so a translucent outline yields its visible
-     * colour; if it is invisible there (a white outline over a white
-     * headerbar), the hard shadow border ring supplies the offset instead.
-     */
-    _themeBorderOffset(themeStyle, state, shadowText) {
-        const titlebar = this.themeTitlebarColor(themeStyle, state);
-        if (!titlebar)
-            return null;
-        const offset = borderOffset(titlebar,
-            this.rimColor(themeStyle, state));
-        if (hasVisibleOffset(offset))
-            return offset;
-        for (const layer of parseShadowText(shadowText ?? '')) {
-            const [dx = 0, dy = 0, spread = 0, sigma = 0] = layer.shape ?? [];
-            if (dx !== 0 || dy !== 0 || sigma !== 0 || spread <= 0)
-                continue;
-            const ringOffset = layerBorderOffset(titlebar, layer.color);
-            if (hasVisibleOffset(ringOffset))
-                return ringOffset;
-        }
-        return null;
-    }
-
-    /**
-     * The rim in sampling mode: the theme's titlebar-to-border HSL offset
-     * applied to the sampled titlebar colour.
-     */
-    sampledRingColor(themeStyle, sampledColors, state, shadowText = null) {
+    sampledBorder(themeStyle, sampledColors, state) {
         if (!sampledColors || state.themeMode === 'hc')
             return null;
-        const offset = this._themeBorderOffset(themeStyle, state, shadowText);
-        return offsetBorderColor(sampledColors.titlebarBg, offset);
+        const scheme = sampledColors.dark ? 'dark' : 'light';
+        return themeStyle?.borders?.[scheme] ?? null;
+    }
+
+    /** The selected theme scheme's shadow for the current focus state. */
+    sampledBorderShadow(border, focused) {
+        if (!border)
+            return null;
+        return focused ? border.shadow
+            : (border.backdropShadow ?? border.shadow);
     }
 
     /** The theme outline the rim paints inside the window edge. */
@@ -755,29 +709,6 @@ export class Stylist {
         }
         return '0 0 0 1px rgba(0, 0, 0, 0.10), ' +
             '0 3px 12px 3px rgba(0, 0, 0, 0.22)';
-    }
-
-    /** Parse and recolour a shadow for a sampled border, cached by both. */
-    _sampledShadowLayers(shadowText, sampledRing) {
-        if (this._shadowLastLayers !== null &&
-            this._shadowLastText === shadowText &&
-            this._shadowLastRing === sampledRing)
-            return this._shadowLastLayers;
-        const key = `${shadowText ?? ''}\u0000${sampledRing ?? ''}`;
-        let layers = this._shadowLayerCache?.get(key);
-        if (!layers) {
-            layers = recolourSampledRings(parseShadowText(shadowText),
-                sampledRing);
-            if (!this._shadowLayerCache)
-                this._shadowLayerCache = new Map();
-            if (this._shadowLayerCache.size >= 16)
-                this._shadowLayerCache.clear();
-            this._shadowLayerCache.set(key, layers);
-        }
-        this._shadowLastText = shadowText;
-        this._shadowLastRing = sampledRing;
-        this._shadowLastLayers = layers;
-        return layers;
     }
 
     applyFrame(view, themeStyle, sampledColors, state) {
@@ -827,19 +758,33 @@ export class Stylist {
         // shadow layers and the inner outline are painted by the one chrome
         // actor through ChromeEffect.
         const style = `border-radius: ${cssRadii}; box-shadow: none;`;
-        const sampledRing = this.sampledRingColor(themeStyle,
-            sampledColors, state, shadowText);
+        const sampledBorder = this.sampledBorder(themeStyle,
+            sampledColors, state);
+        const sampledShadow = this.sampledBorderShadow(sampledBorder,
+            focused);
         const themeRing = this.shiftedRingColor(themeStyle, null, state);
         const rimColor = this.rimColor(themeStyle, state);
         let ring = null;
         let layerCount = 0;
         let chromeState;
         if (state.compactMode) {
-            // The compact border is painted outside the client, so it keeps
-            // the composited colour: a raw translucent outline would land on
-            // the desktop instead of on a window surface. High contrast keeps
-            // its own opaque ring.
-            const color = sampledRing ?? themeRing ??
+            // The compact border is painted outside the client, so a selected
+            // theme outline is composited over that scheme's window background
+            // instead of landing raw on the desktop. The scheme's shadow
+            // layers stay untouched, including every border ring.
+            const selectedOutline = sampledBorder
+                ? (sampledBorder.outline ?? sampledBorder.borderColor) : null;
+            const selectedBackground = sampledBorder?.background ??
+                themeStyle?.windowBg;
+            const selectedShift = selectedOutline && selectedBackground
+                ? borderShift(selectedBackground, selectedOutline) : null;
+            const selectedColour = selectedShift
+                ? shiftColor(selectedBackground, selectedShift) : null;
+            const sampledColour = selectedColour
+                ? `rgb(${selectedColour.r}, ${selectedColour.g}, ` +
+                    `${selectedColour.b})`
+                : null;
+            const color = sampledColour ?? themeRing ??
                 (state.themeMode === 'hc' ? '#ffffff'
                     : (themeStyle?.outline ??
                         themeStyle?.borderColor ??
@@ -848,12 +793,11 @@ export class Stylist {
                             : 'rgba(0, 0, 0, 0.20)')));
             ring = color;
             const parsed = parseCssColor(color);
-            // The compact chrome carries the same theme shadow as the
-            // reserved one; only the strip above the content is gone. Its
-            // border is the outer outline band, measured in actor pixels so
-            // it fills the frame expansion on scaled monitors.
-            const layers = this._sampledShadowLayers(
-                shadowText, sampledRing);
+            // The compact chrome carries the selected theme shadow; only the
+            // strip above the content is gone. Its border is the outer outline
+            // band, measured in actor pixels so it fills the frame expansion
+            // on scaled monitors.
+            const layers = parseShadowText(sampledShadow ?? shadowText);
             chromeState = {
                 active: true,
                 radii: [
@@ -877,22 +821,26 @@ export class Stylist {
                 layers: [],
             };
         } else {
-            // In sampled mode the window border is derived from the theme's
-            // titlebar-to-border relationship: the theme titlebar and its
-            // rendered border give an HSL offset, applied to the sampled
-            // titlebar. The inner outline and the hard border-ring shadow
-            // layers use that colour; blurred drop shadows keep the theme's.
-            const borderColor = sampledRing ?? rimColor;
+            // Sampled mode uses the current GTK theme's dark border
+            // definition for a dark titlebar and the light one otherwise.
+            // The outline and all hard shadow border rings stay as authored;
+            // other themes can draw several borders on the same window.
+            const borderColor = sampledBorder
+                ? (sampledBorder.outline ?? sampledBorder.borderColor)
+                : rimColor;
             ring = borderColor;
-            const layers = this._sampledShadowLayers(shadowText, sampledRing);
+            const layers = parseShadowText(sampledShadow ?? shadowText);
             const parsed = parseCssColor(borderColor);
+            const borderWidth = sampledBorder
+                ? Math.max(1, sampledBorder.outlineWidth ?? outlineWidth)
+                : outlineWidth;
             chromeState = {
                 active: Boolean(parsed || layers.length),
                 radii,
                 outlineColor: parsed ? [parsed.r / 255, parsed.g / 255,
                     parsed.b / 255, parsed.a] : [0, 0, 0, 0],
                 outlineCss: borderColor ?? '',
-                outlineWidth: parsed ? outlineWidth : 0,
+                outlineWidth: parsed ? borderWidth : 0,
                 layers,
             };
             layerCount = layers.length;

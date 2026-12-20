@@ -314,6 +314,15 @@ cat > "$STATE/config/gtk-4.0/gtk.css" <<'CSS'
 }
 window.csd { border-radius: 4px 6px 16px 20px; box-shadow: var(--ssd-shadow); }
 window.csd:backdrop { box-shadow: 0 0 0 3px #0000ff; }
+/* The dark variant draws two hard border rings and a distinct outline. A
+   dark sampled titlebar must take this whole border set, not the light one. */
+@media (prefers-color-scheme: dark) {
+    window.csd {
+        outline: 1px solid #ff00ff;
+        box-shadow: 0 0 0 2px #00ff00, 0 0 0 1px #0000ff;
+    }
+    window.csd:backdrop { box-shadow: 0 0 0 2px #00ff00, 0 0 0 1px #0000ff; }
+}
 windowcontrols { border-spacing: 4px; }
 windowcontrols > button > image {
     padding: 0;
@@ -410,12 +419,15 @@ check 'the titlebar buttons expose accessible names' \
 SHADOW_LAYERS=$(field 'next((f.get("shadow_layers", 0) for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
 CHROME_ACTIVE=$(field 'next((f["chrome"]["active"] for f in d.get("frames", []) if f["title"] == "probe-default" and f.get("chrome")), False)')
 check 'the shadow layers are compiled into one chrome actor' \
-    "$([ "$SHADOW_LAYERS" = 1 ] && [ "$CHROME_ACTIVE" = True ] && echo 1 || echo 0)" \
+    "$([ "$CHROME_ACTIVE" = True ] &&
+        { [ "$SHADOW_LAYERS" = 1 ] || [ "$SHADOW_LAYERS" = 2 ]; } &&
+        echo 1 || echo 0)" \
     "layers=${SHADOW_LAYERS:-0} chrome=${CHROME_ACTIVE:-none}"
 RIM_STYLE=$(field 'next((f["rim"]["style"] for f in d.get("frames", []) if f["title"] == "probe-default" and f.get("rim")), "")')
 check 'the window outline paints its own 1 px border' \
-    "$(printf '%s' "$RIM_STYLE" | grep -qF 'border: 1px solid rgba(' &&
-        echo 1 || echo 0)" "$RIM_STYLE"
+    "$(printf '%s' "$RIM_STYLE" |
+        grep -qE 'border: 1px solid (rgba\(|#ff00ff)' && echo 1 || echo 0)" \
+    "$RIM_STYLE"
 NONSAMPLED_BAR=$(field 'next((f.get("titlebar_height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
 NONSAMPLED_ACTOR=$(field 'next((f.get("titlebar_actor_height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
 NONSAMPLED_OVERLAP=$(field 'next((f.get("titlebar_overlap") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
@@ -1168,12 +1180,22 @@ check 'the sampled titlebar colour is logged' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -qE 'colours [0-9]+ #[0-9a-f]{6} dark rgb=[0-9]+,[0-9]+,[0-9]+ fg=#[0-9a-f]{6}' &&
         echo 1 || echo 0)"
-# The default light session uses the fixture headerbar #7a1f1f and the
-# libadwaita white 7% outline; the sampled #243447 titlebar inherits that
-# theme titlebar-to-border HSL offset.
-check 'the sampled rim carries the theme titlebar-to-border offset' \
+# This fixture is in the light Shell scheme, but its dark blue sampled titlebar
+# is dark, so it must take the dark theme's full border set: the #ff00ff
+# outline and both the green and blue hard shadow rings.
+for _ in $(seq 1 20); do
+    tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=#ff00ff layers=2' && break
+    sleep 0.05
+done
+SAMPLED_OUTLINE=$(field 'next((f.get("chrome", {}).get("outline_css", "") for f in d["frames"] if f["title"] == "probe-default"), "")')
+SAMPLED_SHADOWS=$(field 'next((len(f.get("chrome", {}).get("shadows", [])) for f in d["frames"] if f["title"] == "probe-default"), 0)')
+check 'a dark sampled titlebar takes the dark theme border set' \
+    "$([ "$SAMPLED_OUTLINE" = '#ff00ff' ] && [ "$SAMPLED_SHADOWS" = 2 ] &&
+        echo 1 || echo 0)" "outline=$SAMPLED_OUTLINE shadows=$SAMPLED_SHADOWS"
+check 'the dark theme draws both of its hard border rings' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgb\(53, 65, 79\)' &&
+        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=#ff00ff layers=2' &&
         echo 1 || echo 0)"
 check 'the sampled top strip is logged as uniform' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
@@ -1263,6 +1285,18 @@ for _ in $(seq 1 30); do
 done
 check 'surface damage refreshes the sampled colours in real time' \
     "$([ "$RECOLORED" = 1 ] && echo 1 || echo 0)" "ms=$DAMAGE_MS"
+# The yellow top edge is a light sampled titlebar, so it switches to the light
+# theme border set: the white 7% outline and the single green hard ring.
+for _ in $(seq 1 20); do
+    tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgba\(255, 255, 255, 0\.07\) layers=1' &&
+        break
+    sleep 0.05
+done
+check 'a light sampled titlebar takes the light theme border set' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgba\(255, 255, 255, 0\.07\) layers=1' &&
+        echo 1 || echo 0)"
 
 MARK=$(wc -l < "$LOG")
 TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.window-tweaks resample-colors)

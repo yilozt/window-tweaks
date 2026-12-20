@@ -19,6 +19,22 @@ import {systemAccent} from '../accent.js';
 // short delay folds those events into one probe and one style pass.
 const STYLE_RELOAD_MS = 400;
 
+/** The border fields a sampled titlebar may borrow from one theme scheme. */
+function pickBorderScheme(style) {
+    if (!style)
+        return null;
+    const border = {
+        outline: style.outline ?? null,
+        outlineWidth: style.outlineWidth ?? null,
+        borderColor: style.borderColor ?? null,
+        background: style.windowBg ?? null,
+        shadow: style.shadow ?? null,
+        backdropShadow: style.backdropShadow ?? null,
+    };
+    return border.outline || border.borderColor || border.shadow ||
+        border.backdropShadow ? border : null;
+}
+
 export class StyleWatcherFeature extends Feature {
     static id = 'styleWatcher';
 
@@ -62,18 +78,43 @@ export class StyleWatcherFeature extends Feature {
      * Read gtk.css, cascade it over the installed libadwaita stylesheet with
      * the current scheme, and store the computed decoration style. The
      * returned files let the caller watch every source file.
+     *
+     * The dark and light border definitions are also resolved from the same
+     * sheets, because a sampled titlebar picks its border by its own darkness
+     * rather than by the Shell's colour scheme. A theme may draw several
+     * borders on one window; all border shadow rings are kept as authored.
      */
     _readStyle() {
         const ctx = this.ctx;
         const scheme = this._scheme();
+        const baseCss = ctx.systemStyle?.css ?? null;
         this._userCss = readUserCss({scheme});
         const style = computeChromeStyle({
-            baseCss: ctx.systemStyle?.css ?? null,
+            baseCss,
             userCss: this._userCss?.text ?? null,
             scheme,
         });
-        if (style && this._userCss?.files)
-            style.files = this._userCss.files;
+        const files = new Set(this._userCss?.files ?? []);
+        const borders = {};
+        for (const variant of ['light', 'dark']) {
+            let variantStyle = style;
+            if (variant !== scheme) {
+                const loaded = readUserCss({scheme: variant});
+                for (const file of loaded?.files ?? [])
+                    files.add(file);
+                variantStyle = computeChromeStyle({
+                    baseCss,
+                    userCss: loaded?.text ?? null,
+                    scheme: variant,
+                });
+            }
+            borders[variant] = pickBorderScheme(variantStyle);
+        }
+        if (style) {
+            if (this._userCss?.files)
+                style.files = [...files];
+            style.borders = borders;
+        }
         ctx.userStyle = style;
         ctx.accent = style?.accent ?? systemAccent();
     }

@@ -13,6 +13,7 @@
 // (session mode, Shell shutdown, another extension's rebase) leaves the
 // proxy alive instead of silently killing clients.
 
+import {debugLog} from './log.js';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GioUnix from 'gi://GioUnix';
@@ -63,18 +64,18 @@ function launchDesktop(spec) {
 export function scheduleRelaunch(specs) {
     if (!Array.isArray(specs) || specs.length === 0)
         return 0;
-    console.log(`[ssd-frame-shell] scheduling relaunch of ${specs.length} ` +
+    debugLog(`[ssd-frame-shell] scheduling relaunch of ${specs.length} ` +
         `application(s)`);
     return GLib.timeout_add(GLib.PRIORITY_DEFAULT, RELAUNCH_DELAY_MS, () => {
         for (const spec of specs) {
             try {
                 if (!launchDesktop(spec)) {
-                    console.log(`[ssd-frame-shell] could not reopen ` +
+                    debugLog(`[ssd-frame-shell] could not reopen ` +
                         `${spec.name ?? spec.id ?? 'application'}: ` +
                         `desktop entry not found`);
                 }
             } catch (e) {
-                console.log(`[ssd-frame-shell] could not reopen ` +
+                debugLog(`[ssd-frame-shell] could not reopen ` +
                     `${spec.name ?? spec.id ?? 'application'}: ${e}`);
             }
         }
@@ -123,7 +124,7 @@ export class DisableGuard {
                 schema_id: 'org.gnome.shell',
             });
         } catch (e) {
-            console.log(`[ssd-frame-shell] cannot watch Shell extension ` +
+            debugLog(`[ssd-frame-shell] cannot watch Shell extension ` +
                 `settings: ${e}`);
             return;
         }
@@ -164,7 +165,7 @@ export class DisableGuard {
                     [...enabled, EXTENSION_UUID]);
             }
         } catch (e) {
-            console.log(`[ssd-frame-shell] could not revert disable: ${e}`);
+            debugLog(`[ssd-frame-shell] could not revert disable: ${e}`);
         } finally {
             this._updating = false;
         }
@@ -187,7 +188,7 @@ export class DisableGuard {
             // let the disable proceed and stop the proxy cleanly.
             this._allowDisable = true;
             this._onPending({stopProxy: true, relaunch: null});
-            console.log('[ssd-frame-shell] disabling with no managed SSD apps');
+            debugLog('[ssd-frame-shell] disabling with no managed SSD apps');
             return;
         }
         this._revertSettings();
@@ -296,7 +297,7 @@ export class DisableGuard {
         });
         closeButton.add_style_class_name('wt-disable-danger');
         dialog.setInitialKeyFocus(cancel);
-        console.log(`[ssd-frame-shell] disable confirmation: ` +
+        debugLog(`[ssd-frame-shell] disable confirmation: ` +
             `${apps.map(app => app.name).join(', ')}`);
         if (!dialog.open())
             this._cancelDialog();
@@ -322,7 +323,7 @@ export class DisableGuard {
         if (this._destroyed || !this._dialog)
             return;
         this._closeDialog();
-        console.log('[ssd-frame-shell] disable cancelled');
+        debugLog('[ssd-frame-shell] disable cancelled');
     }
 
     _confirm(reopen, apps) {
@@ -332,7 +333,7 @@ export class DisableGuard {
         this._allowDisable = true;
         this._closeDialog();
         this._onPending({stopProxy: true, relaunch: specs});
-        console.log(`[ssd-frame-shell] disable confirmed ` +
+        debugLog(`[ssd-frame-shell] disable confirmed ` +
             `(reopen=${Boolean(specs?.length)})`);
         try {
             Gio.DBus.session.call(
@@ -348,7 +349,7 @@ export class DisableGuard {
                         if (!ok)
                             throw new Error('the Shell refused the request');
                     } catch (e) {
-                        console.log(`[ssd-frame-shell] disable request ` +
+                        debugLog(`[ssd-frame-shell] disable request ` +
                             `failed: ${e}`);
                         if (!this._destroyed) {
                             this._allowDisable = false;
@@ -357,7 +358,7 @@ export class DisableGuard {
                     }
                 });
         } catch (e) {
-            console.log(`[ssd-frame-shell] disable request failed: ${e}`);
+            debugLog(`[ssd-frame-shell] disable request failed: ${e}`);
             this._allowDisable = false;
             this._onPending(null);
         }

@@ -66,6 +66,13 @@ The test shell reads live frame state through one debug entry:
 Avoid ad-hoc `actor._ssd*` test hooks. Runtime code outside the documented
 fullscreen hooks uses public Shell, Meta and St APIs.
 
+Diagnostic logging is off by default. Enable **Debug logging** in the
+preferences window (the `debug-logging` GSettings key) to write the extension's
+layout, mode, colour-sampling and proxy event logs to the system journal. The
+private smoke, latency and performance test scripts export
+`SSD_FRAME_DEBUG=1` to keep the log assertions and baseline comparison
+unchanged; tests that do not need those logs leave it off.
+
 ## Manual real-session checks
 
 Some behavior needs real hardware or a live session:

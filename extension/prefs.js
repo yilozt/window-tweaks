@@ -1,10 +1,16 @@
+import GLib from 'gi://GLib';
+
+import {debugLog, setDebugLogging} from './lib/log.js';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import {buildPreferencesWindow} from './lib/prefsWindow.js';
 
 export default class SsdFramePreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
-        buildPreferencesWindow(window, this.getSettings());
-        console.log('[ssd-frame-prefs] window filled');
+        const settings = this.getSettings();
+        setDebugLogging(GLib.getenv('SSD_FRAME_DEBUG') === '1' ||
+            settings.get_boolean('debug-logging'));
+        buildPreferencesWindow(window, settings);
+        debugLog('[ssd-frame-prefs] window filled');
     }
 }

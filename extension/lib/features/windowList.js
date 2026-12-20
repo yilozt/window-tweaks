@@ -7,6 +7,7 @@
 // windows in a row is one write. Both files use sessionStatus.js paths so a
 // devkit test shell keeps its own state directory.
 
+import {debugLog} from '../log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
@@ -78,7 +79,7 @@ export class WindowListFeature extends Feature {
                 `${Math.floor(GLib.get_monotonic_time() / 1000)}\n`,
                 null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null);
         } catch (e) {
-            console.log(`[ssd-frame-shell] could not write ${path}: ${e}`);
+            debugLog(`[ssd-frame-shell] could not write ${path}: ${e}`);
         }
     }
 
@@ -129,7 +130,7 @@ export class WindowListFeature extends Feature {
                 `${JSON.stringify(windows)}\n`, null, false,
                 Gio.FileCreateFlags.REPLACE_DESTINATION, null);
         } catch (e) {
-            console.log(`[ssd-frame-shell] could not write ${path}: ${e}`);
+            debugLog(`[ssd-frame-shell] could not write ${path}: ${e}`);
         }
     }
 

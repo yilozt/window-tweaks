@@ -14,6 +14,7 @@
 // shader or readback failure returns null so windowColors.js can fall back to
 // the pixbuf path on the already-clipped strip.
 
+import {debugLog} from './log.js';
 import Gio from 'gi://Gio';
 import Cogl from 'gi://Cogl';
 import Shell from 'gi://Shell';
@@ -206,7 +207,7 @@ function logFailure(message, error) {
     if (errorLogged)
         return;
     errorLogged = true;
-    console.log(`[ssd-frame-shell] strip shader: ${message}: ${error}`);
+    debugLog(`[ssd-frame-shell] strip shader: ${message}: ${error}`);
 }
 
 function newPipeline(context, declarations, code) {
@@ -314,7 +315,7 @@ export async function sampleTopStripGpu(texture, actor) {
         const sample = analyzeTopStripGrid(grid, analyzed.partition);
         if (sample && !readyLogged) {
             readyLogged = true;
-            console.log('[ssd-frame-shell] strip shader ready');
+            debugLog('[ssd-frame-shell] strip shader ready');
         }
         return sample;
     } catch (e) {

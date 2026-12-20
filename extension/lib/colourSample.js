@@ -4,6 +4,7 @@
 // reduce a pixbuf to the values the chrome uses. Keeping them free of Shell
 // imports lets check-colors.gjs pin the sampled-bar decision without a session.
 
+import {debugLog} from './log.js';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import GLib from 'gi://GLib';
 
@@ -188,7 +189,7 @@ export function detectSidebarPartition(pixbuf) {
 export function detectSidebarPartitionFromColumns(sampled, height) {
     const debug = message => {
         if (SAMPLE_DEBUG)
-            console.log(`[ssd-frame-shell] partition ${message}`);
+            debugLog(`[ssd-frame-shell] partition ${message}`);
     };
     const width = sampled.length;
     if (width < 24 || height < 1)
@@ -689,7 +690,7 @@ export function analyzeTopStripGrid(grid, partition = null) {
                     `${Math.round(family.g / family.count)},` +
                     `${Math.round(family.b / family.count)}:${count}%`;
             });
-        console.log(`[ssd-frame-shell] sample families ${top.join(' ')} ` +
+        debugLog(`[ssd-frame-shell] sample families ${top.join(' ')} ` +
             `coverage=${familyCoverage.toFixed(2)} ` +
             `runner=${familyRunner.toFixed(2)} ` +
             `colors=${familyCount} ` +

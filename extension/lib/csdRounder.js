@@ -9,6 +9,7 @@
 // Rounded Window Corners when that extension is enabled: two corner shaders
 // on one actor would double the clip.
 
+import {debugLog} from './log.js';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
@@ -520,7 +521,7 @@ export class CsdRounder {
         if (!record.effect) {
             record.effect = new RoundedContentEffect();
             actor.add_effect(record.effect);
-            console.log(`[ssd-frame-shell] csd round ${win.get_id()} ` +
+            debugLog(`[ssd-frame-shell] csd round ${win.get_id()} ` +
                 `toolkit=${record.toolkit ?? 'unknown'} ` +
                 `radius=${Math.round(radii[0])}`);
         }
@@ -687,11 +688,11 @@ export class CsdRounder {
     _logRwcState() {
         if (this._rwcEnabled && !this._suspendedLogged) {
             this._suspendedLogged = true;
-            console.log('[ssd-frame-shell] csd rounding deferred to ' +
+            debugLog('[ssd-frame-shell] csd rounding deferred to ' +
                 'Rounded Window Corners');
         } else if (!this._rwcEnabled && this._suspendedLogged) {
             this._suspendedLogged = false;
-            console.log('[ssd-frame-shell] csd rounding resumed');
+            debugLog('[ssd-frame-shell] csd rounding resumed');
         }
     }
 }

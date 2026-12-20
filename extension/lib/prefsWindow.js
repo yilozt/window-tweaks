@@ -1252,6 +1252,23 @@ export function buildPreferencesWindow(window, settings) {
     titlebarGroup.add(colorsRow);
     windowPage.add(titlebarGroup);
 
+    const diagnosticsGroup = new Adw.PreferencesGroup({
+        title: 'Diagnostics',
+        description: 'Detailed extension and decoration-proxy events for ' +
+            'troubleshooting. Leave off for normal use; enabling it can ' +
+            'write many lines to the system journal.',
+    });
+    const debugLoggingRow = new Adw.SwitchRow({
+        title: 'Debug logging',
+        subtitle: 'Log layout, hover/mode transitions, colour sampling and ' +
+            'proxy events.',
+    });
+    debugLoggingRow.set_name('ssd-prefs-debug-logging');
+    settings.bind('debug-logging', debugLoggingRow, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    diagnosticsGroup.add(debugLoggingRow);
+    windowPage.add(diagnosticsGroup);
+
     const updateCsdPreview = () => {
         const radius = settings.get_user_value('csd-corner-radius') !== null
             ? settings.get_int('csd-corner-radius')

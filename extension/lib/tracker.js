@@ -7,6 +7,7 @@
 // Nothing here changes a client that is not tagged: CSD windows stay normal
 // Mutter windows.
 
+import {debugLog, setDebugLogging} from './log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -133,7 +134,7 @@ export class FrameTracker {
         frame.applyUserStyle(this._context.userStyle);
         this._csdFrames.set(win, frame);
         this._context.windowAdded(win, frame);
-        console.log(`[ssd-frame-shell] csd frame ${win.get_id()} ` +
+        debugLog(`[ssd-frame-shell] csd frame ${win.get_id()} ` +
             `"${win.get_title() ?? ''}"`);
         return frame;
     }
@@ -157,7 +158,7 @@ export class FrameTracker {
                     }));
             }
         } catch (e) {
-            console.log(`[ssd-frame-shell] ignoring app-rules: ${e}`);
+            debugLog(`[ssd-frame-shell] ignoring app-rules: ${e}`);
         }
         const mode = this._settings.get_string('chrome-mode');
         this._config = {
@@ -205,6 +206,7 @@ export class FrameTracker {
     }
 
     _onSettingsChanged() {
+        this._syncDebugLogging();
         const token = this._settings?.get_int('resample-colors') ?? 0;
         const resample = token !== this._colorToken;
         this._colorToken = token;
@@ -214,7 +216,7 @@ export class FrameTracker {
                 this._frames.delete(win);
                 this._context.windowRemoved(win, frame);
                 frame.release();
-                console.log(`[ssd-frame-shell] drop ${win.get_id()} rule`);
+                debugLog(`[ssd-frame-shell] drop ${win.get_id()} rule`);
                 continue;
             }
             frame.setSettings({
@@ -256,6 +258,7 @@ export class FrameTracker {
         this._seenAt = new Map();
         this._skipped = new Set();
         this._pollTicks = 0;
+        this._syncDebugLogging();
         this._layout = this._readLayout();
         this._context = new TrackerContext({
             settings: this._settings,
@@ -332,7 +335,7 @@ export class FrameTracker {
                     this._context.layout = this._layout;
                     for (const frame of this._frames?.values() ?? [])
                         frame.setLayout(this._layout);
-                    console.log(`[ssd-frame-shell] button-layout ` +
+                    debugLog(`[ssd-frame-shell] button-layout ` +
                         `"${this._layout}"`);
                 });
         } catch (_e) {
@@ -347,7 +350,14 @@ export class FrameTracker {
         for (const win of global.display.list_all_windows())
             this._watch(win);
 
-        console.log('[ssd-frame-shell] enabled');
+        debugLog('[ssd-frame-shell] enabled');
+    }
+
+    /** Whether detailed diagnostics are forwarded to the journal. */
+    _syncDebugLogging() {
+        const enabled = GLib.getenv('SSD_FRAME_DEBUG') === '1' ||
+            Boolean(this._settings?.get_boolean('debug-logging'));
+        setDebugLogging(enabled);
     }
 
     /** The user's GTK titlebar layout (the same string GNOME Tweaks edits). */
@@ -415,7 +425,8 @@ export class FrameTracker {
         this._watched.clear();
         this._seenAt.clear();
         this._skipped.clear();
-        console.log('[ssd-frame-shell] disabled');
+        debugLog('[ssd-frame-shell] disabled');
+        setDebugLogging(false);
     }
 
     _watch(win) {
@@ -450,7 +461,7 @@ export class FrameTracker {
             this._frames.delete(win);
             this._context.windowRemoved(win, frame);
             frame.release();
-            console.log(`[ssd-frame-shell] drop ${win.get_id()} ` +
+            debugLog(`[ssd-frame-shell] drop ${win.get_id()} ` +
                 `tag=${tag ?? 'none'}`);
         }
         const csdFrame = this._csdFrames?.get(win);
@@ -485,7 +496,7 @@ export class FrameTracker {
         const rule = this._ruleFor(win);
         if (rule?.chrome === 'none') {
             this._skipped.add(win);
-            console.log(`[ssd-frame-shell] skip ${win.get_id()} by app rule`);
+            debugLog(`[ssd-frame-shell] skip ${win.get_id()} by app rule`);
             return;
         }
 
@@ -539,7 +550,7 @@ export class FrameTracker {
             const seen = this._seenAt.get(win) ?? now;
             if (now - seen > TAG_TIMEOUT_US) {
                 this._skipped.add(win);
-                console.log(`[ssd-frame-shell] skip ${win.get_id()} ` +
+                debugLog(`[ssd-frame-shell] skip ${win.get_id()} ` +
                     'no tag after 5 s');
             }
         }

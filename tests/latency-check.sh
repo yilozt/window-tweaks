@@ -15,6 +15,9 @@
 
 set -u
 
+# Exercise the debug log the readiness wait checks for.
+export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
+
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 RUN_SHELL=$ROOT/tests/run-test-shell.sh

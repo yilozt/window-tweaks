@@ -6,6 +6,7 @@
 // Activating it asks the Shell Extensions service to open this extension's
 // prefs dialog, so prefs.js stays the single prefs entry point.
 
+import {debugLog} from '../log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -41,11 +42,11 @@ export function openExtensionPrefs(uuid) {
                 try {
                     connection.call_finish(result);
                 } catch (e) {
-                    console.log(`[ssd-frame-shell] open prefs failed: ${e}`);
+                    debugLog(`[ssd-frame-shell] open prefs failed: ${e}`);
                 }
             });
     } catch (e) {
-        console.log(`[ssd-frame-shell] open prefs failed: ${e}`);
+        debugLog(`[ssd-frame-shell] open prefs failed: ${e}`);
     }
 }
 

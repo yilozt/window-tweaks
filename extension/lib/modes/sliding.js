@@ -7,6 +7,7 @@
 // titlebar is clipped to that strip and translated in from above it. A rounded
 // mask keeps the visible slice's top corners during the slide.
 
+import {debugLog} from '../log.js';
 import {ChromeMode} from '../core/mode.js';
 
 const SLIDE_OPEN_MS = 140;
@@ -202,7 +203,7 @@ export class SlidingMode extends ChromeMode {
                 mode: ctx.animationMode.EASE_OUT_QUAD,
             });
         }
-        console.log(`[ssd-frame-shell] slide ${ctx.win.get_id()} open` +
+        debugLog(`[ssd-frame-shell] slide ${ctx.win.get_id()} open` +
             `${animated ? '' : ' instant'} ` +
             `y=${r.y} bar=${Math.max(1, r.width)}x${ctx.height}`);
     }
@@ -225,7 +226,7 @@ export class SlidingMode extends ChromeMode {
                 view.partitionBg.translation_y = 0;
             ctx.relayout(true);
             if (!immediate) {
-                console.log(`[ssd-frame-shell] slide ` +
+                debugLog(`[ssd-frame-shell] slide ` +
                     `${ctx.win.get_id()} close instant`);
             }
             return;
@@ -254,7 +255,7 @@ export class SlidingMode extends ChromeMode {
                 if (ctx.view.partitionBg)
                     ctx.view.partitionBg.translation_y = 0;
                 ctx.relayout(true);
-                console.log(`[ssd-frame-shell] slide ` +
+                debugLog(`[ssd-frame-shell] slide ` +
                     `${ctx.win.get_id()} close`);
             },
         });

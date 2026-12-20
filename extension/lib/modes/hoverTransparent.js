@@ -6,6 +6,7 @@
 // bar itself) and fades away once the pointer leaves both. The frame follows
 // the whole client rect, so the titlebar shows the content underneath.
 
+import {debugLog} from '../log.js';
 import {ChromeMode} from '../core/mode.js';
 
 const FADE_MS = 120;
@@ -178,7 +179,7 @@ export class HoverTransparentMode extends ChromeMode {
                 mode: ctx.animationMode.EASE_OUT_QUAD,
             });
         }
-        console.log(`[ssd-frame-shell] transparent ` +
+        debugLog(`[ssd-frame-shell] transparent ` +
             `${ctx.win.get_id()} open${animated ? '' : ' instant'} ` +
             `y=${r.y} width=${this._overlayBarGeometry?.width ?? 0}`);
     }
@@ -199,7 +200,7 @@ export class HoverTransparentMode extends ChromeMode {
             ctx.relayout(true);
             ctx.restack?.();
             if (!immediate) {
-                console.log(`[ssd-frame-shell] transparent ` +
+                debugLog(`[ssd-frame-shell] transparent ` +
                     `${ctx.win.get_id()} close instant`);
             }
             return;
@@ -220,7 +221,7 @@ export class HoverTransparentMode extends ChromeMode {
                 ctx.view.titlebar.visible = false;
                 ctx.relayout(true);
                 ctx.restack?.();
-                console.log(`[ssd-frame-shell] transparent ` +
+                debugLog(`[ssd-frame-shell] transparent ` +
                     `${ctx.win.get_id()} close`);
             },
         });

@@ -5,6 +5,7 @@
 // layout callbacks and work-area helpers; the controller never touches the
 // frame's layout or actor tree directly.
 
+import {debugLog} from '../log.js';
 import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
@@ -134,10 +135,10 @@ export class DragController {
             global.window_manager.emit('show-window-menu', this._win,
                 Meta.WindowMenuType.WM, rect);
         } catch (e) {
-            console.log(`[ssd-frame-shell] menu failed: ${e}`);
+            debugLog(`[ssd-frame-shell] menu failed: ${e}`);
             return;
         }
-        console.log(`[ssd-frame-shell] menu ${this._win.get_id()} ` +
+        debugLog(`[ssd-frame-shell] menu ${this._win.get_id()} ` +
             `x=${rect.x} y=${rect.y}`);
     }
 
@@ -160,7 +161,7 @@ export class DragController {
             this._win.activate(global.get_current_time());
             this._startDrag(event);
         } catch (e) {
-            console.log(`[ssd-frame-shell] drag failed: ${e}`);
+            debugLog(`[ssd-frame-shell] drag failed: ${e}`);
         }
         return Clutter.EVENT_STOP;
     }
@@ -244,7 +245,7 @@ export class DragController {
             this._drag.winY += height;
             this._drag.overlay = false;
             this._markReserved();
-            console.log(`[ssd-frame-shell] reserve ${this._win.get_id()} ` +
+            debugLog(`[ssd-frame-shell] reserve ${this._win.get_id()} ` +
                 `y ${oldY} -> ${winY} drag`);
         }
         this._moveFrame(winX, winY);
@@ -304,7 +305,7 @@ export class DragController {
             } else {
                 this._resizeFrame(rect.x, rect.y, rect.width, rect.height);
             }
-            console.log(`[ssd-frame-shell] snap ${kind} ` +
+            debugLog(`[ssd-frame-shell] snap ${kind} ` +
                 `${rect.x},${rect.y} ${rect.width}x${rect.height}`);
             this._snap = null;
         }

@@ -17,6 +17,7 @@
 // `--exit-with-parent` ends the child when GNOME Shell itself exits, which
 // ends the Wayland session anyway.
 
+import {debugLog} from './log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -112,19 +113,20 @@ class ProxySupervisor {
 
     _spawn() {
         if (!this._upstream || this._upstream === this._display) {
-            console.log('[ssd-frame-shell] proxy not started: ' +
+            debugLog('[ssd-frame-shell] proxy not started: ' +
                 `invalid upstream display "${this._upstream ?? ''}"`);
             return;
         }
         const binary = proxyBinary(this._extensionPath);
         if (!binary) {
-            console.log('[ssd-frame-shell] proxy binary not found; ' +
+            debugLog('[ssd-frame-shell] proxy binary not found; ' +
                 'relying on an external proxy if present');
             return;
         }
         try {
             const launcher = new Gio.SubprocessLauncher({
-                flags: Gio.SubprocessFlags.NONE,
+                flags: Gio.SubprocessFlags.STDOUT_PIPE |
+                    Gio.SubprocessFlags.STDERR_PIPE,
             });
             launcher.setenv('SSD_DECORATION_UPSTREAM', this._upstream, true);
             launcher.setenv('WAYLAND_DISPLAY', this._upstream, true);
@@ -132,15 +134,44 @@ class ProxySupervisor {
                 binary, '--listen', this._display, '--exit-with-parent',
             ]);
             this._proc = proc;
-            console.log('[ssd-frame-shell] proxy started ' +
+            this._readProxyOutput(proc.get_stdout_pipe());
+            this._readProxyOutput(proc.get_stderr_pipe());
+            debugLog('[ssd-frame-shell] proxy started ' +
                 `${binary} (${this._display} -> ${this._upstream})`);
             proc.wait_async(null, (_process, result) =>
                 this._onExit(proc, result));
             notifyProxyProcessChanged();
         } catch (e) {
-            console.log(`[ssd-frame-shell] could not start proxy: ${e}`);
+            debugLog(`[ssd-frame-shell] could not start proxy: ${e}`);
             this._scheduleRestart();
         }
+    }
+
+    /**
+     * Drain the proxy's stdout/stderr so a quiet debug setting never lets the
+     * pipe fill, and forward its protocol/event diagnostics only while debug
+     * logging is enabled in the preferences window.
+     */
+    _readProxyOutput(stream) {
+        if (!stream)
+            return;
+        const input = new Gio.DataInputStream({base_stream: stream});
+        const readNext = () => {
+            input.read_line_async(GLib.PRIORITY_DEFAULT, null,
+                (source, result) => {
+                    let line = null;
+                    try {
+                        [line] = source.read_line_finish_utf8(result);
+                    } catch (_e) {
+                        return;
+                    }
+                    if (line === null || line === undefined)
+                        return;
+                    debugLog(line);
+                    readNext();
+                });
+        };
+        readNext();
     }
 
     _removeSocket() {
@@ -211,7 +242,7 @@ class ProxySupervisor {
             notifyProxyProcessChanged();
             return;
         }
-        console.log('[ssd-frame-shell] proxy exited; restarting');
+        debugLog('[ssd-frame-shell] proxy exited; restarting');
         this._scheduleRestart();
         notifyProxyProcessChanged();
     }
@@ -258,7 +289,7 @@ export class SessionProxy {
         if (this._destroyed)
             return;
         if (supervisor) {
-            console.log('[ssd-frame-shell] proxy already running ' +
+            debugLog('[ssd-frame-shell] proxy already running ' +
                 `(${this._display} -> ${this._upstream})`);
             supervisor.ensure();
             return;
@@ -277,6 +308,6 @@ export class SessionProxy {
      */
     destroy() {
         this._destroyed = true;
-        console.log('[ssd-frame-shell] proxy kept alive for connected clients');
+        debugLog('[ssd-frame-shell] proxy kept alive for connected clients');
     }
 }

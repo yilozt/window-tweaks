@@ -11,6 +11,7 @@
 // environment. It retries at a low rate while the socket exists, and restores
 // the previous value when the socket goes away or the setting is turned off.
 
+import {debugLog} from './log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -244,7 +245,7 @@ export class LaunchRoute {
             this._ready = false;
             this._lastProbe = 0;
             this._restore();
-            console.log(`[ssd-frame-shell] launch check failed: ${e}`);
+            debugLog(`[ssd-frame-shell] launch check failed: ${e}`);
             this._scheduleSocketRetry();
         }
     }
@@ -254,7 +255,7 @@ export class LaunchRoute {
             return;
         this._saved = GLib.getenv('WAYLAND_DISPLAY') ?? null;
         GLib.setenv('WAYLAND_DISPLAY', display, true);
-        console.log(`[ssd-frame-shell] route launches -> ${display}`);
+        debugLog(`[ssd-frame-shell] route launches -> ${display}`);
     }
 
     _restore() {
@@ -262,7 +263,7 @@ export class LaunchRoute {
             return;
         if (GLib.getenv('WAYLAND_DISPLAY') === this._display()) {
             GLib.setenv('WAYLAND_DISPLAY', this._saved, true);
-            console.log(`[ssd-frame-shell] restore launches -> ${this._saved}`);
+            debugLog(`[ssd-frame-shell] restore launches -> ${this._saved}`);
         }
         this._saved = null;
     }

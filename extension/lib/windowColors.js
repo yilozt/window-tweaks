@@ -15,6 +15,7 @@
 // Both force a client repaint, so the frame samples the top strip on a timer,
 // not on every damage.
 
+import {debugLog} from './log.js';
 import Mtk from 'gi://Mtk';
 
 import {analyzeTopStrip, averagePixbuf} from './colourSample.js';
@@ -44,7 +45,7 @@ async function paintActor(actor, suspend = [], clip = null) {
     try {
         content = actor.paint_to_content(clip);
     } catch (e) {
-        console.log(`[ssd-frame-shell] colour sample: paint failed: ${e}`);
+        debugLog(`[ssd-frame-shell] colour sample: paint failed: ${e}`);
         return null;
     } finally {
         for (const state of states) {
@@ -68,7 +69,7 @@ export async function sampleWindowColor(actor, suspend = []) {
     try {
         return averagePixbuf(await compositeTextureToPixbuf(texture));
     } catch (e) {
-        console.log(`[ssd-frame-shell] colour sample: composite failed: ${e}`);
+        debugLog(`[ssd-frame-shell] colour sample: composite failed: ${e}`);
         return null;
     }
 }
@@ -112,7 +113,7 @@ export async function sampleWindowTop(actor, stripHeight, suspend = []) {
         return analyzeTopStrip(
             await compositeTextureToPixbuf(texture, width, height));
     } catch (e) {
-        console.log(`[ssd-frame-shell] colour sample: composite failed: ${e}`);
+        debugLog(`[ssd-frame-shell] colour sample: composite failed: ${e}`);
         return null;
     }
 }

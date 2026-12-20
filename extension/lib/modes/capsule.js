@@ -7,6 +7,7 @@
 // of the pills) and fade out once it leaves both. They never change the client
 // geometry, so the compact outline stays around the client like sliding mode.
 
+import {debugLog} from '../log.js';
 import {ChromeMode} from '../core/mode.js';
 
 export const CAPSULE_GAP = 6;
@@ -566,7 +567,7 @@ export class CapsuleMode extends ChromeMode {
                 mode: ctx.animationMode.EASE_OUT_QUAD,
             });
         }
-        console.log(`[ssd-frame-shell] ${this.pillName()} ` +
+        debugLog(`[ssd-frame-shell] ${this.pillName()} ` +
             `${ctx.win.get_id()} open${animated ? '' : ' instant'} ` +
             `y=${r.y} width=${this._capsuleGeometry?.width ?? 0}`);
     }
@@ -587,7 +588,7 @@ export class CapsuleMode extends ChromeMode {
             ctx.relayout(true);
             ctx.restack?.();
             if (!immediate) {
-                console.log(`[ssd-frame-shell] ${this.pillName()} ` +
+                debugLog(`[ssd-frame-shell] ${this.pillName()} ` +
                     `${ctx.win.get_id()} close instant`);
             }
             return;
@@ -608,7 +609,7 @@ export class CapsuleMode extends ChromeMode {
                 ctx.view.titlebar.visible = false;
                 ctx.relayout(true);
                 ctx.restack?.();
-                console.log(`[ssd-frame-shell] ${this.pillName()} ` +
+                debugLog(`[ssd-frame-shell] ${this.pillName()} ` +
                     `${ctx.win.get_id()} close`);
             },
         });

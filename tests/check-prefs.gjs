@@ -46,7 +46,7 @@ const settings = new Gio.Settings({schema_id: SCHEMA_ID});
 const RESET_KEYS = ['chrome-mode', 'titlebar-height', 'corner-radius',
     'show-icon', 'show-title', 'auto-colors', 'resample-colors',
     'round-csd-windows', 'csd-theme-shadow', 'csd-corner-radius',
-    'route-launches'];
+    'route-launches', 'debug-logging'];
 for (const key of RESET_KEYS)
     settings.reset(key);
 settings.set_string('app-rules',
@@ -347,6 +347,19 @@ check('the colour sampling switch mirrors the setting',
 autoColors.active = true;
 check('turning colour sampling on writes the setting',
     settings.get_boolean('auto-colors') === true);
+
+const debugLogging = find(window, 'ssd-prefs-debug-logging');
+check('the window has a debug logging switch', debugLogging !== null);
+check('debug logging is off by default',
+    debugLogging?.active === false &&
+    settings.get_boolean('debug-logging') === false);
+debugLogging.active = true;
+check('turning debug logging on writes the setting',
+    settings.get_boolean('debug-logging') === true &&
+    debugLogging.active === true);
+settings.set_boolean('debug-logging', false);
+check('the debug logging switch follows the setting',
+    debugLogging.active === false);
 
 const resample = find(window, 'ssd-prefs-resample');
 check('the window offers a colour refresh', resample !== null);

@@ -11,6 +11,7 @@
 // closes at the window's top edge. The mode files keep the open/close state
 // transitions themselves.
 
+import {debugLog} from '../log.js';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 
@@ -203,7 +204,7 @@ export class HoverController {
             this._relayout(true);
             this._restack();
             if (!immediate) {
-                console.log(`[ssd-frame-shell] transparent ` +
+                debugLog(`[ssd-frame-shell] transparent ` +
                     `${this._win.get_id()} close instant`);
             }
             return;
@@ -226,7 +227,7 @@ export class HoverController {
                 current.titlebar.visible = false;
                 this._relayout(true);
                 this._restack();
-                console.log(`[ssd-frame-shell] transparent ` +
+                debugLog(`[ssd-frame-shell] transparent ` +
                     `${this._win.get_id()} close`);
             },
         });
@@ -289,7 +290,7 @@ export class HoverController {
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             });
         }
-        console.log(`[ssd-frame-shell] transparent ` +
+        debugLog(`[ssd-frame-shell] transparent ` +
             `${this._win.get_id()} open${animated ? '' : ' instant'} ` +
             `y=${r.y} width=${this._overlayBarGeometry?.width ?? 0}`);
     }

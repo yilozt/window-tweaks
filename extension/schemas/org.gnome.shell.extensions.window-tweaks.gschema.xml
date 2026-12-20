@@ -66,6 +66,11 @@
       <summary>Route new application launches through the decoration proxy</summary>
       <description>When the proxy listens on the session socket, set WAYLAND_DISPLAY in the Shell process so new application launches get SSD chrome. Only the Shell process is changed; D-Bus activated services stay on Mutter. The proxy is probed before each switch, and the previous display is restored when the proxy stops or the extension is disabled.</description>
     </key>
+    <key name="debug-logging" type="b">
+      <default>false</default>
+      <summary>Enable debug logging</summary>
+      <description>Write detailed extension and decoration-proxy diagnostics to the system journal for troubleshooting, including window layout, mode transitions, colour sampling and proxy protocol events. This can produce many log lines during interaction, so leave it off for normal use.</description>
+    </key>
     <key name="app-rules" type="s">
       <default>'[]'</default>
       <summary>Per-app rules</summary>

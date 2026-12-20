@@ -5,6 +5,7 @@
 // to the open frames. The Shell colour scheme and high-contrast changes are
 // forwarded by the tracker as a theme event.
 
+import {debugLog} from '../log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
@@ -38,7 +39,7 @@ export class StyleWatcherFeature extends Feature {
         this._systemStyleReloadId = 0;
 
         ctx.systemStyle = readLibadwaitaStyle(ctx.extensionPath);
-        console.log(`[ssd-frame-shell] libadwaita ` +
+        debugLog(`[ssd-frame-shell] libadwaita ` +
             `radius=${ctx.systemStyle?.radius ?? 'unknown'} ` +
             `shadow=${ctx.systemStyle?.layers ?? 0} layers`);
         this._watchSystemStyle();
@@ -172,14 +173,14 @@ export class StyleWatcherFeature extends Feature {
         const ctx = this.ctx;
         const style = readLibadwaitaStyle(ctx.extensionPath);
         if (!style) {
-            console.log('[ssd-frame-shell] libadwaita sheet unavailable; ' +
+            debugLog('[ssd-frame-shell] libadwaita sheet unavailable; ' +
                 'keeping the cached one');
             return;
         }
         ctx.systemStyle = style;
         this._watchSystemStyle();
         ctx.config.radius = ctx.effectiveRadius();
-        console.log(`[ssd-frame-shell] libadwaita reloaded ` +
+        debugLog(`[ssd-frame-shell] libadwaita reloaded ` +
             `radius=${style.radius ?? 'unknown'} shadow=${style.layers} layers`);
         this._applyStyle();
     }
@@ -191,7 +192,7 @@ export class StyleWatcherFeature extends Feature {
     _logStyle() {
         const ctx = this.ctx;
         const style = ctx.userStyle;
-        console.log(`[ssd-frame-shell] style radius=${style?.radius ?? 'default'} ` +
+        debugLog(`[ssd-frame-shell] style radius=${style?.radius ?? 'default'} ` +
             `radii=${style?.radii?.join(',') ?? 'uniform'} ` +
             `headerbar=${style?.headerbarBg ?? 'theme'} ` +
             `accent=${ctx.accent} ` +
@@ -199,7 +200,7 @@ export class StyleWatcherFeature extends Feature {
             `backdrop-shadow=${style?.backdropShadow ? 'user' : (ctx.systemStyle?.backdropShadow ? 'libadwaita' : 'none')} ` +
             `contrast-shadow=${ctx.systemStyle?.contrastShadow ? 'yes' : 'no'} ` +
             `dialog-shadow=${ctx.systemStyle?.dialogShadow ? 'yes' : 'no'}`);
-        console.log(`[ssd-frame-shell] controls ` +
+        debugLog(`[ssd-frame-shell] controls ` +
             `layout="${ctx.layout}" ` +
             `spacing=${style?.controlsSpacing ?? 'default'} ` +
             `opacity=${style?.contentOpacity ?? 'default'} ` +

@@ -10,6 +10,7 @@
 // window is never shaded, so the actor can sit above the client and draw the
 // outline inside the window edge without tinting the content.
 
+import {debugLog} from './log.js';
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
@@ -445,7 +446,7 @@ class ChromeEffect extends Clutter.Effect {
         } catch (e) {
             if (!this._pipelineError) {
                 this._pipelineError = true;
-                console.log(`[ssd-frame-shell] chrome pipeline failed: ${e}`);
+                debugLog(`[ssd-frame-shell] chrome pipeline failed: ${e}`);
             }
             return;
         }

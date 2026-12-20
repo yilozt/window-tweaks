@@ -5,6 +5,7 @@
 // last-applied style keys as caches, so Frame can stay an orchestrator and
 // style changes remain cheap to reapply.
 
+import {debugLog} from '../log.js';
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
@@ -645,7 +646,7 @@ export class Stylist {
         if (this._titlebarInfo !== info) {
             this._titlebarInfo = info;
             const winId = state.winId ?? view.win?.get_id?.() ?? 0;
-            console.log(`[ssd-frame-shell] titlebar ${winId} ${info}`);
+            debugLog(`[ssd-frame-shell] titlebar ${winId} ${info}`);
         }
     }
 
@@ -862,7 +863,7 @@ export class Stylist {
         if (this._shadowSource !== key) {
             this._shadowSource = key;
             const winId = state.winId ?? view.win?.get_id?.() ?? 0;
-            console.log(`[ssd-frame-shell] shadow ${winId} ` +
+            debugLog(`[ssd-frame-shell] shadow ${winId} ` +
                 `${source} ring=${ring ?? 'none'} layers=${layerCount}`);
         }
     }

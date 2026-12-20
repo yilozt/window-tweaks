@@ -5,6 +5,7 @@
 // manual resample request. It derives the chrome palette and hands it to the
 // frame through a callback; it never touches actors or styles itself.
 
+import {debugLog} from '../log.js';
 import GLib from 'gi://GLib';
 
 import {deriveChromeColors, toHex} from '../contentColors.js';
@@ -327,7 +328,7 @@ export class ColorSampler {
         const changed = resample || key !== this._sampleKey;
         if (changed) {
             this._sampleKey = key;
-            console.log(`[ssd-frame-shell] colours ${this.win.get_id()} ` +
+            debugLog(`[ssd-frame-shell] colours ${this.win.get_id()} ` +
                 `${titlebarBg} ${dark ? 'dark' : 'light'} ` +
                 `rgb=${sample.color.r},${sample.color.g},${sample.color.b} ` +
                 `border=${border} fg=${titlebarFg} ` +

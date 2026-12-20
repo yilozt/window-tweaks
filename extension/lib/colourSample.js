@@ -167,10 +167,6 @@ export function trimTransparentBorder(pixbuf) {
  *     color: {r: number, g: number, b: number}}>}}
  */
 export function detectSidebarPartition(pixbuf) {
-    const debug = message => {
-        if (SAMPLE_DEBUG)
-            console.log(`[ssd-frame-shell] partition ${message}`);
-    };
     const width = pixbuf.get_width();
     const height = pixbuf.get_height();
     if (width < 24 || height < 1)
@@ -179,11 +175,28 @@ export function detectSidebarPartition(pixbuf) {
     const stride = pixbuf.get_rowstride();
     const channels = pixbuf.get_n_channels();
     const sampled = [];
+    for (let x = 0; x < width; x++)
+        sampled.push(columnSample(pixels, stride, channels, x, height));
+    return detectSidebarPartitionFromColumns(sampled, height);
+}
+
+/**
+ * The sidebar partition decision from per-column medians, as produced by
+ * columnSample() or by the strip shader's column summary. `sampled` is one
+ * entry per visible column, each null for a non-opaque column.
+ */
+export function detectSidebarPartitionFromColumns(sampled, height) {
+    const debug = message => {
+        if (SAMPLE_DEBUG)
+            console.log(`[ssd-frame-shell] partition ${message}`);
+    };
+    const width = sampled.length;
+    if (width < 24 || height < 1)
+        return null;
     let firstColumn = -1;
     let lastColumn = -1;
     for (let x = 0; x < width; x++) {
-        const column = columnSample(pixels, stride, channels, x, height);
-        sampled.push(column);
+        const column = sampled[x];
         if (column) {
             if (firstColumn < 0)
                 firstColumn = x;
@@ -446,6 +459,89 @@ export function averagePixbuf(pixbuf) {
 }
 
 /**
+ * Read the strip shader's column summary. The summary texture has one column
+ * per source strip column and two rows: the first is the column's median
+ * colour, the second packs the opaque-row count, agreement count and opaque
+ * row bounds (see topStripGpu.js). Return the transparent-border trim
+ * rectangle and the sidebar partition so the caller can scale the trimmed
+ * strip on the GPU.
+ *
+ * @returns {?{trim: {x: number, y: number, width: number, height: number},
+ *   partition: ?object}}
+ */
+export function analyzeStripSummary(summary) {
+    if (!summary)
+        return null;
+    const columns = summary.get_width();
+    const height = summary.get_height();
+    if (columns < 1 || height < 2)
+        return null;
+    const pixels = summary.get_pixels();
+    const stride = summary.get_rowstride();
+    const channels = summary.get_n_channels();
+    const read = (x, y, channel) => {
+        const offset = y * stride + x * channels;
+        return pixels[offset + channel];
+    };
+    const samples = [];
+    for (let x = 0; x < columns; x++) {
+        const packed = read(x, 1, 0) + read(x, 1, 1) * 256 +
+            read(x, 1, 2) * 65536;
+        const agree = packed % 64;
+        const opaque = Math.floor(packed / 64) % 64;
+        const minY = Math.floor(packed / 64 / 64) % 64;
+        const maxY = Math.floor(packed / 64 / 64 / 64) % 64;
+        samples.push({
+            r: read(x, 0, 0),
+            g: read(x, 0, 1),
+            b: read(x, 0, 2),
+            agree,
+            opaque,
+            minY,
+            maxY,
+        });
+    }
+    let first = -1;
+    let last = -1;
+    let top = Number.POSITIVE_INFINITY;
+    let bottom = -1;
+    for (let x = 0; x < columns; x++) {
+        const sample = samples[x];
+        if (sample.opaque === 0)
+            continue;
+        if (first < 0)
+            first = x;
+        last = x;
+        top = Math.min(top, sample.minY);
+        bottom = Math.max(bottom, sample.maxY);
+    }
+    if (first < 0 || bottom < top)
+        return null;
+    const trimHeight = bottom - top + 1;
+    const minOpaque = Math.max(1, Math.ceil(trimHeight * 0.5));
+    const columnsSample = samples.slice(first, last + 1).map(sample => {
+        if (sample.opaque < minOpaque)
+            return null;
+        return {
+            r: sample.r,
+            g: sample.g,
+            b: sample.b,
+            agreement: sample.agree / sample.opaque,
+        };
+    });
+    return {
+        trim: {
+            x: first,
+            y: top,
+            width: last - first + 1,
+            height: trimHeight,
+        },
+        partition: detectSidebarPartitionFromColumns(columnsSample,
+            trimHeight),
+    };
+}
+
+/**
  * The dominant colour of a small strip. A titlebar is a horizontal band in
  * one colour family: the titlebar, active tab and sidebar are close shades of
  * one colour, so shades within FAMILY_TOLERANCE join a family and the leading
@@ -465,9 +561,21 @@ export function analyzeTopStrip(pixbuf) {
         GdkPixbuf.InterpType.BILINEAR);
     if (!scaled)
         return null;
-    const pixels = scaled.get_pixels();
-    const stride = scaled.get_rowstride();
-    const channels = scaled.get_n_channels();
+    return analyzeTopStripGrid(scaled, partition);
+}
+
+/**
+ * The 16 x 4 strip grid sampled from the window texture, plus the sidebar
+ * partition detected from the column summary. Keeping this separate lets the
+ * runtime consume the grids rendered by the GPU shader while the pure pixbuf
+ * path above stays the reference and the test fallback.
+ */
+export function analyzeTopStripGrid(grid, partition = null) {
+    if (!grid)
+        return null;
+    const pixels = grid.get_pixels();
+    const stride = grid.get_rowstride();
+    const channels = grid.get_n_channels();
     const clusters = [];
     const colors = new Array(TOP_GRID_WIDTH * TOP_GRID_HEIGHT).fill(null);
     let totalR = 0;

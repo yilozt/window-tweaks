@@ -6,9 +6,13 @@ Sampling never changes the window geometry.
 
 ## What is sampled
 
-The sampler paints the client actor to an offscreen image and reads only the
-first few window pixels, scaled to a small grid. That is the edge the titlebar
-sits next to, so a toolbar further down is not used.
+The sampler clips the actor paint to the first few window pixels, so only that
+top strip is rendered offscreen. A shader pass reduces the strip to a
+per-column summary (median colour, opaque-row count, agreement and row bounds)
+and a second pass produces the 16 x 4 grid from the trimmed strip; only those
+small textures are read back. That is the edge the titlebar sits next to, so a
+toolbar further down is not used. If the shader path is unavailable the
+sampler falls back to reading the same clipped strip as a pixbuf.
 
 At fractional scales Clutter can leave transparent or antialiased padding
 around the actor paint after a move or resize. The sampler crops non-opaque

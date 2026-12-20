@@ -1178,6 +1178,9 @@ check 'a static titlebar has no motion between samples' \
 check 'only the window top edge is sampled' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q 'colours .* strip=6' && echo 1 || echo 0)"
+check 'the top strip is reduced by the shader' \
+    "$(grep -qF '[ssd-frame-shell] strip shader ready' "$LOG" &&
+        echo 1 || echo 0)"
 SAMPLE_FRAME_H=$(field 'next((f.get("height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
 SAMPLE_FRAME_BAR=$(field 'next((f.get("titlebar_height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
 SAMPLE_BAR_OVERLAP=$(field 'next((f.get("titlebar_overlap", 0) for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')

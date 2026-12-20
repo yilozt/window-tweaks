@@ -8,8 +8,13 @@
 
 import GdkPixbuf from 'gi://GdkPixbuf';
 
-import {analyzeTopStrip, confirmSampleKind, stripMotion, stripVerdict}
-    from '../extension/lib/colourSample.js';
+import {
+    analyzeStripSummary,
+    analyzeTopStrip,
+    confirmSampleKind,
+    stripMotion,
+    stripVerdict,
+} from '../extension/lib/colourSample.js';
 import {
     borderShift,
     chromeContrast,
@@ -341,6 +346,86 @@ check('a wide middle band folds into the closer content block', (() => {
         p.segments[1].role === 'content' &&
         p.segments[1].color.r === 0x25 &&
         Math.abs(p.segments[1].start - 7 / 64) < 0.001;
+})());
+
+// The GPU path replaces the full strip pixbuf with a two-row column summary
+// and a 16x4 grid. Build the summary the shader would emit and pin the trim
+// and partition decoding.
+function columnSummary(columns) {
+    const pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8,
+        columns.length, 2);
+    pixbuf.fill(0x000000ff);
+    for (let x = 0; x < columns.length; x++) {
+        const column = columns[x];
+        if (!column)
+            continue;
+        const {r, g, b} = column;
+        pixbuf.new_subpixbuf(x, 0, 1, 1).fill(
+            (((r << 24) | (g << 16) | (b << 8) | 0xff) >>> 0));
+        const meta = column.agree + column.opaque * 64 +
+            column.minY * 4096 + column.maxY * 262144;
+        const b0 = meta & 0xff;
+        const b1 = (meta >> 8) & 0xff;
+        const b2 = (meta >> 16) & 0xff;
+        pixbuf.new_subpixbuf(x, 1, 1, 1).fill(
+            (((b0 << 24) | (b1 << 16) | (b2 << 8) | 0xff) >>> 0));
+    }
+    return pixbuf;
+}
+function summaryColumn(colour, agree, opaque, minY, maxY) {
+    return {
+        r: (colour >> 24) & 0xff,
+        g: (colour >> 16) & 0xff,
+        b: (colour >> 8) & 0xff,
+        agree,
+        opaque,
+        minY,
+        maxY,
+    };
+}
+const summaryColumns = [];
+for (let x = 0; x < 64; x++) {
+    const colour = x < 14 ? 0x1d2329ff
+        : (x < 16 ? 0x3c4650ff : 0x252d36ff);
+    summaryColumns.push(summaryColumn(colour, 4, 4, 0, 3));
+}
+const summaryStrip = analyzeStripSummary(columnSummary(summaryColumns));
+check('a column summary keeps the sidebar partition', (() => {
+    const p = summaryStrip?.partition;
+    return p?.segments.length === 3 &&
+        p.segments[0].role === 'sidebar' &&
+        p.segments[0].color.r === 0x1d &&
+        Math.abs(p.segments[1].start - 14 / 64) < 0.001 &&
+        Math.abs(p.segments[1].end - 16 / 64) < 0.001 &&
+        p.segments[1].color.r === 0x3c &&
+        p.segments[2].role === 'content' &&
+        p.segments[2].color.r === 0x25;
+})());
+check('a column summary keeps the full trim rectangle',
+    summaryStrip?.trim.x === 0 && summaryStrip?.trim.y === 0 &&
+    summaryStrip?.trim.width === 64 && summaryStrip?.trim.height === 4);
+const paddedColumns = [];
+for (let x = 0; x < 68; x++) {
+    if (x < 2 || x >= 66) {
+        paddedColumns.push(null);
+        continue;
+    }
+    const local = x - 2;
+    const colour = local < 14 ? 0x1d2329ff
+        : (local < 16 ? 0x3c4650ff : 0x252d36ff);
+    paddedColumns.push(summaryColumn(colour, 13, 19, 5, 23));
+}
+const paddedSummary = analyzeStripSummary(columnSummary(paddedColumns));
+check('a column summary trims transparent padding', (() => {
+    const t = paddedSummary?.trim;
+    return t && t.x === 2 && t.y === 5 && t.width === 64 && t.height === 19;
+})());
+check('the packed summary metadata round-trips large counts', (() => {
+    const p = paddedSummary?.partition;
+    return p?.segments.length === 3 &&
+        p.segments[0].role === 'sidebar' &&
+        Math.abs(p.segments[1].start - 14 / 64) < 0.001 &&
+        Math.abs(p.segments[1].end - 16 / 64) < 0.001;
 })());
 
 // A titlebar is mostly one background with a lighter active tab, tab labels

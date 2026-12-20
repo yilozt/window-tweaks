@@ -67,7 +67,7 @@ jobs:
       - name: Install musl Rust target and C compiler
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang
+          sudo apt-get install -y clang libglib2.0-bin
           rustup target add "$TARGET"
         env:
           TARGET: ${{ matrix.target }}

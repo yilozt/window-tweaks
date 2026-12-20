@@ -80,6 +80,9 @@ for item in extension.js prefs.js metadata.json stylesheet.css \
     [ -e "$ROOT/extension/$item" ] || continue
     cp -a "$ROOT/extension/$item" "$STAGE/"
 done
+command -v glib-compile-schemas >/dev/null 2>&1 ||
+    die "glib-compile-schemas is required to compile the GSettings schema"
+glib-compile-schemas "$STAGE/schemas"
 install -m 755 "$BIN" "$STAGE/bin/ssd-decoration-proxy"
 
 mkdir -p "$OUT_DIR"

@@ -92,14 +92,17 @@ export class WindowSettingsFeature extends Feature {
 
     _addItem(menu) {
         const item = new PopupMenu.PopupMenuItem(_('Window Settings'));
+        // Match the Shell's window-menu actions: an empty ornament slot
+        // keeps the label aligned with the other entries.
+        item.setOrnament(PopupMenu.Ornament.NONE);
         item.connect('activate', () => {
             this._openPrefs?.(this.ctx?.uuid ?? '');
         });
         const items = menu._getMenuItems?.() ?? [];
-        // The built-in menu ends with a separator and Close; keep Close last
-        // and its separator between it and the new settings group.
+        // The built-in menu ends with a separator and Close; insert the
+        // settings entry before that existing separator without adding a
+        // second divider of our own.
         const position = items.length >= 2 ? items.length - 2 : items.length;
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem(), position);
-        menu.addMenuItem(item, position + 1);
+        menu.addMenuItem(item, position);
     }
 }

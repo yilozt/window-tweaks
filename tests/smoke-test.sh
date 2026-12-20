@@ -2377,6 +2377,66 @@ RESERVED_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", [
 check 'moving an overlay window away restores its titlebar' \
     "$([ "$RESERVED_BAR" = True ] && echo 1 || echo 0)" \
     "titlebar_visible=${RESERVED_BAR:-unknown}"
+
+echo "== quarter snapping and drag restore =="
+QWIN=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+read -r QX QY QW QH <<<"$QWIN"
+QAREA=$(field 'next("%d %d %d %d" % (f["work_area"]["x"], f["work_area"]["y"], f["work_area"]["width"], f["work_area"]["height"]) for f in d.get("frames", []) if f.get("title") == "probe-default")')
+read -r AX AY AW AH <<<"$QAREA"
+QHALF_W=$((AW / 2))
+QHALF_H=$((AH / 2))
+call "$HOOK.PointerMove" "$((QX + QW / 2))" "$((QY - 19))"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((AX + 6))" "$((AY + 2))"
+sleep 0.3
+call "$HOOK.PointerButton" 1 false
+sleep 0.8
+QPOS=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'the drag snaps to the top-left quarter' \
+    "$([ "$QPOS" = "$AX $AY $QHALF_W $QHALF_H" ] && echo 1 || echo 0)" \
+    "rect=$QPOS expected=$AX,$AY ${QHALF_W}x${QHALF_H}"
+QSTYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+check 'a quarter-tiled frame is square' \
+    "$(printf '%s\n' "$QSTYLE" |
+        grep -qF 'border-radius: 0px 0px 0px 0px' && echo 1 || echo 0)" \
+    "$QSTYLE"
+QEFFECTS=$(field 'next(w.get("effect_count", -1) for w in d["windows"] if w["title"] == "probe-default")')
+check 'a quarter-tiled window drops the content effect' \
+    "$([ "$QEFFECTS" = 0 ] && echo 1 || echo 0)" \
+    "effects=${QEFFECTS:-unknown}"
+QBAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'a quarter-tiled window keeps a draggable titlebar' \
+    "$([ "$QBAR" = True ] && echo 1 || echo 0)" \
+    "titlebar_visible=${QBAR:-unknown}"
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((AX + QHALF_W / 2))" "$((AY + 19))"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((AX + QHALF_W / 2))" "$((AY + 19 + 150))"
+sleep 0.3
+call "$HOOK.PointerButton" 1 false
+sleep 0.8
+QREST=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+read -r RX RY RW RH <<<"$QREST"
+check 'dragging the quarter titlebar restores the normal width' \
+    "$([ "$RW" = "$QW" ] && echo 1 || echo 0)" \
+    "rect=$QREST width=$QW"
+check 'dragging the quarter titlebar restores a normal height' \
+    "$([ "$RH" -gt "$QHALF_H" ] && [ "$RY" -gt "$AY" ] && echo 1 || echo 0)" \
+    "rect=$QREST"
+check 'the restored window returns to the reserved layout' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* reserved' && echo 1 || echo 0)"
+QREST_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+check 'the restored quarter window gets its radius back' \
+    "$(printf '%s\n' "$QREST_STYLE" |
+        grep -qF 'border-radius: 0px 0px 0px 0px' && echo 0 || echo 1)" \
+    "$QREST_STYLE"
+QREST_EFFECTS=$(field 'next(w.get("effect_count", -1) for w in d["windows"] if w["title"] == "probe-default")')
+check 'the restored quarter window reattaches the content effect' \
+    "$([ "${QREST_EFFECTS:-0}" -ge 1 ] && echo 1 || echo 0)" \
+    "effects=${QREST_EFFECTS:-unknown}"
+
 CLOSE_POS=$(field 'next((str(b["x"] + b["width"] // 2) + "," +
     str(b["y"] + b["height"] // 2) for f in d.get("frames", [])
     if f.get("title") == "probe-default"

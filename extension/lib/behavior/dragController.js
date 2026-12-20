@@ -26,6 +26,8 @@ export class DragController {
      * @param {() => boolean} options.isCompactMode compact strip mode
      * @param {() => boolean} options.isOverlay overlay geometry flag
      * @param {() => boolean} options.isTitlebarOverlayActive overlay titlebar
+     * @param {() => boolean} options.isQuarterTiled quarter-tiled state
+     * @param {() => ?object} options.getRestoreRect normal rect to restore
      * @param {() => number} options.getScale monitor scale getter
      * @param {() => number} options.getHeight titlebar height getter
      * @param {(x: number, y: number) => number} options.monitorAt monitor at
@@ -47,6 +49,8 @@ export class DragController {
         this._isOverlay = options.isOverlay ?? (() => false);
         this._isTitlebarOverlayActive =
             options.isTitlebarOverlayActive ?? (() => false);
+        this._isQuarterTiled = options.isQuarterTiled ?? (() => false);
+        this._getRestoreRect = options.getRestoreRect ?? (() => null);
         this._getScale = options.getScale ?? (() => 1);
         this._getHeight = options.getHeight ?? (() => 0);
         this._monitorAt = options.monitorAt ?? (() => null);
@@ -175,9 +179,17 @@ export class DragController {
         const rect = this._win.get_frame_rect();
         const view = this._getView();
         const dragBox = view?.dragBox;
+        const compact = this._isCompactMode();
+        const immersive = this._isTitlebarOverlayActive();
+        const overlay = this._isOverlay();
+        const barTop = overlay || compact || immersive
+            ? rect.y : rect.y - this._getHeight();
         this._drag = {x, y, winX: rect.x, winY: rect.y, winW: rect.width,
-            overlay: this._isOverlay(),
-            immersive: this._isTitlebarOverlayActive()};
+            overlay,
+            immersive,
+            compact,
+            quarterTiled: this._isQuarterTiled(),
+            barLocalY: y - barTop};
         if (!this._preview && view) {
             this._preview = view.createSnapPreview();
             Main.uiGroup.add_child(this._preview);
@@ -211,6 +223,8 @@ export class DragController {
         if (!this._drag || this._isDestroyed())
             return Clutter.EVENT_PROPAGATE;
         const [x, y] = event.get_coords();
+        if (this._drag.quarterTiled && !this._restoreQuarterDrag(x, y))
+            return Clutter.EVENT_STOP;
         let winX = Math.round(this._drag.winX + x - this._drag.x);
         let winY = Math.round(this._drag.winY + y - this._drag.y);
 
@@ -263,6 +277,47 @@ export class DragController {
             this._preview.visible = false;
         }
         return Clutter.EVENT_STOP;
+    }
+
+    /**
+     * A quarter-tiled window has no Mutter tile flag to clear, so dragging its
+     * titlebar restores the last normal size and keeps the pointer on the bar.
+     * The restored window is moved under the pointer on the first motion.
+     */
+    _restoreQuarterDrag(x, y) {
+        const drag = this._drag;
+        const target = this._getRestoreRect();
+        if (!target)
+            return false;
+        const area = this._workArea(this._monitorAt(x, y) ?? this._monitor());
+        const height = this._getHeight();
+        const width = Math.max(1, Math.round(target.width));
+        const winHeight = Math.max(1, Math.round(target.height));
+        const oldWidth = Math.max(1, drag.winW);
+        const ratio = Math.min(Math.max((drag.x - drag.winX) / oldWidth, 0), 1);
+        let winX = Math.round(x - ratio * width);
+        const barTop = Math.round(y - drag.barLocalY);
+        const noStrip = drag.compact || drag.immersive;
+        let winY = noStrip ? barTop : barTop + height;
+        if (area) {
+            const keepVisible = Math.min(120, width);
+            winX = Math.min(Math.max(winX, area.x - width + keepVisible),
+                area.x + area.width - keepVisible);
+            const minY = area.y + (noStrip ? 0 : height);
+            winY = Math.min(Math.max(winY, minY),
+                area.y + area.height - height * 2);
+        }
+        drag.quarterTiled = false;
+        drag.x = x;
+        drag.y = y;
+        drag.winX = winX;
+        drag.winY = winY;
+        drag.winW = width;
+        drag.overlay = false;
+        if (!noStrip)
+            this._markReserved();
+        this._resizeFrame(winX, winY, width, winHeight);
+        return true;
     }
 
     _snapTarget(x, y) {

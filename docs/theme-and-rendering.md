@@ -99,9 +99,9 @@ is shown at, so fractional scales do not resample the content at
 corners stay square while a reserved titlebar sits above them; compact modes
 round all four corners.
 
-Fullscreen and maximized windows drop the content effect and stay square.
-Maximized, natively tiled and fullscreen states use the theme's square state
-rules.
+Fullscreen, maximized and quarter-tiled windows drop the content effect and
+stay square. Maximized, natively tiled and fullscreen states use the theme's
+square state rules.
 
 ## Lazy actor construction
 
@@ -126,7 +126,8 @@ extension is enabled, that extension owns CSD rounding and this feature pauses;
 the `round-csd-windows` setting controls the feature. `csd-corner-radius`
 overrides the radius for these windows and follows `corner-radius` when reset,
 and `csd-theme-shadow` controls whether the theme shadow and outline replace
-the window's own shadow. Maximized, tiled and fullscreen windows remain square.
+the window's own shadow. Maximized, tiled, quarter-tiled and fullscreen windows
+remain square.
 
 ## Accent and high contrast
 

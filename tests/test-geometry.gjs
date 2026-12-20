@@ -16,6 +16,8 @@ import {
     isFlushBottom,
     isFrameAboveClient,
     isHoverPollMode,
+    isQuarterTiled,
+    isQuarterTiledRect,
     isSideTiled,
     isSlidingMode,
     isSquareState,
@@ -207,6 +209,47 @@ function makeState(overrides = {}) {
     check(isSideTiled(makeState({
         window: {maximizedVertically: true},
     })), false, 'sideTiled vertical only');
+}
+
+// Quarter tiles: square corners, no content effect and an overlay titlebar
+// that stays draggable to leave the tiled state.
+{
+    const quarter = {...RECT, x: 0, y: 24, width: 640, height: 388};
+    const state = makeState({rect: quarter});
+    const d = computeFrameDecision(state);
+    check(isQuarterTiledRect(quarter, WORK_AREA), true, 'quarter rect');
+    check(isQuarterTiledRect({...quarter, x: 640}, WORK_AREA), true,
+        'quarter rect right');
+    check(isQuarterTiledRect({...quarter, y: 412}, WORK_AREA), true,
+        'quarter rect bottom');
+    check(isQuarterTiledRect({...quarter, width: 641}, WORK_AREA), true,
+        'quarter rect tolerance');
+    check(isQuarterTiledRect({...quarter, x: 10}, WORK_AREA), false,
+        'quarter rect floating x');
+    check(isQuarterTiledRect({...quarter, width: 800}, WORK_AREA), false,
+        'quarter rect not half');
+    check(isQuarterTiledRect({...quarter, height: 776}, WORK_AREA), false,
+        'quarter rect full height');
+    check(isQuarterTiledRect({...quarter, x: 100}, WORK_AREA), false,
+        'quarter rect not anchored');
+    check(isQuarterTiled(state), true, 'quarter decision flag');
+    check(d.square, true, 'quarter is square');
+    check(d.quarterTiled, true, 'quarter flag');
+    check(d.sideTiled, false, 'quarter is not side tiled');
+    check(d.titlebarHidden, false, 'quarter keeps titlebar');
+    check(d.overlayMode, true, 'quarter overlays the titlebar');
+    check(d.barAbove, false, 'quarter bar is not reserved');
+    check(isSquareState(state), true, 'quarter square wrapper');
+    check(isTitlebarHidden(state), false, 'quarter titlebar wrapper');
+    check(isTitlebarHidden(makeState({
+        chromeMode: 'hover-transparent',
+        rect: quarter,
+    })), false, 'quarter hover titlebar wrapper');
+    check(isTitlebarHidden(makeState({
+        windowFullActive: true,
+        window: {fullscreen: true},
+        rect: quarter,
+    })), false, 'window-fullscreen quarter not tiled');
 }
 
 // Titlebar hidden rules: tiled/maximized/edge-snapped/overlay, but not

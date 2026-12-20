@@ -35,6 +35,34 @@ function windowFlags(state) {
 }
 
 /**
+ * A quarter-tiled window fills half the work area in each direction and is
+ * anchored to one of its corners. Mutter only reports half tiling through the
+ * maximize flags, so a quarter snap (our own or another tiler's) has to be
+ * recognized from the rectangle. A small tolerance covers rounding on odd
+ * work-area dimensions and fractional monitor scales.
+ */
+export function isQuarterTiledRect(rect, workArea, tolerance = 2) {
+    if (!rect || !workArea)
+        return false;
+    const width = Number(rect.width);
+    const height = Number(rect.height);
+    const areaWidth = Number(workArea.width);
+    const areaHeight = Number(workArea.height);
+    if (!(width > 0 && height > 0 && areaWidth > 0 && areaHeight > 0))
+        return false;
+    if (Math.abs(width - areaWidth / 2) > tolerance ||
+        Math.abs(height - areaHeight / 2) > tolerance)
+        return false;
+    const left = Math.abs(rect.x - workArea.x) <= tolerance;
+    const right = Math.abs(rect.x + width -
+        (workArea.x + areaWidth)) <= tolerance;
+    const top = Math.abs(rect.y - workArea.y) <= tolerance;
+    const bottom = Math.abs(rect.y + height -
+        (workArea.y + areaHeight)) <= tolerance;
+    return (left || right) && (top || bottom);
+}
+
+/**
  * Compute the full FrameDecision from a plain WindowState:
  *
  *   {
@@ -68,9 +96,12 @@ export function computeFrameDecision(state = {}) {
     const compactMode = sliding || capsuleMode;
     const hoverPollMode = compactMode || titlebarOverlayActive;
 
+    const quarterTiled = !windowFullActive &&
+        isQuarterTiledRect(state.rect, state.workArea);
     const square = !windowFullActive &&
         (flags.maximized || flags.fullscreen ||
-            flags.maximizedHorizontally || flags.maximizedVertically);
+            flags.maximizedHorizontally || flags.maximizedVertically ||
+            quarterTiled);
     const sideTiled = flags.maximizedHorizontally &&
         !flags.maximizedVertically;
 
@@ -84,6 +115,10 @@ export function computeFrameDecision(state = {}) {
         } else if (state.workArea && state.rect) {
             titlebarHidden = state.rect.y <= state.workArea.y;
         }
+        // A quarter tile keeps an overlay titlebar so the window can be
+        // dragged back out of the tiled state.
+        if (quarterTiled)
+            titlebarHidden = false;
     }
 
     const flushBottom = Boolean(state.workArea && state.rect &&
@@ -96,7 +131,8 @@ export function computeFrameDecision(state = {}) {
             !flags.minimized;
     } else {
         barAbove = !compactMode && !overlay && !titlebarOverlayActive &&
-            !flags.maximized && !flags.fullscreen && !flags.minimized;
+            !flags.maximized && !flags.fullscreen && !flags.minimized &&
+            !quarterTiled;
     }
 
     const cachedSquare = state.square === undefined
@@ -114,6 +150,8 @@ export function computeFrameDecision(state = {}) {
             overlayMode = true;
         } else if (flags.maximizedHorizontally ||
             flags.maximizedVertically) {
+            overlayMode = true;
+        } else if (quarterTiled) {
             overlayMode = true;
         } else if (state.workArea && state.rect) {
             const height = Number.isFinite(state.height) ? state.height : 0;
@@ -137,6 +175,7 @@ export function computeFrameDecision(state = {}) {
         titlebarOverlayActive,
         square,
         sideTiled,
+        quarterTiled,
         titlebarHidden,
         flushBottom,
         barAbove,
@@ -184,6 +223,10 @@ export function isSquareState(state) {
 
 export function isSideTiled(state) {
     return computeFrameDecision(state).sideTiled;
+}
+
+export function isQuarterTiled(state) {
+    return computeFrameDecision(state).quarterTiled;
 }
 
 export function isTitlebarHidden(state) {

@@ -32,16 +32,21 @@ the controller adapts the frame to the state Mutter chose.
   titlebar; the content fills the work area and the corner radius and content
   effect are dropped.
 - **Tiled or snapped window:** the client keeps the exact rect Mutter placed
-  and the frame draws no titlebar. Leaving the tiled state restores the
-  reserved strip.
+  and the frame draws no titlebar for half tiles. A quarter tile draws a square
+  frame and an overlay titlebar so it can be dragged back out of the tiled
+  state; leaving the tiled state restores the reserved strip and the last
+  normal window size.
 - **Fullscreen window:** the frame hides and the content effect is disabled so
   the client buffer can stay on the direct scanout path. A fullscreen-to-window
   toggle is handled separately in [`compositing.md`](compositing.md).
 
 A left/right or top/bottom half-tiled window, a maximized window and a window
-snapped by this extension all hide their titlebar, including the sliding bar
-and hover pills. A titlebar at the work-area top sits flush with the panel
-edge; a window snapped to the bottom edge keeps square bottom corners.
+snapped to a half by this extension all hide their titlebar, including the
+sliding bar and hover pills. A quarter-tiled window keeps an overlay titlebar:
+the frame and content are square, and dragging the bar restores the window to
+its last normal size under the pointer. A titlebar at the work-area top sits
+flush with the panel edge; a window snapped to the bottom edge keeps square
+bottom corners.
 
 ## Dragging and snapping
 

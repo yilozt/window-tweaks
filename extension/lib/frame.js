@@ -21,7 +21,7 @@ import {DragController} from './behavior/dragController.js';
 import {HoverController} from './behavior/hoverController.js';
 import {ResizeController} from './behavior/resizeController.js';
 import {CloneSourceGroup} from './cloneSource.js';
-import {computeFrameDecision, normalizeChromeMode}
+import {computeFrameDecision, isQuarterTiledRect, normalizeChromeMode}
     from './core/geometry.js';
 import {getMode} from './core/modeRegistry.js';
 import {RoundedContentEffect} from './sharpContentEffect.js';
@@ -275,6 +275,8 @@ export class Frame {
             isCompactMode: () => this._compactMode(),
             isOverlay: () => this._overlay,
             isTitlebarOverlayActive: () => this._titlebarOverlayActive(),
+            isQuarterTiled: () => this._decision(true).quarterTiled,
+            getRestoreRect: () => this._constrainWindowRect(),
             getScale: () => this._scale,
             getHeight: () => this.height,
             monitorAt: (x, y) => this._monitorAt(x, y),
@@ -1503,7 +1505,7 @@ export class Frame {
      * still fills a normal window and keeps the rounded corners.
      */
     _squareState() {
-        return this._decision().square;
+        return this._decision(true).square;
     }
 
     /**
@@ -2099,7 +2101,8 @@ export class Frame {
         if (this.win.is_fullscreen() || this.win.minimized ||
             this.win.is_maximized() ||
             this.win.maximized_horizontally ||
-            this.win.maximized_vertically)
+            this.win.maximized_vertically ||
+            isQuarterTiledRect(r, this._workArea()))
             return;
         this._normalRect = {x: r.x, y: r.y, width, height};
         if (this._windowFullscreen)
@@ -2259,6 +2262,21 @@ export class Frame {
         }
 
         decision = this._decision();
+        // A geometry-only tiling state (quarter snap) changes through
+        // position/size signals, which only re-run layout. Keep the cached
+        // square state and its styles in step in the same pass instead of
+        // waiting for the next full sync.
+        if (Boolean(decision.square) !== this._square) {
+            this._square = Boolean(decision.square);
+            this._invalidateDecision();
+            decision = this._decision();
+            this._stylist.invalidateTitlebar();
+            this._stylist.invalidateShadow();
+            this._applyTitlebarStyle();
+            this._applyFrameStyle();
+            if (!Main.overview.visible)
+                this.restack();
+        }
         const titlebarHidden = decision.titlebarHidden;
         const titlebarOverlap = this._titlebarOverlap();
         const titlebarHeight = this.height + titlebarOverlap;

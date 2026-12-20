@@ -16,6 +16,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {isQuarterTiledRect} from './core/geometry.js';
 import {CloneSourceGroup} from './cloneSource.js';
 import {RoundedMaskMap} from './decorationEffect.js';
 import {RoundedContentEffect} from './sharpContentEffect.js';
@@ -445,6 +446,9 @@ export class CsdRounder {
         if (win.minimized || win.is_maximized() ||
             win.maximized_horizontally || win.maximized_vertically)
             return false;
+        if (isQuarterTiledRect(win.get_frame_rect(),
+            this._workAreaForWindow(win)))
+            return false;
         if (win.is_fullscreen() && !this._modeLookup?.(win)?.windowFullscreen)
             return false;
         // A fullscreen CSD window drops its client shadow margin, so the
@@ -454,6 +458,20 @@ export class CsdRounder {
         // A CSD window has a client shadow margin; a bare undecorated
         // surface (a game, a video) has none and stays square.
         return !win.decorated && hasClientShadow(win);
+    }
+
+    _workAreaForWindow(win) {
+        try {
+            const count = global.display.get_n_monitors();
+            if (count <= 0)
+                return null;
+            const monitor = Math.min(Math.max(win.get_monitor(), 0),
+                count - 1);
+            return global.workspace_manager.get_active_workspace()
+                .get_work_area_for_monitor(monitor);
+        } catch (_e) {
+            return null;
+        }
     }
 
     _tag(win) {

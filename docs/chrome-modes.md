@@ -65,8 +65,10 @@ bottom of the pills or hovers either pill, so a diagonal approach from the top
 edge to a window control does not close them midway; they fade out once the
 pointer leaves both. They fade at once when Shell animations are disabled.
 The revealed top strip is itself a drag surface: dragging it moves the window,
-double-clicking maximizes, and right-clicking opens the window menu. Maximized,
-tiled and snapped windows keep the compact outline but draw no pills.
+double-clicking maximizes, and right-clicking opens the window menu. Maximized
+and half-tiled windows keep the compact outline but draw no pills; a quarter
+tile keeps the hover-revealed bar so it can be dragged back out of the tiled
+state.
 
 ### `hover-transparent`
 

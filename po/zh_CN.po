@@ -36,7 +36,7 @@ msgid "Application launches"
 msgstr "应用启动"
 
 msgid "Applications"
-msgstr "应用"
+msgstr "应用程序"
 
 msgid "Applications launched from the Shell use the Window Tweaks proxy while it is running. D-Bus services are not affected."
 msgstr "从 Shell 启动的应用会使用 Window Tweaks 代理，D-Bus 服务不受影响。"
@@ -46,9 +46,6 @@ msgstr "再次检查"
 
 msgid "Choose a running application"
 msgstr "选择正在运行的应用"
-
-msgid "Client-side windows"
-msgstr "客户端窗口"
 
 msgid "Colour source for this application"
 msgstr "此应用的颜色来源"
@@ -140,6 +137,9 @@ msgstr "为客户端窗口添加圆角"
 msgid "Rules match the window class, instance or application ID. Use * and ? as wildcards; the first match wins."
 msgstr "规则匹配窗口类、实例或应用 ID。可使用 * 和 ? 通配符，首个匹配的规则生效。"
 
+msgid "Rounded corners"
+msgstr "圆角效果"
+
 msgid "Show window icon"
 msgstr "显示窗口图标"
 
@@ -209,8 +209,8 @@ msgstr "使用主题顶栏高度"
 msgid "Uses the window corner radius"
 msgstr "使用窗口圆角半径"
 
-msgid "Window"
-msgstr "窗口"
+msgid "Window decorations"
+msgstr "窗口装饰"
 
 msgid "Window Settings"
 msgstr "窗口设置"

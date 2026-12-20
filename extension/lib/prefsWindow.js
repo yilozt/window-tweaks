@@ -1082,11 +1082,11 @@ export function buildPreferencesWindow(window, settings) {
     const styleManager = Adw.StyleManager.get_default();
 
     const windowPage = new Adw.PreferencesPage({
-        title: _('Window'),
+        title: _('Window decorations'),
         icon_name: 'window-tweaks-window-symbolic',
     });
     const csdPage = new Adw.PreferencesPage({
-        title: _('Client-side windows'),
+        title: _('Rounded corners'),
         icon_name: 'window-tweaks-csd-symbolic',
     });
     const rulesPage = new Adw.PreferencesPage({

@@ -28,6 +28,12 @@ const ROUNDABLE_TYPES = new Set([
 ]);
 const DEFAULT_RADIUS = 12;
 
+function normalizeCornerRadius(radius) {
+    if (radius === null || radius === undefined)
+        return null;
+    return Math.max(0, Math.min(Math.round(Number(radius) || 0), 64));
+}
+
 /** A window has a client shadow when its buffer is larger/offset from its frame. */
 function hasClientShadow(win) {
     try {
@@ -114,6 +120,9 @@ export class CsdRounder {
         this._systemContrastOutline = null;
         this._windows = new Map();
         this._toolkits = new Map();
+        // Parsed theme shadow/outline looks, keyed by the raw style text,
+        // focus and colour-scheme state so steady syncs do not reparse CSS.
+        this._shadowLookCache = new Map();
         this._modeLookup = null;
         this._signals = [];
         this._extensionsSignal = 0;
@@ -160,35 +169,46 @@ export class CsdRounder {
             this._forget(win);
         this._windows.clear();
         this._toolkits.clear();
+        this._shadowLookCache.clear();
     }
 
     /** The user's switch; disabling removes every effect and chrome actor. */
     setEnabled(enabled) {
-        const value = Boolean(enabled);
-        if (value === this._enabled)
-            return;
-        this._enabled = value;
-        this._syncAll();
+        this.applySettings({enabled});
     }
 
     /** An explicit CSD radius, or null to follow the style's radii. */
     setCornerRadius(radius) {
-        const next = radius === null || radius === undefined
-            ? null
-            : Math.max(0, Math.min(Math.round(Number(radius) || 0), 64));
-        if (next === this._cornerRadius)
-            return;
-        this._cornerRadius = next;
-        this._syncAll();
+        this.applySettings({cornerRadius: radius});
     }
 
     /** Whether the theme shadow and outline replace the window's shadow. */
     setThemeShadow(enabled) {
-        const value = Boolean(enabled);
-        if (value === this._drawShadow)
-            return;
-        this._drawShadow = value;
+        this.applySettings({themeShadow: enabled});
+    }
+
+    /**
+     * Apply the enable, shadow and radius switches as one change, so a
+     * settings reload does not run a full tracker sync per changed field.
+     *
+     * @returns {boolean} whether any input changed
+     */
+    applySettings({enabled = this._enabled,
+        themeShadow = this._drawShadow,
+        cornerRadius = this._cornerRadius} = {}) {
+        const nextEnabled = Boolean(enabled);
+        const nextShadow = Boolean(themeShadow);
+        const nextRadius = normalizeCornerRadius(cornerRadius);
+        const changed = nextEnabled !== this._enabled ||
+            nextShadow !== this._drawShadow ||
+            nextRadius !== this._cornerRadius;
+        if (!changed)
+            return false;
+        this._enabled = nextEnabled;
+        this._drawShadow = nextShadow;
+        this._cornerRadius = nextRadius;
         this._syncAll();
+        return true;
     }
 
     /**
@@ -220,6 +240,7 @@ export class CsdRounder {
         this._systemContrastShadow = systemStyle?.contrastShadow ?? null;
         this._systemOutline = systemStyle?.outline ?? null;
         this._systemContrastOutline = systemStyle?.contrastOutline ?? null;
+        this._shadowLookCache.clear();
         this._syncAll();
     }
 
@@ -234,7 +255,7 @@ export class CsdRounder {
      *   layers: Array<{shape: number[], color: number[]}>,
      *   outlineColor: number[], outlineWidth: number, outlineCss: string}}
      */
-    _shadowLook(focused) {
+    _shadowLookInput(focused) {
         const settings = St.Settings.get();
         const highContrast = Boolean(settings.highContrast);
         const dark = settings.colorScheme === St.SystemColorScheme.PREFER_DARK;
@@ -260,15 +281,31 @@ export class CsdRounder {
             : (this._userOutline ?? this._systemOutline ??
                 (dark ? 'rgba(255, 255, 255, 0.07)'
                     : 'rgba(0, 0, 0, 0.10)'));
-        const layers = parseShadowText(text);
-        const outlineColor = parseShadowColor(outline) ?? [0, 0, 0, 0];
         return {
             key: `${focused}:${highContrast}:${dark}:${text}:${outline}`,
+            text,
+            outline,
+        };
+    }
+
+    _shadowLook(focused) {
+        const input = this._shadowLookInput(focused);
+        const cached = this._shadowLookCache.get(input.key);
+        if (cached)
+            return cached;
+        const layers = parseShadowText(input.text);
+        const outlineColor = parseShadowColor(input.outline) ?? [0, 0, 0, 0];
+        const look = {
+            key: input.key,
             layers,
             outlineColor,
             outlineWidth: 1,
-            outlineCss: outline,
+            outlineCss: input.outline,
         };
+        if (this._shadowLookCache.size >= 16)
+            this._shadowLookCache.clear();
+        this._shadowLookCache.set(input.key, look);
+        return look;
     }
 
     _watch(win) {
@@ -281,7 +318,7 @@ export class CsdRounder {
         if (!actor)
             return;
         const record = {win, actor, effect: null, map: null, chrome: null,
-            toolkit: null, probing: true};
+            toolkit: null, probing: true, syncSignature: null};
         this._windows.set(win, record);
         win.connectObject(
             'notify::tag', () => this._sync(record),
@@ -355,7 +392,12 @@ export class CsdRounder {
         this._syncAll();
     }
 
-    /** Periodic sync from the tracker keeps chrome visibility in step. */
+    /**
+     * Recheck each window's inputs after a tracker sync. Unchanged records
+     * return before parsing shadows or updating chrome, so the low-frequency
+     * tracker fallback stays cheap while state changes still apply in the
+     * signal's own turn.
+     */
     syncAll() {
         this._syncAll();
     }
@@ -432,6 +474,36 @@ export class CsdRounder {
         const offsetX = Math.round(frame.x - actor.x);
         const offsetY = Math.round(frame.y - actor.y);
         const texelScale = actor.get_resource_scale() || 1;
+        const focused = Boolean(win.appears_focused);
+        const lookInput = this._shadowLookInput(focused);
+        const minimized = Boolean(win.minimized);
+        const maximized = Boolean(win.is_maximized());
+        const maximizedHorizontally = Boolean(win.maximized_horizontally);
+        const maximizedVertically = Boolean(win.maximized_vertically);
+        const fullscreen = Boolean(win.is_fullscreen());
+        const windowFullscreen = fullscreen &&
+            Boolean(this._modeLookup?.(win)?.windowFullscreen);
+        const visible = !minimized && actor.visible &&
+            actor.get_parent?.() === global.window_group;
+        // Skip every style parse, effect update and chrome state/geometry
+        // rebuild while the window, actor, style and visibility are steady.
+        const signature = [
+            actorWidth, actorHeight, actor.x, actor.y,
+            frame.x, frame.y, frame.width, frame.height,
+            offsetX, offsetY, radii.join(','), texelScale,
+            focused ? 1 : 0, lookInput.key,
+            minimized ? 1 : 0, maximized ? 1 : 0,
+            maximizedHorizontally ? 1 : 0, maximizedVertically ? 1 : 0,
+            fullscreen ? 1 : 0, windowFullscreen ? 1 : 0,
+            this._enabled ? 1 : 0, this._rwcKnown ? 1 : 0,
+            this._rwcEnabled ? 1 : 0, this._suspendedLogged ? 1 : 0,
+            record.probing ? 1 : 0,
+            this._drawShadow ? 1 : 0, visible ? 1 : 0,
+            record.effect ? 1 : 0, record.chrome ? 1 : 0,
+            record.toolkit ?? '',
+        ].join('|');
+        if (record.syncSignature === signature)
+            return;
 
         if (!record.effect) {
             record.effect = new RoundedContentEffect();
@@ -458,7 +530,6 @@ export class CsdRounder {
 
         // One chrome actor above the window carries the theme shadow and
         // outline for every CSD window, replacing the app's square shadow.
-        const focused = Boolean(win.appears_focused);
         const look = this._shadowLook(focused);
         if (!record.chrome) {
             record.chrome = new WindowChrome('csd');
@@ -477,11 +548,10 @@ export class CsdRounder {
         });
         record.chrome.layout({x: frame.x, y: frame.y, width: frame.width,
             height: frame.height}, {texelScale});
-        const visible = !win.minimized && actor.visible &&
-            actor.get_parent?.() === global.window_group;
         record.chrome.setVisible(visible);
         if (visible)
             record.chrome.restackAbove(actor);
+        record.syncSignature = signature;
     }
 
     /** The decoration layer the CSD chrome actor contributes to a clone. */
@@ -531,6 +601,7 @@ export class CsdRounder {
         record.effect = null;
         record.map = null;
         record.chrome = null;
+        record.syncSignature = null;
     }
 
     _syncAll() {

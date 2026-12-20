@@ -25,27 +25,33 @@ export class CsdRounderFeature extends Feature {
         ctx.csdRounder = rounder;
     }
 
-    /** Radius, shadow and enable switch, including the global radius override. */
+    /**
+     * Radius, shadow and enable switch, including the global radius override.
+     * Applies all three through one sync and reports whether anything changed.
+     */
     _syncSettings() {
         const settings = this.ctx?.settings;
         const rounder = this._rounder;
         if (!settings || !rounder)
-            return;
-        rounder.setEnabled(
-            settings.get_boolean('round-csd-windows') ?? true);
-        rounder.setThemeShadow(
-            settings.get_boolean('csd-theme-shadow') ?? true);
+            return false;
+        const enabled = Boolean(settings.get_boolean('round-csd-windows') ??
+            true);
+        const themeShadow = Boolean(settings.get_boolean('csd-theme-shadow') ??
+            true);
         let radius = null;
         if (settings.get_user_value('csd-corner-radius') !== null)
             radius = settings.get_int('csd-corner-radius');
         else if (settings.get_user_value('corner-radius') !== null)
             radius = settings.get_int('corner-radius');
-        rounder.setCornerRadius(radius);
+        return rounder.applySettings({enabled, themeShadow, cornerRadius: radius});
     }
 
     onSettingsChanged(_config) {
-        this._syncSettings();
-        this._rounder?.resync();
+        const changed = this._syncSettings();
+        // Unchanged controls still re-evaluate windows after any settings
+        // reload, but a controlled change already synced in one pass.
+        if (!changed)
+            this._rounder?.resync();
     }
 
     onThemeReloaded(_style) {

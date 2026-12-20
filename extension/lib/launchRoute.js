@@ -36,6 +36,7 @@ export class LaunchRoute {
         this._lastProbe = 0;
         this._alive = true;
         this._retryId = 0;
+        this._retryGeneration = 0;
         this._socketRetries = 0;
         this._probeGeneration = 0;
         // The smoke test shortens the liveness re-check; production keeps the
@@ -84,6 +85,7 @@ export class LaunchRoute {
     }
 
     _cancelRetry() {
+        this._retryGeneration++;
         if (!this._retryId)
             return;
         GLib.source_remove(this._retryId);
@@ -110,8 +112,11 @@ export class LaunchRoute {
             this._socketRetries >= SOCKET_RETRIES)
             return;
         this._socketRetries++;
+        const generation = this._retryGeneration;
         this._retryId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
             SOCKET_RETRY_MS, () => {
+                if (generation !== this._retryGeneration)
+                    return GLib.SOURCE_REMOVE;
                 this._retryId = 0;
                 if (this._alive && this._enabled())
                     this.sync();
@@ -154,6 +159,9 @@ export class LaunchRoute {
 
         const socket = `${runtime}/${display}`;
         if (!GLib.file_test(socket, GLib.FileTest.EXISTS)) {
+            // A probe against a socket that just disappeared is stale; its
+            // callback must not re-arm the route even if the socket returns.
+            this._cancelProbe();
             this._ready = false;
             this._restore();
             this._scheduleSocketRetry();

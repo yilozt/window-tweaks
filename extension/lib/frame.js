@@ -155,7 +155,7 @@ export class Frame {
         this._dormantView = this._chromeOnly && !this._chromeActive;
         this._barHandlersConnected = false;
         this._directionLogged = false;
-        this._directionLogId = 0;
+        this._directionUpdateId = 0;
         this._onModeChanged = options.onModeChanged ?? null;
         this._chromeMode = this._chromeOnly
             ? 'hover-transparent'
@@ -468,24 +468,41 @@ export class Frame {
 
     /**
      * The titlebar mirrors with Clutter's text direction. Log the allocated
-     * sides once after a paint, so a test can check that the controls moved
-     * to the left in RTL.
+     * sides once the stage has allocated the frame, so a test can check that
+     * the controls moved to the left in RTL. This is event driven: no timer
+     * wakes the Shell while a window is idle.
      */
     _scheduleDirectionLog() {
-        if (this._directionLogged || this._directionLogId)
+        if (this._directionLogged || this._directionUpdateId)
             return;
-        this._directionLogId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250,
-            () => {
-                this._directionLogId = 0;
-                if (this._destroyed)
-                    return GLib.SOURCE_REMOVE;
-                const view = this._view;
-                if (!view?.titlebar || !view.controls)
-                    return GLib.SOURCE_REMOVE;
-                this._directionLogged = true;
-                this._logDirection();
-                return GLib.SOURCE_REMOVE;
-            });
+        this._directionUpdateId = global.stage.connect('after-update', () => {
+            if (this._destroyed) {
+                this._removeDirectionLog();
+                return;
+            }
+            const view = this._view;
+            if (!view?.titlebar || !view.controls)
+                return;
+            // after-update runs after allocation and just before painting.
+            // Skip allocations that have not given the actors real geometry.
+            if (view.titlebar.width <= 0 || view.controls.width <= 0 ||
+                view.title.width <= 0)
+                return;
+            this._directionLogged = true;
+            this._removeDirectionLog();
+            this._logDirection();
+        });
+    }
+
+    _removeDirectionLog() {
+        if (!this._directionUpdateId)
+            return;
+        try {
+            global.stage.disconnect(this._directionUpdateId);
+        } catch (_e) {
+            // the stage is already gone
+        }
+        this._directionUpdateId = 0;
     }
 
     /** Log the allocated titlebar direction. */
@@ -1843,10 +1860,7 @@ export class Frame {
             GLib.source_remove(this._restoreId);
             this._restoreId = 0;
         }
-        if (this._directionLogId) {
-            GLib.source_remove(this._directionLogId);
-            this._directionLogId = 0;
-        }
+        this._removeDirectionLog();
         if (this._constraint) {
             try {
                 this.win.remove_external_constraint(this._constraint);

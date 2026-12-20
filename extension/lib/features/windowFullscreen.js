@@ -15,26 +15,36 @@ import {WindowMenu} from 'resource:///org/gnome/shell/ui/windowMenu.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
+import {Feature} from './feature.js';
+
 // The menu lists screenshot, hide and maximize before move; the new entry
 // joins that group, directly after maximize/restore.
 const ITEM_POSITION = 3;
 
-export class WindowFullscreenFeature {
+export class WindowFullscreenFeature extends Feature {
+    static id = 'windowFullscreen';
+
     /**
-     * @param {(win: Meta.Window) => object|null} frameForWindow - creates the
-     *   dormant CSD mode frame when the menu is built.
-     * @param {(win: Meta.Window) => object|null} lookupFrame - pure lookup,
+     * Optional callbacks keep the old direct-construction API working; when
+     * registered through TrackerContext they default to the context helpers.
+     * @param {(win: Meta.Window) => object|null} [frameForWindow] - creates
+     *   the dormant CSD mode frame when the menu is built.
+     * @param {(win: Meta.Window) => object|null} [lookupFrame] - pure lookup,
      *   for the panel guard.
      */
-    constructor(frameForWindow, lookupFrame) {
+    constructor(frameForWindow = null, lookupFrame = null) {
+        super();
         this._frameForWindow = frameForWindow;
-        this._lookupFrame = lookupFrame ?? frameForWindow;
+        this._lookupFrame = lookupFrame;
         this._buildMenu = null;
         this._layout = null;
         this._updateActorVisibility = null;
     }
 
-    enable() {
+    enable(ctx = this.ctx) {
+        super.enable(ctx);
+        this._frameForWindow ??= ctx?.frameForWindow ?? null;
+        this._lookupFrame ??= ctx?.lookupFrame ?? this._frameForWindow;
         this._patchWindowMenu();
         this._patchPanelVisibility();
     }
@@ -53,6 +63,7 @@ export class WindowFullscreenFeature {
         }
         this._layout = null;
         this._updateActorVisibility = null;
+        super.disable();
     }
 
     _patchWindowMenu() {
@@ -72,7 +83,7 @@ export class WindowFullscreenFeature {
     }
 
     _addItem(menu, window) {
-        const frame = this._frameForWindow(window);
+        const frame = this._frameForWindow?.(window) ?? null;
         if (!frame)
             return;
         const item = new PopupMenu.PopupMenuItem(_('Fullscreen to Window'));
@@ -125,7 +136,7 @@ export class WindowFullscreenFeature {
                 r.y >= monitor.y + monitor.height ||
                 r.y + r.height <= monitor.y)
                 continue;
-            if (this._lookupFrame(win)?.windowFullscreen)
+            if (this._lookupFrame?.(win)?.windowFullscreen)
                 ours = true;
             else
                 return false;

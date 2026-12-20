@@ -438,7 +438,9 @@ export class CsdRounder {
         if (!record.chrome) {
             record.chrome = new WindowChrome('csd');
             global.window_group.add_child(record.chrome.actor);
-            actor._ssdWindowChrome = record.chrome;
+            if (!actor._debug)
+                actor._debug = {};
+            actor._debug.windowChrome = record.chrome;
         }
         record.chrome.setState({
             active: true,
@@ -497,8 +499,8 @@ export class CsdRounder {
             }
         }
         if (record.chrome) {
-            if (actor && actor._ssdWindowChrome === record.chrome)
-                actor._ssdWindowChrome = null;
+            if (actor?._debug?.windowChrome === record.chrome)
+                delete actor._debug.windowChrome;
             record.chrome.destroy();
         }
         record.effect = null;

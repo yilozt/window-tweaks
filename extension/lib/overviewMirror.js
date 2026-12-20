@@ -81,7 +81,7 @@ export class OverviewMirror {
             const current = this._sourceOf(clone);
             if (current !== record.original &&
                 (current === record.group || current === null ||
-                    current?._ssdContentClone)) {
+                    current?._debug?.content)) {
                 const original = record.original;
                 if (original && !original.is_destroyed?.())
                     clone.source = original;
@@ -141,7 +141,7 @@ export class OverviewMirror {
         if (layers.length === 0) {
             if (current !== record.original &&
                 (current === record.group || current === null ||
-                    current?._ssdContentClone) &&
+                    current?._debug?.content) &&
                 !record.original.is_destroyed?.()) {
                 clone.source = record.original;
             }

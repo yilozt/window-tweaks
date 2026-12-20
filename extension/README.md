@@ -256,6 +256,59 @@ windows. If it is enabled next to this extension, both effects apply to a
 decorated window; blacklist the SSD applications in that extension's settings
 or disable it while the Shell frame is in use.
 
+## Architecture
+
+`extension.js` only creates the `FrameTracker` on enable and destroys it on
+disable. The code under `lib/` is split into small, explicit layers:
+
+- `lib/tracker.js` is the composition root: it owns the window table, tag
+  polling, stacking, button-layout and settings/per-app rules, and registers
+  the features. Settings, theme, poll, sync and window events are forwarded
+  through `TrackerContext`; features are disabled in reverse order.
+- `lib/features/` holds the non-mode lifecycle pieces: `feature.js` (the
+  `Feature` contract and `TrackerContext`), `styleWatcher.js`,
+  `windowList.js`, `launchRoute.js`, `windowFullscreen.js`,
+  `disableGuard.js`, `proxySession.js`, `csdRounder.js`,
+  `workspaceAnimation.js` and `overviewMirror.js`. Their underlying
+  implementations stay in the existing root modules (`adwaitaStyle.js`,
+  `userStyle.js`, `proxyProcess.js`, `csdRounder.js`, `cloneSource.js` and
+  so on); adding a feature means adding a file and registering it in
+  `FEATURE_CLASSES` without growing `FrameTracker.destroy()` or its event
+  handlers.
+- `lib/frame.js` is the per-window orchestrator. It composes `FrameView`,
+  the active `ChromeMode`, `Stylist`, the color/hover/drag/resize
+  controllers, the fullscreen-to-window constraint and the window signal
+  handlers. `_layout()`/`_layoutOnce()` stay synchronous with the existing
+  reentrancy guard; the frame and chrome actors follow the client through
+  `BindConstraint` offsets, and teardown never calls `Meta.Window`
+  workspace methods.
+- `lib/core/` is pure logic: `geometry.js` maps a plain `WindowState` to a
+  `FrameDecision`, `mode.js` defines the `ChromeMode` contract and
+  `modeRegistry.js` registers modes (unknown ids fall back to `always`).
+- `lib/modes/` contains one file per chrome mode: `always.js`, `border.js`,
+  `sliding.js`, `capsule.js` and `hoverTransparent.js`. A new mode adds a
+  file and registers it in the registry.
+- `lib/view/` contains `frameView.js` (actor tree and stable handles) and
+  `stylist.js` (theme, sampled colors and state to actor styles).
+- `lib/behavior/` contains `colorSampler.js`, `hoverController.js`,
+  `dragController.js` and `resizeController.js`; modes describe state
+  transitions while these controllers own timers, pointer dispatch and
+  input grabs.
+- Supporting modules remain focused: `windowChrome.js` (analytic shadow and
+  outline actor), `windowControl.js`, `decorations.js`, `cloneSource.js`,
+  `csdRounder.js`, `workspaceAnimation.js`, `overviewMirror.js`,
+  `proxyProcess.js`, `userStyle.js` and its CSS parser pieces,
+  `adwaitaStyle.js`, `contentColors.js`, `colourSample.js`,
+  `windowColors.js`, `decorationEffect.js`, `sharpContentEffect.js` and
+  `launchRoute.js`.
+
+The test shell reads live frame state through one debug entry: frame actors
+expose `actor._debug` (`view`, `window`, `frame`, `chrome`, `resizeLayer`,
+`windowFullscreen`), `Frame.debugState()` returns the frame's geometry and
+partition snapshot, and chrome/clone-source actors expose `_debug` with
+`windowChrome` or the clone-group fields. There are no ad-hoc
+`actor._ssd*` test hooks in the extension.
+
 ## Install
 
 ```sh
@@ -298,6 +351,8 @@ extension/script/smoke-monitors.sh   # two virtual monitors, 8 checks
 extension/script/smoke-scale.sh      # two monitors, 1/1.25/1.6667 scales, 19 checks
 extension/script/smoke-hotplug.sh    # monitor unplug/re-plug, 13 checks
 extension/script/smoke-rtl.sh        # forced RTL direction, 8 checks
+gjs -m extension/script/test-geometry.gjs  # pure geometry, 132 checks
+gjs -m extension/script/test-modes.gjs     # mode contract and registry, 186 checks
 extension/script/latency-check.sh    # native vs the proxy route
 extension/script/check-session.sh    # live session: extension, marker, route
 ```

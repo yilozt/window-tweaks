@@ -1,0 +1,427 @@
+// Actor tree construction for one decorated window.
+//
+// FrameView builds every St actor the frame draws and exposes stable handles
+// so Frame and the stylist can lay out or style the tree without knowing how
+// it was assembled. It owns no timers and no window geometry policy.
+
+import Clutter from 'gi://Clutter';
+import Meta from 'gi://Meta';
+import Pango from 'gi://Pango';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import {WindowChrome} from '../windowChrome.js';
+import {WindowControl} from '../windowControl.js';
+
+const ICON_SIZE = 16;
+const DOT_SIZE = 3;
+const DOT_GAP = 3;
+
+/** Build the app icon actor, or the generic fallback. */
+function makeIcon(win) {
+    try {
+        const app = Shell.WindowTracker.get_default()
+            .get_window_app(win);
+        if (app) {
+            const icon = app.create_icon_texture(ICON_SIZE);
+            icon.y_align = Clutter.ActorAlign.CENTER;
+            icon.add_style_class_name('ssd-frame-icon');
+            return icon;
+        }
+    } catch (_e) {
+        // fall through to the generic icon
+    }
+    return new St.Icon({
+        icon_name: 'application-x-executable-symbolic',
+        icon_size: ICON_SIZE,
+        style_class: 'ssd-frame-icon',
+        y_align: Clutter.ActorAlign.CENTER,
+    });
+}
+
+function makeButton(iconName, styleClass, callback, accessibleName) {
+    return new WindowControl({
+        control: styleClass.replace('ssd-frame-', ''),
+        iconName,
+        accessibleName,
+        onActivate: callback,
+    });
+}
+
+export class FrameView {
+    constructor(options = {}) {
+        const {
+            win,
+            clientActor,
+            frame = null,
+            chromeOnly = false,
+            showTitle = true,
+            compactMode = false,
+            sideTiled = false,
+            titleText = '',
+            appName = '',
+            controls = {},
+            maximizeIcon = 'window-maximize-symbolic',
+            onMinimize,
+            onMaximize,
+            onClose,
+            onResizePress,
+        } = options;
+
+        this._destroyed = false;
+        this.win = win;
+        this.clientActor = clientActor;
+        this.frame = frame;
+        this.chromeOnly = Boolean(chromeOnly);
+
+        this.actor = new St.Widget({
+            style_class: 'ssd-frame',
+            reactive: false,
+            layout_manager: new Clutter.FixedLayout(),
+        });
+        // One analytic chrome actor paints every shadow layer and the inner
+        // outline in a single shader pass (see windowChrome.js). It sits above
+        // this window's client/titlebar and below higher windows; its interior
+        // is masked so it never tints the content.
+        this.chrome = chromeOnly ? null : new WindowChrome('frame');
+        // Unified test/debug entry for this decorated window. The test shell
+        // reads only this object instead of ad-hoc properties on the actor.
+        const view = this;
+        this.actor._debug = {
+            get view() {
+                return view;
+            },
+            get window() {
+                return view.win;
+            },
+            get frame() {
+                return view.frame;
+            },
+            get chrome() {
+                return view.chrome;
+            },
+            get resizeLayer() {
+                return view.resizeLayer;
+            },
+            get windowFullscreen() {
+                return Boolean(view.frame?.windowFullscreen);
+            },
+        };
+        if (compactMode && !chromeOnly)
+            this.actor.add_style_class_name('ssd-frame-border');
+
+        // Sampled sidebar + divider + content layouts paint the titlebar as
+        // the same column bands, carrying the divider up through the bar.
+        // The three plain widgets sit behind the titlebar inside the frame.
+        this.partitionBg = new St.Widget({
+            style_class: 'ssd-frame-partition',
+            reactive: false,
+            visible: false,
+            layout_manager: new Clutter.FixedLayout(),
+        });
+        this.partitionLeft = new St.Widget({
+            style_class: 'ssd-frame-partition-left',
+            reactive: false,
+        });
+        this.partitionLine = new St.Widget({
+            style_class: 'ssd-frame-partition-border',
+            reactive: false,
+        });
+        this.partitionRight = new St.Widget({
+            style_class: 'ssd-frame-partition-right',
+            reactive: false,
+        });
+        this.partitionBg.add_child(this.partitionLeft);
+        this.partitionBg.add_child(this.partitionLine);
+        this.partitionBg.add_child(this.partitionRight);
+        this.actor.add_child(this.partitionBg);
+
+        this.titlebar = new St.BoxLayout({
+            style_class: 'ssd-frame-titlebar',
+            reactive: true,
+            x_expand: true,
+            visible: !compactMode && !sideTiled,
+        });
+        this.actor.add_child(this.titlebar);
+
+        // The decoration layout splits the bar into a start side, the title
+        // and an end side. St.BoxLayout mirrors the sides with the text
+        // direction, so the layout string keeps GTK's start/end meaning.
+        this.startBox = new St.BoxLayout({
+            style_class: 'ssd-frame-start',
+            reactive: true,
+            x_expand: false,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this.dragBox = new St.BoxLayout({
+            style_class: 'ssd-frame-drag',
+            reactive: true,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+        });
+        this.endBox = new St.BoxLayout({
+            style_class: 'ssd-frame-end',
+            reactive: true,
+            x_expand: false,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this.titlebar.add_child(this.startBox);
+        this.titlebar.add_child(this.dragBox);
+        this.titlebar.add_child(this.endBox);
+
+        // Hover capsule mode splits the floating titlebar into two separate
+        // pills placed against the two sides of the window: one carries the
+        // icon and title, the other the window controls. A fixed-layout layer
+        // positions them manually so each pill keeps its natural width.
+        this.capsuleLayer = new St.Widget({
+            reactive: false,
+            visible: false,
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.FILL,
+            layout_manager: new Clutter.FixedLayout(),
+        });
+        this.titlePill = new St.BoxLayout({
+            style_class: 'ssd-frame-pill ssd-frame-pill-title ' +
+                'ssd-frame-floating',
+            reactive: true,
+            visible: false,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.FILL,
+        });
+        this.controlsPill = new St.BoxLayout({
+            style_class: 'ssd-frame-pill ssd-frame-pill-controls ' +
+                'ssd-frame-floating',
+            reactive: true,
+            visible: false,
+            y_align: Clutter.ActorAlign.FILL,
+        });
+        this.capsuleLayer.add_child(this.titlePill);
+        this.capsuleLayer.add_child(this.controlsPill);
+        this.titlebar.add_child(this.capsuleLayer);
+
+        this.icon = makeIcon(win);
+        this.title = new St.Label({
+            text: titleText,
+            style_class: 'ssd-frame-title',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this.title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this.title.visible = Boolean(showTitle);
+
+        // Hover capsule's title pill: icon + two-line text stack (title over
+        // the application name). The stack is only attached in capsule mode;
+        // the title returns to dragBox in every other mode.
+        this.appLabel = new St.Label({
+            text: appName,
+            style_class: 'ssd-frame-app',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this.appLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this.appLabel.visible = false;
+        this.capsuleText = new St.BoxLayout({
+            style_class: 'ssd-frame-capsule-text',
+            reactive: false,
+            visible: false,
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this.dragBox.add_child(this.title);
+
+        // The compact border's drag handle: three dots inside the small pill.
+        this.dragDots = new St.BoxLayout({
+            style_class: 'ssd-frame-dots',
+            reactive: false,
+            visible: false,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this.dots = [];
+        for (let i = 0; i < 3; i++) {
+            const dot = new St.Widget({
+                style_class: 'ssd-frame-dot',
+                reactive: false,
+            });
+            this.dragDots.add_child(dot);
+            this.dots.push(dot);
+        }
+        this.dragBox.add_child(this.dragDots);
+
+        // Mutter decides which controls a window may use. Dialogs and
+        // transient children never minimize or maximize, and a non-resizable
+        // window has no maximize button; libadwaita hides them the same way.
+        this.minimizeButton = controls.minimize
+            ? makeButton('window-minimize-symbolic', 'ssd-frame-minimize',
+                onMinimize, 'Minimize')
+            : null;
+        this.maximizeButton = controls.maximize
+            ? makeButton(maximizeIcon, 'ssd-frame-maximize',
+                onMaximize, 'Maximize')
+            : null;
+        this.closeButton = controls.close
+            ? makeButton('window-close-symbolic', 'ssd-frame-close',
+                onClose, 'Close')
+            : null;
+        this.buttons = new Map();
+        for (const [name, button] of [['minimize', this.minimizeButton],
+            ['maximize', this.maximizeButton], ['close', this.closeButton]]) {
+            if (button)
+                this.buttons.set(name, button);
+        }
+        this.controls = this.endBox;
+
+        this._buildResizeLayer(onResizePress);
+    }
+
+    _buildResizeLayer(onResizePress) {
+        const win = this.win;
+        const layer = new St.Widget({
+            reactive: false,
+            visible: false,
+            layout_manager: new Clutter.FixedLayout(),
+        });
+        const specs = [
+            ['nw', Meta.GrabOp.RESIZING_NW, Clutter.CursorType.NW_RESIZE],
+            ['n', Meta.GrabOp.RESIZING_N, Clutter.CursorType.N_RESIZE],
+            ['ne', Meta.GrabOp.RESIZING_NE, Clutter.CursorType.NE_RESIZE],
+            ['w', Meta.GrabOp.RESIZING_W, Clutter.CursorType.W_RESIZE],
+            ['e', Meta.GrabOp.RESIZING_E, Clutter.CursorType.E_RESIZE],
+            ['sw', Meta.GrabOp.RESIZING_SW, Clutter.CursorType.SW_RESIZE],
+            ['s', Meta.GrabOp.RESIZING_S, Clutter.CursorType.S_RESIZE],
+            ['se', Meta.GrabOp.RESIZING_SE, Clutter.CursorType.SE_RESIZE],
+        ];
+        this.resizeHandles = new Map();
+        for (const [kind, op, cursor] of specs) {
+            const handle = new St.Widget({
+                style_class: 'ssd-resize-handle',
+                reactive: true,
+            });
+            // The handle is invisible and sits above the window, so it also
+            // owns the resize cursor; without it the pointer keeps the
+            // default arrow over every edge.
+            handle.set_cursor_type(cursor);
+            handle.connect('button-press-event', (_actor, event) => {
+                if (event.get_button() !== 1)
+                    return Clutter.EVENT_PROPAGATE;
+                win.activate(global.get_current_time());
+                onResizePress?.(op, event, handle);
+                return Clutter.EVENT_STOP;
+            });
+            layer.add_child(handle);
+            this.resizeHandles.set(kind, handle);
+        }
+        Main.uiGroup.add_child(layer);
+        this.resizeLayer = layer;
+    }
+
+    /** Stable alias for the active window-controls container. */
+    get controlsBox() {
+        return this.controls;
+    }
+
+    /** A transient snap preview rectangle, styled with the accent colour. */
+    createSnapPreview() {
+        return new St.Widget({
+            style_class: 'ssd-snap-preview',
+            reactive: false,
+            visible: false,
+        });
+    }
+
+    setBorderClass(enabled) {
+        if (!this.actor)
+            return;
+        if (enabled)
+            this.actor.add_style_class_name('ssd-frame-border');
+        else
+            this.actor.remove_style_class_name('ssd-frame-border');
+    }
+
+    setOverlayClass(enabled) {
+        if (!this.titlebar)
+            return;
+        if (enabled)
+            this.titlebar.add_style_class_name('ssd-frame-overlay');
+        else
+            this.titlebar.remove_style_class_name('ssd-frame-overlay');
+    }
+
+    /** Mark one of the control boxes/pills as the primary controls cluster. */
+    setControlsClass(primary) {
+        for (const box of [this.startBox, this.endBox, this.controlsPill]) {
+            if (box)
+                box.remove_style_class_name('ssd-frame-controls');
+        }
+        if (primary)
+            primary.add_style_class_name('ssd-frame-controls');
+    }
+
+    /** Keep the three drag dots round and evenly spaced at the monitor scale. */
+    sizeDragDots(scale) {
+        if (!this.dragDots)
+            return;
+        const size = Math.max(2, Math.round(DOT_SIZE * scale));
+        for (const dot of this.dots)
+            dot.set_size(size, size);
+        this.dragDots.set_style(`spacing: ${DOT_GAP}px;`);
+    }
+
+    destroyResizeLayer() {
+        if (this.resizeLayer) {
+            this.resizeLayer.destroy();
+            this.resizeLayer = null;
+        }
+        this.resizeHandles = null;
+    }
+
+    destroy() {
+        if (this._destroyed)
+            return;
+        this._destroyed = true;
+        this.destroyResizeLayer();
+        this.chrome?.destroy();
+        this.chrome = null;
+        if (this.actor) {
+            this.actor._debug = null;
+            this.actor.destroy();
+        }
+        this.actor = null;
+        this.win = null;
+        this.clientActor = null;
+        this.frame = null;
+        this.titlebar = null;
+        this.startBox = null;
+        this.dragBox = null;
+        this.endBox = null;
+        this.capsuleLayer = null;
+        this.titlePill = null;
+        this.controlsPill = null;
+        this.capsuleText = null;
+        this.appLabel = null;
+        this.title = null;
+        this.icon = null;
+        this.dragDots = null;
+        this.dots = [];
+        this.minimizeButton = null;
+        this.maximizeButton = null;
+        this.closeButton = null;
+        this.buttons = null;
+        this.controls = null;
+        this.partitionBg = null;
+        this.partitionLeft = null;
+        this.partitionLine = null;
+        this.partitionRight = null;
+    }
+}

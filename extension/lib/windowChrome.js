@@ -380,8 +380,8 @@ export class WindowChrome {
         });
         this.effect = new ChromeEffect();
         this.actor.add_effect(this.effect);
-        // The test hook reads the live state through the actor.
-        this.actor._ssdWindowChrome = this;
+        // The test hook reads the live state through the actor's debug entry.
+        this.actor._debug = {windowChrome: this};
         this.state = null;
         this.pads = {left: 0, right: 0, top: 0, bottom: 0};
         this.frameRect = null;
@@ -590,8 +590,8 @@ export class WindowChrome {
 
     destroy() {
         if (this.actor) {
-            if (this.actor._ssdWindowChrome === this)
-                this.actor._ssdWindowChrome = null;
+            if (this.actor._debug?.windowChrome === this)
+                delete this.actor._debug.windowChrome;
             this.actor.destroy();
         }
         this.actor = null;

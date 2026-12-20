@@ -258,6 +258,10 @@ function hasStyleClass(actor, name) {
     return styleClasses(actor).includes(name);
 }
 
+function debugStateOf(actor) {
+    return actor?._debug ?? null;
+}
+
 function popupItems(menu) {
     if (!menu)
         return [];
@@ -452,8 +456,8 @@ export class TestHook {
                         fbo: uniform('fboMap'),
                     };
                 })(),
-                chrome: chromeInfo(win.get_compositor_private?.()
-                    ?._ssdWindowChrome ?? null),
+                chrome: chromeInfo(debugStateOf(
+                    win.get_compositor_private?.())?.windowChrome ?? null),
             }));
 
         return {
@@ -553,21 +557,22 @@ export class TestHook {
             return;
         probe.samples++;
         for (const top of global.window_group.get_children()) {
-            const frame = top._ssdFrame;
+            const frame = debugStateOf(top)?.frame;
             if (!frame || frame._destroyed || !top.visible ||
                 !frame.clientActor)
                 continue;
+            const state = frame.debugState();
             let offsetX = 0;
             let offsetY = 0;
-            if (frame._titlebarOverlayActive() || frame._overlay) {
+            if (state.titlebarOverlayActive || state.overlay) {
                 offsetX = 0;
                 offsetY = 0;
-            } else if (frame._compactMode()) {
-                const border = frame._borderWidth();
+            } else if (state.compactMode) {
+                const border = state.borderWidth;
                 offsetX = -border;
                 offsetY = -border;
             } else {
-                offsetY = -frame.height;
+                offsetY = -state.height;
             }
             // The frame origin is the visible window rect plus the mode
             // offset; the client actor paints at its buffer rect. Their
@@ -596,7 +601,12 @@ export class TestHook {
         for (const top of global.window_group.get_children()) {
             if (!hasStyleClass(top, 'ssd-frame'))
                 continue;
-            const impl = top._ssdFrame ?? null;
+            const actorDebug = debugStateOf(top);
+            const impl = actorDebug?.frame ?? null;
+            const state = impl?.debugState({partition: true}) ?? null;
+            const chrome = actorDebug?.chrome ?? state?.chrome ?? null;
+            const resizeLayer = actorDebug?.resizeLayer ??
+                state?.resizeLayer ?? null;
             const frame = {
                 title: '',
                 handle_opacity: -1,
@@ -608,7 +618,7 @@ export class TestHook {
                 titlebar_width: 0,
                 titlebar_height: 0,
                 titlebar_actor_height: 0,
-                titlebar_overlap: Math.round(impl?._titlebarOverlap?.() ?? 0),
+                titlebar_overlap: Math.round(state?.titlebarOverlap ?? 0),
                 titlebar_x: 0,
                 drag_x: 0,
                 title_x: 0,
@@ -626,26 +636,25 @@ export class TestHook {
                 controls_pill: null,
                 app: null,
                 visible: Boolean(top.visible),
-                window_fullscreen: Boolean(top._ssdWindowFullscreen),
+                window_fullscreen: Boolean(state?.windowFullscreen),
                 style: top.get_style() ?? '',
                 x: Math.round(top.x),
                 y: Math.round(top.y),
                 width: Math.round(top.width),
                 height: Math.round(top.height),
                 shadow_layers: (() => {
-                    const chrome = top._ssdChrome ?? null;
                     return chrome?.state?.active
                         ? chrome.state.layers.length : 0;
                 })(),
-                chrome: chromeInfo(top._ssdChrome ?? null),
+                chrome: chromeInfo(chrome),
                 partition: (() => {
-                    const frame = top._ssdFrame ?? null;
-                    const bg = frame?._partitionBg ?? null;
-                    const data = frame?._partitionData?.() ?? null;
-                    if (!frame || !bg || !data)
+                    const partition = state?.partition ?? null;
+                    const data = partition?.data ?? null;
+                    if (!partition || !data)
                         return null;
-                    const children = [frame._partitionLeft,
-                        frame._partitionLine, frame._partitionRight];
+                    const bg = partition.bg;
+                    const children = [partition.left,
+                        partition.line, partition.right];
                     const colour = c => [c.r, c.g, c.b];
                     return {
                         sidebar_on_left: Boolean(data.sidebarOnLeft),
@@ -678,14 +687,13 @@ export class TestHook {
                 work_area: (() => {
                     const workspace =
                         global.workspace_manager.get_active_workspace();
-                    const win = top._ssdWindow;
+                    const win = actorDebug?.window ?? state?.window;
                     const area = workspace.get_work_area_for_monitor(
                         win?.get_monitor() ?? 0);
                     return {x: area.x, y: area.y, width: area.width,
                         height: area.height};
                 })(),
                 rim: (() => {
-                    const chrome = top._ssdChrome ?? null;
                     const info = chromeInfo(chrome);
                     if (!info || !info.frame)
                         return null;
@@ -700,10 +708,9 @@ export class TestHook {
                         style: info.style,
                     };
                 })(),
-                resize_layer_visible: Boolean(
-                    top._ssdResizeLayer?.visible),
+                resize_layer_visible: Boolean(resizeLayer?.visible),
                 resize_handles: (() => {
-                    const layer = top._ssdResizeLayer ?? null;
+                    const layer = resizeLayer;
                     if (!layer)
                         return [];
                     const names = [
@@ -795,7 +802,7 @@ export class TestHook {
                     frame.titlebar_visible = actor.visible;
                     frame.titlebar_width = Math.round(actor.width);
                     frame.titlebar_height = Math.round(
-                        impl?.height ?? actor.height);
+                        state?.height ?? actor.height);
                     frame.titlebar_actor_height = Math.round(actor.height);
                     frame.titlebar_x = Math.round(stageX);
                     frame.titlebar_style = actor.get_style() ?? '';
@@ -1104,7 +1111,7 @@ export class TestHook {
     _overview() {
         const frames = new Map();
         for (const top of global.window_group.get_children()) {
-            const frame = top._ssdFrame;
+            const frame = debugStateOf(top)?.frame;
             if (hasStyleClass(top, 'ssd-frame') && frame?.clientActor)
                 frames.set(frame.clientActor, frame);
         }
@@ -1115,14 +1122,15 @@ export class TestHook {
                 if (child instanceof Clutter.Clone) {
                     const source = child.source ??
                         child.get_source?.() ?? null;
+                    const sourceDebug = debugStateOf(source);
                     if (source?.meta_window) {
                         if (frames.has(source))
                             direct++;
-                    } else if (source?._ssdContentClone) {
-                        const win = source._ssdWindow;
-                        const client = source._ssdClientActor;
-                        const content = source._ssdContentClone;
-                        const layers = source._ssdLayers ?? [];
+                    } else if (sourceDebug?.content) {
+                        const win = sourceDebug.window;
+                        const client = sourceDebug.clientActor;
+                        const content = sourceDebug.content;
+                        const layers = sourceDebug.layers ?? [];
                         const siblings = source.get_children();
                         const aligned = layers.every(layer => {
                             if (!layer.clone || !layer.actor || !client)
@@ -1187,7 +1195,7 @@ export class TestHook {
             visit(Main.layoutManager.overviewGroup);
         let liveGroups = 0;
         for (const child of Main.uiGroup.get_children()) {
-            if (child._ssdContentClone)
+            if (debugStateOf(child)?.content)
                 liveGroups++;
         }
         return {
@@ -1243,7 +1251,7 @@ export class TestHook {
         probe.groups_seen = Math.max(probe.groups_seen, animations.length);
         const frames = new Map();
         for (const top of global.window_group.get_children()) {
-            const frame = top._ssdFrame;
+            const frame = debugStateOf(top)?.frame;
             if (hasStyleClass(top, 'ssd-frame') && frame?.clientActor)
                 frames.set(frame.clientActor, frame);
         }
@@ -1275,15 +1283,19 @@ export class TestHook {
                 continue;
             const siblings = parent.get_children();
             const windowIndex = siblings.indexOf(windowClone);
+            const siblingDebugOf = sibling => {
+                const source = sibling.source ?? sibling.get_source?.();
+                return debugStateOf(source);
+            };
             const decoClone = siblings.find(sibling =>
                 sibling instanceof Clutter.Clone &&
-                (sibling.source ?? sibling.get_source?.())?._ssdCloneGroup &&
-                (sibling.source ?? sibling.get_source?.())._ssdClientActor ===
-                    source) ?? null;
+                siblingDebugOf(sibling)?.cloneGroup &&
+                siblingDebugOf(sibling)?.clientActor === source) ?? null;
+            const cloneDebug = decoClone ? siblingDebugOf(decoClone) : null;
             const cloneGroup = decoClone
                 ? (decoClone.source ?? decoClone.get_source?.())
                 : null;
-            const layers = cloneGroup?._ssdLayers ?? [];
+            const layers = cloneDebug?.layers ?? [];
             const expectedKinds = new Set(expectedLayers.map(layer =>
                 layer.kind));
             const frameLayers = layers.filter(layer =>
@@ -1296,7 +1308,7 @@ export class TestHook {
                 [...expectedKinds].every(kind =>
                     layers.some(layer => layer.kind === kind));
             const aligned = Boolean(active && decoClone &&
-                cloneGroup._ssdContentClone == null &&
+                cloneDebug && cloneDebug.content == null &&
                 Math.abs(decoClone.x - windowClone.x) <= 0.5 &&
                 Math.abs(decoClone.y - windowClone.y) <= 0.5 &&
                 layers.every(layer =>
@@ -1357,13 +1369,14 @@ export class TestHook {
             () => this._checkWorkspaceAnimation());
         const tops = new Map();
         for (const top of global.window_group.get_children()) {
-            if (hasStyleClass(top, 'ssd-frame') && top._ssdWindow)
-                tops.set(top._ssdWindow, top);
+            const win = debugStateOf(top)?.window;
+            if (hasStyleClass(top, 'ssd-frame') && win)
+                tops.set(win, top);
         }
         for (const actor of global.get_window_actors()) {
             const win = actor.meta_window;
             const top = win && tops.get(win);
-            const csd = !top ? actor._ssdWindowChrome ?? null : null;
+            const csd = !top ? debugStateOf(actor)?.windowChrome ?? null : null;
             if (!win || (!top && !csd))
                 continue;
             let last = Boolean(actor.visible);
@@ -1374,11 +1387,14 @@ export class TestHook {
                     return;
                 last = visible;
                 if (top) {
+                    const topDebug = debugStateOf(top);
                     const entry = {
                         window: win.get_id(),
                         frame_visible: Boolean(top.visible),
-                        chrome_visible: Boolean(top._ssdChrome?.actor?.visible),
-                        resize_visible: Boolean(top._ssdResizeLayer?.visible),
+                        chrome_visible: Boolean(
+                            topDebug?.chrome?.actor?.visible),
+                        resize_visible: Boolean(
+                            topDebug?.resizeLayer?.visible),
                     };
                     (visible ? probe.shown : probe.hidden).push(entry);
                 } else {

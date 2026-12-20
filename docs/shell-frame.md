@@ -82,12 +82,13 @@ Mutter                            normal Meta.Window, native content,
   │                               native input/IME/DnD
   ▼
 Shell extension
-  ├─ WindowTracker                Meta.Window signals, tag, toolkit, state
-  ├─ FrameActor (St)              titlebar, buttons, border; not a window
-  ├─ DecorationEffect             per-corner radius, outline, box-shadow
-  ├─ StyleResolver                libadwaita + gtk.css subset
-  ├─ FrameController              titlebar reservation, stacking, states
-  └─ LaunchRoute                  Shell launch display, gated on `--check`
+  ├─ FrameTracker                 composition root: Meta.Window signals, tag,
+  │                               settings/rules and feature dispatch
+  ├─ Frame + modes/               window orchestration and chrome-mode geometry
+  ├─ FrameView + Stylist          St actors, titlebar/controls, CSS subset
+  ├─ WindowChrome + effects       analytic shadow/outline and rounded mask
+  ├─ behavior/                    hover, drag, resize, colour sampling
+  └─ features/                    style, launch, proxy, disable, list, CSD/mirrors
 ```
 
 The client never connects to a nested display on this path. The proxy only
@@ -132,15 +133,39 @@ lib/prefsWindow.js           the preferences window (Adw), testable without
                              the Shell prefs runtime
 lib/sessionStatus.js         the readiness marker and published window list
                              read by the prefs status row and rule picker
-lib/tracker.js               tag/poll ↔ Frame lifecycle, stacking, settings,
-                             readiness marker, theme and gtk.css reload
-lib/frame.js                 titlebar, buttons, reserved/overlay strip, drag,
-                             snapping, resize strips, the fullscreen-to-window
-                             external constraint, the dormant CSD mode overlay bar
-lib/windowFullscreen.js      the window menu entry and the panel guard for
+lib/tracker.js               composition root: window table, tag/poll, layout,
+                             settings/per-app rules, signal wiring, features
+lib/features/feature.js      Feature lifecycle contract and TrackerContext
+lib/features/styleWatcher.js libadwaita/gtk.css watching and style reload
+lib/features/windowList.js   readiness marker and published window list
+lib/features/launchRoute.js  Shell launch-display router feature
+lib/features/windowFullscreen.js  window menu entry and panel guard for
                              fullscreen-to-window, SSD and CSD
+lib/features/disableGuard.js disable confirmation feature
+lib/features/proxySession.js bundled decoration-proxy session feature
+lib/features/csdRounder.js   CSD rounding/chrome feature lifecycle
+lib/features/workspaceAnimation.js  workspace-slide decoration mirror feature
+lib/features/overviewMirror.js  overview preview mirror feature
+lib/frame.js                 per-window orchestration: FrameView, active
+                             ChromeMode, Stylist, controllers, fullscreen
+                             constraint, dormant CSD frame, synchronous layout
+lib/core/geometry.js         pure WindowState -> FrameDecision geometry
+lib/core/mode.js             pure ChromeMode contract
+lib/core/modeRegistry.js     static mode registry (unknown -> always)
+lib/modes/always.js          reserved-strip titlebar mode
+lib/modes/border.js          slim 16 px three-dot mode
+lib/modes/sliding.js         hover sliding-bar mode
+lib/modes/capsule.js         hover split-pill capsule mode
+lib/modes/hoverTransparent.js  hover transparent overlay mode
+lib/view/frameView.js        actor tree construction and stable handles
+lib/view/stylist.js          theme/sampled-color state -> actor styles
+lib/behavior/colorSampler.js content colour sampling timer and confirmation
+lib/behavior/hoverController.js  hover poll and pointer dispatch
+lib/behavior/dragController.js   titlebar drag, snap, menu and maximize
+lib/behavior/resizeController.js edge strips and window resize grabs
 lib/windowControl.js         one themed window control (states and images)
 lib/decorations.js           button-layout → start/end sides and icon side
+lib/windowChrome.js          analytic shadow/outline chrome actor
 lib/csdRounder.js            rounded CSD window actors, toolkit/RWC aware
 lib/cloneSource.js           transient composite clone source (content + layers)
 lib/workspaceAnimation.js    temporary decoration groups in the workspace slide
@@ -157,6 +182,8 @@ lib/cssSelector.js           selector parser, matcher and specificity
 lib/adwaitaStyle.js          installed libadwaita radius, shadow and palette
 lib/accent.js                desktop accent for the chrome
 lib/launchRoute.js           route new Shell launches at the proxy socket
+lib/disableGuard.js          disable confirmation intercept and dialog
+lib/proxyProcess.js          bundled proxy supervisor and session socket
 stylesheet.css               theme classes, shadow, backdrop, snap preview
 schemas/                     extension GSettings schema
 tools/adw-probe.js           print the installed libadwaita stylesheet
@@ -171,6 +198,8 @@ script/check-colors.gjs      content-palette and strip-motion checks
 script/check-style.gjs       libadwaita and gtk.css parser checks
 script/check-prefs.gjs       preferences window checks
 script/check-shot.gjs        stage screenshot pixel checks (corners, shading)
+script/test-geometry.gjs     pure geometry decision checks
+script/test-modes.gjs        pure mode contract and registry checks
 script/latency-check.sh      native vs the proxy route
 script/check-session.sh      live session: Shell, extension, marker, route
 script/install.sh            user install/uninstall
@@ -182,13 +211,29 @@ test/latency-report.py       p50/p95/p99 from the JSONL traces
 README.md                    behaviour, settings, limits, tests
 ```
 
-`lib/frameController.js`, a full `lib/styleResolver.js`/`cssParse.js`
-libadwaita parser and `lib/shadowProfile.js` were not separated: the state
-machine lives in `frame.js`/`tracker.js`, and the style subset is
-`userStyle.js` plus the shader's corner SDF.
+`FrameTracker` is the composition root: it registers the mode classes (through
+`core/modeRegistry.js`) and the features in `FEATURE_CLASSES`, forwards
+settings/theme/poll/sync/window events through `TrackerContext`, and disables
+features in reverse order. A new chrome mode is a new file under `lib/modes/`
+plus one registry entry; a new non-mode responsibility is a new file under
+`lib/features/` plus one entry in `FEATURE_CLASSES`. `Frame` owns only the
+per-window assembly (view, active mode, stylist, controllers, constraint and
+layout) and does not branch on mode names; the active mode supplies geometry,
+titlebar arrangement and transitions, while `lib/behavior/` owns timers and
+pointer/input state. `lib/core/` has no GI/Shell dependency so the geometry and
+mode tests can run without a Shell.
 
-The extension must not patch Shell methods; it only uses public Shell/Meta/St
-API, as the reference extensions do.
+The test shell observes live frames through one debug entry: frame actors carry
+`actor._debug` (`frame`, `window`, `chrome`, `resizeLayer`,
+`windowFullscreen`), `Frame.debugState()` returns the frame geometry and
+partition snapshot, and chrome/clone-source actors carry `_debug`
+(`windowChrome` or clone-group fields). No ad-hoc `actor._ssd*` test hook
+fields remain. The style subset is still `userStyle.js` plus the shader's
+corner SDF; the theme geometry lives in `core/geometry.js` and the active mode
+files, not in the old frame-mode predicates.
+
+Outside the window-menu and panel hooks documented for fullscreen-to-window,
+the extension uses public Shell/Meta/St API, as the reference extensions do.
 
 ## 6. Window model and geometry
 
@@ -210,7 +255,7 @@ Two models are possible:
   top edge unusable for resize, and only the focused window has chrome. This
   is why the overlay route was abandoned.
 
-Model A is the target. It requires a `FrameController` state machine:
+Model A is the target. It requires the `Frame` state machine:
 
 - `position-changed` / `size-changed`: keep the client at frame origin +
   titlebar; ignore the feedback loop caused by our own move.
@@ -741,7 +786,7 @@ needs the colour, length, shadow and image grammar themes use.
   from a maximized window still gets a window-sized rect. Turning the entry
   on or off while the client is already fullscreen shrinks or expands it at
   once; leaving fullscreen restores the window where the user left it.
-  `lib/windowFullscreen.js` splices the entry into the Shell's window menu
+  `lib/features/windowFullscreen.js` splices the entry into the Shell's window menu
   (the build step sees the `Meta.Window`) and keeps the panel visible when
   Mutter marks the monitor in-fullscreen only for one of these windows.
   CSD windows use the entry too. Their first menu open gives them a dormant

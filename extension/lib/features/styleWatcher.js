@@ -1,0 +1,282 @@
+// Theme stylesheet watching and style reload scheduling.
+//
+// Reads the installed libadwaita stylesheet and the user's gtk.css (plus its
+// import chain), watches every source file and re-applies the computed style
+// to the open frames. The Shell colour scheme and high-contrast changes are
+// forwarded by the tracker as a theme event.
+
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import St from 'gi://St';
+
+import {Feature} from './feature.js';
+import {readLibadwaitaStyle} from '../adwaitaStyle.js';
+import {computeChromeStyle, readUserCss} from '../userStyle.js';
+import {systemAccent} from '../accent.js';
+
+// A file monitor reports a write several times (truncate, write, close); a
+// short delay folds those events into one probe and one style pass.
+const STYLE_RELOAD_MS = 400;
+
+export class StyleWatcherFeature extends Feature {
+    static id = 'styleWatcher';
+
+    constructor() {
+        super();
+        this._userCss = null;
+        this._styleMonitors = null;
+        this._systemStyleMonitors = null;
+        this._systemStyleReloadId = 0;
+        this._destroyed = false;
+    }
+
+    enable(ctx) {
+        super.enable(ctx);
+        this._destroyed = false;
+        this._styleMonitors = new Map();
+        this._systemStyleMonitors = new Map();
+        this._systemStyleReloadId = 0;
+
+        ctx.systemStyle = readLibadwaitaStyle(ctx.extensionPath);
+        console.log(`[ssd-frame-shell] libadwaita ` +
+            `radius=${ctx.systemStyle?.radius ?? 'unknown'} ` +
+            `shadow=${ctx.systemStyle?.layers ?? 0} layers`);
+        this._watchSystemStyle();
+        this._readStyle();
+        this._watchStyleFiles();
+        this._logStyle();
+    }
+
+    /** The Shell colour scheme the user style and the chrome follow. */
+    _scheme() {
+        const settings = St.Settings.get();
+        const scheme = St.SystemColorScheme;
+        const dark = scheme
+            ? settings.colorScheme === scheme.PREFER_DARK
+            : true;
+        return settings.highContrast ? 'hc' : (dark ? 'dark' : 'light');
+    }
+
+    /**
+     * Read gtk.css, cascade it over the installed libadwaita stylesheet with
+     * the current scheme, and store the computed decoration style. The
+     * returned files let the caller watch every source file.
+     */
+    _readStyle() {
+        const ctx = this.ctx;
+        const scheme = this._scheme();
+        this._userCss = readUserCss({scheme});
+        const style = computeChromeStyle({
+            baseCss: ctx.systemStyle?.css ?? null,
+            userCss: this._userCss?.text ?? null,
+            scheme,
+        });
+        if (style && this._userCss?.files)
+            style.files = this._userCss.files;
+        ctx.userStyle = style;
+        ctx.accent = style?.accent ?? systemAccent();
+    }
+
+    /**
+     * Watch every file the style was read from. A new import adds a monitor;
+     * monitors are kept until the extension is disabled, so an editor that
+     * rewrites gtk.css (including its import list) is always noticed.
+     */
+    _watchStyleFiles() {
+        if (this._destroyed)
+            return;
+        if (!this._styleMonitors)
+            this._styleMonitors = new Map();
+        const files = this.ctx.userStyle?.files ?? [GLib.build_filenamev([
+            GLib.get_user_config_dir(), 'gtk-4.0', 'gtk.css',
+        ])];
+        for (const path of files) {
+            if (this._styleMonitors.has(path))
+                continue;
+            try {
+                const monitor = Gio.File.new_for_path(path)
+                    .monitor_file(Gio.FileMonitorFlags.NONE, null);
+                monitor.connect('changed', () => this._applyStyle());
+                this._styleMonitors.set(path, monitor);
+            } catch (_e) {
+                // no such file; the theme classes remain
+            }
+        }
+    }
+
+    /**
+     * Watch the installed libadwaita stylesheet. It lives inside the mapped
+     * library, so the library file and its directory are both watched: a
+     * package update replaces the file, and the next probe reads the new
+     * sheet and re-applies the chrome. A test override names a plain file.
+     */
+    _watchSystemStyle() {
+        if (this._destroyed)
+            return;
+        const library = this.ctx.systemStyle?.library;
+        if (!library)
+            return;
+        if (!this._systemStyleMonitors)
+            this._systemStyleMonitors = new Map();
+        const name = GLib.path_get_basename(library);
+        // A versioned library arrives as libadwaita-1.so.0.x; accept every
+        // member of that family so a rename is noticed after an update.
+        const stem = name.match(/^(libadwaita[\w.-]*?\.so)/)?.[1] ?? null;
+        const matches = basename => basename === name ||
+            (stem !== null && basename.startsWith(stem));
+        const targets = [
+            [library, false],
+            [GLib.path_get_dirname(library), true],
+        ];
+        for (const [path, directory] of targets) {
+            if (this._systemStyleMonitors.has(path))
+                continue;
+            try {
+                const monitor = directory
+                    ? Gio.File.new_for_path(path).monitor_directory(
+                        Gio.FileMonitorFlags.WATCH_MOVES, null)
+                    : Gio.File.new_for_path(path).monitor_file(
+                        Gio.FileMonitorFlags.WATCH_MOVES, null);
+                monitor.connect('changed', (_monitor, file) => {
+                    if (this._destroyed)
+                        return;
+                    if (directory && !matches(file?.get_basename() ?? ''))
+                        return;
+                    this._scheduleSystemStyleReload();
+                });
+                this._systemStyleMonitors.set(path, monitor);
+            } catch (_e) {
+                // The library vanished or its directory is not watchable;
+                // the cached sheet stays valid.
+            }
+        }
+    }
+
+    _scheduleSystemStyleReload() {
+        if (this._destroyed)
+            return;
+        if (this._systemStyleReloadId)
+            GLib.source_remove(this._systemStyleReloadId);
+        this._systemStyleReloadId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            STYLE_RELOAD_MS, () => {
+                this._systemStyleReloadId = 0;
+                this._reloadSystemStyle();
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    /** Re-probe the libadwaita sheet and re-lay the chrome with it. */
+    _reloadSystemStyle() {
+        if (this._destroyed)
+            return;
+        const ctx = this.ctx;
+        const style = readLibadwaitaStyle(ctx.extensionPath);
+        if (!style) {
+            console.log('[ssd-frame-shell] libadwaita sheet unavailable; ' +
+                'keeping the cached one');
+            return;
+        }
+        ctx.systemStyle = style;
+        this._watchSystemStyle();
+        ctx.config.radius = ctx.effectiveRadius();
+        console.log(`[ssd-frame-shell] libadwaita reloaded ` +
+            `radius=${style.radius ?? 'unknown'} shadow=${style.layers} layers`);
+        this._applyStyle();
+    }
+
+    /**
+     * One style line in the log, shared by enable and every reload, so the
+     * smoke test can see which palette and files are in use.
+     */
+    _logStyle() {
+        const ctx = this.ctx;
+        const style = ctx.userStyle;
+        console.log(`[ssd-frame-shell] style radius=${style?.radius ?? 'default'} ` +
+            `radii=${style?.radii?.join(',') ?? 'uniform'} ` +
+            `headerbar=${style?.headerbarBg ?? 'theme'} ` +
+            `accent=${ctx.accent} ` +
+            `shadow=${style?.shadow ? 'user' : (ctx.systemStyle?.shadow ? 'libadwaita' : 'css')} ` +
+            `backdrop-shadow=${style?.backdropShadow ? 'user' : (ctx.systemStyle?.backdropShadow ? 'libadwaita' : 'none')} ` +
+            `contrast-shadow=${ctx.systemStyle?.contrastShadow ? 'yes' : 'no'} ` +
+            `dialog-shadow=${ctx.systemStyle?.dialogShadow ? 'yes' : 'no'}`);
+        console.log(`[ssd-frame-shell] controls ` +
+            `layout="${ctx.layout}" ` +
+            `spacing=${style?.controlsSpacing ?? 'default'} ` +
+            `opacity=${style?.contentOpacity ?? 'default'} ` +
+            `button=${style?.controls?.close?.normal?.normal?.button
+                ?.backgroundColor ?? 'theme'} ` +
+            `outline=${style?.outline ?? 'none'}`);
+    }
+
+    _applyStyle() {
+        if (this._destroyed)
+            return;
+        const ctx = this.ctx;
+        this._readStyle();
+        this._watchStyleFiles();
+        for (const frame of ctx.frames.values()) {
+            frame.setSystemStyle(ctx.systemStyle);
+            frame.setBaseStyle(null);
+            frame.applyUserStyle(ctx.userStyle);
+            frame.setSettings({
+                height: ctx.effectiveHeight(),
+                radius: ctx.config.radius,
+            });
+            frame.setAccent(ctx.accent);
+        }
+        for (const frame of ctx.csdFrames?.values() ?? []) {
+            frame.setSystemStyle(ctx.systemStyle);
+            frame.applyUserStyle(ctx.userStyle);
+            frame.setSettings({
+                height: ctx.effectiveHeight(),
+                radius: ctx.config.radius,
+                showTitle: ctx.config.showTitle,
+            });
+            frame.setAccent(ctx.accent);
+        }
+        this._logStyle();
+        ctx.themeReloaded(ctx.userStyle);
+    }
+
+    _syncTheme() {
+        if (this._destroyed)
+            return;
+        // The user stylesheet can carry its own light and dark palettes, so a
+        // scheme switch has to read it again, not only reapply its classes.
+        this._applyStyle();
+        const ctx = this.ctx;
+        for (const frame of ctx.frames.values())
+            frame.applyTheme();
+        for (const frame of ctx.csdFrames?.values() ?? [])
+            frame.applyTheme();
+    }
+
+    onThemeChanged(_theme) {
+        this._syncTheme();
+    }
+
+    disable() {
+        this._destroyed = true;
+        try {
+            for (const monitor of this._styleMonitors?.values() ?? [])
+                monitor.cancel();
+        } catch (_e) {
+            // already gone
+        }
+        this._styleMonitors?.clear();
+        this._styleMonitors = null;
+        if (this._systemStyleReloadId) {
+            GLib.source_remove(this._systemStyleReloadId);
+            this._systemStyleReloadId = 0;
+        }
+        try {
+            for (const monitor of this._systemStyleMonitors?.values() ?? [])
+                monitor.cancel();
+        } catch (_e) {
+            // already gone
+        }
+        this._systemStyleMonitors?.clear();
+        this._systemStyleMonitors = null;
+        super.disable();
+    }
+}

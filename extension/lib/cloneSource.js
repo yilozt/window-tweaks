@@ -36,14 +36,16 @@ export class CloneSourceGroup {
                 reactive: false,
             })
             : null;
-        this.group._ssdCloneGroup = true;
-        this.group._ssdWindow = options.win ?? null;
-        this.group._ssdFrame = options.frame ?? null;
-        this.group._ssdClientActor = clientActor;
-        this.group._ssdContentClone = this.content;
-        this.group._ssdFrameClone = null;
-        this.group._ssdChromeClone = null;
-        this.group._ssdLayers = [];
+        this.group._debug = {
+            cloneGroup: true,
+            window: options.win ?? null,
+            frame: options.frame ?? null,
+            clientActor,
+            content: this.content,
+            frameClone: null,
+            chromeClone: null,
+            layers: [],
+        };
         if (this.content)
             this.group.add_child(this.content);
         Main.uiGroup.add_child(this.group);
@@ -130,8 +132,9 @@ export class CloneSourceGroup {
             if (!activeActors.has(actor))
                 clone.visible = false;
         }
-        this.group._ssdFrameClone = frameClone;
-        this.group._ssdChromeClone = chromeClone;
+        const debug = this.group._debug;
+        debug.frameClone = frameClone;
+        debug.chromeClone = chromeClone;
         const key = active.map(({layer}) =>
             `${this._idOf(layer.actor)}:${layer.kind}:` +
             `${layer.above ? 1 : 0}`).join('|');
@@ -167,7 +170,7 @@ export class CloneSourceGroup {
                 }
             }
         }
-        this.group._ssdLayers = active.map(({layer, clone}) => ({
+        debug.layers = active.map(({layer, clone}) => ({
             actor: layer.actor,
             kind: layer.kind,
             above: Boolean(layer.above),
@@ -188,8 +191,10 @@ export class CloneSourceGroup {
         }
         this._watches = [];
         this._clones.clear();
+        if (this.group)
+            this.group._debug = null;
         try {
-            this.group.destroy();
+            this.group?.destroy();
         } catch (_e) {
             // already gone
         }

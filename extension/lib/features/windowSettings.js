@@ -6,7 +6,7 @@
 // Activating it asks the Shell Extensions service to open this extension's
 // prefs dialog, so prefs.js stays the single prefs entry point.
 
-import {debugLog} from '../log.js';
+import {debugLog} from '../infra/log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 

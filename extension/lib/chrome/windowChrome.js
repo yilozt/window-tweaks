@@ -10,13 +10,13 @@
 // window is never shaded, so the actor can sit above the client and draw the
 // outline inside the window edge without tinting the content.
 
-import {debugLog} from './log.js';
+import {debugLog} from '../infra/log.js';
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
-import {shadowLayers} from './style/adwaitaStyle.js';
+import {shadowLayers} from '../style/adwaitaStyle.js';
 
 export const MAX_SHADOW_LAYERS = 8;
 const SIGMA_OF_BLUR = blur => blur < 0.01 ? 0 : blur / 2;

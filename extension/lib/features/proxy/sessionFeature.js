@@ -7,7 +7,7 @@
 // connections, so the distinction is what keeps a bypassing disable from
 // silently killing them.
 
-import {debugLog} from '../../log.js';
+import {debugLog} from '../../infra/log.js';
 import GLib from 'gi://GLib';
 
 import {Feature} from '../feature.js';

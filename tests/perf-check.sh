@@ -177,7 +177,7 @@ echo "   state: $STATE"
 
 # One libadwaita sheet, read through the current probe, is shared by both
 # component runs so only the cascade implementation differs.
-gjs -m "$ROOT/extension/tools/adw-probe.js" > "$STATE/libadwaita.css" ||
+gjs -m "$ROOT/extension/lib/probe/adw-probe.js" > "$STATE/libadwaita.css" ||
     die "could not read the libadwaita stylesheet"
 
 # Run the pure component benchmark three times and keep the median per metric.

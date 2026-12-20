@@ -16,8 +16,8 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {WindowChrome} from '../windowChrome.js';
-import {WindowControl} from '../windowControl.js';
+import {WindowChrome} from '../chrome/windowChrome.js';
+import {WindowControl} from './windowControl.js';
 
 const ICON_SIZE = 16;
 const DOT_SIZE = 3;

@@ -7,7 +7,7 @@
 // of the pills) and fade out once it leaves both. They never change the client
 // geometry, so the compact outline stays around the client like sliding mode.
 
-import {debugLog} from '../log.js';
+import {debugLog} from '../infra/log.js';
 import {ChromeMode} from '../core/mode.js';
 
 export const CAPSULE_GAP = 6;

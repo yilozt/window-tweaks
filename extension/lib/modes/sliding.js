@@ -7,7 +7,7 @@
 // titlebar is clipped to that strip and translated in from above it. A rounded
 // mask keeps the visible slice's top corners during the slide.
 
-import {debugLog} from '../log.js';
+import {debugLog} from '../infra/log.js';
 import {ChromeMode} from '../core/mode.js';
 
 const SLIDE_OPEN_MS = 140;

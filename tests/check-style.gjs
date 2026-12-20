@@ -15,8 +15,8 @@ import {
     shadowLayers,
 } from '../extension/lib/style/adwaitaStyle.js';
 import {parseStylesheet} from '../extension/lib/style/cssSyntax.js';
-import {parseDecorationLayout} from '../extension/lib/decorations.js';
-import {SELF_ROUNDING, toolkitFromMaps} from '../extension/lib/toolkit.js';
+import {parseDecorationLayout} from '../extension/lib/core/decorations.js';
+import {SELF_ROUNDING, toolkitFromMaps} from '../extension/lib/core/toolkit.js';
 import {computeChromeStyle} from '../extension/lib/style/chromeStyle.js';
 import {
     mergeChromeStyles,

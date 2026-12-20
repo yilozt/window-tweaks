@@ -5,14 +5,14 @@
 // last-applied style keys as caches, so Frame can stay an orchestrator and
 // style changes remain cheap to reapply.
 
-import {debugLog} from '../log.js';
+import {debugLog} from '../infra/log.js';
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
 import {borderShift, chromeContrast, parseCssColor,
     shiftColor} from '../style/contentColors.js';
-import {parseShadowText} from '../windowChrome.js';
-import {WindowControl} from '../windowControl.js';
+import {parseShadowText} from '../chrome/windowChrome.js';
+import {WindowControl} from './windowControl.js';
 
 const CAPSULE_GAP = 6;
 const CAPSULE_PAD_X = 12;

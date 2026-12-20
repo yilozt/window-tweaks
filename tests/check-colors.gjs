@@ -14,7 +14,7 @@ import {
     confirmSampleKind,
     stripMotion,
     stripVerdict,
-} from '../extension/lib/colourSample.js';
+} from '../extension/lib/color/colourSample.js';
 import {
     borderShift,
     chromeContrast,

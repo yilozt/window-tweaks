@@ -5,12 +5,12 @@
 // manual resample request. It derives the chrome palette and hands it to the
 // frame through a callback; it never touches actors or styles itself.
 
-import {debugLog} from '../log.js';
+import {debugLog} from '../infra/log.js';
 import GLib from 'gi://GLib';
 
 import {deriveChromeColors, toHex} from '../style/contentColors.js';
-import {confirmSampleKind, stripVerdict} from '../colourSample.js';
-import {sampleWindowTop} from '../windowColors.js';
+import {confirmSampleKind, stripVerdict} from '../color/colourSample.js';
+import {sampleWindowTop} from '../color/windowColors.js';
 
 const SAMPLE_DELAY_MS = 300;
 const SAMPLE_RETRY_MS = 600;

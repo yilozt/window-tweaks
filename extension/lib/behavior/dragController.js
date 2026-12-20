@@ -5,7 +5,7 @@
 // layout callbacks and work-area helpers; the controller never touches the
 // frame's layout or actor tree directly.
 
-import {debugLog} from '../log.js';
+import {debugLog} from '../infra/log.js';
 import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';

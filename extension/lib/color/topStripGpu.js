@@ -14,7 +14,7 @@
 // shader or readback failure returns null so windowColors.js can fall back to
 // the pixbuf path on the already-clipped strip.
 
-import {debugLog} from './log.js';
+import {debugLog} from '../infra/log.js';
 import Gio from 'gi://Gio';
 import Cogl from 'gi://Cogl';
 import Shell from 'gi://Shell';

@@ -11,7 +11,7 @@
 // environment. It retries at a low rate while the socket exists, and restores
 // the previous value when the socket goes away or the setting is turned off.
 
-import {debugLog} from '../../log.js';
+import {debugLog} from '../../infra/log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 

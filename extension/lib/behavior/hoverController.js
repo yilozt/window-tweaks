@@ -11,7 +11,7 @@
 // closes at the window's top edge. The mode files keep the open/close state
 // transitions themselves.
 
-import {debugLog} from '../log.js';
+import {debugLog} from '../infra/log.js';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 

@@ -6,7 +6,7 @@
 // prototype is wrapped once and restored once on disable regardless of how
 // many contributions exist.
 
-import {debugLog} from '../log.js';
+import {debugLog} from '../infra/log.js';
 import {WindowMenu} from 'resource:///org/gnome/shell/ui/windowMenu.js';
 
 import {Feature} from './feature.js';

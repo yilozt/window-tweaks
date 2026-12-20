@@ -5,7 +5,7 @@
 // frame actor fills the strip plus the content rectangle (the content part is
 // hidden behind the client's own actor, which sits directly above the frame).
 
-import {debugLog} from './log.js';
+import {debugLog} from './infra/log.js';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -19,7 +19,7 @@ import {ColorSampler} from './behavior/colorSampler.js';
 import {DragController} from './behavior/dragController.js';
 import {HoverController} from './behavior/hoverController.js';
 import {ResizeController} from './behavior/resizeController.js';
-import {CloneSourceGroup} from './cloneSource.js';
+import {CloneSourceGroup} from './chrome/cloneSource.js';
 import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
     from './core/defaults.js';
 import {DecorationLayers} from './frame/layers.js';
@@ -34,12 +34,12 @@ import {
 import {computeFrameDecision, isQuarterTiledRect, normalizeChromeMode}
     from './core/geometry.js';
 import {getMode} from './core/modeRegistry.js';
-import {RoundedContentEffect} from './sharpContentEffect.js';
-import {parseDecorationLayout} from './decorations.js';
+import {RoundedContentEffect} from './chrome/sharpContentEffect.js';
+import {parseDecorationLayout} from './core/decorations.js';
 import {mergeChromeStyles} from './style/userStyle.js';
 import {FrameView} from './view/frameView.js';
 import {Stylist} from './view/stylist.js';
-import {WindowControl} from './windowControl.js';
+import {WindowControl} from './view/windowControl.js';
 
 // One stage pixel of overlap into the content column, so a fractional
 // scale/allocation rounding seam cannot leave a 1 px desktop gap between the

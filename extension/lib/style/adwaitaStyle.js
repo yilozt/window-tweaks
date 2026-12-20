@@ -201,7 +201,7 @@ export function parseLibadwaitaStyle(css) {
  */
 export function readLibadwaitaStyle(extensionPath) {
     const tool = GLib.build_filenamev([
-        extensionPath, 'tools', 'adw-probe.js',
+        extensionPath, 'lib', 'probe', 'adw-probe.js',
     ]);
     try {
         const process = Gio.Subprocess.new(

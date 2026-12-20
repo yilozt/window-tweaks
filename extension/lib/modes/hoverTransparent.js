@@ -6,7 +6,7 @@
 // bar itself) and fades away once the pointer leaves both. The frame follows
 // the whole client rect, so the titlebar shows the content underneath.
 
-import {debugLog} from '../log.js';
+import {debugLog} from '../infra/log.js';
 import {ChromeMode} from '../core/mode.js';
 
 const FADE_MS = 120;

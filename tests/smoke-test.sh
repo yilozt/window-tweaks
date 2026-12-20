@@ -358,7 +358,7 @@ CSS
 # probe at a copy so the test can replace the sheet the way a package update
 # does; the extension watches the file and re-probes it.
 ADW_CSS=$STATE/libadwaita.css
-gjs -m "$ROOT/extension/tools/adw-probe.js" > "$ADW_CSS" ||
+gjs -m "$ROOT/extension/lib/probe/adw-probe.js" > "$ADW_CSS" ||
     die "could not copy the libadwaita stylesheet"
 
 echo "== starting the private shell =="

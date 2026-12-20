@@ -5,7 +5,7 @@
 // which decoration layers a clone needs and builds the temporary composite
 // clone source the overview uses for its window previews.
 
-import {CloneSourceGroup} from '../cloneSource.js';
+import {CloneSourceGroup} from '../chrome/cloneSource.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 export class DecorationLayers {

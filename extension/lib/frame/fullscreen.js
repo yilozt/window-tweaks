@@ -8,7 +8,7 @@ import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
 
-import {debugLog} from '../log.js';
+import {debugLog} from '../infra/log.js';
 
 // "Fullscreen to Window": a fullscreen toplevel keeps the window size it had
 // before, so the client's fullscreen content fills that window instead of the

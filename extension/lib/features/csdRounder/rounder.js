@@ -9,7 +9,7 @@
 // Rounded Window Corners when that extension is enabled: two corner shaders
 // on one actor would double the clip.
 
-import {debugLog} from '../../log.js';
+import {debugLog} from '../../infra/log.js';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
@@ -17,12 +17,12 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {isQuarterTiledRect} from '../../core/geometry.js';
-import {CloneSourceGroup} from '../../cloneSource.js';
-import {RoundedMaskMap} from '../../decorationEffect.js';
-import {RoundedContentEffect} from '../../sharpContentEffect.js';
+import {CloneSourceGroup} from '../../chrome/cloneSource.js';
+import {RoundedMaskMap} from '../../chrome/decorationEffect.js';
+import {RoundedContentEffect} from '../../chrome/sharpContentEffect.js';
 import {TAG_SSD} from '../../core/tags.js';
-import {SELF_ROUNDING, probeToolkit} from '../../toolkit.js';
-import {WindowChrome, parseShadowColor, parseShadowText} from '../../windowChrome.js';
+import {SELF_ROUNDING, probeToolkit} from '../../core/toolkit.js';
+import {WindowChrome, parseShadowColor, parseShadowText} from '../../chrome/windowChrome.js';
 
 const RWC_UUID = 'rounded-window-corners@ztrahmet.github.io';
 const ROUNDABLE_TYPES = new Set([

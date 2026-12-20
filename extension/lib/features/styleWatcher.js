@@ -5,7 +5,7 @@
 // to the open frames. The Shell colour scheme and high-contrast changes are
 // forwarded by the tracker as a theme event.
 
-import {debugLog} from '../log.js';
+import {debugLog} from '../infra/log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';

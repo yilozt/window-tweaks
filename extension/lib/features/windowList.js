@@ -7,13 +7,13 @@
 // windows in a row is one write. Both files use sessionStatus.js paths so a
 // devkit test shell keeps its own state directory.
 
-import {debugLog} from '../log.js';
+import {debugLog} from '../infra/log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 
 import {Feature} from './feature.js';
-import {readyFile, windowListFile} from '../sessionStatus.js';
+import {readyFile, windowListFile} from '../infra/sessionStatus.js';
 
 const READY_REFRESH_SECONDS = 30;
 const WINDOWS_WRITE_DELAY_MS = 250;

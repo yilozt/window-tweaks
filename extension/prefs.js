@@ -1,6 +1,6 @@
 import GLib from 'gi://GLib';
 
-import {debugLog, setDebugLogging} from './lib/log.js';
+import {debugLog, setDebugLogging} from './lib/infra/log.js';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import {buildPreferencesWindow} from './lib/prefs/window.js';

@@ -4,7 +4,7 @@
 // reduce a pixbuf to the values the chrome uses. Keeping them free of Shell
 // imports lets check-colors.gjs pin the sampled-bar decision without a session.
 
-import {debugLog} from './log.js';
+import {debugLog} from '../infra/log.js';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import GLib from 'gi://GLib';
 

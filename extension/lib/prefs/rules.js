@@ -3,8 +3,8 @@
 import Adw from 'gi://Adw';
 import Gtk from 'gi://Gtk?version=4.0';
 
-import {_, ngettext} from '../i18n.js';
-import {readWindowList, windowListFile} from '../sessionStatus.js';
+import {_, ngettext} from '../infra/i18n.js';
+import {readWindowList, windowListFile} from '../infra/sessionStatus.js';
 import {RULES_KEY} from './constants.js';
 
 const RULE_CHROME_VALUES = ['full', 'none', 'always', 'border', 'sliding',

@@ -7,7 +7,7 @@
 // Nothing here changes a client that is not tagged: CSD windows stay normal
 // Mutter windows.
 
-import {debugLog, setDebugLogging} from './log.js';
+import {debugLog, setDebugLogging} from './infra/log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';

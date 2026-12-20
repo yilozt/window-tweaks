@@ -9,8 +9,8 @@ import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import Gtk from 'gi://Gtk?version=4.0';
 
-import {_} from '../i18n.js';
-import {readyFile, shellReadyAt} from '../sessionStatus.js';
+import {_} from '../infra/i18n.js';
+import {readyFile, shellReadyAt} from '../infra/sessionStatus.js';
 import {ROUNDED_CORNERS_UUID, RULES_KEY, SCHEMA_ID}
     from './constants.js';
 import {registerPrefsStyle} from './css.js';

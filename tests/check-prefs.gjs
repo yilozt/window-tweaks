@@ -14,7 +14,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
 import {readyFile, readWindowList, shellReadyAt, windowListFile}
-    from '../extension/lib/sessionStatus.js';
+    from '../extension/lib/infra/sessionStatus.js';
 
 // Keep the expectation strings English regardless of the user's locale.
 GLib.setenv('LANGUAGE', 'C', true);

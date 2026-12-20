@@ -15,7 +15,7 @@
 // Both force a client repaint, so the frame samples the top strip on a timer,
 // not on every damage.
 
-import {debugLog} from './log.js';
+import {debugLog} from '../infra/log.js';
 import Mtk from 'gi://Mtk';
 
 import {analyzeTopStrip, averagePixbuf} from './colourSample.js';

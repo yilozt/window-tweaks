@@ -55,11 +55,13 @@ pub(crate) use logging::{debug_logging, debugln, errln, outln};
 
 use std::{env, os::unix::process::ExitStatusExt, process::exit, thread};
 
-use acceptor::{ListenAcceptor, activated_acceptor, reject_listener_upstream, resolve_upstream};
-use decoration::DecorationPolicy;
-use probe::run_check;
-use readiness::shell_ready;
-use serve::serve_clients;
+use {
+    acceptor::{ListenAcceptor, activated_acceptor, reject_listener_upstream, resolve_upstream},
+    decoration::DecorationPolicy,
+    probe::run_check,
+    readiness::shell_ready,
+    serve::serve_clients,
+};
 
 use wl_proxy::simple::SimpleCommandExt;
 

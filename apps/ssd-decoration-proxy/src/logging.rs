@@ -38,6 +38,4 @@ macro_rules! debugln {
     }};
 }
 
-pub(crate) use debugln;
-pub(crate) use errln;
-pub(crate) use outln;
+pub(crate) use {debugln, errln, outln};

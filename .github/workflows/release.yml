@@ -1,0 +1,66 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools and Rust targets
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libglib2.0-bin
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+      - name: Build release zips
+        run: |
+          scripts/build-release.sh x86_64-unknown-linux-musl
+          scripts/build-release.sh aarch64-unknown-linux-musl
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          python3 - "$GITHUB_REF_NAME" CHANGELOG.md > RELEASE_NOTES.md <<'PY'
+          import re
+          import sys
+
+          tag, path = sys.argv[1], sys.argv[2]
+          version = tag[1:] if tag[:1].lower() == "v" else tag
+          text = open(path, encoding="utf-8").read()
+          heading = re.compile(
+              r"^##\s+(?:Version\s+)?v?\[?" + re.escape(version) + r"\]?"
+              r"(?:\s|$).*$",
+              re.IGNORECASE | re.MULTILINE,
+          )
+          match = heading.search(text)
+          if not match:
+              sys.exit(f"CHANGELOG.md has no section for {tag}")
+          start = match.end()
+          following = re.search(r"^##\s+", text[start:], re.MULTILINE)
+          end = start + following.start() if following else len(text)
+          notes = text[start:end].strip()
+          if not notes:
+              sys.exit(f"CHANGELOG.md section for {tag} is empty")
+          print(notes)
+          PY
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          version="${TAG#v}"
+          title="Version ${version}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$title" --notes-file RELEASE_NOTES.md
+            gh release upload "$TAG" dist/window-tweaks-*.zip --clobber
+          else
+            gh release create "$TAG" dist/window-tweaks-*.zip \
+              --title "$title" \
+              --notes-file RELEASE_NOTES.md \
+              --verify-tag
+          fi

@@ -150,7 +150,7 @@ export class HoverTransparentMode extends ChromeMode {
                 this._close(ctx);
             return;
         }
-        const trigger = Math.max(3, Math.round(6 * ctx.scale));
+        const trigger = Math.max(3, Math.round(4 * ctx.scale));
         if (inside && y >= r.y && y < r.y + trigger)
             this._open(ctx);
     }

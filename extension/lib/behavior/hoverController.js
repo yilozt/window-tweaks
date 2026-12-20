@@ -183,7 +183,7 @@ export class HoverController {
                 this._closeOverlayBar();
             return;
         }
-        const trigger = Math.max(3, Math.round(6 * this._getScale()));
+        const trigger = Math.max(3, Math.round(4 * this._getScale()));
         if (inside && y >= r.y && y < r.y + trigger)
             this._openOverlayBar();
     }

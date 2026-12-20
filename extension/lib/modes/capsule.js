@@ -228,6 +228,7 @@ export class CapsuleMode extends ChromeMode {
         const barHeight = Number.isFinite(ctx.height) ? ctx.height : 0;
         if (ctx.decision?.titlebarOverlayActive) {
             this._capsuleGeometry = {x: 0, y: 0, width, height: barHeight};
+            this._capsuleHitRects = null;
             view.titlebar.visible = !titlebarHidden &&
                 (this._capsuleOpen || this._capsuleClosing);
             view.titlebar.set_position(0, 0);
@@ -270,11 +271,14 @@ export class CapsuleMode extends ChromeMode {
         ];
         view.titlebar.visible = !titlebarHidden &&
             (this._capsuleOpen || this._capsuleClosing);
-        view.titlebar.set_position(x, y);
-        view.titlebar.set_size(available, pillHeight);
-        view.titlePill.set_position(titleX, 0);
+        // The outer bar is the whole top trigger strip down to the pill
+        // bottom, not only the pill row: pressing that strip drags the window
+        // and right-click opens the window menu just like the other bars.
+        view.titlebar.set_position(border, 0);
+        view.titlebar.set_size(width, y + pillHeight);
+        view.titlePill.set_position(margin + titleX, y);
         view.titlePill.set_size(titleWidth, pillHeight);
-        view.controlsPill.set_position(controlsX, 0);
+        view.controlsPill.set_position(margin + controlsX, y);
         view.controlsPill.set_size(controlsWidth, pillHeight);
     }
 
@@ -406,18 +410,29 @@ export class CapsuleMode extends ChromeMode {
         }
         const r = ctx.win.get_frame_rect();
         const inside = x >= r.x && x < r.x + Math.max(1, r.width);
+        const frameActor = ctx.view?.actor;
+        const g = this._capsuleGeometry;
+        const rects = this._capsuleHitRects?.length
+            ? this._capsuleHitRects : (g ? [g] : []);
+        const relX = frameActor ? x - frameActor.x : 0;
+        const relY = frameActor ? y - frameActor.y : 0;
         if (this._capsuleOpen) {
-            const g = this._capsuleGeometry;
-            const rects = this._capsuleHitRects?.length
-                ? this._capsuleHitRects : (g ? [g] : []);
-            const frameActor = ctx.view?.actor;
             const overCapsule = Boolean(frameActor) && rects.some(rect =>
-                x >= frameActor.x + rect.x &&
-                x < frameActor.x + rect.x + rect.width &&
-                y >= frameActor.y + rect.y &&
-                y < frameActor.y + rect.y + rect.height);
-            const band = Math.max(3, Math.round(8 * ctx.scale));
-            if (!inside || (!overCapsule && !(y >= r.y && y < r.y + band)))
+                relX >= rect.x &&
+                relX < rect.x + rect.width &&
+                relY >= rect.y &&
+                relY < rect.y + rect.height);
+            // The active top strip reaches the bottom of the pills. The
+            // pills float a side margin below the top edge, so without this
+            // bridge a pointer travelling from the edge toward a button
+            // crosses a dead gap and closes the capsule midway.
+            const scale = Number.isFinite(ctx.scale) ? ctx.scale : 1;
+            const pillBottom = rects.reduce((bottom, rect) =>
+                Math.max(bottom, rect.y + rect.height), 0);
+            const topBand = Math.max(3, Math.round(8 * scale), pillBottom);
+            const inTopBand = Boolean(frameActor) &&
+                relY >= 0 && relY < topBand;
+            if (!inside || (!overCapsule && !inTopBand))
                 this._close(ctx);
             return;
         }

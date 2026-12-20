@@ -324,7 +324,7 @@ export class Frame {
 
         for (const actor of [this._view.startBox, this._view.dragBox,
             this._view.endBox, this._view.titlePill,
-            this._view.controlsPill]) {
+            this._view.controlsPill, this._view.titlebar]) {
             actor.connect('button-press-event',
                 (_actor, event) => this._dragController.onBarPress(event));
         }

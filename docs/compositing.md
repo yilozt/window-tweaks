@@ -1,0 +1,82 @@
+# Compositing and Shell integration
+
+The frame is an St actor, not a window. It has no window identity and never
+replaces the client in alt-tab, overview or focus handling.
+
+## Stacking
+
+The frame actor is inserted in `global.window_group` directly below the
+client's `Meta.WindowActor`. A single non-reactive chrome actor sits directly
+above the frame or client to paint shadow and outline. In overlay modes the
+frame sits above the client instead so hover bars and pills remain clickable.
+
+The positions are held with a `Clutter.BindConstraint` to the client actor.
+A constraint resolves in the same allocation pass as the actor it follows, so
+the chrome moves with the content instead of trailing the `Meta.Window`
+rectangle by a frame during drags or resizes.
+
+Restacking events, window creation and destruction, workspace changes and
+overview transitions re-insert the frame and chrome in the right order. The
+frame tracks client visibility directly, hides with minimized, off-workspace,
+overview and fullscreen windows, and restacks all frames on active workspace
+changes and polls.
+
+## Workspace animation
+
+The Shell workspace slide clones each `Meta.WindowActor`, so a normal clone
+would leave the decoration behind. `lib/workspaceAnimation.js` watches the
+Shell's animation groups and, for each cloned decorated window, creates a
+temporary decoration-only clone source containing the frame, titlebar, border
+and shadow or the CSD chrome actor.
+
+One clone of that group is placed beside the window clone with the same
+offset. The group follows the source actor position, visibility and restack
+order for the duration of the slide, and is destroyed when the Shell tears the
+animation group down.
+
+## Overview previews
+
+Overview and workspace thumbnails also draw window actors through
+`Clutter.Clone`. `lib/overviewMirror.js` replaces the preview clone source with
+a temporary composite group while the overview is open.
+
+The composite group sits at zero opacity in the UI group and holds a clone of
+the client content plus clones of the decoration layers, fixed to the content
+size and local coordinates. The preview therefore keeps its allocation while
+the titlebar, border and shadow extend outside it and scale with the preview.
+The composite source is destroyed when the previews are destroyed on leaving
+the overview.
+
+## Fullscreen to Window
+
+The Shell window menu gains a "Fullscreen to Window" entry. It pins a
+fullscreen toplevel to a window rectangle instead of the monitor while the
+client keeps its fullscreen state. A fullscreen video or page fills the window
+rect, the frame keeps its rounded chrome, and a transparent hover titlebar
+overlays the content for dragging and window controls. Edge handles still
+resize the window, and the top panel stays visible while the mode is active.
+
+The frame implements this with a `Meta.ExternalConstraint`. Mutter's fullscreen
+constraint runs first and sets the monitor rect; the external constraint runs
+after it and replaces the rect with the remembered window rect, clamped to the
+work area. Dragging updates that rect before the move. A manual resize
+replaces Mutter's grab while the client is fullscreen. The last normal rect is
+captured on every layout so entering the mode from a maximized window still
+gets a window-sized rect.
+
+Turning the entry on or off while the client is already fullscreen resizes it
+immediately. Leaving fullscreen restores the window where the user left it.
+
+CSD windows use the same entry. Their first menu open creates a dormant mode
+frame with no actor, effect or geometry. When the mode turns on, the frame
+activates the transparent hover titlebar, controls and resize handles while
+the CSD rounding shader keeps the corners and theme shadow. The dormant frame
+is destroyed when the window closes, loses its tag or gets a rule that drops
+chrome.
+
+## Fullscreen and scanout
+
+Fullscreen windows hide the frame and disable the content effect so Mutter can
+place the client buffer on the primary plane. Maximized windows also drop the
+content effect and stay square. Windowed direct scanout is not possible while
+Mutter composites the desktop.

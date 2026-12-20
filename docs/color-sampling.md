@@ -1,0 +1,73 @@
+# Colour sampling
+
+With `auto-colors` enabled, the extension samples the top edge of the visible
+window and tints the reserved titlebar with a fixed colour sampled from it.
+Sampling never changes the window geometry.
+
+## What is sampled
+
+The sampler paints the client actor to an offscreen image and reads only the
+first few window pixels, scaled to a small grid. That is the edge the titlebar
+sits next to, so a toolbar further down is not used.
+
+At fractional scales Clutter can leave transparent or antialiased padding
+around the actor paint after a move or resize. The sampler crops non-opaque
+borders and works on the opaque column span.
+
+## Fixed colour or moving content
+
+A fixed colour strip looks like a horizontal band: one colour family covers a
+meaningful share of the strip, there are few competing families, and the colour
+changes rarely along the horizontal axis. Close shades are merged into
+families so a themed window with several related UI shades still counts as one
+background. The leading exact shade becomes the bar colour.
+
+A photo, video, game or translucent strip has many families, changes along the
+top edge, or lacks an opaque background. It keeps the reserved strip and the
+theme titlebar. A sample that disagrees with the accepted look is held until
+the next sample agrees, so a menu, a blink or a mid-repaint frame cannot make
+the colour jump. Consecutive samples also compare their grid cells, so a video
+that happens to have a uniform dark band in one frame is recognized as moving
+content.
+
+## Sidebar partition
+
+Some applications have a flat sidebar, a divider and a content column at the
+top edge, possibly with the sidebar on either physical side for LTR and RTL
+layouts. The sampler detects this flat column layout before the general
+colour-family rule.
+
+It keeps the reserved strip and paints the titlebar in the same physical
+bands, including the divider border and its sampled colour. No fixed sidebar
+width ratio is assumed; a narrow internal separator inside a same-colour side
+folds into that side so it does not stretch across the bar.
+
+## How the colours are applied
+
+The sampled strip colour supplies the titlebar background, foreground and
+border palette. Text luminance chooses light or dark text. The rim keeps the
+theme outline width and shadow geometry, recoloured with the sampled border so
+contrast still follows the theme. Geometry, spacing and control art remain
+theme-provided.
+
+A sampled titlebar draws no headerbar separator.
+
+## Refresh cadence
+
+Sampling runs while the window is visible:
+
+- a periodic sample while the window is focused or idle;
+- a coalesced sample shortly after surface damage settles, so a tab or
+  headerbar recolour appears in real time;
+- an immediate resample when the `resample-colors` token increases, for
+  example from the preferences Refresh button;
+- a fresh sample on focus and when the setting is turned on.
+
+A continuously repainting window keeps the periodic cadence instead of being
+read back after every frame.
+
+## Opting out
+
+An application rule with `colors: false` keeps the theme colours for that
+application even when `auto-colors` is on. The preference window can also turn
+sampling off globally.

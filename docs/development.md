@@ -1,0 +1,80 @@
+# Development and tests
+
+Tests run against a private headless GNOME Shell with its own D-Bus session,
+runtime directory and Wayland socket. They never touch the running desktop.
+Test output, screenshots, Shell logs and proxy logs stay under
+`${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-<name>/`.
+
+## Layout
+
+- `extension/` holds only the production extension: entry points, `lib/`,
+  schema, stylesheet and the runtime style probe.
+- `scripts/install.sh` installs or uninstalls the extension and bundled proxy.
+- `tests/` holds the test runners, the private test-shell harness, checks and
+  test clients. `tests/clients/` carries the GTK and Qt test windows.
+
+## Test scripts
+
+| Script | Purpose |
+| --- | --- |
+| `tests/smoke-test.sh` | state, input, proxy and integration checks in a private Shell |
+| `tests/smoke-monitors.sh` | two virtual monitors |
+| `tests/smoke-scale.sh` | fractional monitor scales |
+| `tests/smoke-hotplug.sh` | monitor unplug and re-plug |
+| `tests/smoke-rtl.sh` | forced RTL layout |
+| `tests/check-colors.gjs` | colour palette and strip classification |
+| `tests/check-style.gjs` | libadwaita and `gtk.css` parsing |
+| `tests/check-prefs.gjs` | preferences window and previews |
+| `tests/check-shot.gjs` | stage screenshot pixel checks |
+| `tests/test-geometry.gjs` | pure geometry decisions |
+| `tests/test-modes.gjs` | mode contract and registry |
+| `tests/latency-check.sh` | native vs proxy presentation latency |
+| `tests/check-install.sh` | user and system installer layouts |
+| `tests/check-session.sh` | installed extension, marker, sockets and route in a live session |
+
+Run a script directly from the repository root:
+
+```sh
+tests/smoke-test.sh
+tests/check-colors.gjs
+gjs -m tests/test-geometry.gjs
+```
+
+## Headless Shell
+
+`tests/run-test-shell.sh` starts a private headless Shell for the
+tests. `tests/shell/` is a small test extension providing input and
+screenshot hooks. The decoration proxy is started around a bundled GTK client,
+so the smoke test covers the real proxy tag, the Shell frame path and the
+window state transitions.
+
+`tests/latency-check.sh` uses the same private Shell and probes
+presentation latency directly and through the proxy. See
+[`latency.md`](latency.md).
+
+## Debug state
+
+The test shell reads live frame state through one debug entry:
+
+- frame actors carry `actor._debug` with the view, window, frame, chrome,
+  resize layer and fullscreen state;
+- `Frame.debugState()` returns geometry and partition snapshots;
+- chrome and clone-source actors carry `_debug` with their chrome or clone
+  group fields.
+
+Avoid ad-hoc `actor._ssd*` test hooks. Runtime code outside the documented
+fullscreen hooks uses public Shell, Meta and St APIs.
+
+## Manual real-session checks
+
+Some behavior needs real hardware or a live session:
+
+- open a 4K video fullscreen: the frame must disappear and playback should
+  keep direct scanout and stay smooth;
+- move a window across monitors at fractional scales: the titlebar, strip and
+  compact border follow the scale;
+- force an RTL locale: controls move to the left and sidebar sampling mirrors;
+- unplug and re-plug a monitor with a decorated window on it: the frame follows
+  without Mutter warnings;
+- verify the extension permissions and route with `check-session.sh` in the
+  live session.

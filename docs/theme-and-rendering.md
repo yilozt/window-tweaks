@@ -1,0 +1,117 @@
+# Theme and rendering
+
+The frame draws the user's theme rather than a fixed palette. Theme values come
+from the installed libadwaita stylesheet and `~/.config/gtk-4.0/gtk.css`, and
+are painted by St actors and analytic shaders in the Shell.
+
+## Theme sources
+
+At enable the extension probes the installed libadwaita stylesheet with a small
+gjs helper. That stylesheet forms the base layer. User files and their
+`@import` chain are layered over it, and the Shell's light, dark or
+high-contrast scheme selects the matching media blocks.
+
+File watches cover the user stylesheet, every imported file and the probed
+libadwaita stylesheet. An edit or a libadwaita upgrade reloads the style and
+re-lays every open frame without restarting the Shell.
+
+Precedence is:
+
+1. explicit user `gtk.css` values;
+2. an explicit corner-radius setting override;
+3. installed libadwaita values;
+4. schema defaults.
+
+## CSS cascade
+
+`lib/userStyle.js` merges theme values with a structure parser, a selector
+matcher and a cascade over a small virtual GTK tree:
+
+```
+window > headerbar > windowhandle > box > windowcontrols > button > image
+```
+
+The parser handles the CSS structure themes use: comments, strings, qualified
+rules, declarations, `@media`, `@supports`, `@define-color` and `@import`.
+The cascade applies origin, `!important`, specificity and source order, expands
+the common shorthands, inherits custom properties, and resolves `var()`,
+named colours, GTK colour functions and `color-mix(in srgb, ...)`.
+
+The reader consumes the window radius and outline, every `box-shadow` layer,
+headerbar background, foreground, backdrop and separator, title padding and
+weight, and control art in normal, hover, active, backdrop and maximized
+states. Values the theme does not define, or relative expressions such as
+`oklab(from ...)`, stay unresolved and fall back to the Shell theme.
+
+This is not a full GTK renderer. It covers the decorations the frame consumes;
+arbitrary widget paths, `:has()`, pseudo-elements, headerbar background images
+and gradients, and the client's own content padding are outside the subset.
+
+## Titlebar
+
+The titlebar takes its background, foreground and backdrop from the merged
+theme. A transparent top-level `headerbar` resolves against the window
+background. The bar's top corners use the same window radius as the content
+clip, and its horizontal padding adds the theme's window padding so icon and
+controls keep the intended inset from the edge.
+
+`button-layout` from `org.gnome.desktop.wm.preferences` splits the bar into
+start and end sides. Each side keeps its token order; `icon` and `appmenu`
+place the application icon. A dialog or transient child carries only the close
+control, and controls the compositor refuses to act on are dropped.
+
+Window controls are themed St widgets. The reader follows `windowcontrols`
+selectors and keeps size, padding, radius, background, border, shadow, colour,
+opacity, icon source and `-gtk-scaled()` images in each state. GTK4 builds
+controls as `button.image-button.<control>`, so old GTK3 `button.titlebutton`
+rules are not applied. St cannot take negative margins, so a theme that pulls
+a hovered control back with a negative margin keeps its padding and centers
+the control without stretching the cluster.
+
+The headerbar separator is drawn as a 1 px logical line at the bar bottom when
+the theme defines one. A sampled bar draws no separator.
+
+## Shadow and outline
+
+Each window gets one non-reactive `WindowChrome` actor behind its chrome. A
+single analytic shader pass evaluates every libadwaita `box-shadow` layer and
+paints the inner theme outline in the same pass. The actor covers the decorated
+rect plus the shadow reach and emits only four non-overlapping ring strips, so
+the window interior is never shaded.
+
+There are no per-layer shadow actors, shadow textures or offscreen buffers.
+Transparent layers are dropped, and the shader supports the theme's shadow
+layer count through uniform slots. Tiled and edge-aligned windows use flat
+edges where appropriate.
+
+## Rounded content
+
+A `Clutter.Effect` on the client actor clips the content to the per-corner
+rounded rectangle. It renders through its own buffer at the density the window
+is shown at, so fractional scales do not resample the content at
+`ceil(resource scale)`. Corners are antialiased at that density. The top
+corners stay square while a reserved titlebar sits above them; compact modes
+round all four corners.
+
+Fullscreen and maximized windows drop the content effect and stay square.
+Maximized, natively tiled and fullscreen states use the theme's square state
+rules.
+
+## CSD rounding
+
+Non-libadwaita client-side decorated windows can receive the same rounded mask
+and a theme shadow/outline actor. The mask clips to the visible frame rect, so
+the application's square CSD shadow margin is dropped instead of leaving a dark
+block around the corners.
+
+libadwaita and libhandy applications round their own windows and are skipped.
+Bare undecorated surfaces stay square. While the Rounded Window Corners
+extension is enabled, that extension owns CSD rounding and this feature pauses;
+the `round-csd-windows` setting controls the feature. Maximized, tiled and
+fullscreen windows remain square.
+
+## Accent and high contrast
+
+High contrast keeps its own accessible palette, border and control ring. The
+theme's accent and control states are read where the stylesheet defines them;
+unresolved accent expressions stay on the Shell theme fallback.

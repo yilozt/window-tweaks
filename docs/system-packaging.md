@@ -37,7 +37,6 @@ With the default prefix `/usr`:
 | --- | --- |
 | `/usr/share/gnome-shell/extensions/window-tweaks@yilozt/` | extension files and bundled `bin/ssd-decoration-proxy` |
 | `/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.window-tweaks.gschema.xml` | extension settings schema |
-| `/usr/share/doc/ssd-frame/*.md` | documentation |
 
 No files are installed in `/usr/bin`, `/usr/lib/systemd/user`,
 `/usr/lib/systemd/user-preset` or `/etc/xdg/autostart`. The system layout keeps
@@ -45,9 +44,10 @@ no local `schemas/` copy, so the extension uses the default schema source. A
 staging root never gets `gschemas.compiled`; the distribution's GLib trigger
 compiles the schema.
 
-`--destdir` writes files below a package root while documentation paths stay
-logical. `--uninstall` removes only files the installer owns, never calls
-`gnome-extensions` for a staged layout and never deletes user dconf values.
+`--destdir` writes files below a package root. The Markdown documentation
+under `docs/` is not installed by the installer. `--uninstall` removes only
+files the installer owns, never calls `gnome-extensions` for a staged layout
+and never deletes user dconf values.
 
 ## Bundled proxy
 

@@ -162,8 +162,6 @@ if command -v glib-compile-schemas >/dev/null 2>&1; then
 else
     echo "skip staged schema compile (glib-compile-schemas not installed)"
 fi
-check "system install writes the documentation" \
-    test -f "$SYS_STAGE/usr/share/doc/ssd-frame/architecture.md"
 check "system install writes no system-manager unit" \
     test ! -e "$SYS_STAGE/etc/systemd/system"
 check "system install writes no systemd user units" \

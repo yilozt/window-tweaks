@@ -99,12 +99,10 @@ if [ "$SYSTEM" = 1 ]; then
     DATA_HOME=$PREFIX/share
     DEST=$DATA_HOME/gnome-shell/extensions/$UUID
     SCHEMA_DIR=$DATA_HOME/glib-2.0/schemas
-    DOC_DIR=$DATA_HOME/doc/ssd-frame
 else
     DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
     DEST=$DATA_HOME/gnome-shell/extensions/$UUID
     SCHEMA_DIR=$DEST/schemas
-    DOC_DIR=
 fi
 
 # Prefix a logical install path with the package staging root.
@@ -157,7 +155,6 @@ if [ "$ACTION" = uninstall ]; then
     rm -rf "$(stage "$DEST")"
     if [ "$SYSTEM" = 1 ]; then
         rm -f "$(stage "$SCHEMA_DIR")/$SCHEMA_ID.gschema.xml"
-        rm -rf "$(stage "$DOC_DIR")"
         if [ -z "$DESTDIR" ] && command -v glib-compile-schemas >/dev/null 2>&1; then
             glib-compile-schemas "$SCHEMA_DIR" >/dev/null 2>&1 || true
         fi
@@ -194,10 +191,6 @@ if [ "$SYSTEM" = 1 ]; then
     copy_extension "$(stage "$DEST")"
     install -m 644 "$SRC/schemas/$SCHEMA_ID.gschema.xml" \
         "$(stage "$SCHEMA_DIR")/$SCHEMA_ID.gschema.xml"
-    mkdir -p "$(stage "$DOC_DIR")"
-    for doc in "$ROOT"/docs/*.md; do
-        install -m 644 "$doc" "$(stage "$DOC_DIR")/$(basename "$doc")"
-    done
 
     if [ -n "$DESTDIR" ]; then
         echo "note: staged $SCHEMA_DIR/$SCHEMA_ID.gschema.xml; glib-compile-schemas is left to the package's GLib trigger"

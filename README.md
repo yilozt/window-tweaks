@@ -77,8 +77,3 @@ under [`docs/`](docs), including the development and test guide at
 
 Window Tweaks is licensed under the GNU General Public License v3.0; see
 [`LICENSE`](LICENSE).
-
-The bundled [wl-proxy](https://github.com/mahkoh/wl-proxy) crate in `wl-proxy/`
-is licensed under either the MIT License or the Apache License 2.0, at your
-option; see [`wl-proxy/LICENSE-MIT`](wl-proxy/LICENSE-MIT) and
-[`wl-proxy/LICENSE-APACHE`](wl-proxy/LICENSE-APACHE).

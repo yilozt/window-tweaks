@@ -46,22 +46,28 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     env, fs,
     io::{Read, Write},
     os::{
-        fd::{FromRawFd, OwnedFd},
+        fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::net::UnixStream,
     },
     path::{Path, PathBuf},
     process::exit,
     rc::Rc,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread,
     time::{Duration, SystemTime},
 };
 
+use uapi::{Errno, c, sockaddr_none_mut};
 use wl_proxy::{
-    acceptor::Acceptor,
     baseline::Baseline,
+    client::ClientHandler,
     global_mapper::GlobalMapper,
     object::{Object, ObjectCoreApi, ObjectRcUtils, ObjectUtils},
     protocols::{
@@ -95,7 +101,8 @@ use wl_proxy::{
         },
         xdg_toplevel_tag_v1::xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1,
     },
-    simple::{SimpleCommandExt, SimpleProxy},
+    simple::SimpleCommandExt,
+    state::{Destructor, RemoteDestructor, State},
 };
 
 static NEXT_WIN: AtomicU64 = AtomicU64::new(1);
@@ -996,7 +1003,7 @@ fn resolve_upstream(
 /// The socket unit owns the path, so the acceptor must not unlink it and the
 /// proxy must not create a second socket. Without socket activation the
 /// process listens on `display` itself, as in a manual session setup.
-fn activated_acceptor(display: &str) -> Result<Option<Rc<Acceptor>>, String> {
+fn activated_acceptor(display: &str) -> Result<Option<ListenAcceptor>, String> {
     let Ok(count) = env::var("LISTEN_FDS") else {
         return Ok(None);
     };
@@ -1016,10 +1023,278 @@ fn activated_acceptor(display: &str) -> Result<Option<Rc<Acceptor>>, String> {
     }
     // systemd passes the first listening descriptor as fd 3.
     let fd = unsafe { OwnedFd::from_raw_fd(3) };
-    let acceptor = Acceptor::from_fd(fd, display)
+    let acceptor = ListenAcceptor::from_fd(fd, display)
         .map_err(|e| format!("cannot use the activated socket for {display}: {e}"))?;
     println!("[decor] using systemd socket activation for {display}");
     Ok(Some(acceptor))
+}
+
+/// A listening Wayland socket for the session proxy.
+///
+/// An acceptor created here owns its socket path and removes it on drop. One
+/// wrapping an inherited descriptor (systemd socket activation) leaves the
+/// path to its supervisor.
+struct ListenAcceptor {
+    socket: OwnedFd,
+    display: String,
+    path: Option<String>,
+    _lock_fd: Option<OwnedFd>,
+}
+
+impl ListenAcceptor {
+    fn new_named(name: &str, non_blocking: bool) -> Result<Self, String> {
+        validate_socket_name(name)?;
+        let xrd = socket_runtime_dir()?;
+        let socket = create_socket(non_blocking)?;
+        let lock_fd = bind_socket(&socket, &xrd, name)?;
+        listen_socket(&socket)?;
+        Ok(Self {
+            socket,
+            display: name.to_string(),
+            path: Some(format!("{xrd}/{name}")),
+            _lock_fd: Some(lock_fd),
+        })
+    }
+
+    /// Allocates the first free `wayland-N` name for one-program mode.
+    fn new_auto(max_tries: u32) -> Result<Self, String> {
+        let xrd = socket_runtime_dir()?;
+        let socket = create_socket(false)?;
+        for i in 1..max_tries {
+            let name = format!("wayland-{i}");
+            let Ok(lock_fd) = bind_socket(&socket, &xrd, &name) else {
+                continue;
+            };
+            listen_socket(&socket)?;
+            return Ok(Self {
+                socket,
+                display: name.clone(),
+                path: Some(format!("{xrd}/{name}")),
+                _lock_fd: Some(lock_fd),
+            });
+        }
+        Err("all wayland addresses in the range 0..1000 are already in use".to_string())
+    }
+
+    fn from_fd(socket: OwnedFd, display: &str) -> Result<Self, String> {
+        validate_socket_name(display)?;
+        Ok(Self {
+            socket,
+            display: display.to_string(),
+            path: None,
+            _lock_fd: None,
+        })
+    }
+
+    fn display(&self) -> &str {
+        &self.display
+    }
+
+    fn accept(&self) -> Result<Option<OwnedFd>, String> {
+        loop {
+            let res = uapi::accept4(
+                self.socket.as_raw_fd(),
+                sockaddr_none_mut(),
+                c::SOCK_CLOEXEC,
+            );
+            match res {
+                Ok((socket, _)) => return Ok(Some(socket.into())),
+                Err(Errno(c::EAGAIN)) => return Ok(None),
+                Err(Errno(c::EINTR)) => {}
+                Err(e) => return Err(format!("could not accept a connection: {e}")),
+            }
+        }
+    }
+}
+
+impl Drop for ListenAcceptor {
+    fn drop(&mut self) {
+        if let Some(path) = &self.path {
+            // The lock file is still held here, so no other acceptor can have
+            // replaced this socket in the meantime.
+            let _ = uapi::unlink(path.as_str());
+        }
+    }
+}
+
+fn validate_socket_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.as_bytes().contains(&0)
+    {
+        return Err(format!("{name:?} is not a valid wayland socket name"));
+    }
+    Ok(())
+}
+
+fn socket_runtime_dir() -> Result<String, String> {
+    match env::var("XDG_RUNTIME_DIR") {
+        Ok(dir) if !dir.is_empty() => Ok(dir),
+        _ => Err("XDG_RUNTIME_DIR is not set".to_string()),
+    }
+}
+
+fn create_socket(non_blocking: bool) -> Result<OwnedFd, String> {
+    let mut ty = c::SOCK_STREAM | c::SOCK_CLOEXEC;
+    if non_blocking {
+        ty |= c::SOCK_NONBLOCK;
+    }
+    let socket =
+        uapi::socket(c::AF_UNIX, ty, 0).map_err(|e| format!("could not create a socket: {e}"))?;
+    Ok(socket.into())
+}
+
+fn listen_socket(socket: &OwnedFd) -> Result<(), String> {
+    uapi::listen(socket.as_raw_fd(), 1024)
+        .map_err(|e| format!("could not start listening for incoming connections: {e}"))
+}
+
+fn bind_socket(socket: &OwnedFd, xrd: &str, name: &str) -> Result<OwnedFd, String> {
+    let mut addr: c::sockaddr_un = uapi::pod_zeroed();
+    addr.sun_family = c::AF_UNIX as _;
+    let path = format!("{xrd}/{name}");
+    let lock_path = format!("{path}.lock");
+    if path.len() + 1 > addr.sun_path.len() {
+        return Err(format!(
+            "{} ({xrd:?}) is too long to form a unix socket address",
+            name
+        ));
+    }
+    let lock_fd = uapi::open(
+        lock_path.as_str(),
+        c::O_CREAT | c::O_CLOEXEC | c::O_RDWR,
+        0o644,
+    )
+    .map_err(|e| format!("could not open the lock file {lock_path}: {e}"))?;
+    if let Err(e) = uapi::flock(lock_fd.raw(), c::LOCK_EX | c::LOCK_NB) {
+        return Err(format!("could not lock {lock_path}: {e}"));
+    }
+    match uapi::lstat(path.as_str()) {
+        Ok(_) => {
+            let _ = uapi::unlink(path.as_str());
+        }
+        Err(Errno(c::ENOENT)) => {}
+        Err(e) => return Err(format!("could not stat {path}: {e}")),
+    }
+    let sun_path = uapi::as_bytes_mut(&mut addr.sun_path[..]);
+    sun_path[..path.len()].copy_from_slice(path.as_bytes());
+    sun_path[path.len()] = 0;
+    uapi::bind(socket.as_raw_fd(), &addr)
+        .map_err(|e| format!("could not bind the socket to {path}: {e}"))?;
+    Ok(lock_fd.into())
+}
+
+struct ProxyClientHandler {
+    _destructor: Destructor,
+}
+
+impl ClientHandler for ProxyClientHandler {}
+
+type DestructorMap = Mutex<Option<HashMap<u64, RemoteDestructor>>>;
+
+struct ClearDestructors<'a>(&'a DestructorMap);
+
+impl Drop for ClearDestructors<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+struct RemoveDestructor<'a> {
+    id: u64,
+    destructors: &'a DestructorMap,
+}
+
+impl Drop for RemoveDestructor<'_> {
+    fn drop(&mut self) {
+        if let Some(destructors) = &mut *self.destructors.lock().unwrap_or_else(|e| e.into_inner())
+        {
+            destructors.remove(&self.id);
+        }
+    }
+}
+
+/// Accepts every client connection and serves it on its own wl-proxy state.
+fn serve_clients(
+    acceptor: &ListenAcceptor,
+    upstream: Option<&str>,
+    policy: DecorationPolicy,
+) -> Result<(), String> {
+    static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
+    let destructors: DestructorMap = Mutex::new(Some(HashMap::new()));
+    let destructors = &destructors;
+    thread::scope(|scope| {
+        let _clear_destructors = ClearDestructors(destructors);
+        loop {
+            let socket = match acceptor.accept() {
+                Ok(Some(socket)) => socket,
+                Ok(None) => continue,
+                Err(e) => return Err(e),
+            };
+            let id = NEXT_CLIENT.fetch_add(1, Ordering::Relaxed);
+            let name = format!("socket-{id}");
+            let upstream = upstream.map(str::to_owned);
+            let res = thread::Builder::new()
+                .name(name.clone())
+                .spawn_scoped(scope, move || {
+                    println!("[client] connection");
+                    let mut builder = State::builder(Baseline::ALL_OF_THEM).with_log_prefix(&name);
+                    if let Some(upstream) = &upstream {
+                        builder = builder.with_server_display_name(upstream);
+                    }
+                    let state = match builder.build() {
+                        Ok(state) => state,
+                        Err(e) => {
+                            eprintln!("[decor] could not create state for client {id}: {e}");
+                            return;
+                        }
+                    };
+                    let destructor = match state.create_remote_destructor() {
+                        Ok(destructor) => destructor,
+                        Err(e) => {
+                            eprintln!(
+                                "[decor] could not create remote destructor for client {id}: {e}"
+                            );
+                            return;
+                        }
+                    };
+                    {
+                        let mut map = destructors.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(map) = map.as_mut() {
+                            map.insert(id, destructor);
+                        } else {
+                            return;
+                        }
+                    }
+                    let _remove_destructor = RemoveDestructor { id, destructors };
+                    let socket = Rc::new(socket);
+                    let client = match state.add_client(&socket) {
+                        Ok(client) => client,
+                        Err(e) => {
+                            eprintln!("[decor] could not add client {id}: {e}");
+                            return;
+                        }
+                    };
+                    client.set_handler(ProxyClientHandler {
+                        _destructor: state.create_destructor(),
+                    });
+                    client.display().set_handler(ClientWlDisplay {
+                        state: Rc::new(ClientState::new(policy, shell_ready())),
+                    });
+                    while state.is_not_destroyed() {
+                        if let Err(e) = state.dispatch_blocking() {
+                            eprintln!("[decor] client {id} dispatch error: {e}");
+                            break;
+                        }
+                    }
+                });
+            if let Err(e) = res {
+                return Err(format!("could not spawn a client thread: {e}"));
+            }
+        }
+    })
 }
 
 /// Ask the kernel to terminate this process when its parent (the Shell
@@ -1115,7 +1390,7 @@ fn main() {
         );
     }
 
-    let (server, upstream) = match listen.as_deref() {
+    let (listener, upstream) = match listen.as_deref() {
         Some(name) => {
             let upstream = match resolve_upstream(
                 name,
@@ -1135,20 +1410,20 @@ fn main() {
                     exit(1);
                 }
             };
-            let server = match activated {
-                Some(acceptor) => SimpleProxy::from_acceptor(Baseline::ALL_OF_THEM, acceptor),
-                None => match SimpleProxy::new_named(Baseline::ALL_OF_THEM, name) {
-                    Ok(server) => server,
+            let listener = match activated {
+                Some(acceptor) => acceptor,
+                None => match ListenAcceptor::new_named(name, false) {
+                    Ok(listener) => listener,
                     Err(e) => {
                         eprintln!("[decor] could not create proxy: {e}");
                         exit(1);
                     }
                 },
             };
-            (server.with_server_display(&upstream), Some(upstream))
+            (listener, Some(upstream))
         }
-        None => match SimpleProxy::new(Baseline::ALL_OF_THEM) {
-            Ok(server) => (server, None),
+        None => match ListenAcceptor::new_auto(1000) {
+            Ok(listener) => (listener, None),
             Err(e) => {
                 eprintln!("[decor] could not create proxy: {e}");
                 exit(1);
@@ -1160,20 +1435,20 @@ fn main() {
         Some(_) => {
             println!(
                 "[decor] listening on {} (session proxy -> {})",
-                server.display(),
+                listener.display(),
                 upstream.as_deref().unwrap_or("?")
             );
         }
         None => {
             println!(
                 "[decor] WAYLAND_DISPLAY={} -> {}",
-                server.display(),
+                listener.display(),
                 program.join(" ")
             );
             let mut command = std::process::Command::new(&program[0]);
             command
                 .args(&program[1..])
-                .with_wayland_display(server.display());
+                .with_wayland_display(listener.display());
             if env::var_os("SSD_DECORATION_CHILD_DEBUG").is_some() {
                 command.env("WAYLAND_DEBUG", "client");
             }
@@ -1184,14 +1459,10 @@ fn main() {
         }
     }
 
-    let err = server.run(|| {
-        println!("[client] connection");
-        ClientWlDisplay {
-            state: Rc::new(ClientState::new(policy, shell_ready())),
-        }
-    });
-    eprintln!("[decor] proxy terminated: {err}");
-    exit(1);
+    if let Err(err) = serve_clients(&listener, upstream.as_deref(), policy) {
+        eprintln!("[decor] proxy terminated: {err}");
+        exit(1);
+    }
 }
 
 #[cfg(test)]

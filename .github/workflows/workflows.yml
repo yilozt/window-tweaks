@@ -25,7 +25,7 @@ jobs:
       - name: Build
         run: |
           rustup override set 1.89.0
-          cargo check -p wl-proxy --all-features --verbose
+          cargo check -p ssd-decoration-proxy --verbose
   clippy:
     runs-on: ubuntu-latest
     steps:
@@ -40,13 +40,6 @@ jobs:
       - name: Build
         run: |
           cargo build
-  build-all-features:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build
-        run: |
-          cargo build --all-features
   test:
     runs-on: ubuntu-latest
     steps:
@@ -92,11 +85,3 @@ jobs:
         with:
           name: window-tweaks-${{ matrix.target }}
           path: dist/window-tweaks-${{ matrix.target }}.zip
-  generator:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Generator
-        run: |
-          cargo run -p generator
-          git diff --exit-code

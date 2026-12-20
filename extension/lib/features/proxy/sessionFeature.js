@@ -7,11 +7,11 @@
 // connections, so the distinction is what keeps a bypassing disable from
 // silently killing them.
 
-import {debugLog} from '../log.js';
+import {debugLog} from '../../log.js';
 import GLib from 'gi://GLib';
 
-import {Feature} from './feature.js';
-import {SessionProxy, stopSessionProxy} from '../proxyProcess.js';
+import {Feature} from '../feature.js';
+import {SessionProxy, stopSessionProxy} from './process.js';
 
 export class ProxySessionFeature extends Feature {
     static id = 'proxySession';

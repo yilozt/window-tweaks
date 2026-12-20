@@ -13,8 +13,8 @@
 // (session mode, Shell shutdown, another extension's rebase) leaves the
 // proxy alive instead of silently killing clients.
 
-import {_} from './i18n.js';
-import {debugLog} from './log.js';
+import {_} from '../../i18n.js';
+import {debugLog} from '../../log.js';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GioUnix from 'gi://GioUnix';

@@ -23,14 +23,14 @@ import {Frame} from './frame.js';
 import {TrackerContext} from './features/feature.js';
 import {StyleWatcherFeature} from './features/styleWatcher.js';
 import {WindowListFeature} from './features/windowList.js';
-import {LaunchRouteFeature} from './features/launchRoute.js';
+import {LaunchRouteFeature} from './features/proxy/launchRouteFeature.js';
 import {WindowFullscreenFeature} from './features/windowFullscreen.js';
 import {WindowSettingsFeature} from './features/windowSettings.js';
-import {DisableGuardFeature} from './features/disableGuard.js';
-import {ProxySessionFeature} from './features/proxySession.js';
-import {CsdRounderFeature} from './features/csdRounder.js';
-import {OverviewMirrorFeature} from './features/overviewMirror.js';
-import {WorkspaceAnimationFeature} from './features/workspaceAnimation.js';
+import {DisableGuardFeature} from './features/disableGuard/index.js';
+import {ProxySessionFeature} from './features/proxy/sessionFeature.js';
+import {CsdRounderFeature} from './features/csdRounder/index.js';
+import {OverviewMirrorFeature} from './features/overviewMirror/index.js';
+import {WorkspaceAnimationFeature} from './features/workspaceAnimation/index.js';
 
 // Window state, geometry, focus, tag and workspace changes are signal-driven.
 // The poll is a slow safety net for untagged windows and missed state, not a

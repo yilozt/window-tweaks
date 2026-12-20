@@ -1,10 +1,10 @@
 // Feature wrapper for the workspace animation decoration mirror.
 //
-// The implementation stays in workspaceAnimation.js; the feature owns its
-// lifetime through the TrackerContext.
+// The mirror implementation lives in mirror.js; the feature owns its lifetime
+// through the TrackerContext.
 
-import {Feature} from './feature.js';
-import {WorkspaceAnimationMirror} from '../workspaceAnimation.js';
+import {Feature} from '../feature.js';
+import {WorkspaceAnimationMirror} from './mirror.js';
 
 export class WorkspaceAnimationFeature extends Feature {
     static id = 'workspaceAnimation';

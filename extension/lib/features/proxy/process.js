@@ -17,7 +17,7 @@
 // `--exit-with-parent` ends the child when GNOME Shell itself exits, which
 // ends the Wayland session anyway.
 
-import {debugLog} from './log.js';
+import {debugLog} from '../../log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 

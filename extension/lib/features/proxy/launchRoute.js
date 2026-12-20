@@ -11,12 +11,12 @@
 // environment. It retries at a low rate while the socket exists, and restores
 // the previous value when the socket goes away or the setting is turned off.
 
-import {debugLog} from './log.js';
+import {debugLog} from '../../log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {onProxyProcessChanged, proxyBinary, proxyDisplay,
-    supervisedProxyAlive} from './proxyProcess.js';
+    supervisedProxyAlive} from './process.js';
 
 // The settings signal and built-in proxy lifecycle events drive most changes;
 // this slow timer remains only as a fallback for external proxy sockets.

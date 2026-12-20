@@ -4,8 +4,8 @@
 // and retry policy stay independently testable; this feature gives it the
 // tracker lifecycle and settings-change forwarding.
 
-import {Feature} from './feature.js';
-import {LaunchRoute} from '../launchRoute.js';
+import {Feature} from '../feature.js';
+import {LaunchRoute} from './launchRoute.js';
 
 export class LaunchRouteFeature extends Feature {
     static id = 'launchRoute';

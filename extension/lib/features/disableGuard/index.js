@@ -10,11 +10,11 @@ import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import {Feature} from './feature.js';
-import {TAG_CSD, TAG_NONE, TAG_SSD} from '../core/tags.js';
+import {Feature} from '../feature.js';
+import {TAG_CSD, TAG_NONE, TAG_SSD} from '../../core/tags.js';
 import {DisableGuard, captureRelaunch, scheduleRelaunch}
-    from '../disableGuard.js';
-import {windowAppId} from './windowList.js';
+    from './guard.js';
+import {windowAppId} from '../windowList.js';
 
 export class DisableGuardFeature extends Feature {
     static id = 'disableGuard';

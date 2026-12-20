@@ -1,10 +1,11 @@
 // Feature wrapper for the CSD rounding and chrome tracker.
 //
-// The implementation stays in csdRounder.js; this feature owns its lifecycle
-// and follows the tracker events for settings, style reloads and frame syncs.
+// The rounder implementation lives in rounder.js; this feature owns its
+// lifecycle and follows the tracker events for settings, style reloads and
+// frame syncs.
 
-import {Feature} from './feature.js';
-import {CsdRounder} from '../csdRounder.js';
+import {Feature} from '../feature.js';
+import {CsdRounder} from './rounder.js';
 
 export class CsdRounderFeature extends Feature {
     static id = 'csdRounder';

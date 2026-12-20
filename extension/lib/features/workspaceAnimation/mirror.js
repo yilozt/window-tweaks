@@ -13,7 +13,7 @@ import GObject from 'gi://GObject';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {CloneSourceGroup} from './cloneSource.js';
+import {CloneSourceGroup} from '../../cloneSource.js';
 
 const ANIMATION_CLASS = 'workspace-animation';
 

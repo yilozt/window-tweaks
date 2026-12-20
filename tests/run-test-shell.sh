@@ -407,6 +407,7 @@ echo "== starting private $MODE shell '$NAME' =="
 START_ENV=(
     SSD_FRAME_TEST_ID="$NAME"
     SSD_FRAME_TEST_HOOK="${SSD_FRAME_TEST_HOOK:-0}"
+    SSD_FRAME_DEBUG="${SSD_FRAME_DEBUG:-1}"
     GLOBALMENU_DEBUG="${GLOBALMENU_DEBUG:-0}"
     XDG_RUNTIME_DIR="$SHELL_RUNTIME"
     XDG_DATA_HOME="$DATA"
@@ -529,6 +530,7 @@ XAUTH=$(find "$SHELL_RUNTIME" -maxdepth 1 -name '.mutter-Xwaylandauth.*' \
     fi
     printf 'export SSD_FRAME_TEST_ID=%q\n' "$NAME"
     printf 'export SSD_FRAME_TEST_HOOK=%q\n' "${SSD_FRAME_TEST_HOOK:-0}"
+    printf 'export SSD_FRAME_DEBUG=%q\n' "${SSD_FRAME_DEBUG:-1}"
     printf 'export SSD_FRAME_READY_PATH=%q\n' "$STATE/ssd-frame-shell-ready"
     if [ "$MODE" = devkit ]; then
         printf 'export SSD_FRAME_SESSION_DISPLAY=%q\n' "$SHELL_PROXY_DISPLAY"

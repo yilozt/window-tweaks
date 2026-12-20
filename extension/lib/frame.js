@@ -87,7 +87,7 @@ const WindowFullscreenConstraint = GObject.registerClass({
         if (!area || !rect) {
             if (!frame._topResizeClamped) {
                 frame._topResizeClamped = true;
-                debugLog(`[ssd-frame-shell] top-resize ` +
+                debugLog(`[window-tweaks] top-resize ` +
                     `${frame.win.get_id()} no proposed rect`);
             }
             return true;
@@ -105,7 +105,7 @@ const WindowFullscreenConstraint = GObject.registerClass({
         }));
         if (!frame._topResizeClamped) {
             frame._topResizeClamped = true;
-            debugLog(`[ssd-frame-shell] top-resize ` +
+            debugLog(`[window-tweaks] top-resize ` +
                 `${frame.win.get_id()} clamp y ${rect.y} -> ${minY}`);
         }
         return true;
@@ -420,7 +420,7 @@ export class Frame {
             this._layout();
         }
 
-        debugLog(`[ssd-frame-shell] ${this._chromeOnly ? 'csd frame' : 'decorate'} ` +
+        debugLog(`[window-tweaks] ${this._chromeOnly ? 'csd frame' : 'decorate'} ` +
             `${win.get_id()} ` +
             `"${this._title()}" tag=${win.get_tag?.() ?? TAG_SSD} ` +
             `dialog=${this._isDialog} ` +
@@ -513,7 +513,7 @@ export class Frame {
             return;
         const rtl = view.titlebar.get_text_direction() ===
             Clutter.TextDirection.RTL;
-        debugLog(`[ssd-frame-shell] direction ${this.win.get_id()} ` +
+        debugLog(`[window-tweaks] direction ${this.win.get_id()} ` +
             `${rtl ? 'rtl' : 'ltr'} controls-x=${Math.round(view.controls.x)} ` +
             `drag-x=${Math.round(view.dragBox.x)} width=${view.titlebar.width} ` +
             `start=${view.startBox.width} drag=${view.dragBox.width} ` +
@@ -710,7 +710,7 @@ export class Frame {
         this._layout();
         this.restack();
         this._onModeChanged?.();
-        debugLog(`[ssd-frame-shell] window-fullscreen ` +
+        debugLog(`[window-tweaks] window-fullscreen ` +
             `${this.win.get_id()} ${this._windowFullscreen ? 'on' : 'off'}`);
     }
 
@@ -721,7 +721,7 @@ export class Frame {
         try {
             this.win.add_external_constraint(this._constraint);
         } catch (e) {
-            debugLog(`[ssd-frame-shell] constraint failed: ${e}`);
+            debugLog(`[window-tweaks] constraint failed: ${e}`);
             this._constraint = null;
         }
     }
@@ -760,7 +760,7 @@ export class Frame {
         this._topResizeActive = true;
         this._topResizeClamped = false;
         this._registerConstraint();
-        debugLog(`[ssd-frame-shell] top-resize ` +
+        debugLog(`[window-tweaks] top-resize ` +
             `${this.win.get_id()} begin`);
     }
 
@@ -1225,7 +1225,7 @@ export class Frame {
             const newHeight = Math.round(
                 this._logicalBarHeight(height) * this._scale);
             const delta = newHeight - this.height;
-            debugLog(`[ssd-frame-shell] height ${this.win.get_id()} ` +
+            debugLog(`[window-tweaks] height ${this.win.get_id()} ` +
                 `${this._baseHeight} -> ${height} delta=${delta}`);
             this._baseHeight = height;
             this.height = newHeight;
@@ -1306,7 +1306,7 @@ export class Frame {
         this._applyControlLayout();
         this._layout();
         this.restack();
-        debugLog(`[ssd-frame-shell] layout ${this.win.get_id()} ` +
+        debugLog(`[window-tweaks] layout ${this.win.get_id()} ` +
             `"${this._decorationLayout}"`);
     }
 
@@ -1666,7 +1666,7 @@ export class Frame {
             this._hoverController.start();
         else
             this._hoverController.stop();
-        debugLog(`[ssd-frame-shell] chrome ${this.win.get_id()} ` +
+        debugLog(`[window-tweaks] chrome ${this.win.get_id()} ` +
             `${this._chromeMode} reserved=${this.reserved}`);
     }
 
@@ -1701,7 +1701,7 @@ export class Frame {
             const newHeight = Math.round(
                 this._logicalBarHeight(height) * this._scale);
             const delta = newHeight - this.height;
-            debugLog(`[ssd-frame-shell] height ${this.win.get_id()} ` +
+            debugLog(`[window-tweaks] height ${this.win.get_id()} ` +
                 `${this._baseHeight} -> ${height} delta=${delta}`);
             this._baseHeight = height;
             this.height = newHeight;
@@ -1723,7 +1723,7 @@ export class Frame {
         if (this._destroyed || enabled === this._autoColors)
             return;
         this._autoColors = enabled;
-        debugLog(`[ssd-frame-shell] sampling ${this.win.get_id()} ` +
+        debugLog(`[window-tweaks] sampling ${this.win.get_id()} ` +
             `${enabled ? 'on' : 'off'}`);
         if (enabled) {
             this._reserve();
@@ -1740,7 +1740,7 @@ export class Frame {
         this._sampler.disable();
         this._contentColors = null;
         this._colorVersion++;
-        debugLog(`[ssd-frame-shell] colours ${this.win.get_id()} off`);
+        debugLog(`[window-tweaks] colours ${this.win.get_id()} off`);
         this._stylist.invalidateTitlebar();
         this._stylist.invalidateShadow();
         this._applyTitlebarStyle();
@@ -1780,7 +1780,7 @@ export class Frame {
         this._stylist.applyThemeClasses(this._view, mode);
         if (this._themeMode !== mode) {
             this._themeMode = mode;
-            debugLog(`[ssd-frame-shell] theme ${this.win.get_id()} ${mode}`);
+            debugLog(`[window-tweaks] theme ${this.win.get_id()} ${mode}`);
         }
         return true;
     }
@@ -1938,7 +1938,7 @@ export class Frame {
             !this.win.minimized && !this.win.is_fullscreen()) {
             const r = this._frameRect();
             this._moveFrame(r.x, r.y - this.height);
-            debugLog(`[ssd-frame-shell] release ${this.win.get_id()} ` +
+            debugLog(`[window-tweaks] release ${this.win.get_id()} ` +
                 `y ${r.y} -> ${r.y - this.height}`);
         }
         this.destroy();
@@ -1960,7 +1960,7 @@ export class Frame {
         const r = this._frameRect();
         this._moveFrame(r.x, r.y + this.height);
         this.reserved = true;
-        debugLog(`[ssd-frame-shell] reserve ${this.win.get_id()} ` +
+        debugLog(`[window-tweaks] reserve ${this.win.get_id()} ` +
             `y ${r.y} -> ${r.y + this.height}`);
     }
 
@@ -2198,7 +2198,7 @@ export class Frame {
             const delta = newHeight - this.height;
             this.height = newHeight;
             this._invalidateDecision();
-            debugLog(`[ssd-frame-shell] scale ${this.win.get_id()} ` +
+            debugLog(`[window-tweaks] scale ${this.win.get_id()} ` +
                 `${oldScale} -> ${scale} bar=${this.height}`);
             if (this._barAbove()) {
                 const current = this._frameRect();
@@ -2234,7 +2234,7 @@ export class Frame {
             this._stylist.invalidateTitlebar();
             this._applyTitlebarStyle();
             this._applyFrameStyle();
-            debugLog(`[ssd-frame-shell] mode ${this.win.get_id()} ` +
+            debugLog(`[window-tweaks] mode ${this.win.get_id()} ` +
                 `${overlay ? 'overlay' : 'reserved'}`);
         }
 
@@ -2354,7 +2354,7 @@ export class Frame {
                 } catch (_e) {
                     // the actor is closing
                 }
-                debugLog(`[ssd-frame-shell] effect ${this.win.get_id()} ` +
+                debugLog(`[window-tweaks] effect ${this.win.get_id()} ` +
                     `${effectAttached ? 'on' : 'off'}`);
             }
         }
@@ -2374,7 +2374,7 @@ export class Frame {
                 ? this.height
                 : (decision.compactMode ? height + 2 * layoutBorder
                     : height + this.height);
-            debugLog(`[ssd-frame-shell] layout ${this.win.get_id()} ` +
+            debugLog(`[window-tweaks] layout ${this.win.get_id()} ` +
                 `${this._chromeMode} ${left},${top} ` +
                 `${outerWidth}x${outerHeight}`);
         }
@@ -2395,7 +2395,7 @@ export class Frame {
             this._contentColors, this._styleState());
         if (this._focused !== focused) {
             this._focused = focused;
-            debugLog(`[ssd-frame-shell] focus ${this.win.get_id()} ` +
+            debugLog(`[window-tweaks] focus ${this.win.get_id()} ` +
                 `${focused ? 'true' : 'false'} handle=${opacity}`);
             // A video behind a focused window should update the tint soon.
             if (focused && this._autoColors && this._view?.actor?.visible)
@@ -2638,7 +2638,7 @@ export class Frame {
             this._hoverController.closeOverlayBar(true);
         }
         if (view.actor.visible !== visible) {
-            debugLog(`[ssd-frame-shell] state ${this.win.get_id()} ` +
+            debugLog(`[window-tweaks] state ${this.win.get_id()} ` +
                 `visible=${visible} overview=${Main.overview.visible} ` +
                 `actor=${onScreen} ` +
                 `max=${win.is_maximized()} full=${win.is_fullscreen()} ` +

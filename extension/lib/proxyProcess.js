@@ -113,13 +113,13 @@ class ProxySupervisor {
 
     _spawn() {
         if (!this._upstream || this._upstream === this._display) {
-            debugLog('[ssd-frame-shell] proxy not started: ' +
+            debugLog('[window-tweaks] proxy not started: ' +
                 `invalid upstream display "${this._upstream ?? ''}"`);
             return;
         }
         const binary = proxyBinary(this._extensionPath);
         if (!binary) {
-            debugLog('[ssd-frame-shell] proxy binary not found; ' +
+            debugLog('[window-tweaks] proxy binary not found; ' +
                 'relying on an external proxy if present');
             return;
         }
@@ -136,13 +136,13 @@ class ProxySupervisor {
             this._proc = proc;
             this._readProxyOutput(proc.get_stdout_pipe());
             this._readProxyOutput(proc.get_stderr_pipe());
-            debugLog('[ssd-frame-shell] proxy started ' +
+            debugLog('[window-tweaks] proxy started ' +
                 `${binary} (${this._display} -> ${this._upstream})`);
             proc.wait_async(null, (_process, result) =>
                 this._onExit(proc, result));
             notifyProxyProcessChanged();
         } catch (e) {
-            debugLog(`[ssd-frame-shell] could not start proxy: ${e}`);
+            debugLog(`[window-tweaks] could not start proxy: ${e}`);
             this._scheduleRestart();
         }
     }
@@ -242,7 +242,7 @@ class ProxySupervisor {
             notifyProxyProcessChanged();
             return;
         }
-        debugLog('[ssd-frame-shell] proxy exited; restarting');
+        debugLog('[window-tweaks] proxy exited; restarting');
         this._scheduleRestart();
         notifyProxyProcessChanged();
     }
@@ -289,7 +289,7 @@ export class SessionProxy {
         if (this._destroyed)
             return;
         if (supervisor) {
-            debugLog('[ssd-frame-shell] proxy already running ' +
+            debugLog('[window-tweaks] proxy already running ' +
                 `(${this._display} -> ${this._upstream})`);
             supervisor.ensure();
             return;
@@ -308,6 +308,6 @@ export class SessionProxy {
      */
     destroy() {
         this._destroyed = true;
-        debugLog('[ssd-frame-shell] proxy kept alive for connected clients');
+        debugLog('[window-tweaks] proxy kept alive for connected clients');
     }
 }

@@ -189,7 +189,7 @@ export function detectSidebarPartition(pixbuf) {
 export function detectSidebarPartitionFromColumns(sampled, height) {
     const debug = message => {
         if (SAMPLE_DEBUG)
-            debugLog(`[ssd-frame-shell] partition ${message}`);
+            debugLog(`[window-tweaks] partition ${message}`);
     };
     const width = sampled.length;
     if (width < 24 || height < 1)
@@ -690,7 +690,7 @@ export function analyzeTopStripGrid(grid, partition = null) {
                     `${Math.round(family.g / family.count)},` +
                     `${Math.round(family.b / family.count)}:${count}%`;
             });
-        debugLog(`[ssd-frame-shell] sample families ${top.join(' ')} ` +
+        debugLog(`[window-tweaks] sample families ${top.join(' ')} ` +
             `coverage=${familyCoverage.toFixed(2)} ` +
             `runner=${familyRunner.toFixed(2)} ` +
             `colors=${familyCount} ` +

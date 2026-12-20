@@ -135,10 +135,10 @@ export class DragController {
             global.window_manager.emit('show-window-menu', this._win,
                 Meta.WindowMenuType.WM, rect);
         } catch (e) {
-            debugLog(`[ssd-frame-shell] menu failed: ${e}`);
+            debugLog(`[window-tweaks] menu failed: ${e}`);
             return;
         }
-        debugLog(`[ssd-frame-shell] menu ${this._win.get_id()} ` +
+        debugLog(`[window-tweaks] menu ${this._win.get_id()} ` +
             `x=${rect.x} y=${rect.y}`);
     }
 
@@ -161,7 +161,7 @@ export class DragController {
             this._win.activate(global.get_current_time());
             this._startDrag(event);
         } catch (e) {
-            debugLog(`[ssd-frame-shell] drag failed: ${e}`);
+            debugLog(`[window-tweaks] drag failed: ${e}`);
         }
         return Clutter.EVENT_STOP;
     }
@@ -245,7 +245,7 @@ export class DragController {
             this._drag.winY += height;
             this._drag.overlay = false;
             this._markReserved();
-            debugLog(`[ssd-frame-shell] reserve ${this._win.get_id()} ` +
+            debugLog(`[window-tweaks] reserve ${this._win.get_id()} ` +
                 `y ${oldY} -> ${winY} drag`);
         }
         this._moveFrame(winX, winY);
@@ -305,7 +305,7 @@ export class DragController {
             } else {
                 this._resizeFrame(rect.x, rect.y, rect.width, rect.height);
             }
-            debugLog(`[ssd-frame-shell] snap ${kind} ` +
+            debugLog(`[window-tweaks] snap ${kind} ` +
                 `${rect.x},${rect.y} ${rect.width}x${rect.height}`);
             this._snap = null;
         }

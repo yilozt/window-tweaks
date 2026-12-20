@@ -446,7 +446,7 @@ class ChromeEffect extends Clutter.Effect {
         } catch (e) {
             if (!this._pipelineError) {
                 this._pipelineError = true;
-                debugLog(`[ssd-frame-shell] chrome pipeline failed: ${e}`);
+                debugLog(`[window-tweaks] chrome pipeline failed: ${e}`);
             }
             return;
         }

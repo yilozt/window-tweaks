@@ -45,7 +45,7 @@ async function paintActor(actor, suspend = [], clip = null) {
     try {
         content = actor.paint_to_content(clip);
     } catch (e) {
-        debugLog(`[ssd-frame-shell] colour sample: paint failed: ${e}`);
+        debugLog(`[window-tweaks] colour sample: paint failed: ${e}`);
         return null;
     } finally {
         for (const state of states) {
@@ -69,7 +69,7 @@ export async function sampleWindowColor(actor, suspend = []) {
     try {
         return averagePixbuf(await compositeTextureToPixbuf(texture));
     } catch (e) {
-        debugLog(`[ssd-frame-shell] colour sample: composite failed: ${e}`);
+        debugLog(`[window-tweaks] colour sample: composite failed: ${e}`);
         return null;
     }
 }
@@ -113,7 +113,7 @@ export async function sampleWindowTop(actor, stripHeight, suspend = []) {
         return analyzeTopStrip(
             await compositeTextureToPixbuf(texture, width, height));
     } catch (e) {
-        debugLog(`[ssd-frame-shell] colour sample: composite failed: ${e}`);
+        debugLog(`[window-tweaks] colour sample: composite failed: ${e}`);
         return null;
     }
 }

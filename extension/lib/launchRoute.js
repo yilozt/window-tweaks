@@ -245,7 +245,7 @@ export class LaunchRoute {
             this._ready = false;
             this._lastProbe = 0;
             this._restore();
-            debugLog(`[ssd-frame-shell] launch check failed: ${e}`);
+            debugLog(`[window-tweaks] launch check failed: ${e}`);
             this._scheduleSocketRetry();
         }
     }
@@ -255,7 +255,7 @@ export class LaunchRoute {
             return;
         this._saved = GLib.getenv('WAYLAND_DISPLAY') ?? null;
         GLib.setenv('WAYLAND_DISPLAY', display, true);
-        debugLog(`[ssd-frame-shell] route launches -> ${display}`);
+        debugLog(`[window-tweaks] route launches -> ${display}`);
     }
 
     _restore() {
@@ -263,7 +263,7 @@ export class LaunchRoute {
             return;
         if (GLib.getenv('WAYLAND_DISPLAY') === this._display()) {
             GLib.setenv('WAYLAND_DISPLAY', this._saved, true);
-            debugLog(`[ssd-frame-shell] restore launches -> ${this._saved}`);
+            debugLog(`[window-tweaks] restore launches -> ${this._saved}`);
         }
         this._saved = null;
     }

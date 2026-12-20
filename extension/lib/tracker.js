@@ -134,7 +134,7 @@ export class FrameTracker {
         frame.applyUserStyle(this._context.userStyle);
         this._csdFrames.set(win, frame);
         this._context.windowAdded(win, frame);
-        debugLog(`[ssd-frame-shell] csd frame ${win.get_id()} ` +
+        debugLog(`[window-tweaks] csd frame ${win.get_id()} ` +
             `"${win.get_title() ?? ''}"`);
         return frame;
     }
@@ -158,7 +158,7 @@ export class FrameTracker {
                     }));
             }
         } catch (e) {
-            debugLog(`[ssd-frame-shell] ignoring app-rules: ${e}`);
+            debugLog(`[window-tweaks] ignoring app-rules: ${e}`);
         }
         const mode = this._settings.get_string('chrome-mode');
         this._config = {
@@ -216,7 +216,7 @@ export class FrameTracker {
                 this._frames.delete(win);
                 this._context.windowRemoved(win, frame);
                 frame.release();
-                debugLog(`[ssd-frame-shell] drop ${win.get_id()} rule`);
+                debugLog(`[window-tweaks] drop ${win.get_id()} rule`);
                 continue;
             }
             frame.setSettings({
@@ -335,7 +335,7 @@ export class FrameTracker {
                     this._context.layout = this._layout;
                     for (const frame of this._frames?.values() ?? [])
                         frame.setLayout(this._layout);
-                    debugLog(`[ssd-frame-shell] button-layout ` +
+                    debugLog(`[window-tweaks] button-layout ` +
                         `"${this._layout}"`);
                 });
         } catch (_e) {
@@ -350,7 +350,7 @@ export class FrameTracker {
         for (const win of global.display.list_all_windows())
             this._watch(win);
 
-        debugLog('[ssd-frame-shell] enabled');
+        debugLog('[window-tweaks] enabled');
     }
 
     /** Whether detailed diagnostics are forwarded to the journal. */
@@ -425,7 +425,7 @@ export class FrameTracker {
         this._watched.clear();
         this._seenAt.clear();
         this._skipped.clear();
-        debugLog('[ssd-frame-shell] disabled');
+        debugLog('[window-tweaks] disabled');
         setDebugLogging(false);
     }
 
@@ -461,7 +461,7 @@ export class FrameTracker {
             this._frames.delete(win);
             this._context.windowRemoved(win, frame);
             frame.release();
-            debugLog(`[ssd-frame-shell] drop ${win.get_id()} ` +
+            debugLog(`[window-tweaks] drop ${win.get_id()} ` +
                 `tag=${tag ?? 'none'}`);
         }
         const csdFrame = this._csdFrames?.get(win);
@@ -496,7 +496,7 @@ export class FrameTracker {
         const rule = this._ruleFor(win);
         if (rule?.chrome === 'none') {
             this._skipped.add(win);
-            debugLog(`[ssd-frame-shell] skip ${win.get_id()} by app rule`);
+            debugLog(`[window-tweaks] skip ${win.get_id()} by app rule`);
             return;
         }
 
@@ -550,7 +550,7 @@ export class FrameTracker {
             const seen = this._seenAt.get(win) ?? now;
             if (now - seen > TAG_TIMEOUT_US) {
                 this._skipped.add(win);
-                debugLog(`[ssd-frame-shell] skip ${win.get_id()} ` +
+                debugLog(`[window-tweaks] skip ${win.get_id()} ` +
                     'no tag after 5 s');
             }
         }

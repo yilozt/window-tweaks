@@ -42,11 +42,11 @@ export function openExtensionPrefs(uuid) {
                 try {
                     connection.call_finish(result);
                 } catch (e) {
-                    debugLog(`[ssd-frame-shell] open prefs failed: ${e}`);
+                    debugLog(`[window-tweaks] open prefs failed: ${e}`);
                 }
             });
     } catch (e) {
-        debugLog(`[ssd-frame-shell] open prefs failed: ${e}`);
+        debugLog(`[window-tweaks] open prefs failed: ${e}`);
     }
 }
 

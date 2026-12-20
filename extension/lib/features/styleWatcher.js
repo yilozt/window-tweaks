@@ -39,7 +39,7 @@ export class StyleWatcherFeature extends Feature {
         this._systemStyleReloadId = 0;
 
         ctx.systemStyle = readLibadwaitaStyle(ctx.extensionPath);
-        debugLog(`[ssd-frame-shell] libadwaita ` +
+        debugLog(`[window-tweaks] libadwaita ` +
             `radius=${ctx.systemStyle?.radius ?? 'unknown'} ` +
             `shadow=${ctx.systemStyle?.layers ?? 0} layers`);
         this._watchSystemStyle();
@@ -173,14 +173,14 @@ export class StyleWatcherFeature extends Feature {
         const ctx = this.ctx;
         const style = readLibadwaitaStyle(ctx.extensionPath);
         if (!style) {
-            debugLog('[ssd-frame-shell] libadwaita sheet unavailable; ' +
+            debugLog('[window-tweaks] libadwaita sheet unavailable; ' +
                 'keeping the cached one');
             return;
         }
         ctx.systemStyle = style;
         this._watchSystemStyle();
         ctx.config.radius = ctx.effectiveRadius();
-        debugLog(`[ssd-frame-shell] libadwaita reloaded ` +
+        debugLog(`[window-tweaks] libadwaita reloaded ` +
             `radius=${style.radius ?? 'unknown'} shadow=${style.layers} layers`);
         this._applyStyle();
     }
@@ -192,7 +192,7 @@ export class StyleWatcherFeature extends Feature {
     _logStyle() {
         const ctx = this.ctx;
         const style = ctx.userStyle;
-        debugLog(`[ssd-frame-shell] style radius=${style?.radius ?? 'default'} ` +
+        debugLog(`[window-tweaks] style radius=${style?.radius ?? 'default'} ` +
             `radii=${style?.radii?.join(',') ?? 'uniform'} ` +
             `headerbar=${style?.headerbarBg ?? 'theme'} ` +
             `accent=${ctx.accent} ` +
@@ -200,7 +200,7 @@ export class StyleWatcherFeature extends Feature {
             `backdrop-shadow=${style?.backdropShadow ? 'user' : (ctx.systemStyle?.backdropShadow ? 'libadwaita' : 'none')} ` +
             `contrast-shadow=${ctx.systemStyle?.contrastShadow ? 'yes' : 'no'} ` +
             `dialog-shadow=${ctx.systemStyle?.dialogShadow ? 'yes' : 'no'}`);
-        debugLog(`[ssd-frame-shell] controls ` +
+        debugLog(`[window-tweaks] controls ` +
             `layout="${ctx.layout}" ` +
             `spacing=${style?.controlsSpacing ?? 'default'} ` +
             `opacity=${style?.contentOpacity ?? 'default'} ` +

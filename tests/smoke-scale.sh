@@ -112,10 +112,10 @@ SSD_FRAME_TEST_EXTRA_MONITORS=$SIZE \
     die "shell start failed"
 STARTED=1
 for _ in $(seq 1 50); do
-    grep -qF '[ssd-frame-shell] enabled' "$LOG" && break
+    grep -qF '[window-tweaks] enabled' "$LOG" && break
     sleep 0.1
 done
-grep -qF '[ssd-frame-shell] enabled' "$LOG" || die "extension did not load"
+grep -qF '[window-tweaks] enabled' "$LOG" || die "extension did not load"
 
 # shellcheck disable=SC1090
 . "$STATE/env.sh"
@@ -150,7 +150,7 @@ done
 check 'the client window appeared' "$([ "$WINDOWS" = 1 ] && echo 1 || echo 0)"
 
 for _ in $(seq 1 50); do
-    grep -qF '[ssd-frame-shell] decorate' "$LOG" && break
+    grep -qF '[window-tweaks] decorate' "$LOG" && break
     sleep 0.1
 done
 check 'the unscaled monitor keeps the 37 px bar' \

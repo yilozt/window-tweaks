@@ -521,7 +521,7 @@ export class CsdRounder {
         if (!record.effect) {
             record.effect = new RoundedContentEffect();
             actor.add_effect(record.effect);
-            debugLog(`[ssd-frame-shell] csd round ${win.get_id()} ` +
+            debugLog(`[window-tweaks] csd round ${win.get_id()} ` +
                 `toolkit=${record.toolkit ?? 'unknown'} ` +
                 `radius=${Math.round(radii[0])}`);
         }
@@ -688,11 +688,11 @@ export class CsdRounder {
     _logRwcState() {
         if (this._rwcEnabled && !this._suspendedLogged) {
             this._suspendedLogged = true;
-            debugLog('[ssd-frame-shell] csd rounding deferred to ' +
+            debugLog('[window-tweaks] csd rounding deferred to ' +
                 'Rounded Window Corners');
         } else if (!this._rwcEnabled && this._suspendedLogged) {
             this._suspendedLogged = false;
-            debugLog('[ssd-frame-shell] csd rounding resumed');
+            debugLog('[window-tweaks] csd rounding resumed');
         }
     }
 }

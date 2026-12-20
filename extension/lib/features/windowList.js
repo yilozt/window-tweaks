@@ -79,7 +79,7 @@ export class WindowListFeature extends Feature {
                 `${Math.floor(GLib.get_monotonic_time() / 1000)}\n`,
                 null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null);
         } catch (e) {
-            debugLog(`[ssd-frame-shell] could not write ${path}: ${e}`);
+            debugLog(`[window-tweaks] could not write ${path}: ${e}`);
         }
     }
 
@@ -130,7 +130,7 @@ export class WindowListFeature extends Feature {
                 `${JSON.stringify(windows)}\n`, null, false,
                 Gio.FileCreateFlags.REPLACE_DESTINATION, null);
         } catch (e) {
-            debugLog(`[ssd-frame-shell] could not write ${path}: ${e}`);
+            debugLog(`[window-tweaks] could not write ${path}: ${e}`);
         }
     }
 

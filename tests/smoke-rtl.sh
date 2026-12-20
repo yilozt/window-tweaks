@@ -97,10 +97,10 @@ SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
     die "shell start failed"
 STARTED=1
 for _ in $(seq 1 50); do
-    grep -qF '[ssd-frame-shell] enabled' "$LOG" && break
+    grep -qF '[window-tweaks] enabled' "$LOG" && break
     sleep 0.1
 done
-grep -qF '[ssd-frame-shell] enabled' "$LOG" || die "extension did not load"
+grep -qF '[window-tweaks] enabled' "$LOG" || die "extension did not load"
 
 # shellcheck disable=SC1090
 . "$STATE/env.sh"
@@ -121,7 +121,7 @@ for _ in $(seq 1 100); do
 done
 check 'the client window appeared' "$([ "$WINDOWS" = 1 ] && echo 1 || echo 0)"
 for _ in $(seq 1 50); do
-    grep -qF '[ssd-frame-shell] direction' "$LOG" && break
+    grep -qF '[window-tweaks] direction' "$LOG" && break
     sleep 0.1
 done
 check 'the frame logs the RTL direction' \

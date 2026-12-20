@@ -328,7 +328,7 @@ export class ColorSampler {
         const changed = resample || key !== this._sampleKey;
         if (changed) {
             this._sampleKey = key;
-            debugLog(`[ssd-frame-shell] colours ${this.win.get_id()} ` +
+            debugLog(`[window-tweaks] colours ${this.win.get_id()} ` +
                 `${titlebarBg} ${dark ? 'dark' : 'light'} ` +
                 `rgb=${sample.color.r},${sample.color.g},${sample.color.b} ` +
                 `border=${border} fg=${titlebarFg} ` +

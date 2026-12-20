@@ -179,7 +179,7 @@ export class HoverTransparentMode extends ChromeMode {
                 mode: ctx.animationMode.EASE_OUT_QUAD,
             });
         }
-        debugLog(`[ssd-frame-shell] transparent ` +
+        debugLog(`[window-tweaks] transparent ` +
             `${ctx.win.get_id()} open${animated ? '' : ' instant'} ` +
             `y=${r.y} width=${this._overlayBarGeometry?.width ?? 0}`);
     }
@@ -200,7 +200,7 @@ export class HoverTransparentMode extends ChromeMode {
             ctx.relayout(true);
             ctx.restack?.();
             if (!immediate) {
-                debugLog(`[ssd-frame-shell] transparent ` +
+                debugLog(`[window-tweaks] transparent ` +
                     `${ctx.win.get_id()} close instant`);
             }
             return;
@@ -221,7 +221,7 @@ export class HoverTransparentMode extends ChromeMode {
                 ctx.view.titlebar.visible = false;
                 ctx.relayout(true);
                 ctx.restack?.();
-                debugLog(`[ssd-frame-shell] transparent ` +
+                debugLog(`[window-tweaks] transparent ` +
                     `${ctx.win.get_id()} close`);
             },
         });

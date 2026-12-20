@@ -203,7 +203,7 @@ export class SlidingMode extends ChromeMode {
                 mode: ctx.animationMode.EASE_OUT_QUAD,
             });
         }
-        debugLog(`[ssd-frame-shell] slide ${ctx.win.get_id()} open` +
+        debugLog(`[window-tweaks] slide ${ctx.win.get_id()} open` +
             `${animated ? '' : ' instant'} ` +
             `y=${r.y} bar=${Math.max(1, r.width)}x${ctx.height}`);
     }
@@ -226,7 +226,7 @@ export class SlidingMode extends ChromeMode {
                 view.partitionBg.translation_y = 0;
             ctx.relayout(true);
             if (!immediate) {
-                debugLog(`[ssd-frame-shell] slide ` +
+                debugLog(`[window-tweaks] slide ` +
                     `${ctx.win.get_id()} close instant`);
             }
             return;
@@ -255,7 +255,7 @@ export class SlidingMode extends ChromeMode {
                 if (ctx.view.partitionBg)
                     ctx.view.partitionBg.translation_y = 0;
                 ctx.relayout(true);
-                debugLog(`[ssd-frame-shell] slide ` +
+                debugLog(`[window-tweaks] slide ` +
                     `${ctx.win.get_id()} close`);
             },
         });

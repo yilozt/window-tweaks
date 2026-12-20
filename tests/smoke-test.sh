@@ -363,12 +363,12 @@ SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
 STARTED=1
 
 for _ in $(seq 1 50); do
-    grep -qF '[ssd-frame-shell] enabled' "$LOG" && break
+    grep -qF '[window-tweaks] enabled' "$LOG" && break
     sleep 0.1
 done
-if ! grep -qF '[ssd-frame-shell] enabled' "$LOG"; then
+if ! grep -qF '[window-tweaks] enabled' "$LOG"; then
     echo "!! the Shell frame extension did not load" >&2
-    grep -aE 'ssd-frame-shell|JS ERROR|Extension' "$LOG" | tail -n 20 >&2
+    grep -aE 'window-tweaks|JS ERROR|Extension' "$LOG" | tail -n 20 >&2
     exit 1
 fi
 
@@ -395,11 +395,11 @@ check 'the proxy tagged the toplevel ssd-frame:ssd' \
     "$([ "$TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${TAG:-none}"
 
 for _ in $(seq 1 50); do
-    grep -qF '[ssd-frame-shell] decorate' "$LOG" && break
+    grep -qF '[window-tweaks] decorate' "$LOG" && break
     sleep 0.1
 done
 check 'the Shell decorated the window' \
-    "$(grep -qF '[ssd-frame-shell] decorate' "$LOG" && echo 1 || echo 0)"
+    "$(grep -qF '[window-tweaks] decorate' "$LOG" && echo 1 || echo 0)"
 BELOW=$(field 'next((f.get("below") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
 check 'the frame sits directly above its client' \
     "$([ "$BELOW" = probe-default ] && echo 1 || echo 0)" "below=${BELOW:-none}"
@@ -525,7 +525,7 @@ check 'libadwaita supplies a dialog shadow' \
 
 # The headerbar separator and the control circles come from the installed
 # libadwaita stylesheet, so the shade is the light or the dark one.
-TITLEBAR_LINE=$(grep -F '[ssd-frame-shell] titlebar ' "$LOG" | tail -n 1)
+TITLEBAR_LINE=$(grep -F '[window-tweaks] titlebar ' "$LOG" | tail -n 1)
 check 'the titlebar draws the libadwaita headerbar shade' \
     "$(printf '%s\n' "$TITLEBAR_LINE" |
         grep -qE 'shade=rgba\(0, 0, 6, 0\.(12|36)\)' && echo 1 || echo 0)" \
@@ -553,7 +553,7 @@ check 'the light gtk.css palette is read' \
         grep -qF 'style radius=20 radii=4,6,16,20 headerbar=#7a1f1f accent=#123456 shadow=user' &&
         echo 1 || echo 0)"
 LIGHT_TITLEBAR=$(tail -n +$((MARK + 1)) "$LOG" |
-    grep -F '[ssd-frame-shell] titlebar ' | tail -n 1)
+    grep -F '[window-tweaks] titlebar ' | tail -n 1)
 check 'the titlebar takes the light gtk.css colour' \
     "$(printf '%s\n' "$LIGHT_TITLEBAR" | grep -qF 'bg=#7a1f1f' &&
         echo 1 || echo 0)" "${LIGHT_TITLEBAR##*] }"
@@ -568,7 +568,7 @@ check 'the dark gtk.css palette is read' \
         grep -qF 'style radius=20 radii=4,6,16,20 headerbar=#202020 accent=#123456 shadow=user' &&
         echo 1 || echo 0)"
 DARK_TITLEBAR=$(tail -n +$((MARK + 1)) "$LOG" |
-    grep -F '[ssd-frame-shell] titlebar ' | tail -n 1)
+    grep -F '[window-tweaks] titlebar ' | tail -n 1)
 check 'the titlebar takes the dark gtk.css colour' \
     "$(printf '%s\n' "$DARK_TITLEBAR" | grep -qF 'bg=#202020' &&
         echo 1 || echo 0)" "${DARK_TITLEBAR##*] }"
@@ -700,7 +700,7 @@ check 'high contrast raises the window rim' \
         grep -qE 'shadow [0-9]+ (focus|backdrop) ring=rgba\(255, 255, 255, 0\.3\)' &&
         echo 1 || echo 0)"
 HIGH_TITLEBAR=$(tail -n +$((MARK + 1)) "$LOG" |
-    grep -F '[ssd-frame-shell] titlebar ' | tail -n 1)
+    grep -F '[window-tweaks] titlebar ' | tail -n 1)
 check 'high contrast drops the headerbar shade for its border' \
     "$(printf '%s\n' "$HIGH_TITLEBAR" | grep -qF 'shade=none' &&
         echo 1 || echo 0)" "${HIGH_TITLEBAR##*] }"
@@ -712,7 +712,7 @@ MARK=$(wc -l < "$LOG")
 gsettings set org.gnome.desktop.a11y.interface high-contrast false
 sleep 0.4
 LIGHT_TITLEBAR=$(tail -n +$((MARK + 1)) "$LOG" |
-    grep -F '[ssd-frame-shell] titlebar ' | tail -n 1)
+    grep -F '[window-tweaks] titlebar ' | tail -n 1)
 check 'the headerbar shade returns after high contrast' \
     "$(printf '%s\n' "$LIGHT_TITLEBAR" | grep -qF 'shade=rgba(' &&
         echo 1 || echo 0)" "${LIGHT_TITLEBAR##*] }"
@@ -1182,7 +1182,7 @@ check 'only the window top edge is sampled' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q 'colours .* strip=6' && echo 1 || echo 0)"
 check 'the top strip is reduced by the shader' \
-    "$(grep -qF '[ssd-frame-shell] strip shader ready' "$LOG" &&
+    "$(grep -qF '[window-tweaks] strip shader ready' "$LOG" &&
         echo 1 || echo 0)"
 SAMPLE_FRAME_H=$(field 'next((f.get("height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
 SAMPLE_FRAME_BAR=$(field 'next((f.get("titlebar_height") for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
@@ -1208,7 +1208,7 @@ check 'the sampled frame covers the bar and the client' \
     "frame=$SAMPLE_FRAME_H window=$SAMPLE_WIN_H bar=$SAMPLE_FRAME_BAR"
 check 'the sampled titlebar draws no separator' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -F '[ssd-frame-shell] titlebar ' | grep -q 'shade=none' &&
+        grep -F '[window-tweaks] titlebar ' | grep -q 'shade=none' &&
         echo 1 || echo 0)"
 
 # The shadow layers used to be children of the frame: St paints a shadow's
@@ -2616,7 +2616,7 @@ fi
 sleep 0.5
 
 echo "== upstream selection and socket activation =="
-ORIGINAL_DISPLAY=$(sed -n 's/.*\[ssd-frame-shell\] proxy started .* (wayland-ssd -> \(.*\))$/\1/p' "$LOG" | tail -n 1)
+ORIGINAL_DISPLAY=$(sed -n 's/.*\[window-tweaks\] proxy started .* (wayland-ssd -> \(.*\))$/\1/p' "$LOG" | tail -n 1)
 [ -n "$ORIGINAL_DISPLAY" ] || ORIGINAL_DISPLAY=$(getenv WAYLAND_DISPLAY)
 
 # The listening socket is never a valid upstream: the proxy would connect to
@@ -2892,11 +2892,11 @@ check 'a client before the extension stays untagged' \
 
 gnome-extensions enable "$EXT_UUID"
 for _ in $(seq 1 50); do
-    grep -qF '[ssd-frame-shell] enabled' "$LATE_LOG" && break
+    grep -qF '[window-tweaks] enabled' "$LATE_LOG" && break
     sleep 0.1
 done
 check 'the extension can be enabled at runtime' \
-    "$(grep -qF '[ssd-frame-shell] enabled' "$LATE_LOG" && echo 1 || echo 0)"
+    "$(grep -qF '[window-tweaks] enabled' "$LATE_LOG" && echo 1 || echo 0)"
 
 WAYLAND_DISPLAY=late-proxy SSD_DECORATION_TEST_SINGLE=1 \
 SSD_DECORATION_TEST_STAY=1 setsid "$CLIENT" \
@@ -2954,12 +2954,12 @@ D_READY=$DISABLE_STATE/ssd-frame-shell-ready
 D_WINDOWS=$DISABLE_STATE/ssd-frame-windows.json
 D_SOCKET=$XDG_RUNTIME_DIR/wayland-ssd
 for _ in $(seq 1 100); do
-    grep -qF '[ssd-frame-shell] enabled' "$D_LOG" &&
+    grep -qF '[window-tweaks] enabled' "$D_LOG" &&
         "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && break
     sleep 0.1
 done
 check 'the disable test shell starts with its proxy' \
-    "$(grep -qF '[ssd-frame-shell] enabled' "$D_LOG" &&
+    "$(grep -qF '[window-tweaks] enabled' "$D_LOG" &&
         "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)"
 
 WAYLAND_DISPLAY=wayland-ssd \
@@ -3024,7 +3024,7 @@ check 'the dialog offers cancel, close and reopen choices' \
 sleep 0.5
 check 'the confirmation keeps the extension enabled while waiting' \
     "$(! tail -n +$((D_MARK + 1)) "$D_LOG" |
-        grep -qF '[ssd-frame-shell] disabled' &&
+        grep -qF '[window-tweaks] disabled' &&
         gsettings get org.gnome.shell enabled-extensions |
             grep -qF "$EXT_UUID" && echo 1 || echo 0)"
 check 'the unconfirmed disable keeps the proxy and client alive' \
@@ -3046,7 +3046,7 @@ check 'cancelling closes the dialog and keeps everything running' \
         [ "$(proxy_pid wayland-ssd)" = "$D_PROXY_BEFORE" ] &&
         kill -0 "$DISABLE_CLIENT_PID" 2>/dev/null &&
         ! tail -n +$((D_MARK + 1)) "$D_LOG" |
-            grep -qF '[ssd-frame-shell] disabled' &&
+            grep -qF '[window-tweaks] disabled' &&
         echo 1 || echo 0)"
 
 D_MARK=$(wc -l < "$D_LOG")
@@ -3063,7 +3063,7 @@ check 'the close dialog button is clickable' \
     "$(click_dialog 'Close and Disable' && echo 1 || echo 0)"
 for _ in $(seq 1 80); do
     tail -n +$((D_MARK + 1)) "$D_LOG" |
-        grep -qF '[ssd-frame-shell] disabled' && break
+        grep -qF '[window-tweaks] disabled' && break
     sleep 0.1
 done
 for _ in $(seq 1 80); do
@@ -3073,9 +3073,9 @@ for _ in $(seq 1 80); do
 done
 check 'confirming close disables the extension cleanly' \
     "$(tail -n +$((D_MARK + 1)) "$D_LOG" |
-        grep -qF '[ssd-frame-shell] disabled' &&
+        grep -qF '[window-tweaks] disabled' &&
         tail -n +$((D_MARK + 1)) "$D_LOG" |
-            grep -qF '[ssd-frame-shell] proxy stopped for disable' &&
+            grep -qF '[window-tweaks] proxy stopped for disable' &&
         echo 1 || echo 0)"
 check 'confirming close stops the proxy and removes its socket' \
     "$([ ! -S "$D_SOCKET" ] && [ -z "$(proxy_pid wayland-ssd)" ] &&
@@ -3095,7 +3095,7 @@ D_MARK=$(wc -l < "$D_LOG")
 gnome-extensions enable "$EXT_UUID"
 for _ in $(seq 1 80); do
     tail -n +$((D_MARK + 1)) "$D_LOG" |
-        grep -qF '[ssd-frame-shell] enabled' && break
+        grep -qF '[window-tweaks] enabled' && break
     sleep 0.1
 done
 for _ in $(seq 1 80); do
@@ -3149,7 +3149,7 @@ check 'the reopen dialog button is clickable' \
     "$(click_dialog 'Reopen and Disable' && echo 1 || echo 0)"
 for _ in $(seq 1 80); do
     tail -n +$((D_MARK + 1)) "$D_LOG" |
-        grep -qF '[ssd-frame-shell] disabled' && break
+        grep -qF '[window-tweaks] disabled' && break
     sleep 0.1
 done
 for _ in $(seq 1 80); do
@@ -3159,7 +3159,7 @@ for _ in $(seq 1 80); do
 done
 check 'reopen-and-disable stops the proxy for the confirmed disable' \
     "$(tail -n +$((D_MARK + 1)) "$D_LOG" |
-        grep -qF '[ssd-frame-shell] proxy stopped for disable' &&
+        grep -qF '[window-tweaks] proxy stopped for disable' &&
         tail -n +$((D_MARK + 1)) "$D_LOG" |
             grep -qF 'disable confirmed (reopen=true)' &&
         ! kill -0 "$REOPEN_OLD_PID" 2>/dev/null && echo 1 || echo 0)"

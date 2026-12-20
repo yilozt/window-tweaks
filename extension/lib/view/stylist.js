@@ -646,7 +646,7 @@ export class Stylist {
         if (this._titlebarInfo !== info) {
             this._titlebarInfo = info;
             const winId = state.winId ?? view.win?.get_id?.() ?? 0;
-            debugLog(`[ssd-frame-shell] titlebar ${winId} ${info}`);
+            debugLog(`[window-tweaks] titlebar ${winId} ${info}`);
         }
     }
 
@@ -863,7 +863,7 @@ export class Stylist {
         if (this._shadowSource !== key) {
             this._shadowSource = key;
             const winId = state.winId ?? view.win?.get_id?.() ?? 0;
-            debugLog(`[ssd-frame-shell] shadow ${winId} ` +
+            debugLog(`[window-tweaks] shadow ${winId} ` +
                 `${source} ring=${ring ?? 'none'} layers=${layerCount}`);
         }
     }

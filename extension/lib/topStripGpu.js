@@ -207,7 +207,7 @@ function logFailure(message, error) {
     if (errorLogged)
         return;
     errorLogged = true;
-    debugLog(`[ssd-frame-shell] strip shader: ${message}: ${error}`);
+    debugLog(`[window-tweaks] strip shader: ${message}: ${error}`);
 }
 
 function newPipeline(context, declarations, code) {
@@ -315,7 +315,7 @@ export async function sampleTopStripGpu(texture, actor) {
         const sample = analyzeTopStripGrid(grid, analyzed.partition);
         if (sample && !readyLogged) {
             readyLogged = true;
-            debugLog('[ssd-frame-shell] strip shader ready');
+            debugLog('[window-tweaks] strip shader ready');
         }
         return sample;
     } catch (e) {

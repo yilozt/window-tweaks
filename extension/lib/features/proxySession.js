@@ -37,7 +37,7 @@ export class ProxySessionFeature extends Feature {
             // The confirmed disable stops the proxy, closing every SSD
             // client connected to it, so the lifecycle stays clean.
             stopSessionProxy();
-            debugLog('[ssd-frame-shell] proxy stopped for disable');
+            debugLog('[window-tweaks] proxy stopped for disable');
         } else {
             // A bypassing disable only detaches: the proxy owns the open
             // Wayland connections and stays alive for this Shell session.

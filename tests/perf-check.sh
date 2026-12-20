@@ -268,10 +268,10 @@ run_variant() {
             }
 
         for _ in $(seq 1 100); do
-            grep -qF '[ssd-frame-shell] enabled' "$log" && break
+            grep -qF '[window-tweaks] enabled' "$log" && break
             sleep 0.1
         done
-        if ! grep -qF '[ssd-frame-shell] enabled' "$log"; then
+        if ! grep -qF '[window-tweaks] enabled' "$log"; then
             echo "!! extension did not load for $label" >&2
             tail -n 20 "$log" >&2 || true
             exit 1
@@ -309,8 +309,8 @@ run_variant() {
 
         for _ in $(seq 1 150); do
             local ssd_count csd_count
-            ssd_count=$(grep -acF '[ssd-frame-shell] decorate' "$log" || true)
-            csd_count=$(grep -acF '[ssd-frame-shell] csd round' "$log" || true)
+            ssd_count=$(grep -acF '[window-tweaks] decorate' "$log" || true)
+            csd_count=$(grep -acF '[window-tweaks] csd round' "$log" || true)
             if [ "$ssd_count" -ge "$SSD_CLIENTS" ] &&
                 [ "$csd_count" -ge "$CSD_CLIENTS" ]; then
                 break
@@ -320,8 +320,8 @@ run_variant() {
         sleep 3
 
         local ssd_count csd_count
-        ssd_count=$(grep -acF '[ssd-frame-shell] decorate' "$log" || true)
-        csd_count=$(grep -acF '[ssd-frame-shell] csd round' "$log" || true)
+        ssd_count=$(grep -acF '[window-tweaks] decorate' "$log" || true)
+        csd_count=$(grep -acF '[window-tweaks] csd round' "$log" || true)
         if [ "$ssd_count" -lt "$SSD_CLIENTS" ] ||
             [ "$csd_count" -lt "$CSD_CLIENTS" ]; then
             echo "!! $label: expected $SSD_CLIENTS SSD + $CSD_CLIENTS CSD," \

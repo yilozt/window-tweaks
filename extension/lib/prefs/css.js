@@ -9,24 +9,25 @@ const PREFS_CSS = `
     margin: 0;
 }
 .wt-mode-card {
-    background-color: #292929;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: @card_bg_color;
+    border: 1px solid alpha(@window_fg_color, 0.10);
     border-radius: 12px;
 }
 .wt-preview-pane {
-    background-color: #171717;
+    background-color: @window_bg_color;
     border-radius: 11px 0 0 11px;
-    border-right: 1px solid rgba(255, 255, 255, 0.07);
+    border-right: 1px solid alpha(@window_fg_color, 0.08);
     padding: 10px 12px 8px 12px;
 }
 .wt-caption-title {
     font-size: 11.5px;
     font-weight: 700;
-    color: #f1f1f1;
+    color: @window_fg_color;
 }
 .wt-caption-desc {
     font-size: 10.5px;
-    color: #9e9e9e;
+    color: @window_fg_color;
+    opacity: 0.65;
 }
 `;
 

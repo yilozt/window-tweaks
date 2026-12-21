@@ -194,8 +194,16 @@ check('the always preview draws a titlebar strip', alwaysShot && borderShot
     ? pixelAt(alwaysShot, 140, 45).r > pixelAt(borderShot, 140, 45).r
     : false);
 check('the border preview draws the slim three-dot titlebar', borderShot
-    ? pixelAt(borderShot, 160, 24).r < 120
+    ? pixelAt(borderShot, 160, 32).r < 120 &&
+        pixelAt(borderShot, 160, 45).r > 200
     : false);
+const darkAlwaysShot = renderPreview('always', true);
+check('the light preview uses a light window', alwaysShot && darkAlwaysShot
+    ? pixelAt(alwaysShot, 160, 90).r > 200 &&
+        pixelAt(darkAlwaysShot, 160, 90).r < 100
+    : false);
+check('the preview follows the light and dark colour schemes',
+    checksum(alwaysShot) !== checksum(darkAlwaysShot));
 const lowMetrics = renderPreview('always', false,
     {titlebarHeight: 24, radius: 2});
 const highMetrics = renderPreview('always', false,
@@ -220,9 +228,13 @@ function renderCsd(options = {}) {
 const csdRounded = renderCsd({radius: 15, shadow: true, enabled: true});
 const csdSquare = renderCsd({radius: 15, shadow: true, enabled: false});
 const csdNoShadow = renderCsd({radius: 15, shadow: false, enabled: true});
+const csdDark = renderCsd({radius: 15, shadow: true, enabled: true,
+    dark: true});
 check('the CSD preview draws every option state',
     checksum(csdRounded) !== checksum(csdSquare) &&
     checksum(csdRounded) !== checksum(csdNoShadow));
+check('the CSD preview follows the light and dark colour schemes',
+    checksum(csdRounded) !== checksum(csdDark));
 
 const height = find(window, 'ssd-prefs-titlebar-height');
 const heightDetail = find(window, 'ssd-prefs-titlebar-height-detail');

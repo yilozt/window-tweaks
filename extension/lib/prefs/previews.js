@@ -12,10 +12,24 @@ import Gtk from 'gi://Gtk?version=4.0';
 // Colours for the mode preview, in cairo components. They only have to read
 // as a light or dark window; the real chrome takes its palette from
 // libadwaita.
-// The mode preview is a fixed dark thumbnail of a window, matching the
-// preferences mock regardless of the app's light or dark colour scheme.
 const PREVIEW_PALETTES = {
     light: {
+        stage: [242 / 255, 242 / 255, 243 / 255, 1],
+        stageDot: [0, 0, 0, 0.06],
+        stageBorder: [0, 0, 0, 0.05],
+        content: [248 / 255, 248 / 255, 249 / 255, 1],
+        titlebar: [1, 1, 1, 1],
+        text: [0.08, 0.08, 0.09, 1],
+        outline: [0, 0, 0, 0.18],
+        hairline: [0, 0, 0, 0.10],
+        shadow: [0, 0, 0, 0.22],
+        circle: [170 / 255, 170 / 255, 174 / 255, 1],
+        pointerFill: [1, 1, 1, 1],
+        pointerStroke: [0.12, 0.12, 0.13, 1],
+        pill: [1, 1, 1, 0.96],
+        pillShadow: [0, 0, 0, 0.18],
+    },
+    dark: {
         stage: [27 / 255, 27 / 255, 27 / 255, 1],
         stageDot: [1, 1, 1, 0.07],
         stageBorder: [1, 1, 1, 0.05],
@@ -28,9 +42,10 @@ const PREVIEW_PALETTES = {
         circle: [210 / 255, 210 / 255, 210 / 255, 1],
         pointerFill: [0.96, 0.96, 0.96, 1],
         pointerStroke: [0.07, 0.07, 0.07, 1],
+        pill: [58 / 255, 58 / 255, 58 / 255, 0.96],
+        pillShadow: [0, 0, 0, 0.35],
     },
 };
-PREVIEW_PALETTES.dark = PREVIEW_PALETTES.light;
 
 const ICONS_DIR = (() => {
     try {
@@ -257,12 +272,12 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
         const controlsWidth = Math.round(winWidth * 0.29);
         const drawPill = (pillX, pillW) => {
             cr.save();
-            setColourAlpha(cr, [0, 0, 0, 1], 0.35);
+            setColour(cr, palette.pillShadow);
             roundedPath(cr, pillX + 1, pillY + 2, pillW, pillHeight,
                 pillRadius);
             cr.fill();
             cr.restore();
-            setColourAlpha(cr, [58 / 255, 58 / 255, 58 / 255, 1], 0.96);
+            setColour(cr, palette.pill);
             roundedPath(cr, pillX, pillY, pillW, pillHeight, pillRadius);
             cr.fill();
             roundedPath(cr, pillX + 0.5, pillY + 0.5, pillW - 1,

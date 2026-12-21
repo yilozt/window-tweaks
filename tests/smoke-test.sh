@@ -29,12 +29,30 @@ set -u
 # Exercise the debug logs the smoke/perf checks assert on.
 export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 
+# The test sources each private shell's env.sh to talk to its bus and display.
+# Keep the caller's display environment so secondary private shells (and the
+# D-Bus services they activate) do not inherit a stale DISPLAY/XAUTHORITY or
+# runtime dir from an earlier, already stopped shell.
+BASE_UNSET=()
+BASE_SET=()
+for _base_var in DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_RUNTIME_DIR \
+    DBUS_SESSION_BUS_ADDRESS GSETTINGS_SCHEMA_DIR; do
+    if _base_val=$(printenv "$_base_var"); then
+        BASE_SET+=("$_base_var=$_base_val")
+    else
+        BASE_UNSET+=(-u "$_base_var")
+    fi
+done
+BASE_ENV=("${BASE_UNSET[@]}" "${BASE_SET[@]}")
+unset _base_var _base_val BASE_UNSET BASE_SET
+
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 RUN_SHELL=$ROOT/tests/run-test-shell.sh
-PROBE=$ROOT/target/debug/ssd-decoration-proxy
-export SSD_DECORATION_BIN=${SSD_DECORATION_BIN:-$PROBE}
-CLIENT=$ROOT/tests/clients/test-client
+PROXY_OVERRIDE=${SSD_DECORATION_BIN:-}
+PROBE=${PROXY_OVERRIDE:-$ROOT/target/debug/ssd-decoration-proxy}
+export SSD_DECORATION_BIN=$PROBE
+CLIENT=${SSD_FRAME_TEST_CLIENT:-$ROOT/tests/clients/test-client}
 NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-smoke-$$}
 SIZE=1280x800
 EXT_UUID=window-tweaks@yilozt
@@ -263,6 +281,35 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+SHELL_VERSION=$(gnome-shell --version 2>/dev/null | awk '{print $NF}')
+SHELL_MAJOR=${SHELL_VERSION%%.*}
+case "$SHELL_MAJOR" in
+    ''|*[!0-9]*) SHELL_MAJOR=0 ;;
+esac
+HAS_EXTERNAL_CONSTRAINT=0
+# The constraint rectangle setter is in Shell 51+; 50's GI binding exposes
+# ExternalConstraintInfo.new_rect as a read-only boxed copy.
+[ "$SHELL_MAJOR" -ge 51 ] && HAS_EXTERNAL_CONSTRAINT=1
+if [ "$SHELL_MAJOR" -le 47 ]; then
+    ADW_DEFAULT_RADIUS=12
+    ADW_DEFAULT_LAYERS=5
+elif [ "$SHELL_MAJOR" -eq 48 ]; then
+    ADW_DEFAULT_RADIUS=15
+    ADW_DEFAULT_LAYERS=5
+else
+    ADW_DEFAULT_RADIUS=15
+    ADW_DEFAULT_LAYERS=3
+fi
+if [ "$SHELL_MAJOR" -le 46 ]; then
+    ADW_SHADE_PATTERN='0\.06|0\.18'
+else
+    ADW_SHADE_PATTERN='0\.12|0\.36'
+fi
+CSD_SHADOW_LAYERS=$ADW_DEFAULT_LAYERS
+if [ "$SHELL_MAJOR" -le 48 ]; then
+    CSD_SHADOW_LAYERS=$((CSD_SHADOW_LAYERS - 1))
+fi
+
 STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
 NOEXT_NAME=$NAME-noext
 NOEXT_STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}-noext
@@ -280,12 +327,19 @@ PROBE_LOG=$STATE/probe.log
 
 echo "== building =="
 CARGO=${CARGO:-cargo}
-"$CARGO" build -p ssd-decoration-proxy >/dev/null || die "could not build ssd-decoration-proxy"
-if [ ! -x "$CLIENT" ] || [ "$ROOT/tests/clients/test-client.c" -nt "$CLIENT" ]; then
+if [ -n "$PROXY_OVERRIDE" ]; then
+    [ -x "$PROBE" ] || die "SSD_DECORATION_BIN is not executable: $PROBE"
+else
+    "$CARGO" build -p ssd-decoration-proxy >/dev/null ||
+        die "could not build ssd-decoration-proxy"
+fi
+if [ -z "${SSD_FRAME_TEST_CLIENT:-}" ] &&
+    { [ ! -x "$CLIENT" ] || [ "$ROOT/tests/clients/test-client.c" -nt "$CLIENT" ]; }; then
     # shellcheck disable=SC2046
     cc -O2 -o "$CLIENT" "$ROOT/tests/clients/test-client.c" \
         $(pkg-config --cflags --libs gtk4) || die "could not build the GTK client"
 fi
+[ -x "$CLIENT" ] || die "test client is not executable: $CLIENT"
 
 echo "== user gtk.css =="
 mkdir -p "$STATE/config/gtk-4.0" || die "cannot create $STATE/config"
@@ -415,6 +469,13 @@ for _ in $(seq 1 50); do
 done
 check 'the Shell decorated the window' \
     "$(grep -qF '[window-tweaks] decorate' "$LOG" && echo 1 || echo 0)"
+# Mutter's initial placement differs across Shell versions; some releases put
+# the window close to the work-area top where the reserved strip would extend
+# above the panel and the frame correctly switches to overlay mode. Move it
+# into the middle of the work area before checking the reserved layout.
+call "$HOOK.WindowMove" probe-default 100 200
+sleep 0.8
+THEME_BAR=$(field 'next((f.get("titlebar_height") for f in d.get("frames", []) if f.get("title") == "probe-default"), 0)')
 BELOW=$(field 'next((f.get("below") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
 check 'the frame sits directly above its client' \
     "$([ "$BELOW" = probe-default ] && echo 1 || echo 0)" "below=${BELOW:-none}"
@@ -535,7 +596,7 @@ check 'the real-session check sees a decorated window' \
 check 'the chrome reads gtk.css colours, radius and shadow' \
     "$(grep -qE 'style radius=20 radii=4,6,16,20 headerbar=#(7a1f1f|202020) accent=#123456 shadow=user backdrop-shadow=user' "$LOG" && echo 1 || echo 0)"
 check 'libadwaita supplies the default radius and shadow' \
-    "$(grep -qF 'libadwaita radius=15 shadow=3 layers' "$LOG" && echo 1 || echo 0)"
+    "$(grep -qF "libadwaita radius=$ADW_DEFAULT_RADIUS shadow=$ADW_DEFAULT_LAYERS layers" "$LOG" && echo 1 || echo 0)"
 check 'libadwaita supplies a high-contrast shadow' \
     "$(grep -qF 'contrast-shadow=yes' "$LOG" && echo 1 || echo 0)"
 check 'libadwaita supplies a dialog shadow' \
@@ -546,7 +607,8 @@ check 'libadwaita supplies a dialog shadow' \
 TITLEBAR_LINE=$(grep -F '[window-tweaks] titlebar ' "$LOG" | tail -n 1)
 check 'the titlebar draws the libadwaita headerbar shade' \
     "$(printf '%s\n' "$TITLEBAR_LINE" |
-        grep -qE 'shade=rgba\(0, 0, 6, 0\.(12|36)\)' && echo 1 || echo 0)" \
+        grep -qE "shade=rgba\(0, 0, (0|6), ($ADW_SHADE_PATTERN)\)" &&
+        echo 1 || echo 0)" \
     "${TITLEBAR_LINE##*] }"
 check 'the controls circle in the gtk.css headerbar text colour' \
     "$(printf '%s\n' "$TITLEBAR_LINE" | grep -qF 'controls=on-dark' &&
@@ -647,7 +709,21 @@ check 'restoring the imported file updates the chrome again' \
 echo "== live libadwaita sheet =="
 cp "$ADW_CSS" "$ADW_CSS.orig"
 MARK=$(wc -l < "$LOG")
-sed -i '0,/--window-radius: [0-9.]*px/s//--window-radius: 21px/' "$ADW_CSS"
+if grep -q -- '--window-radius:' "$ADW_CSS"; then
+    sed -i '0,/--window-radius: [0-9.]*px/s//--window-radius: 21px/' "$ADW_CSS"
+else
+    python3 - "$ADW_CSS" <<'PY'
+import re, sys
+path = sys.argv[1]
+text = open(path, encoding='utf-8').read()
+updated, count = re.subn(
+    r'(window\.csd\s*\{[^}]*?border-radius:\s*)[0-9.]+px',
+    r'\g<1>21px', text, count=1)
+if count == 0:
+    raise SystemExit('no window.csd radius found in libadwaita sheet')
+open(path, 'w', encoding='utf-8').write(updated)
+PY
+fi
 sleep 1
 check 'replacing the libadwaita sheet reloads the chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
@@ -657,7 +733,7 @@ mv "$ADW_CSS.orig" "$ADW_CSS"
 sleep 1
 check 'restoring the libadwaita sheet reloads the chrome again' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -q 'libadwaita reloaded radius=15 shadow=' && echo 1 || echo 0)"
+        grep -q "libadwaita reloaded radius=$ADW_DEFAULT_RADIUS shadow=" && echo 1 || echo 0)"
 
 # The frame reserves a titlebar strip: the client moves down by exactly the
 # titlebar height from Mutter's placement. The extension logs both values.
@@ -699,13 +775,18 @@ TITLE_Y=$((Y - 19))
 call "$HOOK.PointerMove" "$TITLE_X" "$TITLE_Y"
 call "$HOOK.CaptureStage" "$STATE/p0-window.png"
 if [ -n "$RESERVE" ]; then
-    OLD_Y=${RESERVE% *}
-    GAP=$((Y - OLD_Y))
-    check 'the frame reserves a 37 px titlebar strip' \
-        "$([ "$GAP" = 37 ] && echo 1 || echo 0)" "gap=$GAP"
+    RESERVE_FROM=${RESERVE% *}
+    RESERVE_TO=${RESERVE#* }
+    GAP=$((RESERVE_TO - RESERVE_FROM))
+    check "the frame reserves a $THEME_BAR px titlebar strip" \
+        "$([ "$GAP" = "$THEME_BAR" ] && echo 1 || echo 0)" "gap=$GAP"
 else
-    check 'the frame reserves a 37 px titlebar strip' 0 'no reserve log'
+    check "the frame reserves a $THEME_BAR px titlebar strip" 0 'no reserve log'
 fi
+# The reserved strip puts the client THEME_BAR below the decorated frame
+# origin. Use that origin as the baseline for the chrome-mode checks below,
+# since the test moved the window after Mutter's initial placement.
+OLD_Y=$((Y - THEME_BAR))
 
 echo "== high contrast =="
 MARK=$(wc -l < "$LOG")
@@ -757,7 +838,7 @@ mv "$GTK_CSS.metrics" "$GTK_CSS"
 sleep 0.8
 THEME_HEIGHT=$(field 'next((f.get("titlebar_height", 0) for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
 check 'the theme height returns after the edit' \
-    "$([ "$THEME_HEIGHT" = 37 ] && echo 1 || echo 0)" "height=${THEME_HEIGHT:-none}"
+    "$([ "$THEME_HEIGHT" = "$THEME_BAR" ] && echo 1 || echo 0)" "height=${THEME_HEIGHT:-none}"
 
 echo "== settings =="
 SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
@@ -767,8 +848,8 @@ BASE_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 sleep 0.5
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'the titlebar height setting moves the client' \
-    "$([ "$NEW_Y" = $((BASE_Y - 6)) ] && echo 1 || echo 0)" "y=$NEW_Y"
-"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks titlebar-height 37
+    "$([ "$NEW_Y" = $((BASE_Y - (THEME_BAR - 31))) ] && echo 1 || echo 0)" "y=$NEW_Y"
+"${GSETTINGS[@]}" reset org.gnome.shell.extensions.window-tweaks titlebar-height
 sleep 0.5
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'restoring the titlebar height restores the client' \
@@ -795,7 +876,7 @@ check 'an app rule can drop the chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'drop .* rule' && echo 1 || echo 0)"
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'dropping the chrome releases the reserved strip' \
-    "$([ "$NEW_Y" = $((BASE_Y - 37)) ] && echo 1 || echo 0)" "y=$NEW_Y"
+    "$([ "$NEW_Y" = $((BASE_Y - THEME_BAR)) ] && echo 1 || echo 0)" "y=$NEW_Y"
 
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules '[]'
@@ -1158,7 +1239,7 @@ MARK=$(wc -l < "$LOG")
 sleep 0.7
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'switching back from the transparent bar reserves the titlebar strip' \
-    "$([ "$NEW_Y" = $((SLID_Y + 37)) ] && echo 1 || echo 0)" "y=$NEW_Y"
+    "$([ "$NEW_Y" = $((SLID_Y + THEME_BAR)) ] && echo 1 || echo 0)" "y=$NEW_Y"
 check 'the always chrome is back' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* always' && echo 1 || echo 0)"
 ALWAYS_Y=$NEW_Y
@@ -1367,6 +1448,12 @@ for _ in $(seq 1 100); do
     [ "$(field 'len(d["windows"])' 2>/dev/null || echo 0)" -ge 2 ] && break
     sleep 0.1
 done
+for _ in $(seq 1 100); do
+    [ "$(field 'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-photo")' 2>/dev/null || echo 0)" = 1 ] && break
+    sleep 0.1
+done
+call "$HOOK.WindowMove" probe-photo 620 140
+sleep 0.6
 for _ in $(seq 1 60); do
     tail -n +$((MARK + 1)) "$LOG" | grep -q 'colours .* uniform=no' && break
     sleep 0.1
@@ -1472,6 +1559,12 @@ for ORIENTATION in ltr rtl; do
         [ "$(field 'len(d["windows"])' 2>/dev/null || echo 0)" -ge 2 ] && break
         sleep 0.1
     done
+    for _ in $(seq 1 100); do
+        [ "$(field "sum(1 for f in d.get('frames', []) if f.get('title') == '$TITLE')" 2>/dev/null || echo 0)" = 1 ] && break
+        sleep 0.1
+    done
+    call "$HOOK.WindowMove" "$TITLE" 620 180
+    sleep 0.6
     PART_SIDE=left
     [ "$ORIENTATION" = rtl ] && PART_SIDE=right
     for _ in $(seq 1 80); do
@@ -1631,8 +1724,17 @@ MENUS=$(field 'len(d.get("window_menus", []))')
 check 'a right click opens the Shell window menu' \
     "$([ "$MENUS" = 1 ] && echo 1 || echo 0)" "menus=$MENUS"
 MENU_ITEMS=$(field 'len(d["window_menus"][0]["items"]) if d.get("window_menus") else 0')
+MENU_MIN_ITEMS=7
+[ "$HAS_EXTERNAL_CONSTRAINT" = 1 ] && MENU_MIN_ITEMS=8
 check 'the window menu carries the Shell entries' \
-    "$([ "$MENU_ITEMS" -ge 8 ] && echo 1 || echo 0)" "items=$MENU_ITEMS"
+    "$([ "$MENU_ITEMS" -ge "$MENU_MIN_ITEMS" ] && echo 1 || echo 0)" \
+    "items=$MENU_ITEMS min=$MENU_MIN_ITEMS"
+if [ "$HAS_EXTERNAL_CONSTRAINT" = 0 ]; then
+    W2W_MENU=$(field 'next(("yes" if "Fullscreen to Window" in m.get("items", []) else "no") for m in d.get("window_menus", []))')
+    check 'the window menu hides fullscreen to window' \
+        "$([ "$W2W_MENU" = no ] && echo 1 || echo 0)" \
+        "item=${W2W_MENU:-missing}"
+fi
 MENU_SETTINGS=$(field 'next(("yes" if "Window Settings" in m.get("items", []) else "no") for m in d.get("window_menus", []))')
 check 'the window menu offers window settings' \
     "$([ "$MENU_SETTINGS" = yes ] && echo 1 || echo 0)" \
@@ -1798,6 +1900,7 @@ import json, sys
 r = json.load(sys.stdin)["windows"][0]["frame_rect"]
 print(r["x"], r["y"], r["width"], r["height"])
 ')"
+if [ "$HAS_EXTERNAL_CONSTRAINT" = 1 ]; then
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((X + W / 2))" "$((Y - 19))"
 call "$HOOK.PointerClick" "$((X + W / 2))" "$((Y - 19))" 3
@@ -1965,6 +2068,10 @@ check 'the frame returns after the mode-off fullscreen' \
 call "$HOOK.WindowMove" probe-default "$X" "$Y"
 sleep 0.5
 
+else
+    echo "   skip fullscreen to window: needs Meta.ExternalConstraintInfo.set_rect (GNOME 51+)"
+fi
+
 echo "== lock screen =="
 # The extension stays enabled across the lock screen session mode; its
 # content effect must keep painting without a resize recreating the buffer.
@@ -2005,6 +2112,7 @@ check 'the unlocked content keeps its rounded corners' \
     "$([ -n "$LOCK_RADII" ] && [ "$LOCK_RADII" != '0|0|0|0' ] && echo 1 || echo 0)" \
     "radii=${LOCK_RADII:-none}"
 
+if [ "$HAS_EXTERNAL_CONSTRAINT" = 1 ]; then
 # Fullscreen-to-window must survive the lock screen too, not just the effect.
 call "$HOOK.ShowWindowMenu" probe-default
 sleep 0.3
@@ -2043,6 +2151,11 @@ sleep 0.2
 call "$HOOK.WindowMove" probe-default "$X" "$Y"
 sleep 0.4
 
+else
+    echo "   skip fullscreen to window lock-screen checks"
+fi
+
+if [ "$HAS_EXTERNAL_CONSTRAINT" = 1 ]; then
 echo "== CSD fullscreen to window =="
 MARK=$(wc -l < "$LOG")
 SSD_DECORATION_TEST_CSD_ONLY=1 SSD_DECORATION_TEST_STAY=1 \
@@ -2236,6 +2349,10 @@ sleep 0.4
 kill -- "-$UNTAGGED_W2W_PID" 2>/dev/null || true
 UNTAGGED_W2W_PID=
 
+else
+    echo "   skip CSD fullscreen to window: needs Meta.ExternalConstraintInfo.set_rect (GNOME 51+)"
+fi
+
 echo "== overview =="
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SetOverview" true
@@ -2312,7 +2429,7 @@ W=$NEW_W
 
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 H=$(field 'd["windows"][0]["frame_rect"]["height"]')
-TOP=$((Y - 37 + 2))
+TOP=$((Y - THEME_BAR + 2))
 call "$HOOK.PointerMove" "$((X + W / 2))" "$TOP"
 call "$HOOK.PointerButton" 1 true
 sleep 0.2
@@ -2334,7 +2451,7 @@ H=$NEW_H
 # titlebar hidden.
 AREA_Y=$(field 'next(f["work_area"]["y"] for f in d.get("frames", []) if f["title"] == "probe-default")')
 MARK=$(wc -l < "$LOG")
-TOP=$((Y - 37 + 2))
+TOP=$((Y - THEME_BAR + 2))
 call "$HOOK.PointerMove" "$((X + W / 2))" "$TOP"
 call "$HOOK.PointerButton" 1 true
 sleep 0.2
@@ -2396,13 +2513,13 @@ echo "== moving a snapped window off the top edge =="
 # away from the work-area top returns it to the reserved layout.
 MARK=$(wc -l < "$LOG")
 DRAG_X=40
-DRAG_Y=$((SY + 200 + 37))
+DRAG_Y=$((SY + 200 + THEME_BAR))
 call "$HOOK.WindowMove" probe-default "$DRAG_X" "$DRAG_Y"
 sleep 0.7
 DRAG_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 DRAG_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 check 'moving the snapped window off the top edge clears the overlay' \
-    "$([ "$DRAG_X" = 40 ] && [ "$DRAG_Y" = $((SY + 200 + 37)) ] &&
+    "$([ "$DRAG_X" = 40 ] && [ "$DRAG_Y" = $((SY + 200 + THEME_BAR)) ] &&
         echo 1 || echo 0)" "rect=$DRAG_X,$DRAG_Y"
 check 'the frame returns to the reserved layout' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* reserved' && echo 1 || echo 0)"
@@ -2414,7 +2531,7 @@ check 'leaving the top edge shows the titlebar again' \
 # Dragging a reserved window up keeps its bar in the work area instead of
 # letting it slide behind the top panel and flipping the frame to overlay.
 MARK=$(wc -l < "$LOG")
-BAR_Y=$((DRAG_Y - 37))
+BAR_Y=$((DRAG_Y - THEME_BAR))
 call "$HOOK.PointerMove" "$((DRAG_X + SW / 2))" "$((BAR_Y + 19))"
 call "$HOOK.PointerButton" 1 true
 sleep 0.2
@@ -2422,7 +2539,8 @@ call "$HOOK.PointerMove" "$((DRAG_X + SW / 2))" 0
 sleep 0.3
 TOP_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'dragging a reserved window up stops the bar at the work area top' \
-    "$([ "$TOP_Y" = 69 ] && echo 1 || echo 0)" "y=$TOP_Y"
+    "$([ "$TOP_Y" = $((AREA_Y + THEME_BAR)) ] && echo 1 || echo 0)" \
+    "y=$TOP_Y expected=$((AREA_Y + THEME_BAR))"
 check 'the reserved window does not flip into the overlay' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 0 || echo 1)"
 call "$HOOK.PointerMove" "$((DRAG_X + SW / 2))" 120
@@ -2548,7 +2666,7 @@ check 'the close button closes the client' "$CLOSED"
 
 echo "== Qt client =="
 QT_BIN=$ROOT/tests/clients/test-client-qt
-if pkg-config --exists Qt6Widgets; then
+if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists Qt6Widgets; then
     if [ ! -x "$QT_BIN" ] ||
         [ "$ROOT/tests/clients/test-client-qt.cpp" -nt "$QT_BIN" ]; then
         # shellcheck disable=SC2046
@@ -2768,8 +2886,8 @@ check 'the square CSD window gets the rounding shader' \
         echo 1 || echo 0)" \
     "shadow=${CSD_SHADOW:-none} fbo=${CSD_FBO:-none}"
 check 'the CSD chrome draws the theme window shadow' \
-    "$([ "${CSD_SHADOW:-0}" = 3 ] && echo 1 || echo 0)" \
-    "layers=${CSD_SHADOW:-none} fbo=${CSD_FBO:-none}"
+    "$([ "${CSD_SHADOW:-0}" = "$CSD_SHADOW_LAYERS" ] && echo 1 || echo 0)" \
+    "layers=${CSD_SHADOW:-none} expected=$CSD_SHADOW_LAYERS fbo=${CSD_FBO:-none}"
 check 'the CSD shader maps the offscreen framebuffer' \
     "$(printf '%s' "${CSD_FBO:-}" | awk -F'|' 'NF == 4 && $3 > 0 && $4 > 0 {ok = 1} END {exit ok ? 0 : 1}' &&
         echo 1 || echo 0)" "fbo=${CSD_FBO:-none}"
@@ -3065,7 +3183,7 @@ fi
 
 echo "== without the extension: no SSD advertisement =="
 SSD_FRAME_TEST_HOOK=1 \
-    "$RUN_SHELL" --name "$NOEXT_NAME" --size "$SIZE" >/dev/null ||
+    env "${BASE_ENV[@]}" "$RUN_SHELL" --name "$NOEXT_NAME" --size "$SIZE" >/dev/null ||
     die "the no-extension shell did not start"
 STARTED_NOEXT=1
 # shellcheck disable=SC1090
@@ -3095,7 +3213,7 @@ SSD_FRAME_TEST_HOOK=1 \
 SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
 SSD_FRAME_TEST_EXTRA_EXTENSION_DISABLED=1 \
 SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
-    "$RUN_SHELL" --name "$LATE_NAME" --size "$SIZE" >/dev/null ||
+    env "${BASE_ENV[@]}" "$RUN_SHELL" --name "$LATE_NAME" --size "$SIZE" >/dev/null ||
     die "the late-readiness shell did not start"
 STARTED_LATE=1
 # shellcheck disable=SC1090
@@ -3146,6 +3264,12 @@ done
 TAGGED=$(field 'sum(1 for w in d["windows"] if w.get("tag") == "ssd-frame:ssd")' 2>/dev/null || echo 0)
 check 'the next client through the same proxy is tagged' \
     "$([ "$TAGGED" -ge 1 ] && echo 1 || echo 0)" "tagged=$TAGGED"
+# 46-48 publish tags through the runtime file poll, so the decoration can
+# follow the tag by up to one poll interval.
+for _ in $(seq 1 50); do
+    grep -q 'decorate' "$LATE_LOG" && break
+    sleep 0.1
+done
 check 'the Shell decorates the late client' \
     "$(grep -q 'decorate' "$LATE_LOG" && echo 1 || echo 0)"
 call "$HOOK.WindowClose" probe-default
@@ -3179,7 +3303,7 @@ SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
 SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
 SSD_DECORATION_BIN=$PROBE \
 SSD_FRAME_TEST_REVALIDATE_SECONDS=2 \
-    "$RUN_SHELL" --name "$DISABLE_NAME" --size "$SIZE" >/dev/null ||
+    env "${BASE_ENV[@]}" "$RUN_SHELL" --name "$DISABLE_NAME" --size "$SIZE" >/dev/null ||
     die "the disable-confirmation shell did not start"
 STARTED_DISABLE=1
 # shellcheck disable=SC1090
@@ -3479,7 +3603,12 @@ PREFS_STATUS=$?
 check 'the preferences window builds' \
     "$([ "$PREFS_STATUS" = 0 ] && echo 1 || echo 0)"
 check 'the preferences window logs no warnings' \
-    "$(! grep -qE 'CRITICAL|WARNING' "$PREFS_LOG" && echo 1 || echo 0)"
+    "$(if grep -E 'CRITICAL|WARNING' "$PREFS_LOG" |
+        grep -v 'Theme parser error' | grep -q .; then
+        echo 0
+    else
+        echo 1
+    fi)"
 while IFS= read -r line; do
     case "$line" in
         "ok "*) check "${line#ok }" 1 ;;

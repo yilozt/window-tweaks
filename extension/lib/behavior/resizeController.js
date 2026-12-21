@@ -6,6 +6,7 @@
 // cannot replace the grabbed size with the monitor.
 
 import {beginGrabOp} from '../compat/shell.js';
+import {supportsExternalConstraint} from '../compat/window.js';
 import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
 
@@ -63,10 +64,25 @@ export class ResizeController {
 
     /** A press on one of the edge handles. */
     onResizePress(op, event, handle) {
-        if (this._isWindowFullActive())
+        if (this._isWindowFullActive() ||
+            (!supportsExternalConstraint && this._needsTopResizeGuard(op)))
             this._startWindowResize(op, event, handle);
         else
             this._beginResize(op, event);
+    }
+
+    /**
+     * Shells without a usable Meta.ExternalConstraint rectangle setter (46-50)
+     * cannot clamp a Mutter top-edge resize above the reserved titlebar, so
+     * track the top edge from the handle itself instead.
+     */
+    _needsTopResizeGuard(op) {
+        if (this._isOverlay() || this._isCompactMode() ||
+            this._isTitlebarOverlayActive())
+            return false;
+        return op === Meta.GrabOp.RESIZING_N ||
+            op === Meta.GrabOp.RESIZING_NW ||
+            op === Meta.GrabOp.RESIZING_NE;
     }
 
     _beginResize(op, event) {
@@ -81,11 +97,21 @@ export class ResizeController {
      * as the titlebar drag does.
      */
     _startWindowResize(op, event, handle) {
-        const windowRect = this._getWindowRect();
+        const fullWindow = this._isWindowFullActive();
+        const windowRect = fullWindow
+            ? this._getWindowRect() : this._win.get_frame_rect();
         if (!windowRect || this._resizeDrag)
             return;
         const [x, y] = event.get_coords();
-        this._resizeDrag = {op, x, y, rect: {...windowRect}, handle};
+        const reserveTop = !fullWindow && !this._isOverlay() &&
+            !this._isCompactMode() && !this._isTitlebarOverlayActive();
+        this._resizeDrag = {op, x, y, handle, reserveTop,
+            rect: {
+                x: windowRect.x,
+                y: windowRect.y,
+                width: windowRect.width,
+                height: windowRect.height,
+            }};
         this._resizeGrab = null;
         try {
             this._resizeGrab = global.stage.grab(handle);
@@ -144,13 +170,14 @@ export class ResizeController {
         // moving the edge the pointer is not dragging.
         const area = this._workAreaForRect({x, y, width, height});
         if (area) {
+            const minY = area.y + (drag.reserveTop ? this._getHeight() : 0);
             if (x < area.x) {
                 width += x - area.x;
                 x = area.x;
             }
-            if (y < area.y) {
-                height += y - area.y;
-                y = area.y;
+            if (y < minY) {
+                height += y - minY;
+                y = minY;
             }
             width = Math.min(width, area.x + area.width - x);
             height = Math.min(height, area.y + area.height - y);

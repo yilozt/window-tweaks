@@ -24,6 +24,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ModalDialog} from 'resource:///org/gnome/shell/ui/modalDialog.js';
 
 export const EXTENSION_UUID = 'window-tweaks@yilozt';
@@ -118,6 +119,8 @@ export class DisableGuard {
         this._updating = false;
         this._allowDisable = false;
         this._destroyed = false;
+        this._manager = null;
+        this._originalDisableExtension = null;
     }
 
     enable() {
@@ -135,6 +138,47 @@ export class DisableGuard {
             this._settingsIds.push(this._shellSettings.connect(
                 `changed::${key}`, () => this._onSettingsChanged()));
         }
+        // Older Shells call extension.disable() synchronously from the
+        // settings-change handler, before this guard's handler can run.
+        // Intercept the ExtensionManager entry point used by the
+        // gnome-extensions D-Bus service and the Extensions app.
+        const manager = Main.extensionManager;
+        if (manager &&
+            typeof manager.disableExtension === 'function') {
+            const original = manager.disableExtension;
+            const guard = this;
+            this._manager = manager;
+            this._originalDisableExtension = original;
+            manager.disableExtension = function (uuid) {
+                if (guard._interceptDisableRequest(uuid))
+                    return true;
+                return original.call(this, uuid);
+            };
+        }
+    }
+
+    /**
+     * Catch an explicit disable request before Shell tears the extension
+     * down. Returns true when this guard handled it (dialog shown or allowed
+     * through), false when the Shell should proceed normally.
+     */
+    _interceptDisableRequest(uuid) {
+        if (uuid !== EXTENSION_UUID || this._destroyed ||
+            this._allowDisable)
+            return false;
+        if (this._dialog) {
+            this._onSettingsChanged();
+            return true;
+        }
+        const apps = this._getApps();
+        if (apps.length === 0) {
+            this._allowDisable = true;
+            this._onPending({stopProxy: true, relaunch: null});
+            debugLog('[window-tweaks] disabling with no managed SSD apps');
+            return false;
+        }
+        this._showDialog(apps);
+        return true;
     }
 
     _settingsDisabled() {
@@ -369,6 +413,11 @@ export class DisableGuard {
 
     destroy() {
         this._destroyed = true;
+        if (this._manager && this._originalDisableExtension) {
+            this._manager.disableExtension = this._originalDisableExtension;
+        }
+        this._manager = null;
+        this._originalDisableExtension = null;
         this._closeDialog();
         if (this._shellSettings) {
             for (const id of this._settingsIds)

@@ -5,9 +5,9 @@
 ![Window Tweaks before and after](assets/window-tweaks-comparison.svg)
 
 > [!NOTE]
-> Supports GNOME Shell 46–51. Fullscreen to Window requires GNOME Shell 50 or
-> newer; on 46–49 that menu entry is hidden and the other features remain
-> available.
+> Supports GNOME Shell 46–51. Fullscreen to Window requires GNOME Shell 51 or
+> newer (the `Meta.ExternalConstraintInfo.set_rect` API); on 46–50 that menu
+> entry is hidden and the other features remain available.
 
 ## Features
 
@@ -15,7 +15,7 @@
 - Samples colours from window content to build a matching colour scheme.
 - Provides several window frame modes.
 - Puts a fullscreen app's content inside a normal window, so you can watch a
-  video while doing something else (GNOME Shell 50+).
+  video while doing something else (GNOME Shell 51+).
 - Adds rounded corners to CSD apps.
 
 ## Install

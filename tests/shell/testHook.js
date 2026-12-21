@@ -489,6 +489,7 @@ export class TestHook {
         this._workspaceCsdVisibility = null;
         this._workspaceAnimation = null;
         this._workspaceAnimationWatchId = 0;
+        this._workspaceAnimationGroupId = 0;
         this._lockGrab = null;
     }
 
@@ -1035,10 +1036,11 @@ export class TestHook {
                     ];
                     return layer.get_children().map(handle => {
                         const type = handle.get_cursor_type?.();
-                        const cursor = type === undefined ? '' :
-                            (names.find(([key]) =>
-                                Clutter.CursorType?.[key] === type)?.[1] ??
-                            '');
+                        const legacy = debugStateOf(handle)?.cursor ?? '';
+                        const cursor = type === undefined
+                            ? (names.find(([key]) => key === legacy)?.[1] ?? '')
+                            : (names.find(([key]) =>
+                                Clutter.CursorType?.[key] === type)?.[1] ?? '');
                         return {
                             cursor,
                             visible: Boolean(handle.visible),
@@ -1531,6 +1533,14 @@ export class TestHook {
             }
             this._workspaceAnimationWatchId = 0;
         }
+        if (this._workspaceAnimationGroupId) {
+            try {
+                Main.uiGroup.disconnect(this._workspaceAnimationGroupId);
+            } catch (_e) {
+                // the UI group is already gone
+            }
+            this._workspaceAnimationGroupId = 0;
+        }
     }
 
     _clearWorkspaceWatches() {
@@ -1683,6 +1693,16 @@ export class TestHook {
         this._workspaceAnimation = {samples: 0, groups_seen: 0, windows: []};
         this._workspaceAnimationWatchId = global.stage.connect('after-update',
             () => this._checkWorkspaceAnimation());
+        // The animation group is inserted into uiGroup synchronously when the
+        // Shell starts the slide. Sampling on that insertion is independent of
+        // the stage frame clock, which older headless compositors may not tick
+        // while the switch runs.
+        this._workspaceAnimationGroupId = Main.uiGroup.connect('child-added',
+            (_group, child) => {
+                if (this._workspaceAnimation &&
+                    hasStyleClass(child, 'workspace-animation'))
+                    this._checkWorkspaceAnimation();
+            });
         const tops = new Map();
         for (const top of global.window_group.get_children()) {
             const win = debugStateOf(top)?.window;
@@ -1850,10 +1870,19 @@ export class TestHook {
             return false;
         }
         try {
-            if (maximized)
-                win.maximize();
-            else
-                win.unmaximize();
+            const both = Meta.MaximizeFlags.HORIZONTAL |
+                Meta.MaximizeFlags.VERTICAL;
+            if (maximized) {
+                if (typeof win.set_maximize_flags === 'function')
+                    win.maximize();
+                else
+                    win.maximize(both);
+            } else {
+                if (typeof win.set_maximize_flags === 'function')
+                    win.unmaximize();
+                else
+                    win.unmaximize(both);
+            }
             return true;
         } catch (e) {
             console.log(`[ssd-frame] test hook: SetMaximized failed: ${e}`);
@@ -1876,15 +1905,31 @@ export class TestHook {
             return false;
         }
         try {
-            let flags = Meta.MaximizeFlags.NONE;
-            if (horizontal)
-                flags |= Meta.MaximizeFlags.HORIZONTAL;
-            if (vertical)
-                flags |= Meta.MaximizeFlags.VERTICAL;
-            if (flags === Meta.MaximizeFlags.NONE)
-                win.unmaximize();
-            else
-                win.set_maximize_flags(flags);
+            const H = Meta.MaximizeFlags.HORIZONTAL;
+            const V = Meta.MaximizeFlags.VERTICAL;
+            const flags = (horizontal ? H : 0) | (vertical ? V : 0);
+            if (typeof win.set_maximize_flags === 'function') {
+                if (!flags)
+                    win.unmaximize();
+                else
+                    win.set_maximize_flags(flags);
+            } else if (!flags) {
+                win.unmaximize(H | V);
+            } else {
+                // 46-48 save the unmaximized rectangle on maximize(); adding
+                // the requested directions before dropping the others keeps
+                // that saved rectangle from being overwritten with the
+                // half-maximized geometry.
+                const current =
+                    (win.maximized_horizontally ? H : 0) |
+                    (win.maximized_vertically ? V : 0);
+                const add = flags & ~current;
+                const drop = current & ~flags;
+                if (add)
+                    win.maximize(add);
+                if (drop)
+                    win.unmaximize(drop);
+            }
             return true;
         } catch (e) {
             console.log(`[ssd-frame] test hook: SetMaximizeFlags failed: ${e}`);
@@ -2160,8 +2205,12 @@ export class TestHook {
         if (this._pointer && this._keyboard)
             return true;
         try {
-            // This is how the shell's own on-screen keyboard obtains the seat.
-            const seat = global.stage.context.get_backend().get_default_seat();
+            // 47+ exposes the stage context; 46 uses the default backend.
+            const backend = global.stage.context?.get_backend?.() ??
+                Clutter.get_default_backend?.();
+            const seat = backend?.get_default_seat?.();
+            if (!seat)
+                throw new Error('no Clutter seat');
             if (!this._pointer) {
                 this._pointer = seat.create_virtual_device(
                     Clutter.InputDeviceType.POINTER_DEVICE);

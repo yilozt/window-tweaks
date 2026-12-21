@@ -7,7 +7,8 @@
 
 import {debugLog} from '../infra/log.js';
 import {beginGrabOp} from '../compat/shell.js';
-import {isWindowMaximized} from '../compat/window.js';
+import {isWindowMaximized, maximizeWindow, unmaximizeWindow}
+    from '../compat/window.js';
 import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
@@ -350,7 +351,7 @@ export class DragController {
         if (this._snap) {
             const {kind, rect} = this._snap;
             if (kind === 'maximize') {
-                this._win.maximize();
+                maximizeWindow(this._win);
             } else {
                 this._resizeFrame(rect.x, rect.y, rect.width, rect.height);
             }
@@ -380,9 +381,9 @@ export class DragController {
         if (this._isWindowFullActive())
             return;
         if (isWindowMaximized(this._win))
-            this._win.unmaximize();
+            unmaximizeWindow(this._win);
         else
-            this._win.maximize();
+            maximizeWindow(this._win);
     }
 
     /** Release input and destroy the snap preview actor. */

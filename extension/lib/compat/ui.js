@@ -161,6 +161,7 @@ export function setActorCursor(actor, cursorKey) {
         const defaultType = nativeCursorValue('DEFAULT');
         if (type !== null && typeof actor.set_cursor_type === 'function') {
             actor.set_cursor_type(type);
+            actor._debug = Object.assign(actor._debug ?? {}, {cursor: name});
             const cleanup = () => {
                 const previous = cursorCleanups.get(actor);
                 if (previous === cleanup)
@@ -180,7 +181,9 @@ export function setActorCursor(actor, cursorKey) {
     const cursor = legacyCursorValue(name);
     if (cursor === null)
         return null;
-    return setLegacyCursor(actor, cursor);
+    const cleanup = setLegacyCursor(actor, cursor);
+    actor._debug = Object.assign(actor._debug ?? {}, {cursor: name});
+    return cleanup;
 }
 
 /** The desktop accent colour, or the default blue when unsupported (46). */

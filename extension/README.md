@@ -1,6 +1,6 @@
 # Window Tweaks extension
 
-The `window-tweaks@yilozt` GNOME Shell extension adds server-side decorations and rounded corners to windows, adapting automatically to the system theme. It supports GNOME Shell 46–51; Fullscreen to Window requires GNOME Shell 50+, and the other features remain available on 46–49 through the compatibility layer.
+The `window-tweaks@yilozt` GNOME Shell extension adds server-side decorations and rounded corners to windows, adapting automatically to the system theme. It supports GNOME Shell 46–51; Fullscreen to Window requires the `Meta.ExternalConstraintInfo.set_rect` API in GNOME Shell 51+, and the other features remain available on 46–50 through the compatibility layer.
 
 ## Settings
 

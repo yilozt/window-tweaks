@@ -5,7 +5,20 @@ import Meta from 'gi://Meta';
 
 import {CAPS} from './runtime.js';
 
-export const supportsExternalConstraint = CAPS.externalConstraint;
+function hasConstraintRectSetter() {
+    try {
+        return typeof Meta.ExternalConstraintInfo?.prototype?.set_rect ===
+            'function';
+    } catch (_e) {
+        return false;
+    }
+}
+
+// Meta.ExternalConstraint exists on 50, but its info struct only exposes the
+// inout MtkRectangle pointer as a read-only boxed copy. The setter arrives in
+// 51, so gate the feature on the capability that actually works.
+export const supportsExternalConstraint = Boolean(
+    CAPS.externalConstraint && hasConstraintRectSetter());
 
 /** Whether a window is maximized on both axes, without throwing on 46-48. */
 export function isWindowMaximized(win) {
@@ -21,6 +34,40 @@ export function isWindowMaximized(win) {
     try {
         return Boolean(win.maximized_horizontally) &&
             Boolean(win.maximized_vertically);
+    } catch (_e) {
+        return false;
+    }
+}
+
+
+/**
+ * Maximize a window on both axes. GNOME Shell 46-48 require the flags on
+ * Meta.Window.maximize(); 49+ accept no arguments.
+ */
+export function maximizeWindow(win) {
+    if (!win)
+        return false;
+    try {
+        if (CAPS.modernMaximized)
+            win.maximize();
+        else
+            win.maximize(Meta.MaximizeFlags.BOTH);
+        return true;
+    } catch (_e) {
+        return false;
+    }
+}
+
+/** Unmaximize a window on both axes across the two GI signatures. */
+export function unmaximizeWindow(win) {
+    if (!win)
+        return false;
+    try {
+        if (CAPS.modernMaximized)
+            win.unmaximize();
+        else
+            win.unmaximize(Meta.MaximizeFlags.BOTH);
+        return true;
     } catch (_e) {
         return false;
     }

@@ -27,6 +27,14 @@ export const WINDOW_FULLSCREEN_MIN_HEIGHT = 120;
 export const WINDOW_FULLSCREEN_SHARE = 0.7;
 export const WINDOW_FULLSCREEN_RESTORE_MS = 80;
 
+/** Apply a constrained rectangle to Meta.ExternalConstraintInfo. */
+function setConstraintRect(info, rect) {
+    if (typeof info?.set_rect !== 'function')
+        return false;
+    info.set_rect(rect);
+    return true;
+}
+
 /**
  * The constraint that keeps a window in "fullscreen to window" mode at its
  * window rectangle while the client is fullscreen. Mutter runs external
@@ -48,7 +56,7 @@ function constrainWindow(controller, info) {
     if (!frame || frame._destroyed)
         return true;
     if (controller.windowFullActive()) {
-        info.set_rect(controller.constrainWindowRect());
+        setConstraintRect(info, controller.constrainWindowRect());
         return true;
     }
     if (!controller.topResizeActive)
@@ -68,7 +76,7 @@ function constrainWindow(controller, info) {
     if (rect.y >= minY)
         return true;
     const bottom = rect.y + rect.height;
-    info.set_rect(new Mtk.Rectangle({
+    setConstraintRect(info, new Mtk.Rectangle({
         x: rect.x,
         y: minY,
         width: rect.width,

@@ -41,10 +41,12 @@ export class CsdRounderFeature extends Feature {
         const themeShadow = Boolean(settings.get_boolean('csd-theme-shadow') ??
             true);
         let radius = null;
-        if (settings.get_user_value('csd-corner-radius') !== null)
-            radius = settings.get_int('csd-corner-radius');
-        else if (settings.get_user_value('corner-radius') !== null)
-            radius = settings.get_int('corner-radius');
+        if (!this.ctx?.userStyle?.radiusFromUser) {
+            if (settings.get_user_value('csd-corner-radius') !== null)
+                radius = settings.get_int('csd-corner-radius');
+            else if (settings.get_user_value('corner-radius') !== null)
+                radius = settings.get_int('corner-radius');
+        }
         return rounder.applySettings({enabled, themeShadow, cornerRadius: radius});
     }
 
@@ -58,6 +60,7 @@ export class CsdRounderFeature extends Feature {
 
     onThemeReloaded(_style) {
         this._rounder?.setStyle(this.ctx.userStyle, this.ctx.systemStyle);
+        this._syncSettings();
     }
 
     onSync() {

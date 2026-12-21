@@ -76,6 +76,7 @@ CSD_SQUARE_PID=
 UNTAGGED_W2W_PID=
 DISABLE_CLIENT_PID=
 RELAUNCHED_PID=
+RESTART_CLIENT_PID=
 STARTED=0
 STARTED_NOEXT=0
 STARTED_LATE=0
@@ -85,12 +86,13 @@ FAILURES=0
 
 usage() {
     cat <<'EOF'
-Run the Shell frame headless smoke test.
+Run the Shell frame smoke test.
 
 Usage:
-  tests/smoke-test.sh [--name NAME] [--size WxH]
+  tests/smoke-test.sh [--devkit] [--name NAME] [--size WxH]
 
 Options:
+  --devkit      nested/devkit shell in a window on the current display
   --name NAME   private shell name (default ssd-shell-smoke-<pid>)
   --size WxH    virtual monitor size (default 1280x800)
   -h, --help    show this help
@@ -232,7 +234,7 @@ PROBE4_PID=
         OVERRIDE_CLIENT_PID=
     fi
     for pid in "$CLIENT_CSD_PID" "$CLIENT_SSD_PID" "$CSD_SQUARE_PID" \
-        "$DISABLE_CLIENT_PID" "$RELAUNCHED_PID"; do
+        "$DISABLE_CLIENT_PID" "$RELAUNCHED_PID" "$RESTART_CLIENT_PID"; do
         [ -n "$pid" ] && kill "$pid" 2>/dev/null
     done
     CLIENT_CSD_PID=
@@ -240,6 +242,7 @@ PROBE4_PID=
     CSD_SQUARE_PID=
     DISABLE_CLIENT_PID=
     RELAUNCHED_PID=
+    RESTART_CLIENT_PID=
     if [ "$STARTED_LATE" = 1 ]; then
         "$RUN_SHELL" --name "$LATE_NAME" --stop >/dev/null 2>&1
         STARTED_LATE=0
@@ -251,8 +254,13 @@ PROBE4_PID=
 }
 trap stop_all EXIT INT TERM HUP
 
+SHELL_MODE_ARGS=()
 while [ $# -gt 0 ]; do
     case "$1" in
+        --devkit)
+            SHELL_MODE_ARGS=(--devkit)
+            shift
+            ;;
         --name)
             [ "$#" -ge 2 ] && [ -n "$2" ] || die "--name needs a value"
             NAME=$2
@@ -428,7 +436,7 @@ SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
 SSD_DECORATION_BIN=$PROBE \
 SSD_FRAME_TEST_REVALIDATE_SECONDS=2 \
 SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
-    "$RUN_SHELL" --name "$NAME" --size "$SIZE" >/dev/null || die "shell start failed"
+    "$RUN_SHELL" --name "$NAME" --size "$SIZE" "${SHELL_MODE_ARGS[@]}" >/dev/null || die "shell start failed"
 STARTED=1
 
 for _ in $(seq 1 50); do
@@ -443,11 +451,14 @@ fi
 
 # shellcheck disable=SC1090
 . "$STATE/env.sh"
+PROXY_DISPLAY=${SSD_FRAME_SESSION_DISPLAY:-wayland-ssd}
 export SSD_DECORATION_TEST_SINGLE=1
 export SSD_DECORATION_TEST_STAY=1
 export SSD_DECORATION_TEST_RECOLOR_FILE=$STATE/recolor
 rm -f "$STATE/recolor"
-setsid "$PROBE" -- "$CLIENT" >"$PROBE_LOG" 2>&1 &
+# The tag channel belongs to the extension-managed proxy on 46-48, so test
+# clients connect to that proxy directly on every supported Shell version.
+setsid env WAYLAND_DISPLAY="$PROXY_DISPLAY" "$CLIENT" >"$PROBE_LOG" 2>&1 &
 PROBE_PID=$!
 
 echo "== waiting for a tagged window =="
@@ -886,6 +897,45 @@ check 'removing the rule decorates the window again' \
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 're-decorating reserves the strip again' \
     "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
+
+# The corner-radius setting overrides the libadwaita fallback, while an
+# explicit radius in the user's gtk.css still wins over the setting.
+cp "$GTK_CSS" "$GTK_CSS.radius"
+python3 - "$GTK_CSS" <<'PY_RADIUS'
+import sys
+path = sys.argv[1]
+text = open(path, encoding='utf-8').read()
+text = text.replace('    --window-radius: var(--ssd-radius);\n', '')
+text = text.replace(
+    'window.csd { border-radius: 4px 6px 16px 20px; box-shadow: var(--ssd-shadow); }',
+    'window.csd { box-shadow: var(--ssd-shadow); }')
+open(path, 'w', encoding='utf-8').write(text)
+PY_RADIUS
+sleep 0.9
+DEFAULT_RADII=$(field 'next(("|".join(str(round(float(x))) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-default"), "")')
+check 'without a gtk.css radius the window uses libadwaita' \
+    "$([ "$DEFAULT_RADII" = "0|0|$ADW_DEFAULT_RADIUS|$ADW_DEFAULT_RADIUS" ] &&
+        echo 1 || echo 0)" "radii=${DEFAULT_RADII:-none}"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks corner-radius 26
+sleep 0.5
+CUSTOM_RADII=$(field 'next(("|".join(str(round(float(x))) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-default"), "")')
+CUSTOM_TITLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+check 'the corner radius setting reaches the window' \
+    "$([ "$CUSTOM_RADII" = '0|0|26|26' ] &&
+        printf '%s' "$CUSTOM_TITLE" | grep -qF 'border-radius: 26px 26px 0 0' &&
+        echo 1 || echo 0)" \
+    "radii=${CUSTOM_RADII:-none} titlebar=${CUSTOM_TITLE:-none}"
+mv "$GTK_CSS.radius" "$GTK_CSS"
+sleep 0.9
+CSS_RADII=$(field 'next(("|".join(str(round(float(x))) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-default"), "")')
+CSS_TITLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+check 'an explicit gtk.css radius wins over the corner radius setting' \
+    "$([ "$CSS_RADII" = '0|0|16|20' ] &&
+        printf '%s' "$CSS_TITLE" | grep -qF 'border-radius: 4px 6px 0 0' &&
+        echo 1 || echo 0)" \
+    "radii=${CSS_RADII:-none} titlebar=${CSS_TITLE:-none}"
+"${GSETTINGS[@]}" reset org.gnome.shell.extensions.window-tweaks corner-radius
+sleep 0.5
 
 echo "== decoration layout =="
 MARK=$(wc -l < "$LOG")
@@ -1440,9 +1490,10 @@ check 'turning sampling off restores the libadwaita rim' \
 echo "== sampled photo top =="
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
-setsid env SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
+setsid env WAYLAND_DISPLAY="$PROXY_DISPLAY" \
+    SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
     SSD_DECORATION_TEST_PHOTO=1 SSD_DECORATION_TEST_NAME=probe-photo \
-    "$PROBE" -- "$CLIENT" >"$STATE/probe-photo.log" 2>&1 &
+    "$CLIENT" >"$STATE/probe-photo.log" 2>&1 &
 PHOTO_PROXY_PID=$!
 for _ in $(seq 1 100); do
     [ "$(field 'len(d["windows"])' 2>/dev/null || echo 0)" -ge 2 ] && break
@@ -1550,10 +1601,11 @@ for ORIENTATION in ltr rtl; do
     MARK=$(wc -l < "$LOG")
     SIDEBAR_ENV=1
     [ "$ORIENTATION" = rtl ] && SIDEBAR_ENV=rtl
-    setsid env SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
+    setsid env WAYLAND_DISPLAY="$PROXY_DISPLAY" \
+        SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
         SSD_DECORATION_TEST_SIDEBAR="$SIDEBAR_ENV" \
         SSD_DECORATION_TEST_NAME="$TITLE" \
-        "$PROBE" -- "$CLIENT" >"$STATE/probe-$TITLE.log" 2>&1 &
+        "$CLIENT" >"$STATE/probe-$TITLE.log" 2>&1 &
     PHOTO_PROXY_PID=$!
     for _ in $(seq 1 100); do
         [ "$(field 'len(d["windows"])' 2>/dev/null || echo 0)" -ge 2 ] && break
@@ -1575,6 +1627,11 @@ for ORIENTATION in ltr rtl; do
     call "$HOOK.SetOverview" false
     call "$HOOK.Focus" "$TITLE"
     sleep 0.8
+    for _ in $(seq 1 50); do
+        SIDEBAR_READY=$(field "next(('yes' if f['y'] + f['titlebar_height'] == next(w['frame_rect']['y'] for w in d['windows'] if w['title'] == '$TITLE') else 'no') for f in d.get('frames', []) if f['title'] == '$TITLE')" 2>/dev/null || true)
+        [ "$SIDEBAR_READY" = yes ] && break
+        sleep 0.1
+    done
     check "the $ORIENTATION sidebar layout is sampled" \
         "$(tail -n +$((MARK + 1)) "$LOG" |
             grep -q "colours .* partition=$PART_SIDE" && echo 1 || echo 0)"
@@ -2159,7 +2216,8 @@ if [ "$HAS_EXTERNAL_CONSTRAINT" = 1 ]; then
 echo "== CSD fullscreen to window =="
 MARK=$(wc -l < "$LOG")
 SSD_DECORATION_TEST_CSD_ONLY=1 SSD_DECORATION_TEST_STAY=1 \
-    setsid "$PROBE" -- "$CLIENT" >"$STATE/probe-csd-w2w.log" 2>&1 &
+    setsid env WAYLAND_DISPLAY="$PROXY_DISPLAY" "$CLIENT" \
+    >"$STATE/probe-csd-w2w.log" 2>&1 &
 CSD_W2W_PID=$!
 read -r CX CY CW CH <<<"$(for _ in $(seq 1 100); do
     RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-custom" and w["frame_rect"]["width"] > 200)' 2>/dev/null || true)
@@ -2676,7 +2734,8 @@ if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists Qt6Widgets; then
             die "could not build the Qt client"
     fi
     MARK=$(wc -l < "$LOG")
-    setsid "$PROBE" -- "$QT_BIN" >"$STATE/probe-qt.log" 2>&1 &
+    setsid env WAYLAND_DISPLAY="$PROXY_DISPLAY" "$QT_BIN" \
+        >"$STATE/probe-qt.log" 2>&1 &
     PROBE3_PID=
 PROBE4_PID=$!
     COUNT=0
@@ -2723,8 +2782,8 @@ fi
 
 echo "== a dialog child in a CSD application =="
 MARK=$(wc -l < "$LOG")
-SSD_DECORATION_TEST_SSD_CHILD=1 setsid "$PROBE" -- "$CLIENT" \
-    >"$STATE/probe-dialog.log" 2>&1 &
+SSD_DECORATION_TEST_SSD_CHILD=1 setsid env WAYLAND_DISPLAY="$PROXY_DISPLAY" \
+    "$CLIENT" >"$STATE/probe-dialog.log" 2>&1 &
 PROBE4_PID=$!
 COUNT=0
 for _ in $(seq 1 100); do
@@ -2754,8 +2813,8 @@ PROBE4_PID=
 
 echo "== a transient dialog =="
 MARK=$(wc -l < "$LOG")
-SSD_DECORATION_TEST_DIALOG=1 setsid "$PROBE" -- "$CLIENT" \
-    >"$STATE/probe-modal.log" 2>&1 &
+SSD_DECORATION_TEST_DIALOG=1 setsid env WAYLAND_DISPLAY="$PROXY_DISPLAY" \
+    "$CLIENT" >"$STATE/probe-modal.log" 2>&1 &
 PROBE4_PID=$!
 for _ in $(seq 1 100); do
     tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate .* "probe-dialog"' && break
@@ -2781,7 +2840,8 @@ PROBE4_PID=
 echo "== multiple windows in one client =="
 MARK=$(wc -l < "$LOG")
 setsid env -u SSD_DECORATION_TEST_SINGLE \
-    SSD_DECORATION_TEST_STAY=1 "$PROBE" -- "$CLIENT" \
+    WAYLAND_DISPLAY="$PROXY_DISPLAY" \
+    SSD_DECORATION_TEST_STAY=1 "$CLIENT" \
     >"$STATE/probe-multi.log" 2>&1 &
 PROBE6_PID=$!
 COUNT=0
@@ -2969,7 +3029,7 @@ fi
 sleep 0.5
 
 echo "== upstream selection and socket activation =="
-ORIGINAL_DISPLAY=$(sed -n 's/.*\[window-tweaks\] proxy started .* (wayland-ssd -> \(.*\))$/\1/p' "$LOG" | tail -n 1)
+ORIGINAL_DISPLAY=$(sed -n "s/.*\[window-tweaks\] proxy started .* (${PROXY_DISPLAY} -> \(.*\))\$/\1/p" "$LOG" | tail -n 1)
 [ -n "$ORIGINAL_DISPLAY" ] || ORIGINAL_DISPLAY=$(getenv WAYLAND_DISPLAY)
 
 # The listening socket is never a valid upstream: the proxy would connect to
@@ -2988,7 +3048,7 @@ check 'the refusal names the upstream variable' \
 # With WAYLAND_DISPLAY pointing at the proxy itself, only the explicit
 # upstream can reach Mutter. This is the layout the user service uses.
 MARK=$(wc -l < "$LOG")
-WAYLAND_DISPLAY=wayland-ssd SSD_DECORATION_UPSTREAM=$ORIGINAL_DISPLAY \
+WAYLAND_DISPLAY=$PROXY_DISPLAY SSD_DECORATION_UPSTREAM=$ORIGINAL_DISPLAY \
     setsid "$PROBE" --listen override-proxy >"$STATE/upstream-proxy.log" 2>&1 &
 OVERRIDE_PID=$!
 for _ in $(seq 1 50); do
@@ -3010,15 +3070,23 @@ for _ in $(seq 1 100); do
     sleep 0.1
 done
 OVERRIDE_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["tag"] == "ssd-frame:ssd"), "")' 2>/dev/null || true)
-check 'a client through the explicit upstream is tagged' \
-    "$([ "$OVERRIDE_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" \
-    "tag=${OVERRIDE_TAG:-none}"
-for _ in $(seq 1 30); do
-    tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && break
-    sleep 0.1
-done
-check 'the Shell decorates the client from the explicit upstream' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+if [ "$SHELL_MAJOR" -ge 49 ]; then
+    check 'a client through the explicit upstream is tagged' \
+        "$([ "$OVERRIDE_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" \
+        "tag=${OVERRIDE_TAG:-none}"
+    for _ in $(seq 1 30); do
+        tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && break
+        sleep 0.1
+    done
+    check 'the Shell decorates the client from the explicit upstream' \
+        "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+else
+    check 'an external proxy without the fd channel leaves 46-48 untagged' \
+        "$([ -z "$OVERRIDE_TAG" ] && echo 1 || echo 0)" \
+        "tag=${OVERRIDE_TAG:-none}"
+    check 'the Shell leaves an external-proxy client undecorated on 46-48' \
+        "$(! tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+fi
 call "$HOOK.WindowClose" probe-default
 kill "$OVERRIDE_CLIENT_PID" 2>/dev/null || true
 OVERRIDE_CLIENT_PID=
@@ -3078,15 +3146,23 @@ for _ in $(seq 1 100); do
     sleep 0.1
 done
 ACTIVATED_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["tag"] == "ssd-frame:ssd"), "")' 2>/dev/null || true)
-check 'a client on the activated socket is tagged' \
-    "$([ "$ACTIVATED_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" \
-    "tag=${ACTIVATED_TAG:-none}"
-for _ in $(seq 1 30); do
-    tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && break
-    sleep 0.1
-done
-check 'the Shell decorates a client from the activated socket' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+if [ "$SHELL_MAJOR" -ge 49 ]; then
+    check 'a client on the activated socket is tagged' \
+        "$([ "$ACTIVATED_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" \
+        "tag=${ACTIVATED_TAG:-none}"
+    for _ in $(seq 1 30); do
+        tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && break
+        sleep 0.1
+    done
+    check 'the Shell decorates a client from the activated socket' \
+        "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+else
+    check 'an activated external proxy leaves 46-48 untagged' \
+        "$([ -z "$ACTIVATED_TAG" ] && echo 1 || echo 0)" \
+        "tag=${ACTIVATED_TAG:-none}"
+    check 'the Shell leaves an activated-proxy client undecorated on 46-48' \
+        "$(! tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+fi
 call "$HOOK.WindowClose" probe-default
 kill "$ACTIVATED_CLIENT_PID" 2>/dev/null || true
 ACTIVATED_CLIENT_PID=
@@ -3102,15 +3178,16 @@ rm -f "$XDG_RUNTIME_DIR/$ACTIVATED"
 
 echo "== extension-managed proxy =="
 check 'the extension started the listening proxy' \
-    "$([ -S "$XDG_RUNTIME_DIR/wayland-ssd" ] && echo 1 || echo 0)"
+    "$([ -S "$XDG_RUNTIME_DIR/$PROXY_DISPLAY" ] && echo 1 || echo 0)"
 check 'the extension proxy answers the connectivity check' \
-    "$("$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)"
+    "$("$PROBE" --check --display "$PROXY_DISPLAY" >/dev/null 2>&1 && echo 1 ||
+        echo 0)"
 for _ in $(seq 1 50); do
-    [ "$(getenv WAYLAND_DISPLAY)" = wayland-ssd ] && break
+    [ "$(getenv WAYLAND_DISPLAY)" = "$PROXY_DISPLAY" ] && break
     sleep 0.2
 done
 check 'the extension routes new launches at its proxy' \
-    "$([ "$(getenv WAYLAND_DISPLAY)" = wayland-ssd ] && echo 1 || echo 0)" \
+    "$([ "$(getenv WAYLAND_DISPLAY)" = "$PROXY_DISPLAY" ] && echo 1 || echo 0)" \
     "display=$(getenv WAYLAND_DISPLAY)"
 
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks route-launches false
@@ -3123,11 +3200,11 @@ check 'turning launch routing off restores the Shell display' \
     "display=$(getenv WAYLAND_DISPLAY) expected=$ORIGINAL_DISPLAY"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks route-launches true
 for _ in $(seq 1 50); do
-    [ "$(getenv WAYLAND_DISPLAY)" = wayland-ssd ] && break
+    [ "$(getenv WAYLAND_DISPLAY)" = "$PROXY_DISPLAY" ] && break
     sleep 0.2
 done
 check 'turning launch routing back on routes again' \
-    "$([ "$(getenv WAYLAND_DISPLAY)" = wayland-ssd ] && echo 1 || echo 0)" \
+    "$([ "$(getenv WAYLAND_DISPLAY)" = "$PROXY_DISPLAY" ] && echo 1 || echo 0)" \
     "display=$(getenv WAYLAND_DISPLAY)"
 
 MARK=$(wc -l < "$LOG")
@@ -3151,7 +3228,7 @@ check 'the Shell decorates a launched client' \
 call "$HOOK.WindowClose" probe-default
 sleep 0.3
 
-PROXY_OLD=$(proxy_pid wayland-ssd)
+PROXY_OLD=$(proxy_pid "$PROXY_DISPLAY")
 check 'the extension proxy is a child of the Shell session' \
     "$([ -n "$PROXY_OLD" ] && echo 1 || echo 0)"
 if [ -n "$PROXY_OLD" ]; then
@@ -3159,17 +3236,45 @@ if [ -n "$PROXY_OLD" ]; then
 fi
 PROXY_NEW=
 for _ in $(seq 1 100); do
-    PROXY_NEW=$(proxy_pid wayland-ssd)
+    PROXY_NEW=$(proxy_pid "$PROXY_DISPLAY")
     if [ -n "$PROXY_NEW" ] && [ "$PROXY_NEW" != "$PROXY_OLD" ] &&
-        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1; then
+        "$PROBE" --check --display "$PROXY_DISPLAY" >/dev/null 2>&1; then
         break
     fi
     sleep 0.1
 done
 check 'the extension restarts a crashed proxy' \
     "$([ -n "$PROXY_NEW" ] && [ "$PROXY_NEW" != "$PROXY_OLD" ] &&
-        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)" \
+        "$PROBE" --check --display "$PROXY_DISPLAY" >/dev/null 2>&1 &&
+        echo 1 || echo 0)" \
     "old=${PROXY_OLD:-none} new=${PROXY_NEW:-none}"
+LEGACY_TAG_DIR="ssd-frame-""tags"
+check 'the proxy uses the inherited channel, not tag files' \
+    "$([ ! -e "$STATE/$LEGACY_TAG_DIR" ] &&
+        [ ! -e "$XDG_RUNTIME_DIR/$LEGACY_TAG_DIR" ] && echo 1 || echo 0)"
+sleep 0.3
+MARK=$(wc -l < "$LOG")
+WAYLAND_DISPLAY=$PROXY_DISPLAY setsid env SSD_DECORATION_TEST_SINGLE=1 \
+    SSD_DECORATION_TEST_STAY=1 "$CLIENT" \
+    >"$STATE/probe-restart.log" 2>&1 &
+RESTART_CLIENT_PID=$!
+for _ in $(seq 1 100); do
+    [ "$(field 'len(d["windows"])' 2>/dev/null || echo 0)" -ge 1 ] && break
+    sleep 0.1
+done
+RESTART_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["tag"] == "ssd-frame:ssd"), "")' 2>/dev/null || true)
+check 'the restarted proxy channel tags a new client' \
+    "$([ "$RESTART_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" \
+    "tag=${RESTART_TAG:-none}"
+for _ in $(seq 1 50); do
+    tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && break
+    sleep 0.1
+done
+check 'the Shell decorates a client through the rebuilt channel' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+call "$HOOK.WindowClose" probe-default
+kill "$RESTART_CLIENT_PID" 2>/dev/null || true
+RESTART_CLIENT_PID=
 sleep 0.3
 
 echo "== extension installer =="
@@ -3183,7 +3288,7 @@ fi
 
 echo "== without the extension: no SSD advertisement =="
 SSD_FRAME_TEST_HOOK=1 \
-    env "${BASE_ENV[@]}" "$RUN_SHELL" --name "$NOEXT_NAME" --size "$SIZE" >/dev/null ||
+    env "${BASE_ENV[@]}" "$RUN_SHELL" --name "$NOEXT_NAME" --size "$SIZE" "${SHELL_MODE_ARGS[@]}" >/dev/null ||
     die "the no-extension shell did not start"
 STARTED_NOEXT=1
 # shellcheck disable=SC1090
@@ -3213,7 +3318,7 @@ SSD_FRAME_TEST_HOOK=1 \
 SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
 SSD_FRAME_TEST_EXTRA_EXTENSION_DISABLED=1 \
 SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
-    env "${BASE_ENV[@]}" "$RUN_SHELL" --name "$LATE_NAME" --size "$SIZE" >/dev/null ||
+    env "${BASE_ENV[@]}" "$RUN_SHELL" --name "$LATE_NAME" --size "$SIZE" "${SHELL_MODE_ARGS[@]}" >/dev/null ||
     die "the late-readiness shell did not start"
 STARTED_LATE=1
 # shellcheck disable=SC1090
@@ -3262,16 +3367,21 @@ for _ in $(seq 1 100); do
     sleep 0.1
 done
 TAGGED=$(field 'sum(1 for w in d["windows"] if w.get("tag") == "ssd-frame:ssd")' 2>/dev/null || echo 0)
-check 'the next client through the same proxy is tagged' \
-    "$([ "$TAGGED" -ge 1 ] && echo 1 || echo 0)" "tagged=$TAGGED"
-# 46-48 publish tags through the runtime file poll, so the decoration can
-# follow the tag by up to one poll interval.
-for _ in $(seq 1 50); do
-    grep -q 'decorate' "$LATE_LOG" && break
-    sleep 0.1
-done
-check 'the Shell decorates the late client' \
-    "$(grep -q 'decorate' "$LATE_LOG" && echo 1 || echo 0)"
+if [ "$SHELL_MAJOR" -ge 49 ]; then
+    check 'the next client through the same proxy is tagged' \
+        "$([ "$TAGGED" -ge 1 ] && echo 1 || echo 0)" "tagged=$TAGGED"
+    for _ in $(seq 1 50); do
+        grep -q 'decorate' "$LATE_LOG" && break
+        sleep 0.1
+    done
+    check 'the Shell decorates the late client' \
+        "$(grep -q 'decorate' "$LATE_LOG" && echo 1 || echo 0)"
+else
+    check 'a pre-existing external proxy stays untagged on 46-48' \
+        "$([ "$TAGGED" -eq 0 ] && echo 1 || echo 0)" "tagged=$TAGGED"
+    check 'the Shell leaves the external-proxy client undecorated on 46-48' \
+        "$(! grep -q 'decorate' "$LATE_LOG" && echo 1 || echo 0)"
+fi
 call "$HOOK.WindowClose" probe-default
 call "$HOOK.WindowClose" probe-default
 kill "$CLIENT_CSD_PID" "$CLIENT_SSD_PID" 2>/dev/null || true
@@ -3303,7 +3413,7 @@ SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
 SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
 SSD_DECORATION_BIN=$PROBE \
 SSD_FRAME_TEST_REVALIDATE_SECONDS=2 \
-    env "${BASE_ENV[@]}" "$RUN_SHELL" --name "$DISABLE_NAME" --size "$SIZE" >/dev/null ||
+    env "${BASE_ENV[@]}" "$RUN_SHELL" --name "$DISABLE_NAME" --size "$SIZE" "${SHELL_MODE_ARGS[@]}" >/dev/null ||
     die "the disable-confirmation shell did not start"
 STARTED_DISABLE=1
 # shellcheck disable=SC1090
@@ -3311,17 +3421,18 @@ STARTED_DISABLE=1
 D_LOG=$DISABLE_STATE/shell.log
 D_READY=$DISABLE_STATE/ssd-frame-shell-ready
 D_WINDOWS=$DISABLE_STATE/ssd-frame-windows.json
-D_SOCKET=$XDG_RUNTIME_DIR/wayland-ssd
+D_DISPLAY=${SSD_FRAME_SESSION_DISPLAY:-wayland-ssd}
+D_SOCKET=$XDG_RUNTIME_DIR/$D_DISPLAY
 for _ in $(seq 1 100); do
     grep -qF '[window-tweaks] enabled' "$D_LOG" &&
-        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && break
+        "$PROBE" --check --display "$D_DISPLAY" >/dev/null 2>&1 && break
     sleep 0.1
 done
 check 'the disable test shell starts with its proxy' \
     "$(grep -qF '[window-tweaks] enabled' "$D_LOG" &&
-        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)"
+        "$PROBE" --check --display "$D_DISPLAY" >/dev/null 2>&1 && echo 1 || echo 0)"
 
-WAYLAND_DISPLAY=wayland-ssd \
+WAYLAND_DISPLAY=$D_DISPLAY \
 SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
 SSD_DECORATION_TEST_NAME=probe-ssd \
     setsid "$CLIENT" >"$DISABLE_STATE/client-ssd.log" 2>&1 &
@@ -3341,7 +3452,7 @@ for _ in $(seq 1 80); do
 done
 D_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["title"] == "probe-ssd"), "")')
 D_Y=$(field 'next(w["frame_rect"]["y"] for w in d["windows"] if w["title"] == "probe-ssd")')
-D_PROXY_BEFORE=$(proxy_pid wayland-ssd)
+D_PROXY_BEFORE=$(proxy_pid "$D_DISPLAY")
 check 'the managed client is tagged and decorated' \
     "$([ "$D_TAG" = ssd-frame:ssd ] && [ -n "$D_PROXY_BEFORE" ] &&
         [ "$(field 'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-ssd")')" = 1 ] &&
@@ -3387,8 +3498,8 @@ check 'the confirmation keeps the extension enabled while waiting' \
         gsettings get org.gnome.shell enabled-extensions |
             grep -qF "$EXT_UUID" && echo 1 || echo 0)"
 check 'the unconfirmed disable keeps the proxy and client alive' \
-    "$([ "$(proxy_pid wayland-ssd)" = "$D_PROXY_BEFORE" ] &&
-        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 &&
+    "$([ "$(proxy_pid "$D_DISPLAY")" = "$D_PROXY_BEFORE" ] &&
+        "$PROBE" --check --display "$D_DISPLAY" >/dev/null 2>&1 &&
         kill -0 "$DISABLE_CLIENT_PID" 2>/dev/null &&
         [ "$(field 'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-ssd")')" = 1 ] &&
         echo 1 || echo 0)"
@@ -3402,7 +3513,7 @@ for _ in $(seq 1 50); do
 done
 check 'cancelling closes the dialog and keeps everything running' \
     "$([ "$(field 'd.get("dialog", {}).get("visible", False)')" = False ] &&
-        [ "$(proxy_pid wayland-ssd)" = "$D_PROXY_BEFORE" ] &&
+        [ "$(proxy_pid "$D_DISPLAY")" = "$D_PROXY_BEFORE" ] &&
         kill -0 "$DISABLE_CLIENT_PID" 2>/dev/null &&
         ! tail -n +$((D_MARK + 1)) "$D_LOG" |
             grep -qF '[window-tweaks] disabled' &&
@@ -3437,8 +3548,8 @@ check 'confirming close disables the extension cleanly' \
             grep -qF '[window-tweaks] proxy stopped for disable' &&
         echo 1 || echo 0)"
 check 'confirming close stops the proxy and removes its socket' \
-    "$([ ! -S "$D_SOCKET" ] && [ -z "$(proxy_pid wayland-ssd)" ] &&
-        ! "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)"
+    "$([ ! -S "$D_SOCKET" ] && [ -z "$(proxy_pid "$D_DISPLAY")" ] &&
+        ! "$PROBE" --check --display "$D_DISPLAY" >/dev/null 2>&1 && echo 1 || echo 0)"
 check 'confirming close kills the connected SSD client' \
     "$(! kill -0 "$DISABLE_CLIENT_PID" 2>/dev/null &&
         [ "$(field 'sum(1 for w in d["windows"] if w["title"] == "probe-ssd")' 2>/dev/null || echo 0)" = 0 ] &&
@@ -3458,22 +3569,22 @@ for _ in $(seq 1 80); do
     sleep 0.1
 done
 for _ in $(seq 1 80); do
-    D_PROXY_NEW=$(proxy_pid wayland-ssd)
+    D_PROXY_NEW=$(proxy_pid "$D_DISPLAY")
     if [ -n "$D_PROXY_NEW" ] && [ "$D_PROXY_NEW" != "$D_PROXY_BEFORE" ] &&
-        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1; then
+        "$PROBE" --check --display "$D_DISPLAY" >/dev/null 2>&1; then
         break
     fi
     sleep 0.1
 done
-D_PROXY_NEW=$(proxy_pid wayland-ssd)
+D_PROXY_NEW=$(proxy_pid "$D_DISPLAY")
 check 're-enabling after a confirmed close starts a fresh proxy' \
     "$([ -n "$D_PROXY_NEW" ] && [ "$D_PROXY_NEW" != "$D_PROXY_BEFORE" ] &&
-        "$PROBE" --check --display wayland-ssd >/dev/null 2>&1 && echo 1 || echo 0)" \
+        "$PROBE" --check --display "$D_DISPLAY" >/dev/null 2>&1 && echo 1 || echo 0)" \
     "before=${D_PROXY_BEFORE:-none} after=${D_PROXY_NEW:-none}"
 check 're-enabling refreshes the readiness marker' \
     "$(test -e "$D_READY" && echo 1 || echo 0)"
 
-WAYLAND_DISPLAY=wayland-ssd \
+WAYLAND_DISPLAY=$D_DISPLAY \
 SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
 SSD_DECORATION_TEST_NAME=probe-reopen \
     setsid "$CLIENT" >"$DISABLE_STATE/client-reopen.log" 2>&1 &

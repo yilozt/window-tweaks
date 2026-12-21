@@ -130,7 +130,40 @@ same('a user backdrop reference is resolved',
     user.headerbarBackdrop, '#101010');
 same('a user color-mix accent is resolved', user.accent, '#86b5ef');
 same('the user radius is read', user.radius, 11);
+same('a user radius is marked as explicit', user.radiusFromUser, true);
 same('an empty user stylesheet is rejected', parseUserStyle(''), null);
+
+// The corner-radius setting may replace libadwaita's fallback, but only when
+// the user's gtk.css did not set the window radius itself.
+const baseRadiusCss = `
+:root { --window-radius: 15px; }
+window.csd { border-radius: var(--window-radius); }
+`;
+const colorOnlyStyle = computeChromeStyle({
+    baseCss: baseRadiusCss,
+    userCss: '@define-color window_bg_color #101010;',
+    scheme: 'light',
+});
+same('a libadwaita radius is not an explicit user value',
+    colorOnlyStyle.radiusFromUser, false);
+same('libadwaita still supplies the default radius',
+    colorOnlyStyle.radius, 15);
+const userVarStyle = computeChromeStyle({
+    baseCss: baseRadiusCss,
+    userCss: ':root { --window-radius: 22px; }',
+    scheme: 'light',
+});
+same('a user --window-radius is explicit', userVarStyle.radiusFromUser, true);
+same('the user --window-radius wins', userVarStyle.radius, 22);
+const userWindowStyle = computeChromeStyle({
+    baseCss: baseRadiusCss,
+    userCss: 'window { border-radius: 4px 6px 16px 20px; }',
+    scheme: 'light',
+});
+same('a user window border-radius is explicit',
+    userWindowStyle.radiusFromUser, true);
+same('the user per-corner radii are kept',
+    userWindowStyle.radii?.join(','), '4,6,16,20');
 
 // Higher-level gtk.css themes use named colours, GTK's space-separated
 // colour syntax and its mix()/alpha()/shade() helpers.

@@ -734,6 +734,21 @@ export function computeChromeStyle({baseCss = null, userCss = null,
 
     const windowMap = propertyMap(windowTree.window);
     const backdropWindowMap = propertyMap(windowBackdropTree.window);
+    // The frame uses the corner-radius setting over libadwaita's fallback,
+    // but an explicit value in the user's gtk.css still outranks the setting.
+    // Keep track of which layer supplied the radius so frames can apply that
+    // precedence without confusing libadwaita's own window.csd radius for a
+    // user override.
+    const radiusNames = [
+        '--window-radius',
+        'border-radius',
+        'border-top-left-radius',
+        'border-top-right-radius',
+        'border-bottom-right-radius',
+        'border-bottom-left-radius',
+    ];
+    const radiusFromUser = radiusNames.some(name =>
+        windowTree.window.winners.get(name)?.origin === 1);
     const radii = windowMap.get('border-radius')
         ? parseRadii(windowMap.get('border-radius'), new Map(),
             windowTree.window.vars) : null;
@@ -910,6 +925,7 @@ export function computeChromeStyle({baseCss = null, userCss = null,
         accent: defineColor('accent_bg_color') ?? defineColor('accent_color'),
         radius,
         radii,
+        radiusFromUser,
         shadow,
         backdropShadow,
         outline,

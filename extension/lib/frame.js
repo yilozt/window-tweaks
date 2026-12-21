@@ -740,13 +740,20 @@ export class Frame {
         this._styleVersion++;
         this._themeStyle = mergeChromeStyles(this._baseStyle, this._userStyle);
         const theme = this._themeStyle;
-        const radius = theme?.radius;
-        this._radius = radius !== null && radius !== undefined
-            ? Math.min(Math.max(radius, 0), 64)
-            : this._settingsRadius;
-        this._radii = (theme?.radii ?? [this._radius, this._radius,
-            this._radius, this._radius])
-            .map(value => Math.min(Math.max(value, 0), 64));
+        // Precedence: explicit user gtk.css radius, explicit corner-radius
+        // setting, libadwaita fallback, then schema default. `_settingsRadius`
+        // already resolves the setting/libadwaita/default layers in
+        // TrackerContext.effectiveRadius().
+        const userRadius = Boolean(theme?.radiusFromUser) ||
+            Boolean(this._baseStyle);
+        const radius = userRadius && theme?.radius !== null &&
+            theme?.radius !== undefined
+            ? theme.radius : this._settingsRadius;
+        this._radius = Math.min(Math.max(radius, 0), 64);
+        const radii = userRadius && theme?.radii
+            ? theme.radii
+            : [this._radius, this._radius, this._radius, this._radius];
+        this._radii = radii.map(value => Math.min(Math.max(value, 0), 64));
 
         // libadwaita gives message dialogs a lighter shadow of their own.
         const systemShadow = this._isDialog

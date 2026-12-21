@@ -51,6 +51,8 @@ export function mergeChromeStyles(base, user) {
         accent: pick('accent'),
         radius: pick('radius'),
         radii: pick('radii'),
+        radiusFromUser: Boolean(user?.radiusFromUser ??
+            base?.radiusFromUser),
         shadow: pick('shadow'),
         backdropShadow: pick('backdropShadow'),
         outline: pick('outline'),

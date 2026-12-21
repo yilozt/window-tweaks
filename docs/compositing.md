@@ -71,12 +71,14 @@ gets a window-sized rect.
 Turning the entry on or off while the client is already fullscreen resizes it
 immediately. Leaving fullscreen restores the window where the user left it.
 
-CSD windows use the same entry. Their first menu open creates a dormant mode
-frame with only a hidden root actor and title label, no full actor tree,
-effect or geometry. When the mode turns on, the frame builds the transparent
-hover titlebar, controls and resize handles on demand while the CSD rounding
-shader keeps the corners and theme shadow. The dormant frame is destroyed
-when the window closes, loses its tag or gets a rule that drops chrome.
+Any non-SSD window uses the same entry, whether the proxy tagged it
+`ssd-frame:csd` or it was launched directly on Mutter's socket and has no tag at
+all. Their first menu open creates a dormant mode frame with only a hidden root
+actor and title label, no full actor tree, effect or geometry. When the mode
+turns on, the frame builds the transparent hover titlebar, controls and resize
+handles on demand while the CSD rounding shader keeps the corners and theme
+shadow. The dormant frame is destroyed when the window closes, gets an SSD
+frame, or gets a rule that drops chrome.
 
 ## Fullscreen and scanout
 

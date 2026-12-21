@@ -76,8 +76,8 @@ Reserves no strip. The frame follows the full client rect with the rounded
 outline and shadow, and a transparent full-width titlebar overlays the top of
 the content. It appears when the pointer reaches the top edge or the bar and
 hides when the pointer leaves. The bar drags the window and carries the window
-controls. Fullscreen-to-window uses the same overlay geometry for SSD and CSD
-windows.
+controls. Fullscreen-to-window uses the same overlay geometry for SSD and non-SSD
+(CSD or untagged) windows.
 
 ## Compact outline
 

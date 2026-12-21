@@ -29,6 +29,7 @@ import {computeFrameDecision, isQuarterTiledRect, normalizeChromeMode}
     from './core/geometry.js';
 import {getMode} from './core/modeRegistry.js';
 import {RoundedContentEffect} from './chrome/sharpContentEffect.js';
+import {TAG_SSD} from './core/tags.js';
 import {parseDecorationLayout} from './core/decorations.js';
 import {mergeChromeStyles} from './style/userStyle.js';
 import {FrameView} from './view/frameView.js';

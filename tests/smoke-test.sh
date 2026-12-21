@@ -55,6 +55,7 @@ OVERRIDE_CLIENT_PID=
 CLIENT_CSD_PID=
 CLIENT_SSD_PID=
 CSD_SQUARE_PID=
+UNTAGGED_W2W_PID=
 DISABLE_CLIENT_PID=
 RELAUNCHED_PID=
 STARTED=0
@@ -185,6 +186,11 @@ PROBE4_PID=
     if [ -n "$CSD_W2W_PID" ]; then
         kill -- "-$CSD_W2W_PID" 2>/dev/null || kill "$CSD_W2W_PID" 2>/dev/null
         CSD_W2W_PID=
+    fi
+    if [ -n "$UNTAGGED_W2W_PID" ]; then
+        kill -- "-$UNTAGGED_W2W_PID" 2>/dev/null ||
+            kill "$UNTAGGED_W2W_PID" 2>/dev/null
+        UNTAGGED_W2W_PID=
     fi
     if [ -n "$PHOTO_PROXY_PID" ]; then
         kill -- "-$PHOTO_PROXY_PID" 2>/dev/null ||
@@ -2175,6 +2181,60 @@ call "$HOOK.WindowClose" probe-custom
 sleep 0.4
 kill -- "-$CSD_W2W_PID" 2>/dev/null || true
 CSD_W2W_PID=
+
+echo "== untagged CSD fullscreen to window =="
+# A client launched directly on Mutter's socket (not through the proxy) has
+# no ssd-frame tag; the CSD mode frame must still be available on demand.
+MARK=$(wc -l < "$LOG")
+SSD_DECORATION_TEST_CSD_ONLY=1 SSD_DECORATION_TEST_STAY=1 \
+    setsid "$CLIENT" >"$STATE/probe-untagged-w2w.log" 2>&1 &
+UNTAGGED_W2W_PID=$!
+read -r UX UY UW UH <<<"$(for _ in $(seq 1 100); do
+    RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-custom" and w["frame_rect"]["width"] > 200)' 2>/dev/null || true)
+    [ -n "$RECT" ] && echo "$RECT" && break
+    sleep 0.1
+done)"
+UX=${UX:-0}
+UY=${UY:-0}
+UW=${UW:-0}
+UH=${UH:-0}
+check 'the untagged CSD client window appeared' \
+    "$([ -n "${UX:-}" ] && echo 1 || echo 0)" "rect=${UX:-none}"
+U_TAG=$(field 'next((w.get("tag") or "" for w in d["windows"] if w["title"] == "probe-custom"), "missing")')
+check 'the direct client carries no decoration tag' \
+    "$([ -z "$U_TAG" ] && echo 1 || echo 0)" "tag=${U_TAG:-missing}"
+call "$HOOK.Focus" probe-custom
+sleep 0.5
+call "$HOOK.ShowWindowMenu" probe-custom
+sleep 0.6
+U_MENU_ITEM=$(field 'next(("yes" if "Fullscreen to Window" in m.get("items", []) else "no") for m in d.get("window_menus", []))')
+check 'the untagged CSD window menu offers fullscreen to window' \
+    "$([ "$U_MENU_ITEM" = yes ] && echo 1 || echo 0)" \
+    "item=${U_MENU_ITEM:-missing}"
+U_FRAME=$(field 'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-custom")')
+check 'the menu creates a dormant mode frame for the untagged window' \
+    "$([ "$U_FRAME" = 1 ] && echo 1 || echo 0)" "frames=$U_FRAME"
+call "$HOOK.ActivateWindowMenuItem" 'Fullscreen to Window'
+sleep 0.4
+call "$HOOK.Key" 65307
+sleep 0.2
+check 'the untagged CSD menu turns the mode on' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'window-fullscreen .* on' && echo 1 || echo 0)"
+call "$HOOK.SetFullscreen" probe-custom true
+sleep 0.8
+U_RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-custom")')
+check 'untagged CSD fullscreen to window keeps the window rect' \
+    "$([ "$U_RECT" = "$UX $UY $UW $UH" ] && echo 1 || echo 0)" \
+    "window=$U_RECT before=$UX $UY $UW $UH"
+U_PANEL=$(field 'd.get("panel_visible")')
+check 'the panel stays visible for an untagged CSD window-sized fullscreen' \
+    "$([ "$U_PANEL" = True ] && echo 1 || echo 0)" \
+    "panel=${U_PANEL:-unknown}"
+call "$HOOK.WindowClose" probe-custom
+sleep 0.4
+kill -- "-$UNTAGGED_W2W_PID" 2>/dev/null || true
+UNTAGGED_W2W_PID=
 
 echo "== overview =="
 MARK=$(wc -l < "$LOG")

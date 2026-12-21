@@ -5,7 +5,8 @@
 // window and keeps it stacked directly below the client's window actor.
 //
 // Nothing here changes a client that is not tagged: CSD windows stay normal
-// Mutter windows.
+// Mutter windows. The fullscreen-to-window menu entry can still create a
+// dormant mode frame for an untagged CSD window on demand.
 
 import {debugLog, setDebugLogging} from './infra/log.js';
 import Gio from 'gi://Gio';
@@ -18,7 +19,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
     from './core/defaults.js';
-import {TAG_CSD, TAG_SSD} from './core/tags.js';
+import {TAG_SSD} from './core/tags.js';
 import {Frame} from './frame.js';
 import {TrackerContext} from './features/feature.js';
 import {StyleWatcherFeature} from './features/styleWatcher.js';
@@ -105,9 +106,11 @@ export class FrameTracker {
 
     /**
      * The frame for the window menu entry. An SSD window already has one.
-     * A CSD window gets a dormant mode frame on first use: no actor, no
+     * Any other window gets a dormant mode frame on first use: no actor, no
      * effect and no geometry until the entry turns the mode on, so its own
-     * chrome and rounding stay untouched.
+     * chrome and rounding stay untouched. Fullscreen-to-window only needs a
+     * Meta.Window and the Shell actors, so an untagged CSD window launched
+     * outside the proxy works as well as a tagged one.
      */
     frameForWindow(win) {
         const frame = this.lookupFrame(win);
@@ -119,7 +122,8 @@ export class FrameTracker {
     _csdFrameFor(win) {
         if (this._destroyed || !this._frames || !this._watched.has(win))
             return null;
-        if (this._tag(win) !== TAG_CSD || this._ruleFor(win)?.chrome === 'none')
+        if (this._tag(win) === TAG_SSD ||
+            this._ruleFor(win)?.chrome === 'none')
             return null;
         const actor = win.get_compositor_private();
         if (!actor)
@@ -476,7 +480,7 @@ export class FrameTracker {
                 `tag=${tag ?? 'none'}`);
         }
         const csdFrame = this._csdFrames?.get(win);
-        if (csdFrame && tag !== TAG_CSD) {
+        if (csdFrame && tag === TAG_SSD) {
             this._csdFrames.delete(win);
             this._context.windowRemoved(win, csdFrame);
             csdFrame.release();

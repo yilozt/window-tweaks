@@ -43,7 +43,7 @@ use wl_proxy::{
     },
 };
 
-use crate::{debug_logging, debugln, errln};
+use crate::{debug_logging, debugln, errln, tags::TagPublisher};
 
 static NEXT_WIN: AtomicU64 = AtomicU64::new(1);
 
@@ -263,6 +263,10 @@ struct ClientState {
     /// object *before* the `xdg_surface` for that `wl_surface`, so the decision
     /// has to be remembered until the toplevel exists.
     kde_modes: RefCell<Vec<(Rc<WlSurface>, Decor)>>,
+    /// Identity of this client connection for the runtime tag map fallback.
+    client_id: u64,
+    client_pid: u32,
+    publisher: Option<TagPublisher>,
 }
 
 impl ClientState {
@@ -275,7 +279,17 @@ impl ClientState {
             tag_manager: RefCell::new(None),
             wins: RefCell::new(Vec::new()),
             kde_modes: RefCell::new(Vec::new()),
+            client_id: 0,
+            client_pid: 0,
+            publisher: None,
         }
+    }
+
+    fn with_identity(mut self, client_id: u64, client_pid: u32, publisher: TagPublisher) -> Self {
+        self.client_id = client_id;
+        self.client_pid = client_pid;
+        self.publisher = Some(publisher);
+        self
     }
 
     fn win_for_surface(&self, surface: &Rc<WlSurface>) -> Option<Rc<RefCell<WinInfo>>> {
@@ -312,27 +326,53 @@ impl ClientState {
     }
 }
 
+fn publish_win(state: &ClientState, win: &Rc<RefCell<WinInfo>>) {
+    let Some(publisher) = &state.publisher else {
+        return;
+    };
+    // 49+ has the native tag protocol; only 46-48 need the runtime map.
+    if state.tag_manager.borrow().is_some() {
+        return;
+    }
+    let w = win.borrow();
+    if !w.is_toplevel || w.id == 0 {
+        return;
+    }
+    publisher.set_entry(
+        state.client_id,
+        w.id,
+        state.client_pid,
+        w.app_id.as_deref(),
+        w.title.as_deref(),
+        w.geometry,
+        w.tag.as_deref(),
+    );
+}
+
 fn set_tag(state: &ClientState, win: &Rc<RefCell<WinInfo>>, tag: &str, reason: &str) {
     let (toplevel, current) = {
         let w = win.borrow();
         (w.toplevel.clone(), w.tag.clone())
     };
     if current.as_deref() == Some(tag) {
+        publish_win(state, win);
         return;
     }
     let Some(toplevel) = toplevel else {
         return;
     };
-    let manager = state.tag_manager.borrow().clone();
-    let Some(manager) = manager else {
-        debugln!(
-            "[win {}] no tag manager yet, cannot set {tag}",
-            win.borrow().id
-        );
-        return;
-    };
-    if env::var_os("SSD_DECORATION_NO_TAG").is_none() {
-        manager.send_set_toplevel_tag(&toplevel, tag);
+    match state.tag_manager.borrow().clone() {
+        Some(manager) => {
+            if env::var_os("SSD_DECORATION_NO_TAG").is_none() {
+                manager.send_set_toplevel_tag(&toplevel, tag);
+            }
+        }
+        None => {
+            debugln!(
+                "[win {}] no tag manager; publishing {tag} in the runtime tag map",
+                win.borrow().id
+            );
+        }
     }
     let (id, app_id, title) = {
         let mut w = win.borrow_mut();
@@ -344,6 +384,7 @@ fn set_tag(state: &ClientState, win: &Rc<RefCell<WinInfo>>, tag: &str, reason: &
         debugln!("[win {}] tag={} ({reason})", w.id, tag);
         (w.id, w.app_id.clone(), w.title.clone())
     };
+    publish_win(state, win);
 
     if let Some(path) = env::var_os("SSD_DECORATION_DECISION_FILE") {
         let final_decision = !(tag == "ssd-frame:none" && reason == "toplevel");
@@ -445,9 +486,18 @@ pub(crate) struct ClientWlDisplay {
 }
 
 impl ClientWlDisplay {
-    pub(crate) fn new(policy: DecorationPolicy, decorations: bool) -> Self {
+    pub(crate) fn with_identity(
+        policy: DecorationPolicy,
+        decorations: bool,
+        client_id: u64,
+        client_pid: u32,
+        publisher: TagPublisher,
+    ) -> Self {
         Self {
-            state: Rc::new(ClientState::new(policy, decorations)),
+            state: Rc::new(
+                ClientState::new(policy, decorations)
+                    .with_identity(client_id, client_pid, publisher),
+            ),
         }
     }
 }
@@ -625,6 +675,7 @@ impl XdgSurfaceHandler for ClientXdgSurface {
             win.geometry = Some([x, y, width, height]);
         }
         tag_from_state(&self.state, &self.win, "geometry");
+        publish_win(&self.state, &self.win);
         log_win(&self.win);
         slf.send_set_window_geometry(x, y, width, height);
     }
@@ -639,14 +690,32 @@ impl XdgToplevelHandler for ClientXdgToplevel {
     fn handle_set_app_id(&mut self, slf: &Rc<XdgToplevel>, app_id: &str) {
         self.win.borrow_mut().set_app_id(app_id);
         tag_from_state(&self.state, &self.win, "app_id");
+        publish_win(&self.state, &self.win);
         log_win(&self.win);
         slf.send_set_app_id(app_id);
     }
 
     fn handle_set_title(&mut self, slf: &Rc<XdgToplevel>, title: &str) {
         self.win.borrow_mut().title = Some(title.to_string());
+        publish_win(&self.state, &self.win);
         log_win(&self.win);
         slf.send_set_title(title);
+    }
+
+    fn handle_destroy(&mut self, slf: &Rc<XdgToplevel>) {
+        let id = self.win.borrow().id;
+        if id != 0
+            && let Some(publisher) = &self.state.publisher
+        {
+            publisher.remove(self.state.client_id, id);
+        }
+        self.state
+            .wins
+            .borrow_mut()
+            .retain(|(_, win)| !Rc::ptr_eq(win, &self.win));
+        if let Err(error) = slf.try_send_destroy() {
+            debugln!("[win {id}] could not forward xdg_toplevel.destroy: {error}");
+        }
     }
 }
 

@@ -23,6 +23,7 @@ use crate::{
     decoration::{ClientWlDisplay, DecorationPolicy},
     errln,
     readiness::shell_ready,
+    tags::TagPublisher,
 };
 
 struct ProxyClientHandler {
@@ -57,6 +58,18 @@ impl Drop for RemoveDestructor<'_> {
 
 const MAX_CLIENTS: usize = 256;
 
+fn peer_pid(fd: std::os::fd::RawFd) -> u32 {
+    let mut cred: uapi::c::ucred = uapi::pod_zeroed();
+    match uapi::getsockopt(fd, uapi::c::SOL_SOCKET, uapi::c::SO_PEERCRED, &mut cred) {
+        Ok(_) if cred.pid > 0 => cred.pid as u32,
+        Ok(_) => 0,
+        Err(error) => {
+            debugln!("[client] could not read peer credentials: {error}");
+            0
+        }
+    }
+}
+
 struct ClientSlot<'a>(&'a AtomicUsize);
 
 impl Drop for ClientSlot<'_> {
@@ -76,6 +89,8 @@ pub(crate) fn serve_clients(
     let destructors = &destructors;
     let active_clients = AtomicUsize::new(0);
     let upstream = upstream.map(str::to_owned);
+    let tags = TagPublisher::new();
+    let tags = &tags;
     thread::scope(|scope| {
         let _clear_destructors = ClearDestructors(destructors);
         loop {
@@ -94,7 +109,9 @@ pub(crate) fn serve_clients(
                 .name(name.clone())
                 .spawn_scoped(scope, move || {
                     let _slot = slot;
-                    debugln!("[client] connection");
+                    let _tag_guard = tags.client_guard(id);
+                    let client_pid = peer_pid(std::os::fd::AsRawFd::as_raw_fd(&socket));
+                    debugln!("[client] connection pid={client_pid}");
                     let mut builder = State::builder(Baseline::ALL_OF_THEM).with_log_prefix(&name);
                     if let Some(upstream) = upstream {
                         builder = builder.with_server_display_name(upstream);
@@ -138,9 +155,13 @@ pub(crate) fn serve_clients(
                     client.set_handler(ProxyClientHandler {
                         _destructor: state_destructor,
                     });
-                    client
-                        .display()
-                        .set_handler(ClientWlDisplay::new(policy, shell_ready()));
+                    client.display().set_handler(ClientWlDisplay::with_identity(
+                        policy,
+                        shell_ready(),
+                        id,
+                        client_pid,
+                        tags.clone(),
+                    ));
                     while state.is_not_destroyed() {
                         if let Err(e) = state.dispatch_blocking() {
                             errln!("[decor] client {id} dispatch error: {e}");

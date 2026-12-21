@@ -38,6 +38,64 @@ function emit(css, library) {
     print(css);
 }
 
+function resourceText(path) {
+    try {
+        const bytes = Gio.resources_lookup_data(path,
+            Gio.ResourceLookupFlags.NONE);
+        return new TextDecoder().decode(bytes.get_data());
+    } catch (_e) {
+        return null;
+    }
+}
+
+function firstRule(css, selector) {
+    const match = css?.match(
+        new RegExp(`(?:^|\\n)\\s*${selector}\\s*\\{[^}]*\\}`));
+    return match?.[0]?.trim() ?? '';
+}
+
+function contrastRules(css) {
+    return [
+        firstRule(css, 'window\\.csd'),
+        firstRule(css, 'window\\.csd:backdrop'),
+    ].filter(Boolean).map(rule =>
+        `@media (prefers-contrast: more) { ${rule} }`);
+}
+
+function darkDefines(css) {
+    return (css ?? '').split('\n')
+        .filter(line => /^\s*@define-color\b/.test(line))
+        .join('\n');
+}
+
+function legacyStylesheet() {
+    const current = resourceText('/org/gnome/Adwaita/styles/gtk.css');
+    if (current !== null)
+        return current;
+    const modern = resourceText('/org/gnome/Adwaita/styles/default.css');
+    if (modern !== null) {
+        const hc = resourceText(
+            '/org/gnome/Adwaita/styles/high-contrast.css') ?? '';
+        return [
+            modern,
+            ...contrastRules(hc),
+        ].join('\n');
+    }
+    const base = resourceText('/org/gnome/Adwaita/styles/base.css');
+    if (base === null)
+        return null;
+    const light = resourceText(
+        '/org/gnome/Adwaita/styles/defaults-light.css') ?? '';
+    const dark = darkDefines(resourceText(
+        '/org/gnome/Adwaita/styles/defaults-dark.css'));
+    const hc = resourceText('/org/gnome/Adwaita/styles/base-hc.css') ?? '';
+    const parts = [base, light];
+    if (dark)
+        parts.push(`@media (prefers-color-scheme: dark) {\n${dark}\n}`);
+    parts.push(...contrastRules(hc));
+    return parts.join('\n');
+}
+
 // The first call loads the library, which registers its resources.
 Adw.get_major_version();
 
@@ -49,9 +107,8 @@ if (override) {
         imports.system.exit(1);
     emit(new TextDecoder().decode(bytes), override);
 } else {
-    const bytes = Gio.resources_lookup_data(
-        '/org/gnome/Adwaita/styles/gtk.css',
-        Gio.ResourceLookupFlags.NONE);
-
-    emit(new TextDecoder().decode(bytes.get_data()), libraryPath());
+    const css = legacyStylesheet();
+    if (css === null)
+        imports.system.exit(1);
+    emit(css, libraryPath());
 }

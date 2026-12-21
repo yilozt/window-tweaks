@@ -154,25 +154,27 @@ export function parseLibadwaitaStyle(css) {
     const text = css.replace(COMMENT, '');
     const darkBlocks = [...text.matchAll(DARK_DEFINES)].map(match => match[1]);
     const palette = parsePalette(text, darkBlocks);
-    const radius = text.match(RADIUS);
+    const radiusValue = text.match(RADIUS)?.[1] ??
+        text.match(/window\.csd\s*\{[^}]*border-radius\s*:\s*([\d.]+)px/)?.[1];
     const shadow = text.match(WINDOW_CSD)?.[1]?.match(BOX_SHADOW)?.[1];
     const backdropShadow = text.match(WINDOW_BACKDROP)?.[1]
         ?.match(BOX_SHADOW)?.[1];
-    const contrastShadow = text.match(CONTRAST)?.[1]?.match(BOX_SHADOW)?.[1];
+    const contrastBlock = text.match(CONTRAST)?.[1];
+    const contrastShadow = contrastBlock?.match(BOX_SHADOW)?.[1];
     const contrastBackdrop = text.match(CONTRAST_BACKDROP)?.[1]
         ?.match(BOX_SHADOW)?.[1];
     const dialogShadow = text.match(DIALOG)?.[1]?.match(BOX_SHADOW)?.[1];
     const outlineLayer = text.match(WINDOW_CSD)?.[1]?.match(OUTLINE)?.[1];
-    const contrastLayer = text.match(CONTRAST)?.[1]
-        ?.match(OUTLINE_COLOR)?.[1];
+    const contrastLayer = contrastBlock?.match(OUTLINE_COLOR)?.[1] ??
+        contrastBlock?.match(OUTLINE)?.[1];
     const shade = text.match(SHADE)?.[1];
     const shadeDark = darkBlocks
         .map(block => block.match(SHADE)?.[1])
         .find(Boolean);
-    if (!radius && !shadow && !backdropShadow && !contrastShadow && !shade)
+    if (!radiusValue && !shadow && !backdropShadow && !contrastShadow && !shade)
         return null;
     return {
-        radius: radius ? Number(radius[1]) : null,
+        radius: radiusValue ? Number(radiusValue) : null,
         shadow: shadow ? normalizeShadow(shadow) : null,
         backdropShadow: backdropShadow
             ? normalizeShadow(backdropShadow)

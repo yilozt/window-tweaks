@@ -5,6 +5,18 @@
 # and its GSettings schema. This test runs the user and --system paths under a
 # temporary HOME/XDG tree, then checks that uninstall removes exactly what was
 # written and that no systemd units or autostart entries are created.
+#
+# Usage:
+#   tests/check-install.sh
+#
+# Preconditions: bash, glib-compile-schemas (glib2), msgfmt (optional gettext).
+# Environment:
+#   WINDOW_TWEAKS_INSTALL_ART - artifact directory override
+#   TMPDIR - default artifact parent
+# Artifacts:
+#   ${WINDOW_TWEAKS_INSTALL_ART:-${TMPDIR:-/tmp}/window-tweaks-install-$$}
+#   containing install/uninstall outputs; kept on failure, removed on success.
+# Exit status: 0 every check passes, 1 a check fails, 2 setup/bad usage.
 
 set -u
 

@@ -1,0 +1,276 @@
+# Test architecture and contracts
+
+The test suite keeps **shell** as the process/environment orchestrator and
+**GJS** as the pure-logic layer. Shell tests own a private headless GNOME
+Shell, its D-Bus session, runtime directory and Wayland socket; they never
+touch the running desktop.
+
+```text
+tests/
+  run-tests.sh             # unified entry: --fast / --integration / --case / --list
+  lib/
+    harness.sh             # check/check_eq/skip/die, waits, summary
+    shell-fixture.sh       # private Shell lifecycle, theme fixture, state dirs
+    hook.sh                # D-Bus hook calls and field waits
+    process.sh             # spawn_bg/spawn_group registration and cleanup
+    hook-query.py          # GVariant/JSON parsing and field queries
+  cases/
+    theme.sh
+    chrome-modes.sh
+    input-geometry.sh
+    fullscreen.sh
+    lock-screen.sh
+    proxy-systemd.sh
+  smoke-test.sh            # thin --list / --case dispatcher for cases/
+  smoke-monitors.sh
+  smoke-scale.sh
+  smoke-hotplug.sh
+  smoke-rtl.sh
+  check-*.sh
+  test-*.gjs
+.github/workflows/scripts/
+  headless.sh              # CI/local podman runner for integration suites
+  headless.Containerfile   # isolated Ubuntu + headless GNOME Shell image
+```
+
+## Running tests
+
+```sh
+tests/run-tests.sh --fast          # PR gate: pure logic, installer, syntax, shellcheck, Python
+tests/run-tests.sh --integration   # headless Shell suites + latency (inside podman in CI)
+tests/run-tests.sh --integration --include-perf
+tests/run-tests.sh --list
+tests/run-tests.sh --case theme    # one smoke case
+tests/smoke-test.sh --list
+tests/smoke-test.sh --case chrome-modes --name my-debug-shell
+tests/smoke-test.sh --devkit --case theme   # nested/devkit Shell on the current display
+```
+
+`--fast` runs `test-geometry.gjs`, `test-modes.gjs`, `test-compat.gjs`,
+`check-colors.gjs`, `check-install.sh`, `bash -n` on all shell scripts,
+`shellcheck -x -S warning` (when installed) and `python3 -m compileall tests`.
+It needs no GNOME Shell or display.
+
+`--integration` runs `smoke-test.sh` (all cases), `smoke-monitors.sh`,
+`smoke-scale.sh`, `smoke-hotplug.sh`, `smoke-rtl.sh` and `latency-check.sh`;
+`perf-check.sh` runs when `--include-perf` or `RUN_PERF=1` is set.
+
+`--case NAME` dispatches through `smoke-test.sh`, which runs one (or a
+comma-separated list of) `tests/cases/<name>.sh` in a fresh process. A failed
+case does not stop the remaining cases. `--devkit` passes `--devkit` to every
+private shell started by a case (nested/devkit shell on the current display);
+the default is the headless private Shell.
+
+CI verifies the test contracts by running the tests themselves: `test-fast`
+on every push/PR and `integration` in the isolated podman environment on
+nightly/manual runs and pushes to `main`. There is deliberately no checked-in
+golden snapshot of check labels: tests evolve by adding sections and checks,
+so a static label file would need constant regeneration and would conflict
+with normal coverage changes. When a refactor needs an audit trail, compare
+the run's `^   (ok|FAIL|skip) ` lines against the base revision in a one-off
+job or PR artifact instead of committing a snapshot.
+
+## CI layers
+
+- **fast** (`test-fast` job, every push/PR): `tests/run-tests.sh --fast`.
+- **integration** (`integration` job, nightly `schedule`, `workflow_dispatch`
+  and pushes to `main`): `.github/workflows/scripts/headless.sh` runs the headless suites
+  inside an isolated Ubuntu/GNOME Shell container. Nightly/manual runs also
+  pass `--include-perf`; artifacts are uploaded on failure.
+- **Rust build jobs** remain independent of the test-suite jobs.
+
+## Harness contract (`tests/lib/harness.sh`)
+
+Source it before any check. It sets `LIB_DIR`, `HERE` (tests/) and `ROOT`
+(repository root) and initializes `CHECKS`, `FAILURES`, `SKIPS`.
+
+| Helper | Contract |
+| --- | --- |
+| `die MSG...` | Print `!! MSG` to stderr and exit 2 (bad usage/setup). |
+| `require_tool TOOL...` | Exit 2 when a required executable is missing. |
+| `check LABEL OK [DETAIL]` | Historical 1/0 check; output is exactly `   ok   LABEL` / `   FAIL LABEL (DETAIL)`. |
+| `check LABEL ACTUAL EXPECTED [DETAIL]` | Value form (same helper); failure prints expected, actual and optional detail. `check_eq` is a readable alias. |
+| `skip LABEL [DETAIL]` | Record a skip (`STRICT=1` turns it into a failure). |
+| `wait_until TIMEOUT LABEL CMD...` | Poll CMD (0.1 s interval) until it succeeds or TIMEOUT seconds pass; timeout reports the last captured output. |
+| `wait_log_since LOG MARK PATTERN [TIMEOUT]` | Wait for an ERE in lines appended after line MARK (`0` = whole log); timeout prints the newest log line. |
+| `wait_log_contains LOG PATTERN [TIMEOUT]` | `wait_log_since` from line 0. |
+| `shot_check MODE PNG X Y R G B TOL` | Screenshot pixel helper; `pixel` matches, `avoid` must not, via `check-shot.gjs`. |
+| `finish_checks [STATE]` | Print `== N checks, M failed ==` (and state dir) and return non-zero on failure. |
+
+Polished tests use `wait_until`/`wait_field`/`wait_log_since` for observable
+state instead of `seq` polling. The remaining fixed `sleep`s are gesture or
+animation settle delays with no observable predicate; document any new one
+with the reason.
+
+## Process contract (`tests/lib/process.sh`)
+
+| Helper | Contract |
+| --- | --- |
+| `spawn_group CMD...` | Start CMD with `setsid` in its own process group and register it for cleanup; pid is in `SPAWNED_PID`. |
+| `spawn_bg CMD...` | Start CMD in the background (no new session) and register it; pid is in `SPAWNED_PID`. |
+| `track_pid PID [MODE]` | Register an already-running external pid (`proc` default or `group`) for cleanup. |
+| `stop_spawned PID` | Stop one registered child/group and forget it. |
+| `cleanup_spawned` | Stop every registered child; called by the fixture EXIT/INT/TERM/HUP trap. |
+| `proxy_pid [DISPLAY]` | Print the pid of the proxy listening on DISPLAY in `$XDG_RUNTIME_DIR`, if any. |
+
+Use named variables (`PHOTO_PROXY_PID`, `CSD_W2W_PID`, ...) or the returned
+`$SPAWNED_PID`; do not add numbered `PROBE2_PID`-style globals and do not
+hand-roll a second `stop_all` list.
+
+## Private Shell fixture (`tests/lib/shell-fixture.sh`)
+
+`fixture_init PREFIX` initializes paths (`HERE`, `ROOT`, `RUN_SHELL`,
+`PROBE`, `CLIENT`, `EXT_UUID`, `HOOK`, `HOOK_PATH`), shell-version constants
+(`SHELL_MAJOR`, `HAS_EXTERNAL_CONSTRAINT`, `ADW_DEFAULT_RADIUS`,
+`ADW_DEFAULT_LAYERS`, `ADW_SHADE_PATTERN`, `CSD_SHADOW_LAYERS`), captures the
+caller's display environment into `BASE_ENV`, selects the state dir and
+installs the cleanup trap. `SSD_FRAME_TEST_NAME` / `SSD_FRAME_TEST_SIZE` are
+honored.
+
+- `fixture_use_name NAME [SUFFIX]` selects `NAME`, `STATE`, `LOG`,
+  `PROBE_LOG`; suffix state paths are used for secondary shells (`-noext`,
+  `-late`, `-disable`).
+- `fixture_state_path NAME [SUFFIX]` computes the path without changing
+  globals.
+- `fixture_build` builds (or validates `SSD_DECORATION_BIN` for) the proxy and
+  builds the GTK client when needed.
+- `fixture_write_theme` writes the shared `gtk-4.0/{gtk,palette}.css` fixture
+  and copies libadwaita to `$STATE/libadwaita.css` (`ADW_CSS`).
+- `fixture_start_shell` starts one registered private shell. Options:
+  `--name --state --size --monitors --hook --extension UUID --extension-src DIR
+  --extension-disabled --adwaita-css FILE --revalidate SECONDS --proxy-bin PATH
+  --base-env`. `fixture_source_env [STATE]` sources its `env.sh`.
+- `fixture_stop_shell [NAME]` stops one shell; `fixture_cleanup` (trap) stops
+  all registered shells and spawned children.
+- `fixture_wait_extension [LOG] [PREFIX]` waits for `[window-tweaks] enabled`
+  and prints the recent log on failure.
+- `fixture_prepare_theme_shell` = build + theme fixture + primary shell with
+  hooks/extension + source env + export the common probe test env.
+- `fixture_launch_main_probe` starts the main GTK client through the proxy.
+- `fixture_wait_main_ready` waits for `probe-default`, decorated log, moves it
+  to `100,200`, warms up/paints and parks the pointer away.
+
+Cases only declare the shell they need (monitors, extension, disabled state,
+size); the fixture owns process lifecycle and environment isolation. After
+sourcing `env.sh`, `fixture_source_env` sets `PROXY_DISPLAY`; test clients
+connect directly to that extension-managed proxy socket (passing
+`WAYLAND_DISPLAY="$PROXY_DISPLAY"`) rather than wrapping themselves in a second
+proxy. The upstream/socket-activation case keeps its explicit external-proxy
+checks and branches on `SHELL_MAJOR` for the 46–48 inherited channel versus
+49+ native tags.
+
+## Hook API (`tests/lib/hook.sh` and `tests/shell/testHook.js`)
+
+The test extension is active only when `SSD_FRAME_TEST_HOOK=1`. It exports
+`org.gnome.Shell.Extensions.SsdFrame.Test` at
+`/org/gnome/Shell/Extensions/SsdFrame/Test`.
+
+Shell helpers:
+
+- `info` returns the decoded GetInfo JSON.
+- `field EXPR` evaluates a Python expression over the decoded document `d`.
+  The expression is passed as one argv item to `tests/lib/hook-query.py` and
+  evaluated in a namespace where `d` is global; it is never pasted into
+  generated Python source. `hook-query.py` parses the GVariant reply once.
+- `getenv NAME` returns an environment variable from the Shell process.
+- `call METHOD ARGS...` invokes any hook method and discards its reply.
+- `click_dialog BUTTON` clicks a confirmation dialog button and returns 0 if
+  the reply contains `true`.
+- `wait_field VAR TIMEOUT EXPR EXPECTED`, `wait_field_ge VAR TIMEOUT EXPR MIN`
+  and `wait_field_nonempty VAR TIMEOUT EXPR` poll `field` and report the last
+  observed value on timeout.
+
+Hook methods (as declared in `tests/shell/testHook.js`):
+
+- state/query: `GetInfo`, `GetEnv`
+- input: `PointerMove`, `PointerClick`, `PointerButton`, `Scroll`, `Key`,
+  `KeyCombo`, `DragWindow`
+- window/menu/dialog: `Focus`, `WindowClose`, `WindowMove`, `SetMinimized`,
+  `SetMaximized`, `SetMaximizeFlags`, `SetFullscreen`, `ShowWindowMenu`,
+  `ActivateWindowMenuItem`, `ActivateMenu`, `ClickDialogButton`
+- compositor: `Warmup`, `SwitchWorkspace`, `SetOverview`, `SetLocked`,
+  `SetTextDirection`
+- capture/probes: `CaptureStage`, `CaptureWindow`, `StartFrameProbe`,
+  `StopFrameProbe`, `StartAlignmentProbe`, `StopAlignmentProbe`
+- process launch: `Spawn COMMAND`
+
+Common query examples:
+
+```sh
+field 'len(d["windows"])'
+field 'next((f.get("titlebar_height") for f in d["frames"] if f["title"] == "probe-default"), 0)'
+frame_field='next((f["buttons"] for f in d["frames"] if f["title"] == "probe-default"), [])'
+wait_field WINDOWS 10 'len(d["windows"])' 1
+```
+
+## Fixtures, environment and artifacts
+
+Default state/artifact root:
+
+```text
+${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-<shell-name>[-noext|-late|-disable]
+```
+
+Each case/shell keeps `env.sh`, `shell.log`, `probe*.log`, screenshots
+(`*.png`), UI screenshots and temporary files there. `SSD_FRAME_TEST_STATE`
+overrides the primary state path; secondary shells append their suffix.
+`run-tests.sh --integration` runs tests in the host environment; in CI
+`.github/workflows/scripts/headless.sh` mounts the artifact directory at `/artifacts` and
+sets `TMPDIR=/artifacts`, then prints `artifacts: <host-dir>` on failure for
+upload.
+
+Environment variables used by the tests:
+
+| Variable | Meaning |
+| --- | --- |
+| `SSD_FRAME_DEBUG=1` | Enable extension debug logs asserted by smoke/perf checks (default 1 in tests). |
+| `SSD_FRAME_TEST_NAME` | Private shell name (must be unique per concurrent run). |
+| `SSD_FRAME_TEST_SIZE` | Virtual monitor size (default `1280x800`). |
+| `SSD_FRAME_TEST_STATE` | Override the state directory. |
+| `SSD_DECORATION_BIN` | Use an existing proxy binary instead of building/copying. |
+| `SSD_FRAME_TEST_CLIENT` | Use an existing GTK test client binary. |
+| `CARGO`, `CC` | Build tool overrides. |
+| `TMPDIR` | Parent directory for default state/artifact directories. |
+| `SSD_FRAME_TEST_HOOK=1` | Enable the test hook extension. |
+| `SSD_FRAME_TEST_EXTRA_EXTENSION`, `..._SRC`, `..._DISABLED` | Install/enable (or leave disabled) the extension under test in the private Shell. |
+| `SSD_FRAME_TEST_EXTRA_MONITORS` | Space-separated extra virtual monitors (e.g. `1280x800`). |
+| `SSD_FRAME_TEST_ADWAITA_CSS` | Path to the libadwaita stylesheet copy the probe should read. |
+| `SSD_FRAME_SESSION_DISPLAY` | Proxy display name exposed by `run-test-shell.sh` (`wayland-ssd` by default); clients connect to it via `PROXY_DISPLAY`. |
+| `SSD_FRAME_TAG_FD` | Inherited tag-channel socket passed by the extension to its proxy on GNOME Shell 46–48; 49+ use `xdg_toplevel_tag_manager_v1`. |
+| `SSD_FRAME_TEST_REVALIDATE_SECONDS` | Poll interval used by compatibility paths. |
+| `SSD_DECORATION_TEST_*` | Test client fixture controls (see `tests/clients/test-client.c`): `SINGLE`, `STAY`, `CSD_ONLY`, `CSD_CHILD`, `SSD_CHILD`, `DIALOG`, `PHOTO`, `SIDEBAR=ltr|rtl`, `SQUARE`, `CORNER`, `NAME`, `RECOLOR_FILE`, `MAXIMIZE`, `RESTORE`, `RENAME`, `HOLD`, `MENU_OPEN`. |
+
+## Adding a scenario or check
+
+1. Decide the layer. Pure logic belongs in a `test-*.gjs`/`check-*.gjs`
+   script and `--fast`; anything needing a live Shell or compositor belongs
+   in a shell smoke script or case.
+2. Add the scenario to an existing case when it shares that case's fixture
+   state or regression context; add a new `tests/cases/<name>.sh` only when
+   it has independent preconditions. Register it in `CASES` and
+   `case_description` in `tests/smoke-test.sh` and list it in docs.
+3. Follow the file header contract: target/behaviors, preconditions, args and
+   environment, artifact locations, exit status. Add a scenario header comment
+   for non-obvious behavior and comment only thresholds/version differences
+   next to the assertion.
+4. Source `harness.sh`, `process.sh`, `hook.sh`, `shell-fixture.sh`; call
+   `fixture_init`, declare shell needs, use `fixture_source_env`, and launch
+   probes/clients with `spawn_group`/`spawn_bg`.
+5. Use `wait_until`, `wait_field*` or `wait_log*` instead of `seq` polling;
+   use `check`/`check_eq` and end with `finish_checks "$STATE"`.
+6. Run the case with `tests/run-tests.sh --case <name>` and then the relevant
+   `--fast` / `--integration` pass; update the case documentation when the
+   scenario contract or environment requirements change.
+
+## Headless podman environment
+
+`.github/workflows/scripts/headless.Containerfile` builds an Ubuntu 24.04 image with the
+GNOME Shell headless runtime, GJS/GI bindings, GTK/Qt client build
+dependencies, Wayland protocol tools, Python, git and Rust (set
+`--build-arg INSTALL_RUST=0` for a smaller image without perf support).
+`.github/workflows/scripts/headless.sh` builds the image when missing, mounts the checkout
+read-only and the artifact directory, copies the checkout inside the
+container, builds the proxy there, starts the system D-Bus and runs the
+requested command. It never writes to the host checkout. For local builds,
+`HEADLESS_APT_MIRROR` and `HEADLESS_RUST_MIRROR` override the Ubuntu and
+rustup mirrors; `HEADLESS_BUILD_ARGS` passes extra `podman build` arguments.

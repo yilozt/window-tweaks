@@ -9,134 +9,73 @@
 # the remaining monitor and back, and that neither step raises a Mutter
 # critical.
 #
+# Preconditions: GTK test client build deps, ssd-decoration-proxy build,
+# private headless Shell with two monitors and the extra test extension.
+#
 # Usage:
 #   tests/smoke-hotplug.sh
 #   tests/smoke-hotplug.sh --name my-hotplug-test
+#
+# Environment:
+#   SSD_FRAME_TEST_NAME, SSD_FRAME_TEST_STATE, SSD_DECORATION_BIN,
+#   SSD_FRAME_TEST_CLIENT, CARGO, TMPDIR
+# Artifacts: $STATE/{shell.log,probe.log,env.sh,hotplug.png}
+# Exit status: 0 all checks pass, 1 check failed, 2 bad usage.
 
 set -u
 
 # Exercise the debug logs the smoke/perf checks assert on.
 export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 
-HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/.." && pwd)
-RUN_SHELL=$ROOT/tests/run-test-shell.sh
-PROBE=$ROOT/target/debug/ssd-decoration-proxy
-CLIENT=$ROOT/tests/clients/test-client
-SET_LAYOUT=$HERE/set-monitor-layout.gjs
-NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-hotplug-$$}
-SIZE=1280x800
-EXT_UUID=window-tweaks@yilozt
-HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
-HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
-STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
-PROBE_PID=
-STARTED=0
-CHECKS=0
-FAILURES=0
+# shellcheck source=tests/lib/harness.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib/harness.sh"
+# shellcheck source=tests/lib/process.sh
+. "$LIB_DIR/process.sh"
+# shellcheck source=tests/lib/hook.sh
+. "$LIB_DIR/hook.sh"
+# shellcheck source=tests/lib/shell-fixture.sh
+. "$LIB_DIR/shell-fixture.sh"
 
-die() {
-    echo "!! $*" >&2
-    exit 2
-}
-
-check() {
-    local label=$1 ok=$2 detail=${3:-}
-    CHECKS=$((CHECKS + 1))
-    if [ "$ok" = 1 ]; then
-        printf '   ok   %s\n' "$label"
-    else
-        FAILURES=$((FAILURES + 1))
-        printf '   FAIL %s%s\n' "$label" "${detail:+ ($detail)}"
-    fi
-}
-
-info() {
-    gdbus call --session --dest org.gnome.Shell --object-path "$HOOK_PATH" \
-        --method "$HOOK.GetInfo" |
-        python3 -c 'import ast,sys; print(ast.literal_eval(sys.stdin.read().strip())[0])'
-}
-
-field() {
-    info | python3 -c "
-import json, sys
-d = json.load(sys.stdin)
-print($1)
-"
-}
-
-call() {
-    gdbus call --session --dest org.gnome.Shell --object-path "$HOOK_PATH" \
-        --method "$1" "${@:2}" >/dev/null
-}
-
-stop_all() {
-    if [ -n "$PROBE_PID" ]; then
-        kill -- "-$PROBE_PID" 2>/dev/null || kill "$PROBE_PID" 2>/dev/null
-        PROBE_PID=
-    fi
-    if [ "$STARTED" = 1 ]; then
-        "$RUN_SHELL" --name "$NAME" --stop >/dev/null 2>&1
-        STARTED=0
-    fi
-}
-trap stop_all EXIT INT TERM HUP
+fixture_init ssd-shell-hotplug
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --name) NAME=$2; shift 2 ;;
-        --name=*) NAME=${1#*=}; shift ;;
+        --name)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || die "--name needs a value"
+            NAME=$2
+            shift 2
+            ;;
+        --name=*)
+            NAME=${1#*=}
+            shift
+            ;;
         -h|--help) echo "usage: $0 [--name NAME]"; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
 done
-case "$STATE" in
-    /*) ;;
-    *) STATE=$PWD/$STATE ;;
-esac
-LOG=$STATE/shell.log
+PRIMARY_NAME=$NAME
+fixture_use_name "$NAME"
+
+SET_LAYOUT=$HERE/set-monitor-layout.gjs
 
 echo "== building =="
-CARGO=${CARGO:-cargo}
-"$CARGO" build -p ssd-decoration-proxy >/dev/null || die "could not build the proxy"
-if [ ! -x "$CLIENT" ] ||
-    [ "$ROOT/tests/clients/test-client.c" -nt "$CLIENT" ]; then
-    # shellcheck disable=SC2046
-    cc -O2 -o "$CLIENT" "$ROOT/tests/clients/test-client.c" \
-        $(pkg-config --cflags --libs gtk4) || die "could not build the client"
-fi
+fixture_build
 
 echo "== starting a two-monitor private shell =="
-SSD_FRAME_TEST_HOOK=1 \
-SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
-SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
-SSD_DECORATION_BIN=$PROBE \
-SSD_FRAME_TEST_EXTRA_MONITORS=$SIZE \
-    "$RUN_SHELL" --name "$NAME" --size "$SIZE" >/dev/null ||
-    die "shell start failed"
-STARTED=1
+fixture_start_shell --name "$NAME" --state "$STATE" --size "$SIZE" \
+    --monitors "$SIZE" --hook --extension "$EXT_UUID" \
+    --extension-src "$ROOT/extension" --proxy-bin "$PROBE"
+fixture_wait_extension "$LOG" window-tweaks
+fixture_source_env "$STATE"
 
-for _ in $(seq 1 50); do
-    grep -qF '[window-tweaks] enabled' "$LOG" && break
-    sleep 0.1
-done
-grep -qF '[window-tweaks] enabled' "$LOG" || die "extension did not load"
-
-# shellcheck disable=SC1090
-. "$STATE/env.sh"
-PROXY_DISPLAY=${SSD_FRAME_SESSION_DISPLAY:-wayland-ssd}
 export SSD_DECORATION_TEST_SINGLE=1
 export SSD_DECORATION_TEST_STAY=1
-setsid env WAYLAND_DISPLAY="$PROXY_DISPLAY" "$CLIENT" \
-    >"$STATE/probe.log" 2>&1 &
-PROBE_PID=$!
+spawn_group env WAYLAND_DISPLAY="$PROXY_DISPLAY" "$CLIENT" \
+    >"$STATE/probe.log" 2>&1
 
 WINDOWS=0
-for _ in $(seq 1 100); do
-    WINDOWS=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
-    [ "$WINDOWS" = 1 ] && break
-    sleep 0.1
-done
+wait_field WINDOWS 10 'len(d["windows"])' 1 || true
+WINDOWS=${WINDOWS:-0}
 check 'the client window appeared' "$([ "$WINDOWS" = 1 ] && echo 1 || echo 0)"
 
 MONITORS=$(field 'len(d["monitors"])')
@@ -153,7 +92,10 @@ BAR=37
 echo "== moving the window onto the second monitor =="
 MARK=$(wc -l < "$LOG")
 call "$HOOK.WindowMove" probe-default 1400 200
-sleep 0.7
+X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+wait_log_since "$LOG" "$MARK" \
+    "layout $WINDOW_ID always $X,$((Y - BAR))" 5 || true
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'the window sits on the second monitor' \
@@ -166,16 +108,19 @@ check 'the frame reserves the strip there' \
 echo "== unplugging the monitor under the window =="
 MARK=$(wc -l < "$LOG")
 gjs -m "$SET_LAYOUT" 0 >/dev/null || die "could not remove the second monitor"
-for _ in $(seq 1 50); do
-    COUNT=$(field 'len(d["monitors"])' 2>/dev/null || echo 2)
-    MONITOR=$(field 'd["windows"][0]["monitor"]' 2>/dev/null || echo 1)
-    [ "$COUNT" = 1 ] && [ "$MONITOR" = 0 ] && break
-    sleep 0.1
-done
+COUNT=
+MONITOR=
+wait_field COUNT 5 'len(d["monitors"])' 1 || true
+wait_field MONITOR 5 'd["windows"][0]["monitor"]' 0 || true
+: "$COUNT" "$MONITOR"
 check 'one monitor is left' \
     "$([ "$(field 'len(d["monitors"])')" = 1 ] && echo 1 || echo 0)"
 check 'the window moves to the remaining monitor' \
     "$([ "$(field 'd["windows"][0]["monitor"]')" = 0 ] && echo 1 || echo 0)"
+X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+wait_log_since "$LOG" "$MARK" \
+    "layout $WINDOW_ID always $X,$((Y - BAR))" 5 || true
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'the frame follows onto the remaining monitor' \
@@ -188,16 +133,19 @@ check 'the removed monitor raises no Mutter assertion' \
 echo "== plugging the second monitor back in =="
 MARK=$(wc -l < "$LOG")
 gjs -m "$SET_LAYOUT" 0,1 >/dev/null || die "could not restore the second monitor"
-for _ in $(seq 1 50); do
-    COUNT=$(field 'len(d["monitors"])' 2>/dev/null || echo 1)
-    MONITOR=$(field 'd["windows"][0]["monitor"]' 2>/dev/null || echo 0)
-    [ "$COUNT" = 2 ] && [ "$MONITOR" = 1 ] && break
-    sleep 0.1
-done
+COUNT=
+MONITOR=
+wait_field COUNT 5 'len(d["monitors"])' 2 || true
+wait_field MONITOR 5 'd["windows"][0]["monitor"]' 1 || true
+: "$COUNT" "$MONITOR"
 check 'both monitors are back' \
     "$([ "$(field 'len(d["monitors"])')" = 2 ] && echo 1 || echo 0)"
 check 'the window returns to the second monitor' \
     "$([ "$(field 'd["windows"][0]["monitor"]')" = 1 ] && echo 1 || echo 0)"
+X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+wait_log_since "$LOG" "$MARK" \
+    "layout $WINDOW_ID always $X,$((Y - BAR))" 5 || true
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'the frame follows back onto the second monitor' \
@@ -210,7 +158,10 @@ check 'the re-plug raises no Mutter assertion' \
 echo "== moving the window after the re-plug =="
 MARK=$(wc -l < "$LOG")
 call "$HOOK.WindowMove" probe-default 200 200
-sleep 0.7
+X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+wait_log_since "$LOG" "$MARK" \
+    "layout $WINDOW_ID always $X,$((Y - BAR))" 5 || true
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 'the frame still follows the window' \
@@ -221,7 +172,4 @@ call "$HOOK.CaptureStage" "$STATE/hotplug.png"
 call "$HOOK.WindowClose" probe-default
 sleep 0.3
 
-echo
-echo "== $CHECKS checks, $FAILURES failed =="
-echo "   state: $STATE"
-[ "$FAILURES" -eq 0 ]
+finish_checks "$STATE"

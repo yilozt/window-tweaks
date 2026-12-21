@@ -12,78 +12,56 @@
 # Usage:
 #   tests/latency-check.sh
 #   SSD_FRAME_LATENCY_FRAMES=300 tests/latency-check.sh
+#
+# Preconditions: wayland-scanner, libwayland-dev/libxkbcommon-dev,
+# ssd-decoration-proxy or SSD_DECORATION_BIN, headless gnome-shell.
+# Environment: SSD_FRAME_LATENCY_FRAMES (default 180), SSD_FRAME_TEST_NAME,
+#   SSD_FRAME_TEST_STATE, SSD_DECORATION_BIN, CARGO, CC, TMPDIR.
+# Artifacts: $STATE/{shell.log,native.jsonl,native.log,shell.jsonl,shell.log,summary.json}
+# Exit status: 0 within latency budget, 1 over budget, 2 setup/bad input.
 
 set -u
 
 # Exercise the debug log the readiness wait checks for.
 export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 
-HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/.." && pwd)
-RUN_SHELL=$ROOT/tests/run-test-shell.sh
+# shellcheck source=tests/lib/harness.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib/harness.sh"
+# shellcheck source=tests/lib/process.sh
+. "$LIB_DIR/process.sh"
+# shellcheck source=tests/lib/shell-fixture.sh
+. "$LIB_DIR/shell-fixture.sh"
+
+fixture_init ssd-shell-latency
+
 BUILD_PROBE=$ROOT/tests/build-probe.sh
 REPORT=$ROOT/tests/latency-report.py
-PROXY=$ROOT/target/debug/ssd-decoration-proxy
-PROBE=$ROOT/target/probe/client-probe
-NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-latency-$$}
+PROXY=$PROBE
+CLIENT_PROBE=$ROOT/target/probe/client-probe
 N=${SSD_FRAME_LATENCY_FRAMES:-180}
-STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
-STARTED=0
-
-die() {
-    echo "!! $*" >&2
-    exit 2
-}
-
-stop_all() {
-    if [ "$STARTED" = 1 ]; then
-        "$RUN_SHELL" --name "$NAME" --stop >/dev/null 2>&1
-        STARTED=0
-    fi
-}
-trap stop_all EXIT INT TERM HUP
-
-case "$STATE" in
-    /*) ;;
-    *) STATE=$PWD/$STATE ;;
-esac
-mkdir -p "$STATE" || die "cannot create $STATE"
-LOG=$STATE/shell.log
+fixture_use_name "$NAME"
 
 "$BUILD_PROBE" >/dev/null || die "could not build the probe"
-CARGO=${CARGO:-cargo}
-"$CARGO" build -p ssd-decoration-proxy >/dev/null || die "could not build the proxy"
+fixture_build_proxy
 
 echo "== starting the private shell =="
-SSD_FRAME_TEST_HOOK=1 \
-SSD_FRAME_TEST_EXTRA_EXTENSION=window-tweaks@yilozt \
-SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
-SSD_DECORATION_BIN=$PROXY \
-    "$RUN_SHELL" --name "$NAME" --size 1280x800 >/dev/null ||
-    die "shell start failed"
-STARTED=1
-
-for _ in $(seq 1 50); do
-    grep -qF '[window-tweaks] enabled' "$LOG" && break
-    sleep 0.1
-done
-grep -qF '[window-tweaks] enabled' "$LOG" || die "extension did not load"
-
-# shellcheck disable=SC1090
-. "$STATE/env.sh"
+fixture_start_shell --name "$NAME" --state "$STATE" --size 1280x800 \
+    --hook --extension "$EXT_UUID" --extension-src "$ROOT/extension" \
+    --proxy-bin "$PROXY"
+fixture_wait_extension "$LOG" window-tweaks
+fixture_source_env "$STATE"
 
 echo "== native Wayland =="
 SSD_FRAME_PROBE_LOG="$STATE/native.jsonl" \
 SSD_FRAME_PROBE_LATENCY="$N" \
-    timeout 90 "$PROBE" >/dev/null 2>"$STATE/native.log" ||
+    timeout 90 "$CLIENT_PROBE" >/dev/null 2>"$STATE/native.log" ||
     die "native run failed"
 
 echo "== through the decoration proxy =="
-PROXY_DISPLAY=${SSD_FRAME_SESSION_DISPLAY:-wayland-ssd}
 SSD_FRAME_PROBE_LOG="$STATE/shell.jsonl" \
 SSD_FRAME_PROBE_LATENCY="$N" \
 WAYLAND_DISPLAY="$PROXY_DISPLAY" \
-    timeout 90 "$PROBE" >/dev/null 2>"$STATE/shell.log" ||
+    timeout 90 "$CLIENT_PROBE" >/dev/null 2>"$STATE/shell-frame.log" ||
     die "proxy run failed"
 
 "$REPORT" "$STATE/native.jsonl" "$STATE/shell.jsonl"

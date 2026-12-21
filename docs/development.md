@@ -11,14 +11,21 @@ Test output, screenshots, Shell logs and proxy logs stay under
   (including the runtime style probe under `lib/probe/`), schema and
   stylesheet.
 - `scripts/install.sh` installs or uninstalls the extension and bundled proxy.
-- `tests/` holds the test runners, the private test-shell harness, checks and
-  test clients. `tests/clients/` carries the GTK and Qt test windows.
+- `tests/` holds the test runners, shared test libraries under `tests/lib/`,
+  scenario cases under `tests/cases/`, the private test-shell harness, checks
+  and test clients. `tests/clients/` carries the GTK and Qt test windows.
+  `.github/workflows/scripts/` contains the isolated headless integration
+  environment used by CI.
+  See [`testing.md`](testing.md) for the test architecture, hook API,
+  fixtures, environment variables, artifact locations and the guide to adding
+  scenarios.
 
 ## Test scripts
 
-| Script | Purpose |
+| Entry point | Purpose |
 | --- | --- |
-| `tests/smoke-test.sh` | state, input, proxy and integration checks in a private Shell |
+| `tests/run-tests.sh` | unified `--fast` / `--integration` / `--case NAME` / `--list` entry |
+| `tests/smoke-test.sh` | `--list` / `--case NAME` dispatcher for `tests/cases/*` |
 | `tests/smoke-monitors.sh` | two virtual monitors |
 | `tests/smoke-scale.sh` | fractional monitor scales |
 | `tests/smoke-hotplug.sh` | monitor unplug and re-plug |
@@ -34,14 +41,25 @@ Test output, screenshots, Shell logs and proxy logs stay under
 | `tests/perf-check.sh` | A/B extension overhead (cascade, CPU/wakeups, GPU/VRAM, drag/overview frames, scanout eligibility) |
 | `tests/check-install.sh` | user and system installer layouts |
 | `tests/check-session.sh` | installed extension, marker, sockets and route in a live session |
+| `.github/workflows/scripts/headless.sh` | run the headless integration suites in the isolated podman image |
 
-Run a script directly from the repository root:
+Run tests from the repository root:
 
 ```sh
-tests/smoke-test.sh
+tests/run-tests.sh --fast
+tests/run-tests.sh --integration
+tests/run-tests.sh --list
+tests/run-tests.sh --case theme
 tests/check-colors.gjs
 gjs -m tests/test-geometry.gjs
 ```
+
+`smoke-test.sh` cases are grouped as `theme`, `chrome-modes`,
+`input-geometry`, `fullscreen`, `lock-screen` and `proxy-systemd`; each owns
+its private Shell state directory and cleans up its processes through the
+shared fixture. `--case NAME` runs one case, `--list` prints descriptions.
+See [`testing.md`](testing.md) for the library contracts, hook D-Bus API,
+environment variables, artifact layout and adding-scenario guide.
 
 ## Headless Shell
 

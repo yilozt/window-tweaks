@@ -4,127 +4,78 @@
 # Applies a fractional scale to the headless shell's virtual monitor, moves a
 # decorated window onto it, then changes the scale under the window, and
 # checks that the titlebar and the reserved strip are scaled by the monitor
-# scale (a 37 logical-px bar becomes round(37 * scale) stage pixels).
+# scale (a 37 logical-px bar becomes round(37 * scale) stage pixels). Also
+# checks the compact titlebar and dragging across a scale boundary.
+#
+# Preconditions: GTK test client build deps, ssd-decoration-proxy build,
+# private headless Shell with two monitors and the extra test extension.
 #
 # Usage:
 #   tests/smoke-scale.sh
 #   tests/smoke-scale.sh --name my-scale-test
+#
+# Environment:
+#   SSD_FRAME_TEST_NAME, SSD_FRAME_TEST_STATE, SSD_DECORATION_BIN,
+#   SSD_FRAME_TEST_CLIENT, CARGO, TMPDIR
+# Artifacts: $STATE/{shell.log,probe.log,env.sh,scale.png}
+# Exit status: 0 all checks pass, 1 check failed, 2 bad usage.
 
 set -u
 
 # Exercise the debug logs the smoke/perf checks assert on.
 export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 
-HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/.." && pwd)
-RUN_SHELL=$ROOT/tests/run-test-shell.sh
-PROBE=$ROOT/target/debug/ssd-decoration-proxy
-CLIENT=$ROOT/tests/clients/test-client
-SET_SCALE=$HERE/set-monitor-scale.gjs
-NAME=${SSD_FRAME_TEST_NAME:-ssd-shell-scale-$$}
-SIZE=1280x800
-EXT_UUID=window-tweaks@yilozt
-HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
-HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
-STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
-PROBE_PID=
-STARTED=0
-CHECKS=0
-FAILURES=0
+# shellcheck source=tests/lib/harness.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib/harness.sh"
+# shellcheck source=tests/lib/process.sh
+. "$LIB_DIR/process.sh"
+# shellcheck source=tests/lib/hook.sh
+. "$LIB_DIR/hook.sh"
+# shellcheck source=tests/lib/shell-fixture.sh
+. "$LIB_DIR/shell-fixture.sh"
 
-die() {
-    echo "!! $*" >&2
-    exit 2
-}
-
-check() {
-    local label=$1 ok=$2 detail=${3:-}
-    CHECKS=$((CHECKS + 1))
-    if [ "$ok" = 1 ]; then
-        printf '   ok   %s\n' "$label"
-    else
-        FAILURES=$((FAILURES + 1))
-        printf '   FAIL %s%s\n' "$label" "${detail:+ ($detail)}"
-    fi
-}
-
-info() {
-    gdbus call --session --dest org.gnome.Shell --object-path "$HOOK_PATH" \
-        --method "$HOOK.GetInfo" |
-        python3 -c 'import ast,sys; print(ast.literal_eval(sys.stdin.read().strip())[0])'
-}
-
-field() {
-    info | python3 -c "
-import json, sys
-d = json.load(sys.stdin)
-print($1)
-"
-}
-
-call() {
-    gdbus call --session --dest org.gnome.Shell --object-path "$HOOK_PATH" \
-        --method "$1" "${@:2}" >/dev/null
-}
-
-stop_all() {
-    if [ -n "$PROBE_PID" ]; then
-        kill -- "-$PROBE_PID" 2>/dev/null || kill "$PROBE_PID" 2>/dev/null
-        PROBE_PID=
-    fi
-    if [ "$STARTED" = 1 ]; then
-        "$RUN_SHELL" --name "$NAME" --stop >/dev/null 2>&1
-        STARTED=0
-    fi
-}
-trap stop_all EXIT INT TERM HUP
+fixture_init ssd-shell-scale
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --name) NAME=$2; shift 2 ;;
-        --name=*) NAME=${1#*=}; shift ;;
+        --name)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || die "--name needs a value"
+            NAME=$2
+            shift 2
+            ;;
+        --name=*)
+            NAME=${1#*=}
+            shift
+            ;;
         -h|--help) echo "usage: $0 [--name NAME]"; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
 done
-case "$STATE" in
-    /*) ;;
-    *) STATE=$PWD/$STATE ;;
-esac
-LOG=$STATE/shell.log
+PRIMARY_NAME=$NAME
+fixture_use_name "$NAME"
+
+SET_SCALE=$HERE/set-monitor-scale.gjs
 
 echo "== building =="
-CARGO=${CARGO:-cargo}
-"$CARGO" build -p ssd-decoration-proxy >/dev/null || die "could not build the proxy"
-if [ ! -x "$CLIENT" ] ||
-    [ "$ROOT/tests/clients/test-client.c" -nt "$CLIENT" ]; then
-    # shellcheck disable=SC2046
-    cc -O2 -o "$CLIENT" "$ROOT/tests/clients/test-client.c" \
-        $(pkg-config --cflags --libs gtk4) || die "could not build the client"
-fi
+fixture_build
 
 echo "== starting the private shell =="
-SSD_FRAME_TEST_HOOK=1 \
-SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
-SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
-SSD_DECORATION_BIN=$PROBE \
-SSD_FRAME_TEST_EXTRA_MONITORS=$SIZE \
-    "$RUN_SHELL" --name "$NAME" --size "$SIZE" >/dev/null ||
-    die "shell start failed"
-STARTED=1
-for _ in $(seq 1 50); do
-    grep -qF '[window-tweaks] enabled' "$LOG" && break
-    sleep 0.1
-done
-grep -qF '[window-tweaks] enabled' "$LOG" || die "extension did not load"
+fixture_start_shell --name "$NAME" --state "$STATE" --size "$SIZE" \
+    --monitors "$SIZE" --hook --extension "$EXT_UUID" \
+    --extension-src "$ROOT/extension" --proxy-bin "$PROBE"
+fixture_wait_extension "$LOG" window-tweaks
+fixture_source_env "$STATE"
 
-# shellcheck disable=SC1090
-. "$STATE/env.sh"
-PROXY_DISPLAY=${SSD_FRAME_SESSION_DISPLAY:-wayland-ssd}
 SCALES=$(gjs -m "$SET_SCALE" 1,1.25 2>/dev/null | tail -n 1)
 [ -n "$SCALES" ] || die "could not apply fractional scales"
 SCALE2=${SCALES#*,}
-sleep 0.6
+
+wait_scale_width() {
+    local width
+    width=$(field 'd["monitors"][1]["width"]' 2>/dev/null || echo 1280)
+    [ "${width:-1280}" -lt 1280 ]
+}
+wait_until 5 'second monitor uses a fractional scale' wait_scale_width || true
 
 MONITORS=$(field 'len(d["monitors"])')
 SECOND_WIDTH=$(field 'd["monitors"][1]["width"]')
@@ -140,29 +91,23 @@ gsettings --schemadir "$SCHEMA" set \
 export SSD_DECORATION_TEST_SINGLE=1
 export SSD_DECORATION_TEST_STAY=1
 export SSD_DECORATION_TEST_SIDEBAR=1
-setsid env WAYLAND_DISPLAY="$PROXY_DISPLAY" "$CLIENT" \
-    >"$STATE/probe.log" 2>&1 &
-PROBE_PID=$!
+spawn_group env WAYLAND_DISPLAY="$PROXY_DISPLAY" "$CLIENT" \
+    >"$STATE/probe.log" 2>&1
 
 WINDOWS=0
-for _ in $(seq 1 100); do
-    WINDOWS=$(field 'len(d["windows"])' 2>/dev/null || echo 0)
-    [ "$WINDOWS" = 1 ] && break
-    sleep 0.1
-done
+wait_field WINDOWS 10 'len(d["windows"])' 1 || true
+WINDOWS=${WINDOWS:-0}
 check 'the client window appeared' "$([ "$WINDOWS" = 1 ] && echo 1 || echo 0)"
 
-for _ in $(seq 1 50); do
-    grep -qF '[window-tweaks] decorate' "$LOG" && break
-    sleep 0.1
-done
+wait_log_contains "$LOG" '\[window-tweaks\] decorate' 5 || true
 check 'the unscaled monitor keeps the 37 px bar' \
-    "$(grep -qF '[window-tweaks] decorate' "$LOG" && grep -qF 'scale=1 bar=37' "$LOG" && echo 1 || echo 0)"
+    "$(grep -qF '[window-tweaks] decorate' "$LOG" &&
+        grep -qF 'scale=1 bar=37' "$LOG" && echo 1 || echo 0)"
 
 echo "== moving to the scaled monitor =="
 MARK=$(wc -l < "$LOG")
 call "$HOOK.WindowMove" probe-default 1400 200
-sleep 0.7
+wait_log_since "$LOG" "$MARK" 'scale .* -> 1\.25 bar=' 5 || true
 BAR=$(sed -n 's/.*scale [0-9]* [0-9.]* -> [0-9.]* bar=\([0-9]*\).*/\1/p' "$LOG" | tail -n 1)
 EXPECTED=$(python3 -c "print(round(37 * $SCALE2))")
 check 'the bar follows the new monitor scale' \
@@ -173,10 +118,7 @@ check 'the reserved strip moves with the bar' \
     "$([ "$NEW_Y" -ge $((200 + EXPECTED - 37 - 2)) ] && \
        [ "$NEW_Y" -le $((200 + EXPECTED - 37 + 2)) ] && echo 1 || echo 0)" \
     "y=$NEW_Y"
-for _ in $(seq 1 30); do
-    grep -q 'colours .* strip=12 partition=left' "$LOG" && break
-    sleep 0.1
-done
+wait_log_contains "$LOG" 'colours .* strip=12 partition=left' 5 || true
 check 'the sidebar partition is sampled at the fractional scale' \
     "$(grep -q 'colours .* strip=12 partition=left' "$LOG" && echo 1 || echo 0)"
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
@@ -202,7 +144,7 @@ MARK=$(wc -l < "$LOG")
 SCALES=$(gjs -m "$SET_SCALE" 1,1.6 2>/dev/null | tail -n 1)
 [ -n "$SCALES" ] || die "could not apply the second fractional scale"
 SCALE3=${SCALES#*,}
-sleep 0.8
+wait_log_since "$LOG" "$MARK" "scale .* -> $SCALE3 bar=" 5 || true
 BAR=$(sed -n 's/.*scale [0-9]* [0-9.]* -> [0-9.]* bar=\([0-9]*\).*/\1/p' "$LOG" | tail -n 1)
 EXPECTED3=$(python3 -c "print(round(37 * $SCALE3))")
 check 'the bar follows a live scale change' \
@@ -231,11 +173,8 @@ SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
 MARK=$(wc -l < "$LOG")
 gsettings --schemadir "$SCHEMA" set \
     org.gnome.shell.extensions.window-tweaks chrome-mode border
-for _ in $(seq 1 50); do
-    tail -n +$((MARK + 1)) "$LOG" | grep -q 'chrome .* border' && break
-    sleep 0.1
-done
-sleep 0.3
+wait_log_since "$LOG" "$MARK" 'chrome .* border' 5 || true
+sleep 0.2
 WIN_WIDTH=$(field 'd["windows"][0]["frame_rect"]["width"]')
 WIN_HEIGHT=$(field 'd["windows"][0]["frame_rect"]["height"]')
 FRAME_WIDTH=$(field 'next((f.get("width", 0) for f in d["frames"] if f.get("title") == "probe-default"), 0)')
@@ -266,7 +205,7 @@ sleep 0.4
 echo "== moving back to the unscaled monitor =="
 MARK=$(wc -l < "$LOG")
 call "$HOOK.WindowMove" probe-default 200 200
-sleep 0.7
+wait_log_since "$LOG" "$MARK" 'scale .* -> 1 bar=37' 5 || true
 check 'the bar returns to 37 px' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'scale .* -> 1 bar=37' && echo 1 || echo 0)"
 
@@ -298,7 +237,4 @@ check 'the dragged bar keeps its grab point across the scale change' \
 call "$HOOK.WindowClose" probe-default
 sleep 0.3
 
-echo
-echo "== $CHECKS checks, $FAILURES failed =="
-echo "   state: $STATE"
-[ "$FAILURES" -eq 0 ]
+finish_checks "$STATE"

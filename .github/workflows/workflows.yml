@@ -1,10 +1,13 @@
 name: workflows
 
 on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
   push:
     branches: [ main, master ]
     paths:
-      - '.github/workflows/workflows.yml'
+      - '.github/workflows/**'
       - 'apps/**'
       - 'extension/**'
       - 'tests/**'
@@ -17,7 +20,7 @@ on:
   pull_request:
     branches: [ main, master ]
     paths:
-      - '.github/workflows/workflows.yml'
+      - '.github/workflows/**'
       - 'apps/**'
       - 'extension/**'
       - 'tests/**'
@@ -32,6 +35,17 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  test-fast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install fast test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gjs shellcheck libglib2.0-bin gettext gir1.2-gdkpixbuf-2.0
+      - name: Fast tests
+        run: tests/run-tests.sh --fast
   rustfmt:
     runs-on: ubuntu-latest
     steps:
@@ -107,3 +121,41 @@ jobs:
         with:
           name: window-tweaks-${{ matrix.target }}
           path: dist/window-tweaks-${{ matrix.target }}.zip
+
+  integration:
+    # PRs run the fast checks only; the headless Shell suites run nightly,
+    # manually and on main pushes. perf-check runs on nightly/manual only.
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Ensure podman is available
+        run: |
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y podman
+          fi
+          podman --version
+      - name: Run headless Shell integration tests in podman
+        run: |
+          set -eu
+          artifacts="${RUNNER_TEMP}/window-tweaks-artifacts"
+          rm -rf "$artifacts"
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ] ||
+              [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            .github/workflows/scripts/headless.sh --artifacts "$artifacts" --include-perf
+          else
+            .github/workflows/scripts/headless.sh --artifacts "$artifacts"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: integration-artifacts
+          path: ${{ runner.temp }}/window-tweaks-artifacts
+          if-no-files-found: ignore

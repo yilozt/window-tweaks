@@ -11,6 +11,11 @@
 #   tests/check-session.sh
 #   tests/check-session.sh --strict   # a skip is a failure
 #
+# Preconditions: a live GNOME Shell session with the extension installed and
+# enabled; changes nothing.
+# Environment: XDG_RUNTIME_DIR, XDG_DATA_HOME, XDG_DATA_DIRS, HOME,
+#   SSD_FRAME_READY_PATH, SSD_DECORATION_BIN (all optional overrides).
+# Artifacts: none; reads the readiness marker and window list.
 # Exit status: 0 when every required check passes (skips are allowed), 1 when
 # one fails, or 2 on bad usage.
 

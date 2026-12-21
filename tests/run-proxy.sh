@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Run the probe with one of the bundled test clients, or with a program given
 # on the command line.
 #

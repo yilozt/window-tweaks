@@ -200,7 +200,7 @@ process_pgid() {
 # missing or stale, fall back to the marked gnome-shell process. Returns 0 if
 # something was stopped, 1 if nothing matched.
 stop_shell() {
-    local pid pidfile_pid pgid my_pgid pids=() i alive
+    local pid pidfile_pid pgid my_pgid pids=() alive
 
     my_pgid=$(process_pgid $$)
     if [ -f "$PID_FILE" ]; then
@@ -234,7 +234,7 @@ stop_shell() {
         fi
     done
 
-    for i in $(seq 1 50); do
+    for _ in $(seq 1 50); do
         alive=0
         for pid in "${pids[@]}"; do
             kill -0 "$pid" 2>/dev/null && alive=1
@@ -410,6 +410,9 @@ fi
     # close-only layout. Give the tests the usual three controls; a test that
     # checks the layout changes this setting itself.
     echo "gsettings set org.gnome.desktop.wm.preferences button-layout 'appmenu:minimize,maximize,close' >/dev/null"
+    # Pin the private Shell's colour scheme explicitly instead of inheriting
+    # the host's schema default (which may be prefer-dark).
+    echo "gsettings set org.gnome.desktop.interface color-scheme default >/dev/null"
     # A plain white desktop keeps the screenshot checks about the window and
     # its shadow, not the wallpaper. It is the private test dconf, never the
     # user's.
@@ -594,6 +597,7 @@ if [ ${#EXEC_CMD[@]} -gt 0 ]; then
     MARK=$(wc -l < "$LOG")
     echo
     echo "== running '${EXEC_CMD[*]}' in the private shell =="
+    # shellcheck disable=SC1090
     ( . "$ENV_FILE" && exec "${EXEC_CMD[@]}" ) >"$STATE/app.log" 2>&1
     echo "   app exit: $?"
     echo

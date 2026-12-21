@@ -23,7 +23,15 @@
 #   tests/perf-check.sh --base 53e865f --head HEAD
 #   tests/perf-check.sh --seconds 15 --state /tmp/ssd-frame-perf-mine
 #
-# The output summary is written to <state>/perf-results.json.
+# Preconditions: git history with both refs, cargo, gjs, python3,
+# headless gnome-shell, GTK4 client build deps, dbus-run-session, gsettings.
+# Environment:
+#   SSD_FRAME_PERF_BASE, SSD_FRAME_PERF_HEAD, SSD_FRAME_PERF_SECONDS,
+#   SSD_FRAME_PERF_EMPTY_SECONDS, SSD_FRAME_PERF_SSD_CLIENTS,
+#   SSD_FRAME_PERF_CSD_CLIENTS, CARGO, TMPDIR.
+# Artifacts: <state>/perf-results.json and per-scenario logs; temporary git
+# worktrees are removed unless --keep is passed.
+# Exit status: 0 checks within budget, 1 regression, 2 setup/bad usage.
 
 set -u
 
@@ -161,6 +169,7 @@ echo "== prerequisites =="
 "$CARGO" build -p ssd-decoration-proxy >/dev/null ||
     die "could not build ssd-decoration-proxy"
 if [ ! -x "$CLIENT" ] || [ "$ROOT/tests/clients/test-client.c" -nt "$CLIENT" ]; then
+    # shellcheck disable=SC2046
     cc -O2 -o "$CLIENT" "$ROOT/tests/clients/test-client.c" \
         $(pkg-config --cflags --libs gtk4) ||
         die "could not build test client"

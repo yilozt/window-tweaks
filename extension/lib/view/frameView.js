@@ -16,6 +16,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {boxLayout, setActorCursor} from '../compat/ui.js';
 import {WindowChrome} from '../chrome/windowChrome.js';
 import {WindowControl} from './windowControl.js';
 
@@ -180,37 +181,37 @@ export class FrameView {
         if (this.title.get_parent())
             this.title.get_parent().remove_child(this.title);
 
-        this.titlebar = new St.BoxLayout({
+        this.titlebar = new St.BoxLayout(boxLayout({
             style_class: 'ssd-frame-titlebar',
             reactive: true,
             x_expand: true,
             visible: !compactMode && !sideTiled,
-        });
+        }));
         this.actor.add_child(this.titlebar);
 
         // The decoration layout splits the bar into a start side, the title
         // and an end side. St.BoxLayout mirrors the sides with the text
         // direction, so the layout string keeps GTK's start/end meaning.
-        this.startBox = new St.BoxLayout({
+        this.startBox = new St.BoxLayout(boxLayout({
             style_class: 'ssd-frame-start',
             reactive: true,
             x_expand: false,
             x_align: Clutter.ActorAlign.FILL,
             y_align: Clutter.ActorAlign.CENTER,
-        });
-        this.dragBox = new St.BoxLayout({
+        }));
+        this.dragBox = new St.BoxLayout(boxLayout({
             style_class: 'ssd-frame-drag',
             reactive: true,
             x_expand: true,
             x_align: Clutter.ActorAlign.FILL,
-        });
-        this.endBox = new St.BoxLayout({
+        }));
+        this.endBox = new St.BoxLayout(boxLayout({
             style_class: 'ssd-frame-end',
             reactive: true,
             x_expand: false,
             x_align: Clutter.ActorAlign.FILL,
             y_align: Clutter.ActorAlign.CENTER,
-        });
+        }));
         this.titlebar.add_child(this.startBox);
         this.titlebar.add_child(this.dragBox);
         this.titlebar.add_child(this.endBox);
@@ -305,21 +306,21 @@ export class FrameView {
             y_align: Clutter.ActorAlign.FILL,
             layout_manager: new Clutter.FixedLayout(),
         });
-        this.titlePill = new St.BoxLayout({
+        this.titlePill = new St.BoxLayout(boxLayout({
             style_class: 'ssd-frame-pill ssd-frame-pill-title ' +
                 'ssd-frame-floating',
             reactive: true,
             visible: false,
             x_align: Clutter.ActorAlign.FILL,
             y_align: Clutter.ActorAlign.FILL,
-        });
-        this.controlsPill = new St.BoxLayout({
+        }));
+        this.controlsPill = new St.BoxLayout(boxLayout({
             style_class: 'ssd-frame-pill ssd-frame-pill-controls ' +
                 'ssd-frame-floating',
             reactive: true,
             visible: false,
             y_align: Clutter.ActorAlign.FILL,
-        });
+        }));
         this.capsuleLayer.add_child(this.titlePill);
         this.capsuleLayer.add_child(this.controlsPill);
         this.titlebar.add_child(this.capsuleLayer);
@@ -336,7 +337,7 @@ export class FrameView {
         });
         this.appLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this.appLabel.visible = false;
-        this.capsuleText = new St.BoxLayout({
+        this.capsuleText = new St.BoxLayout(boxLayout({
             style_class: 'ssd-frame-capsule-text',
             reactive: false,
             visible: false,
@@ -344,7 +345,7 @@ export class FrameView {
             x_expand: true,
             x_align: Clutter.ActorAlign.FILL,
             y_align: Clutter.ActorAlign.CENTER,
-        });
+        }));
         return this.capsuleLayer;
     }
 
@@ -354,14 +355,14 @@ export class FrameView {
             return this.dragDots;
         if (!this.dragBox)
             return null;
-        this.dragDots = new St.BoxLayout({
+        this.dragDots = new St.BoxLayout(boxLayout({
             style_class: 'ssd-frame-dots',
             reactive: false,
             visible: false,
             x_expand: true,
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
-        });
+        }));
         for (let i = 0; i < 3; i++) {
             const dot = new St.Widget({
                 style_class: 'ssd-frame-dot',
@@ -385,14 +386,14 @@ export class FrameView {
             layout_manager: new Clutter.FixedLayout(),
         });
         const specs = [
-            ['nw', Meta.GrabOp.RESIZING_NW, Clutter.CursorType.NW_RESIZE],
-            ['n', Meta.GrabOp.RESIZING_N, Clutter.CursorType.N_RESIZE],
-            ['ne', Meta.GrabOp.RESIZING_NE, Clutter.CursorType.NE_RESIZE],
-            ['w', Meta.GrabOp.RESIZING_W, Clutter.CursorType.W_RESIZE],
-            ['e', Meta.GrabOp.RESIZING_E, Clutter.CursorType.E_RESIZE],
-            ['sw', Meta.GrabOp.RESIZING_SW, Clutter.CursorType.SW_RESIZE],
-            ['s', Meta.GrabOp.RESIZING_S, Clutter.CursorType.S_RESIZE],
-            ['se', Meta.GrabOp.RESIZING_SE, Clutter.CursorType.SE_RESIZE],
+            ['nw', Meta.GrabOp.RESIZING_NW, 'nw-resize'],
+            ['n', Meta.GrabOp.RESIZING_N, 'n-resize'],
+            ['ne', Meta.GrabOp.RESIZING_NE, 'ne-resize'],
+            ['w', Meta.GrabOp.RESIZING_W, 'w-resize'],
+            ['e', Meta.GrabOp.RESIZING_E, 'e-resize'],
+            ['sw', Meta.GrabOp.RESIZING_SW, 'sw-resize'],
+            ['s', Meta.GrabOp.RESIZING_S, 's-resize'],
+            ['se', Meta.GrabOp.RESIZING_SE, 'se-resize'],
         ];
         this.resizeHandles = new Map();
         for (const [kind, op, cursor] of specs) {
@@ -402,8 +403,8 @@ export class FrameView {
             });
             // The handle is invisible and sits above the window, so it also
             // owns the resize cursor; without it the pointer keeps the
-            // default arrow over every edge.
-            handle.set_cursor_type(cursor);
+            // default arrow over every edge. 46-49 simulate the cursor.
+            setActorCursor(handle, cursor);
             handle.connect('button-press-event', (_actor, event) => {
                 if (event.get_button() !== 1)
                     return Clutter.EVENT_PROPAGATE;

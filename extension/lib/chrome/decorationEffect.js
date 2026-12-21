@@ -17,9 +17,10 @@
 // Window Corners Native (GPL-3.0-or-later) by Ahmet Öztürk.
 
 import Clutter from 'gi://Clutter';
-import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
+
+import {createSnippet} from '../compat/render.js';
 
 const DECLARATIONS = `
 uniform vec2 actorSize;
@@ -57,7 +58,7 @@ cogl_color_out *= coverage(d);
 
 /** The fragment snippet the rounded content mask draws with. */
 export function newContentSnippet() {
-    return Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, DECLARATIONS, CODE);
+    return createSnippet({declarations: DECLARATIONS, code: CODE});
 }
 
 /**

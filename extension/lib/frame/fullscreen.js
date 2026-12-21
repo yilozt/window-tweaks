@@ -6,11 +6,17 @@
 // public getter/setter and the signal wiring.
 
 import GLib from 'gi://GLib';
-import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
 
 import {isQuarterTiledRect} from '../core/geometry.js';
+import {
+    addExternalConstraint,
+    createExternalConstraintClass,
+    isWindowMaximized,
+    removeExternalConstraint,
+    supportsExternalConstraint,
+} from '../compat/window.js';
 import {debugLog} from '../infra/log.js';
 
 // A fullscreen toplevel keeps the window size it had before, so the client's
@@ -35,55 +41,55 @@ export const WINDOW_FULLSCREEN_RESTORE_MS = 80;
  * covers the top of the content (an editor tab bar) until it is dragged back
  * down.
  */
-export const WindowFullscreenConstraint = GObject.registerClass({
-    Implements: [Meta.ExternalConstraint],
-}, class WindowFullscreenConstraint extends GObject.Object {
-    _init(controller) {
-        super._init();
-        this._controller = controller;
+function constrainWindow(controller, info) {
+    if (!controller)
+        return true;
+    const frame = controller.frame;
+    if (!frame || frame._destroyed)
+        return true;
+    if (controller.windowFullActive()) {
+        info.set_rect(controller.constrainWindowRect());
+        return true;
     }
-
-    vfunc_constrain(_window, info) {
-        const controller = this._controller;
-        if (!controller)
-            return true;
-        const frame = controller.frame;
-        if (!frame || frame._destroyed)
-            return true;
-        if (controller.windowFullActive()) {
-            info.set_rect(controller.constrainWindowRect());
-            return true;
-        }
-        if (!controller.topResizeActive)
-            return true;
-        const area = frame._workArea();
-        const rect = info.new_rect;
-        if (!area || !rect) {
-            if (!controller.topResizeClamped) {
-                controller.topResizeClamped = true;
-                debugLog(`[window-tweaks] top-resize ` +
-                    `${frame.win.get_id()} no proposed rect`);
-            }
-            return true;
-        }
-        const bar = frame._compactMode() ? 0 : frame.height;
-        const minY = area.y + bar;
-        if (rect.y >= minY)
-            return true;
-        const bottom = rect.y + rect.height;
-        info.set_rect(new Mtk.Rectangle({
-            x: rect.x,
-            y: minY,
-            width: rect.width,
-            height: Math.max(1, bottom - minY),
-        }));
+    if (!controller.topResizeActive)
+        return true;
+    const area = frame._workArea();
+    const rect = info.new_rect;
+    if (!area || !rect) {
         if (!controller.topResizeClamped) {
             controller.topResizeClamped = true;
             debugLog(`[window-tweaks] top-resize ` +
-                `${frame.win.get_id()} clamp y ${rect.y} -> ${minY}`);
+                `${frame.win.get_id()} no proposed rect`);
         }
         return true;
     }
+    const bar = frame._compactMode() ? 0 : frame.height;
+    const minY = area.y + bar;
+    if (rect.y >= minY)
+        return true;
+    const bottom = rect.y + rect.height;
+    info.set_rect(new Mtk.Rectangle({
+        x: rect.x,
+        y: minY,
+        width: rect.width,
+        height: Math.max(1, bottom - minY),
+    }));
+    if (!controller.topResizeClamped) {
+        controller.topResizeClamped = true;
+        debugLog(`[window-tweaks] top-resize ` +
+            `${frame.win.get_id()} clamp y ${rect.y} -> ${minY}`);
+    }
+    return true;
+}
+
+export const WindowFullscreenConstraint = createExternalConstraintClass({
+    name: 'WindowFullscreenConstraint',
+    init(controller) {
+        this._controller = controller;
+    },
+    constrain(_window, info) {
+        return constrainWindow(this._controller, info);
+    },
 });
 
 export class FullscreenController {
@@ -126,7 +132,8 @@ export class FullscreenController {
      */
     setEnabled(enabled) {
         const frame = this.frame;
-        if (frame._destroyed || Boolean(enabled) === this.enabled)
+        if (!supportsExternalConstraint || frame._destroyed ||
+            Boolean(enabled) === this.enabled)
             return;
         this.enabled = Boolean(enabled);
         frame._invalidateDecision();
@@ -168,15 +175,13 @@ export class FullscreenController {
 
     registerConstraint() {
         const frame = this.frame;
-        if (this.constraint || !frame.win)
+        if (!supportsExternalConstraint || this.constraint || !frame.win)
             return;
-        this.constraint = new WindowFullscreenConstraint(this);
-        try {
-            frame.win.add_external_constraint(this.constraint);
-        } catch (e) {
-            debugLog(`[window-tweaks] constraint failed: ${e}`);
-            this.constraint = null;
-        }
+        const constraint = new WindowFullscreenConstraint(this);
+        if (addExternalConstraint(frame.win, constraint))
+            this.constraint = constraint;
+        else
+            debugLog('[window-tweaks] constraint failed');
     }
 
     unregisterConstraint() {
@@ -185,11 +190,7 @@ export class FullscreenController {
         if (!constraint)
             return;
         this.constraint = null;
-        try {
-            frame.win.remove_external_constraint(constraint);
-        } catch (_e) {
-            // the window is closing
-        }
+        removeExternalConstraint(frame.win, constraint);
         // Without the constraint, fullscreen owns the monitor again; the next
         // move applies that, so the client is not left at the old window rect.
         if (!frame._destroyed && !frame._closing && frame.win.is_fullscreen())
@@ -205,7 +206,8 @@ export class FullscreenController {
      */
     onGrabOpBegin(op) {
         const frame = this.frame;
-        if (!frame.reserved || frame._overlay || frame._compactMode() ||
+        if (!supportsExternalConstraint || !frame.reserved ||
+            frame._overlay || frame._compactMode() ||
             frame._titlebarOverlayActive() || frame._squareState())
             return;
         if (op !== Meta.GrabOp.RESIZING_N &&
@@ -359,7 +361,7 @@ export class FullscreenController {
         height = Math.max(1, r.height)) {
         const frame = this.frame;
         if (frame.win.is_fullscreen() || frame.win.minimized ||
-            frame.win.is_maximized() ||
+            isWindowMaximized(frame.win) ||
             frame.win.maximized_horizontally ||
             frame.win.maximized_vertically ||
             isQuarterTiledRect(r, frame._workArea()))
@@ -376,11 +378,7 @@ export class FullscreenController {
             this.restoreId = 0;
         }
         if (this.constraint) {
-            try {
-                frame.win.remove_external_constraint(this.constraint);
-            } catch (_e) {
-                // the window is already gone
-            }
+            removeExternalConstraint(frame.win, this.constraint);
             this.constraint = null;
         }
         if (this._grabBeginId) {

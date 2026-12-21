@@ -19,6 +19,8 @@ import Gio from 'gi://Gio';
 import Cogl from 'gi://Cogl';
 import Shell from 'gi://Shell';
 
+import {createSnippet} from '../compat/render.js';
+import {getCoglContext} from '../compat/shell.js';
 import {analyzeStripSummary, analyzeTopStripGrid} from './colourSample.js';
 
 export const MAX_STRIP_ROWS = 32;
@@ -211,14 +213,12 @@ function logFailure(message, error) {
 }
 
 function newPipeline(context, declarations, code) {
-    const snippet = Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT,
-        declarations, code);
-    const pipeline = Cogl.Pipeline.new(context);
-    pipeline.add_snippet(snippet);
+    const snippet = createSnippet({declarations, code});
+    const pipeline = snippet.createPipeline(context);
     pipeline.set_layer_filters(0, Cogl.PipelineFilter.NEAREST,
         Cogl.PipelineFilter.NEAREST);
     pipeline.set_layer_wrap_mode(0, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
-    return pipeline;
+    return {pipeline, snippet};
 }
 
 function newTarget(context, width, height) {
@@ -231,7 +231,7 @@ function newTarget(context, width, height) {
 }
 
 function ensureCache(actor) {
-    const context = actor.get_context().get_backend().get_cogl_context();
+    const context = getCoglContext(actor);
     if (cache?.context === context)
         return cache;
     cache = {
@@ -254,13 +254,10 @@ function ensureTarget(state, kind, width, height, context) {
 }
 
 function drawPass(target, template, source, uniforms) {
-    const pipeline = template.copy();
+    const pipeline = template.pipeline.copy();
     pipeline.set_layer_texture(0, source);
-    for (const [name, values] of Object.entries(uniforms)) {
-        const location = pipeline.get_uniform_location(name);
-        if (location >= 0)
-            pipeline.set_uniform_float(location, values.length, 1, values);
-    }
+    for (const [name, values] of Object.entries(uniforms))
+        template.snippet.setUniform(pipeline, name, values);
     const {framebuffer, width, height} = target;
     framebuffer.clear4f(Cogl.BufferBit.COLOR, 0.0, 0.0, 0.0, 0.0);
     framebuffer.draw_textured_rectangle(pipeline, 0, 0, width, height,

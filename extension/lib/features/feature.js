@@ -75,6 +75,7 @@ export class TrackerContext {
         frameForWindow = null,
         lookupFrame = null,
         frameForClientActor = null,
+        tagForWindow = null,
     } = {}) {
         this.settings = settings;
         this.extensionPath = extensionPath;
@@ -89,6 +90,13 @@ export class TrackerContext {
         this.frameForWindow = frameForWindow;
         this.lookupFrame = lookupFrame;
         this.frameForClientActor = frameForClientActor;
+        this.tagForWindow = tagForWindow ?? (win => {
+            try {
+                return win?.get_tag?.() ?? null;
+            } catch (_e) {
+                return null;
+            }
+        });
         // A disable confirmation action handed from DisableGuardFeature to
         // ProxySessionFeature: {stopProxy, relaunch} or null.
         this.pendingDisable = null;

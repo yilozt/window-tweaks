@@ -48,7 +48,7 @@ export class DisableGuardFeature extends Feature {
         for (const win of this.ctx.watched) {
             let tag;
             try {
-                tag = win.get_tag?.() ?? null;
+                tag = this.ctx.tagForWindow?.(win) ?? null;
             } catch (_e) {
                 continue;
             }

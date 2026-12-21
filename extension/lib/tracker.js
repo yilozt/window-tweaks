@@ -20,6 +20,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
     from './core/defaults.js';
 import {TAG_SSD} from './core/tags.js';
+import {WindowTagSource} from './compat/tags.js';
+import {connectThemeSignals, disconnectThemeSignals} from './compat/ui.js';
 import {Frame} from './frame.js';
 import {TrackerContext} from './features/feature.js';
 import {StyleWatcherFeature} from './features/styleWatcher.js';
@@ -270,6 +272,8 @@ export class FrameTracker {
         this._sessionLocked = Boolean(Main.sessionMode.isLocked);
         this._syncDebugLogging();
         this._layout = this._readLayout();
+        this._tagSource = new WindowTagSource();
+        this._tagSource.enable();
         this._context = new TrackerContext({
             settings: this._settings,
             extensionPath: this._extensionPath,
@@ -282,6 +286,7 @@ export class FrameTracker {
             frameForWindow: win => this.frameForWindow(win),
             lookupFrame: win => this.lookupFrame(win),
             frameForClientActor: actor => this._frameForClientActor(actor),
+            tagForWindow: win => this._tag(win),
         });
         this._context.layout = this._layout;
         this._loadSettings();
@@ -328,14 +333,8 @@ export class FrameTracker {
             () => this._onSettingsChanged());
 
         const themeSettings = St.Settings.get();
-        this._themeIds = [
-            [themeSettings, themeSettings.connect(
-                'notify::color-scheme', () => this._onThemeChanged())],
-            [themeSettings, themeSettings.connect(
-                'notify::high-contrast', () => this._onThemeChanged())],
-            [themeSettings, themeSettings.connect(
-                'notify::accent-color', () => this._onThemeChanged())],
-        ];
+        this._themeSignals = connectThemeSignals(themeSettings,
+            () => this._onThemeChanged());
 
         // The system's titlebar layout lives outside the extension schema, so
         // watch it separately; a change re-places the open controls at once.
@@ -364,6 +363,7 @@ export class FrameTracker {
 
         for (const win of global.display.list_all_windows())
             this._watch(win);
+        this._refreshTags();
 
         debugLog('[window-tweaks] enabled');
     }
@@ -403,9 +403,8 @@ export class FrameTracker {
                 // already gone
             }
         }
-        for (const [obj, id] of this._themeIds ?? [])
-            obj.disconnect(id);
-        this._themeIds = [];
+        disconnectThemeSignals(this._themeSignals);
+        this._themeSignals = [];
         if (this._layoutSettings && this._layoutId) {
             this._layoutSettings.disconnect(this._layoutId);
             this._layoutId = 0;
@@ -416,6 +415,8 @@ export class FrameTracker {
             this._settingsId = 0;
         }
         this._context.disable();
+        this._tagSource?.disable();
+        this._tagSource = null;
         if (this._pollId) {
             GLib.source_remove(this._pollId);
             this._pollId = 0;
@@ -459,7 +460,10 @@ export class FrameTracker {
         this._seenAt.set(win, GLib.get_monotonic_time());
 
         win.connectObject(
-            'shown', () => this._maybeDecorate(win),
+            'shown', () => {
+                this._refreshTags();
+                this._maybeDecorate(win);
+            },
             'notify::tag', () => this._onTag(win),
             'unmanaged', () => this._forget(win),
             this);
@@ -491,10 +495,16 @@ export class FrameTracker {
     }
 
     _tag(win) {
-        try {
-            return win.get_tag?.() ?? null;
-        } catch (_e) {
-            return null;
+        return this._tagSource?.tagFor(win) ?? null;
+    }
+
+    _refreshTags() {
+        if (!this._tagSource || this._destroyed)
+            return;
+        const changed = this._tagSource.refresh(this._watched);
+        for (const win of changed) {
+            if (this._watched.has(win))
+                this._onTag(win);
         }
     }
 
@@ -553,6 +563,7 @@ export class FrameTracker {
     }
 
     _poll() {
+        this._refreshTags();
         const now = GLib.get_monotonic_time();
         for (const win of this._watched) {
             if (this._frames.has(win) || this._csdFrames?.has(win) ||

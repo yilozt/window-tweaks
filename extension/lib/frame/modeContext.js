@@ -6,6 +6,7 @@
 
 import Clutter from 'gi://Clutter';
 
+import {isWindowMaximized} from '../compat/window.js';
 import {RoundedContentEffect} from '../chrome/sharpContentEffect.js';
 
 export function createModeContext(frame) {
@@ -30,7 +31,7 @@ export function createModeContext(frame) {
             const win = frame.win;
             return {
                 minimized: Boolean(win?.minimized),
-                maximized: Boolean(win?.is_maximized?.()),
+                maximized: Boolean(isWindowMaximized(win)),
                 fullscreen: Boolean(win?.is_fullscreen?.()),
                 maximizedHorizontally: Boolean(win?.maximized_horizontally),
                 maximizedVertically: Boolean(win?.maximized_vertically),

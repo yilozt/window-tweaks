@@ -3,6 +3,7 @@
 import Adw from 'gi://Adw';
 import Gtk from 'gi://Gtk?version=4.0';
 
+import {createButtonRow} from '../compat/prefs.js';
 import {_, ngettext} from '../infra/i18n.js';
 import {readWindowList, windowListFile} from '../infra/sessionStatus.js';
 import {RULES_KEY} from './constants.js';
@@ -56,9 +57,9 @@ export class RuleEditor {
             if (this._pickRow.expanded)
                 this._fillPicker();
         });
-        this._addRow = new Adw.ButtonRow({
+        this._addRow = createButtonRow({
             title: _('Add rule'),
-            start_icon_name: 'list-add-symbolic',
+            startIconName: 'list-add-symbolic',
         });
         this._addRow.set_name('ssd-prefs-add-rule');
         this._addRow.connect('activated', () => {

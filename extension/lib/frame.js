@@ -15,6 +15,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {ColorSampler} from './behavior/colorSampler.js';
+import {isWindowMaximized} from './compat/window.js';
 import {DragController} from './behavior/dragController.js';
 import {HoverController} from './behavior/hoverController.js';
 import {ResizeController} from './behavior/resizeController.js';
@@ -657,7 +658,7 @@ export class Frame {
             themeMode: this._themeMode,
             systemStyle: this._systemStyle,
             focused: Boolean(win?.appears_focused),
-            maximized: Boolean(win?.is_maximized?.()),
+            maximized: Boolean(isWindowMaximized(win)),
             compactMode: decision.compactMode,
             capsuleMode: decision.capsuleMode,
             floatingBar: decision.floatingBar,
@@ -943,7 +944,7 @@ export class Frame {
             settings: {chromeMode: this._chromeMode},
             window: {
                 minimized: Boolean(win?.minimized),
-                maximized: Boolean(win?.is_maximized?.()),
+                maximized: Boolean(isWindowMaximized(win)),
                 fullscreen: Boolean(win?.is_fullscreen?.()),
                 maximizedHorizontally: Boolean(win?.maximized_horizontally),
                 maximizedVertically: Boolean(win?.maximized_vertically),
@@ -2046,7 +2047,7 @@ export class Frame {
             Main.overview.visible ? 1 : 0,
             Main.overview.closing ? 1 : 0,
             win.minimized ? 1 : 0,
-            win.is_maximized() ? 1 : 0,
+            isWindowMaximized(win) ? 1 : 0,
             win.is_fullscreen() ? 1 : 0,
             win.maximized_horizontally ? 1 : 0,
             win.maximized_vertically ? 1 : 0,
@@ -2159,7 +2160,7 @@ export class Frame {
             debugLog(`[window-tweaks] state ${this.win.get_id()} ` +
                 `visible=${visible} overview=${Main.overview.visible} ` +
                 `actor=${onScreen} ` +
-                `max=${win.is_maximized()} full=${win.is_fullscreen()} ` +
+                `max=${isWindowMaximized(win)} full=${win.is_fullscreen()} ` +
                 `min=${win.minimized}`);
         }
         view.actor.visible = visible;
@@ -2170,9 +2171,9 @@ export class Frame {
             this.restack();
         if (view.maximizeButton) {
             view.maximizeButton.setFallbackIcon(this._maximizeIcon());
-            view.maximizeButton.setMaximized(win.is_maximized());
+            view.maximizeButton.setMaximized(isWindowMaximized(win));
             view.maximizeButton.accessible_name =
-                win.is_maximized() ? 'Restore' : 'Maximize';
+                isWindowMaximized(win) ? 'Restore' : 'Maximize';
         }
         // Maximized, fullscreen and natively tiled windows are square, like
         // libadwaita's maximized window. The frame style follows the change.
@@ -2217,7 +2218,7 @@ export class Frame {
             const resizeVisible = visible &&
                 win === global.display.focus_window &&
                 (this._windowFullActive() ||
-                    (!win.is_maximized() && !win.is_fullscreen())) &&
+                    (!isWindowMaximized(win) && !win.is_fullscreen())) &&
                 !Main.overview.visible;
             view.resizeLayer.visible = resizeVisible;
         }
@@ -2268,7 +2269,7 @@ export class Frame {
     }
 
     _maximizeIcon() {
-        return this.win.is_maximized()
+        return isWindowMaximized(this.win)
             ? 'window-restore-symbolic'
             : 'window-maximize-symbolic';
     }

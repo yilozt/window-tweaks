@@ -6,6 +6,8 @@
 // frame's layout or actor tree directly.
 
 import {debugLog} from '../infra/log.js';
+import {beginGrabOp} from '../compat/shell.js';
+import {isWindowMaximized} from '../compat/window.js';
 import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
@@ -202,15 +204,7 @@ export class DragController {
         }
         if (!this._grab) {
             // Last resort: let Mutter move the window, accepting the offset.
-            let sprite = null;
-            try {
-                const backend = global.stage.get_context().get_backend();
-                sprite = backend.get_sprite(global.stage, event);
-            } catch (_e) {
-                // null sprite
-            }
-            this._win.begin_grab_op(Meta.GrabOp.MOVING, sprite,
-                event.get_time(), null);
+            beginGrabOp(this._win, Meta.GrabOp.MOVING, event);
             return;
         }
         this._motionId = dragBox.connect('motion-event',
@@ -252,7 +246,7 @@ export class DragController {
         // the client down by the same amount in this motion, otherwise the bar
         // jumps up out from under the pointer and the client keeps no strip.
         if (this._drag.overlay && !this._isCompactMode() &&
-            !this._win.is_maximized() && !this._win.is_fullscreen() &&
+            !isWindowMaximized(this._win) && !this._win.is_fullscreen() &&
             winY >= area.y + height) {
             const oldY = winY;
             winY += height;
@@ -385,7 +379,7 @@ export class DragController {
         // size it, so a double click leaves it alone until it is unfullscreened.
         if (this._isWindowFullActive())
             return;
-        if (this._win.is_maximized())
+        if (isWindowMaximized(this._win))
             this._win.unmaximize();
         else
             this._win.maximize();

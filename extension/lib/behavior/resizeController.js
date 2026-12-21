@@ -5,6 +5,7 @@
 // the controller's own pointer-tracked resize so the external constraint
 // cannot replace the grabbed size with the monitor.
 
+import {beginGrabOp} from '../compat/shell.js';
 import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
 
@@ -69,14 +70,7 @@ export class ResizeController {
     }
 
     _beginResize(op, event) {
-        let sprite = null;
-        try {
-            const backend = global.stage.get_context().get_backend();
-            sprite = backend.get_sprite(global.stage, event);
-        } catch (_e) {
-            // null sprite
-        }
-        this._win.begin_grab_op(op, sprite, event.get_time(), null);
+        beginGrabOp(this._win, op, event);
     }
 
     /**

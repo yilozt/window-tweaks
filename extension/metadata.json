@@ -2,7 +2,7 @@
   "uuid": "window-tweaks@yilozt",
   "name": "Window Tweaks",
   "description": "Draws server-side decorations around Wayland windows that a decoration proxy tags ssd-frame:ssd. The client stays a normal Mutter window; the Shell owns only the chrome.",
-  "shell-version": ["51"],
+  "shell-version": ["46", "47", "48", "49", "50", "51"],
   "settings-schema": "org.gnome.shell.extensions.window-tweaks",
   "gettext-domain": "window-tweaks",
   "url": "https://github.com/yilozt/window-tweaks",

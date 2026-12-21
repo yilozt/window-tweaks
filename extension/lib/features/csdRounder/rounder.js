@@ -17,6 +17,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {isQuarterTiledRect} from '../../core/geometry.js';
+import {isWindowMaximized} from '../../compat/window.js';
 import {CloneSourceGroup} from '../../chrome/cloneSource.js';
 import {RoundedMaskMap} from '../../chrome/decorationEffect.js';
 import {RoundedContentEffect} from '../../chrome/sharpContentEffect.js';
@@ -128,6 +129,7 @@ export class CsdRounder {
         // focus and colour-scheme state so steady syncs do not reparse CSS.
         this._shadowLookCache = new Map();
         this._modeLookup = null;
+        this._tagLookup = null;
         this._signals = [];
         this._extensionsSignal = 0;
         this._rwcEnabled = false;
@@ -392,6 +394,11 @@ export class CsdRounder {
         this._syncAll();
     }
 
+    /** Resolve a window's effective decoration tag (native or proxy map). */
+    setTagLookup(lookup) {
+        this._tagLookup = lookup;
+    }
+
     /** Re-evaluate the windows after a mode toggle. */
     resync() {
         this._syncAll();
@@ -443,7 +450,7 @@ export class CsdRounder {
         if (!ROUNDABLE_TYPES.has(win.get_window_type()) ||
             win.is_override_redirect() || win.is_skip_taskbar())
             return false;
-        if (win.minimized || win.is_maximized() ||
+        if (win.minimized || isWindowMaximized(win) ||
             win.maximized_horizontally || win.maximized_vertically)
             return false;
         if (isQuarterTiledRect(win.get_frame_rect(),
@@ -475,6 +482,8 @@ export class CsdRounder {
     }
 
     _tag(win) {
+        if (this._tagLookup)
+            return this._tagLookup(win);
         try {
             return win.get_tag?.() ?? null;
         } catch (_e) {
@@ -513,7 +522,7 @@ export class CsdRounder {
         const focused = Boolean(win.appears_focused);
         const lookInput = this._shadowLookInput(focused);
         const minimized = Boolean(win.minimized);
-        const maximized = Boolean(win.is_maximized());
+        const maximized = Boolean(isWindowMaximized(win));
         const maximizedHorizontally = Boolean(win.maximized_horizontally);
         const maximizedVertically = Boolean(win.maximized_vertically);
         const fullscreen = Boolean(win.is_fullscreen());

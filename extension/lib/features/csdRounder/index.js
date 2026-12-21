@@ -19,6 +19,7 @@ export class CsdRounderFeature extends Feature {
         super.enable(ctx);
         const rounder = new CsdRounder(ctx.settings);
         rounder.setModeLookup(win => ctx.lookupFrame?.(win) ?? null);
+        rounder.setTagLookup(win => ctx.tagForWindow?.(win) ?? null);
         rounder.setStyle(ctx.userStyle, ctx.systemStyle);
         this._rounder = rounder;
         this._syncSettings();

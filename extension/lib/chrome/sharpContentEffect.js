@@ -16,6 +16,8 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
 
+import {getCoglContext} from '../compat/shell.js';
+
 import {newContentSnippet} from './decorationEffect.js';
 
 // Buffers kept at once, such as the desktop's, the overview's and a second monitor's.
@@ -49,7 +51,6 @@ class RoundedContentEffect extends Clutter.Effect {
         super();
         this._snippet = newContentSnippet();
         this._uniforms = new Map();
-        this._locations = new Map();
         this._windowSet = false;
         this._actorWidth = 0;
         this._actorHeight = 0;
@@ -322,10 +323,8 @@ class RoundedContentEffect extends Clutter.Effect {
     // In place of the least recently drawn one, once all are taken.
     _newBuffer() {
         if (!this._template) {
-            const context = this.get_actor().get_context()
-                .get_backend().get_cogl_context();
-            this._template = Cogl.Pipeline.new(context);
-            this._template.add_snippet(this._snippet);
+            const context = getCoglContext(this.get_actor());
+            this._template = this._snippet.createPipeline(context);
             this._template.set_layer_filters(0,
                 Cogl.PipelineFilter.LINEAR, Cogl.PipelineFilter.LINEAR);
         }
@@ -392,8 +391,7 @@ class RoundedContentEffect extends Clutter.Effect {
         if (!fits) {
             const growth = resizing ? GROWTH : 1;
             buffer.size = [Math.ceil(width * growth), Math.ceil(height * growth)];
-            const context = this.get_actor().get_context()
-                .get_backend().get_cogl_context();
+            const context = getCoglContext(this.get_actor());
             buffer.framebuffer = Cogl.Offscreen.new_with_texture(
                 Cogl.Texture2D.new_with_size(context, ...buffer.size));
             buffer.framebuffer.allocate();
@@ -498,14 +496,7 @@ class RoundedContentEffect extends Clutter.Effect {
     }
 
     _upload(pipeline, name, values) {
-        let location = this._locations.get(name);
-        if (location === undefined) {
-            location = pipeline.get_uniform_location(name);
-            this._locations.set(name, location);
-        }
-        if (location < 0)
-            return;
-        pipeline.set_uniform_float(location, values.length, 1, values);
+        this._snippet.setUniform(pipeline, name, values);
     }
 
     _release() {

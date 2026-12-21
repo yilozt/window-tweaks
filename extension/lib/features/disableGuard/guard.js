@@ -13,6 +13,7 @@
 // (session mode, Shell shutdown, another extension's rebase) leaves the
 // proxy alive instead of silently killing clients.
 
+import {boxLayout} from '../../compat/ui.js';
 import {_} from '../../infra/i18n.js';
 import {debugLog} from '../../infra/log.js';
 import Clutter from 'gi://Clutter';
@@ -212,29 +213,29 @@ export class DisableGuard {
             style_class: 'wt-disable-apps-heading',
             x_align: Clutter.ActorAlign.START,
         });
-        const list = new St.BoxLayout({
+        const list = new St.BoxLayout(boxLayout({
             style_class: 'wt-disable-list',
             orientation: Clutter.Orientation.VERTICAL,
             x_expand: true,
-        });
+        }));
         for (const app of apps) {
-            const row = new St.BoxLayout({
+            const row = new St.BoxLayout(boxLayout({
                 style_class: 'wt-disable-app-row',
                 orientation: Clutter.Orientation.HORIZONTAL,
                 x_expand: true,
-            });
+            }));
             const iconBin = new St.Bin({
                 style_class: 'wt-disable-app-icon',
                 child: app.icon ?? null,
                 x_align: Clutter.ActorAlign.CENTER,
                 y_align: Clutter.ActorAlign.CENTER,
             });
-            const text = new St.BoxLayout({
+            const text = new St.BoxLayout(boxLayout({
                 style_class: 'wt-disable-app-text',
                 orientation: Clutter.Orientation.VERTICAL,
                 x_expand: true,
                 y_align: Clutter.ActorAlign.CENTER,
-            });
+            }));
             const title = new St.Label({
                 text: app.title || app.name || _('Application'),
                 style_class: 'wt-disable-app-title',
@@ -263,11 +264,11 @@ export class DisableGuard {
             vscrollbar_policy: St.PolicyType.AUTOMATIC,
             x_expand: true,
         });
-        const listWrap = new St.BoxLayout({
+        const listWrap = new St.BoxLayout(boxLayout({
             style_class: 'wt-disable-apps',
             orientation: Clutter.Orientation.VERTICAL,
             x_expand: true,
-        });
+        }));
         listWrap.add_child(heading);
         listWrap.add_child(scroll);
         content.add_child(listWrap);

@@ -14,6 +14,7 @@ import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js'
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
+import {supportsExternalConstraint} from '../compat/window.js';
 import {Feature} from './feature.js';
 
 // The menu lists screenshot, hide and maximize before move; the new entry
@@ -44,14 +45,18 @@ export class WindowFullscreenFeature extends Feature {
         super.enable(ctx);
         this._frameForWindow ??= ctx?.frameForWindow ?? null;
         this._lookupFrame ??= ctx?.lookupFrame ?? this._frameForWindow;
+        if (!supportsExternalConstraint)
+            return;
         this._menuHandler = (menu, window) => this._addItem(menu, window);
         ctx?.windowMenu?.add(this._menuHandler);
         this._patchPanelVisibility();
     }
 
     disable() {
-        this.ctx?.windowMenu?.remove(this._menuHandler);
-        this._menuHandler = null;
+        if (this._menuHandler) {
+            this.ctx?.windowMenu?.remove(this._menuHandler);
+            this._menuHandler = null;
+        }
         if (this._layout && this._updateActorVisibility) {
             try {
                 delete this._layout._updateActorVisibility;

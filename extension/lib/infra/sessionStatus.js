@@ -15,6 +15,7 @@ export const READY_NAME = 'ssd-frame-shell-ready';
 export const READY_MAX_AGE = 90;
 export const WINDOWS_NAME = 'ssd-frame-windows.json';
 export const WINDOWS_MAX_AGE = 90;
+export const TAG_DIR_NAME = 'ssd-frame-tags';
 
 /**
  * The marker path. A devkit Shell shares the login runtime, so its test
@@ -68,6 +69,24 @@ export function windowListFile(runtimeDir = GLib.get_user_runtime_dir()) {
     if (!runtimeDir)
         return null;
     return GLib.build_filenamev([runtimeDir, WINDOWS_NAME]);
+}
+
+/**
+ * Directory where each decoration proxy publishes its runtime tag map for
+ * Shell 46-48 (which lacks `xdg_toplevel_tag_manager_v1`). Like the other
+ * session files, a test Shell keeps it next to its own readiness marker.
+ *
+ * @param {string|null} [runtimeDir]
+ * @returns {string|null}
+ */
+export function proxyTagDir(runtimeDir = GLib.get_user_runtime_dir()) {
+    const override = GLib.getenv('SSD_FRAME_READY_PATH');
+    if (override)
+        return GLib.build_filenamev([GLib.path_get_dirname(override),
+            TAG_DIR_NAME]);
+    if (!runtimeDir)
+        return null;
+    return GLib.build_filenamev([runtimeDir, TAG_DIR_NAME]);
 }
 
 /**

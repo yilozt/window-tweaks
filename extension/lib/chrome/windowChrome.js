@@ -16,6 +16,8 @@ import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
+import {createSnippet} from '../compat/render.js';
+import {getCoglContext} from '../compat/shell.js';
 import {shadowLayers} from '../style/adwaitaStyle.js';
 
 export const MAX_SHADOW_LAYERS = 8;
@@ -298,10 +300,8 @@ function ensureTemplate(context, layerCount) {
             Cogl.PixelFormat.RGBA_8888, 4, pixels);
     }
     const {declarations, code} = SHADER_SOURCES[count];
-    const snippet = Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT,
-        declarations, code);
-    const template = Cogl.Pipeline.new(context);
-    template.add_snippet(snippet);
+    const snippet = createSnippet({declarations, code});
+    const template = snippet.createPipeline(context);
     template.set_layer_filters(0, Cogl.PipelineFilter.NEAREST,
         Cogl.PipelineFilter.NEAREST);
     template.set_layer_texture(0, cache.texture);
@@ -330,8 +330,8 @@ class ChromeEffect extends Clutter.Effect {
     constructor() {
         super();
         this._uniforms = new Map();
-        this._locations = new Map();
         this._template = null;
+        this._snippet = null;
         this._pipeline = null;
         this._pipelineContext = null;
         this._pipelineLayerCount = -1;
@@ -359,9 +359,9 @@ class ChromeEffect extends Clutter.Effect {
     _invalidatePipeline() {
         this._pipeline = null;
         this._template = null;
+        this._snippet = null;
         this._pipelineContext = null;
         this._pipelineLayerCount = -1;
-        this._locations.clear();
         this._lastOpacity = -1;
     }
 
@@ -407,17 +407,17 @@ class ChromeEffect extends Clutter.Effect {
     }
 
     _ensurePipeline(actor) {
-        const context = actor.get_context().get_backend().get_cogl_context();
+        const context = getCoglContext(actor);
         const count = this._layerCount;
         if (this._pipeline && this._pipelineContext === context &&
             this._pipelineLayerCount === count)
             return;
         const shared = ensureTemplate(context, count);
         this._template = shared.template;
+        this._snippet = shared.snippet;
         this._pipeline = shared.template.copy();
         this._pipelineContext = context;
         this._pipelineLayerCount = count;
-        this._locations.clear();
         for (const [name, values] of this._uniforms)
             this._upload(this._pipeline, name, values);
         this._lastOpacity = -1;
@@ -427,14 +427,7 @@ class ChromeEffect extends Clutter.Effect {
         const slot = shadowSlotForName(name);
         if (slot >= 0 && slot >= this._layerCount)
             return;
-        let location = this._locations.get(name);
-        if (location === undefined) {
-            location = pipeline.get_uniform_location(name);
-            this._locations.set(name, location);
-        }
-        if (location < 0)
-            return;
-        pipeline.set_uniform_float(location, values.length, 1, values);
+        this._snippet.setUniform(pipeline, name, values);
     }
 
     vfunc_paint(node, paintContext, flags) {

@@ -7,7 +7,8 @@ client and Mutter and does three things:
    `org_kde_kwin_server_decoration_manager`;
 2. answers decoration negotiation according to the configured policy;
 3. tags each toplevel so the GNOME Shell extension knows whether to draw
-   chrome.
+   chrome, through `xdg_toplevel_tag_manager_v1` on GNOME Shell 49+ and a
+   runtime tag map on GNOME Shell 46–48.
 
 Everything else is forwarded to Mutter unchanged. The proxy does not render,
 buffer frames or own client surfaces. The client remains a normal Mutter
@@ -69,6 +70,27 @@ A toplevel has one tag:
 The Shell extension decorates only `ssd-frame:ssd`.
 `SSD_DECORATION_NO_TAG=1` disables tagging for debugging.
 
+### Runtime tag map (GNOME Shell 46–48)
+
+Mutter implements `xdg_toplevel_tag_manager_v1` only from GNOME Shell 49, so
+46–48 need a side channel. Each proxy process publishes its live toplevels in
+its own file:
+
+```
+$XDG_RUNTIME_DIR/ssd-frame-tags/<proxy-pid>.json
+```
+
+(Next to `SSD_FRAME_READY_PATH` when a test shell overrides the state
+directory.) The file is written atomically and contains the proxy PID, the
+client PID read with `SO_PEERCRED`, and per toplevel the app-id, title,
+`xdg_surface.set_window_geometry` rectangle and tag. Because a proxied Wayland
+surface belongs to the proxy's connection as far as Mutter is concerned,
+`Meta.Window.get_pid()` returns the proxy PID; the extension matches entries
+to windows by that PID, app-id/title, and geometry as a tie-breaker. A client
+disconnect or toplevel destroy removes the entries immediately, and the
+extension ignores files whose proxy PID is no longer alive. The files are
+ignored on GNOME Shell 49+, which uses the native protocol tag.
+
 ## Environment
 
 | Variable | Effect |
@@ -77,8 +99,8 @@ The Shell extension decorates only `ssd-frame:ssd`.
 | `SSD_DECORATION_POLICY` | `gtk-default` or `explicit` |
 | `SSD_DECORATION_REQUIRE_SHELL` | `0` skips the extension readiness check |
 | `SSD_FRAME_READY_PATH` | readiness marker path override for a test shell |
-| `SSD_DECORATION_NO_TAG` | do not set `xdg_toplevel_tag` |
-| `SSD_DECORATION_DECISION_FILE` | append one JSON decision per toplevel |
+| `SSD_DECORATION_NO_TAG` | do not set `xdg_toplevel_tag` or publish the runtime tag map |
+| `SSD_DECORATION_DECISION_FILE` | write the latest JSON decision for a toplevel |
 | `SSD_DECORATION_CHILD_DEBUG` | keep the client's stdout and stderr attached |
 
 Readiness is checked when each client connects. The extension writes
@@ -90,6 +112,10 @@ manager so clients keep client-side decorations. See
 ## Limits
 
 - X11 and Xwayland clients are not tagged.
+- On GNOME Shell 46–48, fallback matching requires a client PID visible to
+  the proxy and an app-id/title/geometry combination that identifies each
+  window of that client; two identical windows of one process with different
+  tags can only be distinguished by geometry.
 - A KDE-only frameless window cannot be distinguished from a default-titlebar
   window under `gtk-default`; both are tagged SSD.
 - Wine detection expects the default `.exe` `app_id`.

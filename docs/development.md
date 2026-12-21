@@ -29,6 +29,7 @@ Test output, screenshots, Shell logs and proxy logs stay under
 | `tests/check-shot.gjs` | stage screenshot pixel checks |
 | `tests/test-geometry.gjs` | pure geometry decisions |
 | `tests/test-modes.gjs` | mode contract and registry |
+| `tests/test-compat.gjs` | GNOME Shell 46–51 compatibility helpers, capability boundaries and tag-map matching |
 | `tests/latency-check.sh` | native vs proxy presentation latency |
 | `tests/perf-check.sh` | A/B extension overhead (cascade, CPU/wakeups, GPU/VRAM, drag/overview frames, scanout eligibility) |
 | `tests/check-install.sh` | user and system installer layouts |

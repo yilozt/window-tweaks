@@ -31,6 +31,14 @@ windows with title, class, application id and whether each is decorated. The
 preferences rule picker uses that list so a rule can start from a live
 application. Both files are removed on disable.
 
+For GNOME Shell 46–48, which lacks `xdg_toplevel_tag_manager_v1`, each proxy
+process also publishes `ssd-frame-tags/<proxy-pid>.json` in the same state
+directory. The extension matches its entries to `Meta.Window` by the proxy
+PID (what Mutter reports for proxied surfaces), app-id/title and geometry.
+Entries disappear when a toplevel is destroyed or its client disconnects;
+files from dead proxy PIDs are ignored. GNOME Shell 49+ uses native protocol
+tags, so the proxy does not publish the map and the extension does not read it.
+
 Existing connections are never migrated. A proxy started before the extension
 keeps serving; clients connecting after enable are decorated without a
 restart.
@@ -96,7 +104,10 @@ surviving proxy and decorates open windows again.
   decoration protocols and applies no tag before the client's first commit. A
   client that can use CSD does so; others stay undecorated.
 - X11 and Xwayland windows are out of scope; only Wayland toplevels are tagged.
-- The extension is pinned to its supported `shell-version`. An unsupported
-  Shell gets no SSD chrome, not a nested fallback.
+- The extension supports GNOME Shell 46–51. Shell version differences live in
+  `extension/lib/compat/`; on GNOME Shell 46–49 Fullscreen to Window is hidden
+  because it needs `Meta.ExternalConstraint` (GNOME Shell 50+). Other features
+  remain available. An unsupported Shell gets no SSD chrome, not a nested
+  fallback.
 - Wine's Wayland driver paints its own Win32 frame and is tagged CSD, so the
   Shell does not add a second titlebar. Wine under Xwayland is not tagged.

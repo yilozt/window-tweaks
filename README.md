@@ -1,11 +1,13 @@
 <h1 align="center">Window Tweaks</h1>
 
-<p align="center"><em>Adds server-side decorations and rounded corners to GNOME Shell 51 windows.</em></p>
+<p align="center"><em>Adds server-side decorations and rounded corners to GNOME Shell 46–51 windows.</em></p>
 
 ![Window Tweaks before and after](assets/window-tweaks-comparison.svg)
 
 > [!NOTE]
-> Only GNOME Shell 51 is supported currently.
+> Supports GNOME Shell 46–51. Fullscreen to Window requires GNOME Shell 50 or
+> newer; on 46–49 that menu entry is hidden and the other features remain
+> available.
 
 ## Features
 
@@ -13,7 +15,7 @@
 - Samples colours from window content to build a matching colour scheme.
 - Provides several window frame modes.
 - Puts a fullscreen app's content inside a normal window, so you can watch a
-  video while doing something else.
+  video while doing something else (GNOME Shell 50+).
 - Adds rounded corners to CSD apps.
 
 ## Install

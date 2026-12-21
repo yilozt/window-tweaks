@@ -35,8 +35,11 @@ so content commit to presented keeps the native path, and subsurfaces, alpha,
 shared memory, IME, clipboard, popups and drag-and-drop need no forwarding.
 
 The proxy changes only the decoration negotiation and the toplevel tag.
-Chrome lives in `global.window_group` as Shell actors and is painted during
-the Shell's normal window composition.
+On GNOME Shell 49+ the tag travels through `xdg_toplevel_tag_manager_v1`; on
+46–48 the proxy publishes the same decisions in a secure runtime tag map and
+the compat tag source matches them to windows. Chrome lives in
+`global.window_group` as Shell actors and is painted during the Shell's normal
+window composition.
 
 ## Decoration proxy
 
@@ -95,6 +98,9 @@ disable. The rest of the extension is split into explicit layers:
 - `lib/prefs/` contains the preferences application: window construction,
   previews, rule editor, CSS and shared constants. It is only imported by
   `prefs.js` and prefs tests, never by the Shell extension runtime.
+- `lib/compat/` also holds the tag resolution adapter (`tags.js` /
+  `tagsPure.js`): native `Meta.Window.get_tag()` on 49+, proxy runtime tag map
+  matching on 46–48.
 - `lib/infra/` holds logging, i18n and the session/readiness status files.
 - `lib/probe/adw-probe.js` is the short-lived gjs probe that dumps the
   installed libadwaita stylesheet; it ships with the extension and is invoked

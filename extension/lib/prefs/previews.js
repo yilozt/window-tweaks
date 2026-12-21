@@ -9,14 +9,13 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk?version=4.0';
 
-// Colours for the mode preview, in cairo components. They only have to read
-// as a light or dark window; the real chrome takes its palette from
-// libadwaita.
+// Fallback colours for pure callers and tests that render without a widget.
+// The live widgets derive their palette from the GTK style context instead.
 const PREVIEW_PALETTES = {
     light: {
-        stage: [242 / 255, 242 / 255, 243 / 255, 1],
-        stageDot: [0, 0, 0, 0.06],
-        stageBorder: [0, 0, 0, 0.05],
+        stage: [235 / 255, 235 / 255, 236 / 255, 1],
+        stageDot: [0, 0, 0, 0.11],
+        stageBorder: [0, 0, 0, 0.08],
         content: [248 / 255, 248 / 255, 249 / 255, 1],
         titlebar: [1, 1, 1, 1],
         text: [0.08, 0.08, 0.09, 1],
@@ -30,9 +29,9 @@ const PREVIEW_PALETTES = {
         pillShadow: [0, 0, 0, 0.18],
     },
     dark: {
-        stage: [27 / 255, 27 / 255, 27 / 255, 1],
-        stageDot: [1, 1, 1, 0.07],
-        stageBorder: [1, 1, 1, 0.05],
+        stage: [27 / 255, 27 / 255, 29 / 255, 1],
+        stageDot: [1, 1, 1, 0.11],
+        stageBorder: [1, 1, 1, 0.08],
         content: [38 / 255, 38 / 255, 38 / 255, 1],
         titlebar: [54 / 255, 54 / 255, 54 / 255, 1],
         text: [1, 1, 1, 1],
@@ -46,6 +45,96 @@ const PREVIEW_PALETTES = {
         pillShadow: [0, 0, 0, 0.35],
     },
 };
+
+function lookupColour(context, name) {
+    try {
+        const result = context.lookup_color(name);
+        const rgba = Array.isArray(result) ? result[1] : result;
+        if (!rgba || typeof rgba.red !== 'number')
+            return null;
+        return [rgba.red, rgba.green, rgba.blue, rgba.alpha];
+    } catch (_e) {
+        return null;
+    }
+}
+
+function mixColours(base, tint, amount) {
+    const alpha = base[3] ?? 1;
+    return [
+        base[0] + (tint[0] - base[0]) * amount,
+        base[1] + (tint[1] - base[1]) * amount,
+        base[2] + (tint[2] - base[2]) * amount,
+        alpha,
+    ];
+}
+
+function overColour(top, bottom) {
+    const topAlpha = top[3] ?? 1;
+    const bottomAlpha = bottom[3] ?? 1;
+    const alpha = topAlpha + bottomAlpha * (1 - topAlpha);
+    if (alpha <= 0)
+        return [0, 0, 0, 0];
+    return [
+        (top[0] * topAlpha +
+            bottom[0] * bottomAlpha * (1 - topAlpha)) / alpha,
+        (top[1] * topAlpha +
+            bottom[1] * bottomAlpha * (1 - topAlpha)) / alpha,
+        (top[2] * topAlpha +
+            bottom[2] * bottomAlpha * (1 - topAlpha)) / alpha,
+        alpha,
+    ];
+}
+
+function colourWithAlpha(colour, alpha) {
+    return [colour[0], colour[1], colour[2], alpha];
+}
+
+function luminance(colour) {
+    return 0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2];
+}
+
+/**
+ * Build a cairo palette from the colours GTK resolved for the widget. This
+ * follows libadwaita and a user's gtk.css, including live colour-scheme
+ * changes, instead of guessing a palette from the dark boolean.
+ */
+export function previewPaletteFromContext(context, dark = false) {
+    const fallback = PREVIEW_PALETTES[dark ? 'dark' : 'light'];
+    const windowBg = lookupColour(context, 'window_bg_color') ??
+        lookupColour(context, 'theme_bg_color') ?? fallback.content;
+    const viewBg = lookupColour(context, 'view_bg_color') ?? windowBg;
+    const headerBg = lookupColour(context, 'headerbar_bg_color') ?? windowBg;
+    const windowFg = lookupColour(context, 'window_fg_color') ??
+        lookupColour(context, 'theme_fg_color') ?? fallback.text;
+
+    const content = colourWithAlpha(windowBg, 1);
+    const titlebar = overColour(colourWithAlpha(headerBg, headerBg[3] ?? 1),
+        content);
+    const text = colourWithAlpha(windowFg, 1);
+    const isDark = luminance(content) < 0.5;
+    const stage = mixColours(overColour(viewBg, content), text,
+        isDark ? 0.035 : 0.09);
+
+    return {
+        stage: colourWithAlpha(stage, 1),
+        stageDot: colourWithAlpha(text, 0.11),
+        stageBorder: colourWithAlpha(text, 0.08),
+        content,
+        titlebar,
+        text,
+        outline: colourWithAlpha(text, isDark ? 0.26 : 0.18),
+        hairline: colourWithAlpha(text, isDark ? 0.08 : 0.10),
+        shadow: [0, 0, 0, isDark ? 0.45 : 0.22],
+        circle: mixColours(titlebar, text, 0.45),
+        pointerFill: isDark
+            ? [0.96, 0.96, 0.96, 1] : [1, 1, 1, 1],
+        pointerStroke: isDark
+            ? [0.07, 0.07, 0.07, 1] : [0.12, 0.12, 0.13, 1],
+        pill: colourWithAlpha(
+            mixColours(titlebar, text, isDark ? 0.06 : 0), 0.96),
+        pillShadow: [0, 0, 0, isDark ? 0.35 : 0.18],
+    };
+}
 
 const ICONS_DIR = (() => {
     try {
@@ -162,8 +251,8 @@ function drawPointer(cr, x, y, palette) {
  * placeholders. Pure so tests can render every mode offscreen.
  */
 export function drawChromePreview(cr, width, height, mode, dark = false,
-    metrics = {}) {
-    const palette = PREVIEW_PALETTES[dark ? 'dark' : 'light'];
+    metrics = {}, palette = null) {
+    palette ??= PREVIEW_PALETTES[dark ? 'dark' : 'light'];
     const showIcon = metrics.showIcon !== false;
     const showTitle = metrics.showTitle !== false;
     drawPreviewStage(cr, width, height, palette);
@@ -361,9 +450,11 @@ class ChromeModePreview extends Gtk.DrawingArea {
             showIcon: metrics.showIcon !== false,
             showTitle: metrics.showTitle !== false,
         };
-        this.set_draw_func((_area, cr, width, height) => {
+        this.set_draw_func((area, cr, width, height) => {
+            const palette = previewPaletteFromContext(
+                area.get_style_context(), this._dark);
             drawChromePreview(cr, width, height, this._mode, this._dark,
-                {...this._metrics, ...this._content});
+                {...this._metrics, ...this._content}, palette);
         });
     }
 
@@ -427,7 +518,7 @@ class ChromeModePreview extends Gtk.DrawingArea {
  */
 export function drawCsdPreview(cr, width, height, options = {}) {
     const {radius = 15, shadow = true, enabled = true, dark = false} = options;
-    const palette = PREVIEW_PALETTES[dark ? 'dark' : 'light'];
+    const palette = options.palette ?? PREVIEW_PALETTES[dark ? 'dark' : 'light'];
     drawPreviewStage(cr, width, height, palette);
     const winWidth = Math.round(Math.max(120, Math.min(width - 64, 300)));
     const winHeight = Math.round(Math.max(90, Math.min(height - 44, 150)));
@@ -507,10 +598,12 @@ class CsdPreview extends Gtk.DrawingArea {
             shadow: options.shadow !== false,
             enabled: options.enabled !== false,
         };
-        this.set_draw_func((_area, cr, width, height) => {
+        this.set_draw_func((area, cr, width, height) => {
             drawCsdPreview(cr, width, height, {
                 ...this._options,
                 dark: this._dark,
+                palette: previewPaletteFromContext(
+                    area.get_style_context(), this._dark),
             });
         });
     }

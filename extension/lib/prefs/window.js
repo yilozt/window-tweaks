@@ -321,23 +321,24 @@ export function buildPreferencesWindow(window, settings) {
     rulesPage.set_name('ssd-prefs-rules-page');
 
     const statusGroup = new Adw.PreferencesGroup();
-    const statusBanner = new Adw.Banner({
-        revealed: false,
-        title: _('Window Tweaks is active'),
-        button_label: _('Check again'),
+    const statusRow = new Adw.ActionRow({
+        title: _('Window Tweaks is inactive'),
+        subtitle: _('Enable the extension, then reopen the application.'),
     });
-    statusBanner.set_name('ssd-prefs-shell-status');
+    statusRow.set_name('ssd-prefs-shell-status');
+    const checkAgainButton = new Gtk.Button({
+        label: _('Check again'),
+        valign: Gtk.Align.CENTER,
+    });
+    checkAgainButton.set_name('ssd-prefs-shell-check');
     const updateStatus = () => {
         const ready = shellReadyAt(readyFile());
-        statusBanner.title = ready
-            ? _('Window Tweaks is active')
-            : _('Window Tweaks is inactive. Enable the extension, then ' +
-                'reopen the application.');
-        statusBanner.revealed = !ready;
+        statusRow.visible = !ready;
         statusGroup.visible = !ready;
     };
-    statusBanner.connect('button-clicked', updateStatus);
-    statusGroup.add(statusBanner);
+    checkAgainButton.connect('clicked', updateStatus);
+    statusRow.add_suffix(checkAgainButton);
+    statusGroup.add(statusRow);
     updateStatus();
     windowPage.add(statusGroup);
 

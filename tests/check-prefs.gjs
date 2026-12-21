@@ -64,9 +64,12 @@ buildPreferencesWindow(window, settings);
 
 const status = find(window, 'ssd-prefs-shell-status');
 const shellReady = shellReadyAt(readyFile());
-check('the status banner mirrors the shell frame readiness',
-    status?.revealed === !shellReady &&
-    status?.title?.includes(shellReady ? 'active' : 'inactive') === true);
+check('the status row mirrors the shell frame readiness',
+    status?.visible === !shellReady &&
+    status?.title === 'Window Tweaks is inactive' &&
+    status?.subtitle === 'Enable the extension, then reopen the application.');
+check('the status row offers a check-again button',
+    find(window, 'ssd-prefs-shell-check')?.label === 'Check again');
 check('a missing runtime directory is not ready',
     shellReadyAt('/nonexistent/ssd-frame-shell-ready') === false);
 check('a marker older than the proxy budget is not ready',

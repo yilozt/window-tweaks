@@ -22,11 +22,9 @@ const PREFS_CSS = `
 .wt-caption-title {
     font-size: 11.5px;
     font-weight: 700;
-    color: @window_fg_color;
 }
 .wt-caption-desc {
     font-size: 10.5px;
-    color: @window_fg_color;
     opacity: 0.65;
 }
 `;

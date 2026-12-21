@@ -93,6 +93,7 @@ fi
 SSD_FRAME_TEST_HOOK=1 \
 SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
 SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
+SSD_DECORATION_BIN=$PROBE \
     "$RUN_SHELL" --name "$NAME" --size 1280x800 >/dev/null ||
     die "shell start failed"
 STARTED=1
@@ -104,6 +105,7 @@ grep -qF '[window-tweaks] enabled' "$LOG" || die "extension did not load"
 
 # shellcheck disable=SC1090
 . "$STATE/env.sh"
+PROXY_DISPLAY=${SSD_FRAME_SESSION_DISPLAY:-wayland-ssd}
 call "$HOOK.SetTextDirection" true
 sleep 0.3
 check 'the shell accepts an RTL text direction' \
@@ -111,7 +113,8 @@ check 'the shell accepts an RTL text direction' \
 
 export SSD_DECORATION_TEST_SINGLE=1
 export SSD_DECORATION_TEST_STAY=1
-setsid "$PROBE" -- "$CLIENT" >"$STATE/probe.log" 2>&1 &
+setsid env WAYLAND_DISPLAY="$PROXY_DISPLAY" "$CLIENT" \
+    >"$STATE/probe.log" 2>&1 &
 PROBE_PID=$!
 WINDOWS=0
 for _ in $(seq 1 100); do

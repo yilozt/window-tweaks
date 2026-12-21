@@ -58,6 +58,7 @@ echo "== starting the private shell =="
 SSD_FRAME_TEST_HOOK=1 \
 SSD_FRAME_TEST_EXTRA_EXTENSION=window-tweaks@yilozt \
 SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
+SSD_DECORATION_BIN=$PROXY \
     "$RUN_SHELL" --name "$NAME" --size 1280x800 >/dev/null ||
     die "shell start failed"
 STARTED=1
@@ -78,9 +79,11 @@ SSD_FRAME_PROBE_LATENCY="$N" \
     die "native run failed"
 
 echo "== through the decoration proxy =="
+PROXY_DISPLAY=${SSD_FRAME_SESSION_DISPLAY:-wayland-ssd}
 SSD_FRAME_PROBE_LOG="$STATE/shell.jsonl" \
 SSD_FRAME_PROBE_LATENCY="$N" \
-    timeout 90 "$PROXY" -- "$PROBE" >/dev/null 2>"$STATE/shell.log" ||
+WAYLAND_DISPLAY="$PROXY_DISPLAY" \
+    timeout 90 "$PROBE" >/dev/null 2>"$STATE/shell.log" ||
     die "proxy run failed"
 
 "$REPORT" "$STATE/native.jsonl" "$STATE/shell.jsonl"

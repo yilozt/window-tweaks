@@ -893,7 +893,7 @@ MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules '[]'
 sleep 0.7
 check 'removing the rule decorates the window again' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate' && echo 1 || echo 0)"
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 're-decorating reserves the strip again' \
     "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
@@ -2638,7 +2638,7 @@ check 're-decorating the overlay window leaves it in place' \
     "$([ "$NEW_Y" = "$OVERLAY_Y" ] && echo 1 || echo 0)" \
     "y=$NEW_Y expected=$OVERLAY_Y"
 check 'the overlay window regains its chrome' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate' && echo 1 || echo 0)"
 
 echo "== closing from the reserved titlebar =="
 call "$HOOK.WindowMove" probe-default 100 300
@@ -2757,7 +2757,7 @@ PROBE4_PID=$!
         "$([ "$QT_BARE_EFFECTS" = 0 ] && echo 1 || echo 0)" \
         "frameless=$QT_BARE_EFFECTS"
     check 'the Shell decorated the Qt window' \
-        "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate.*qt-default' && echo 1 || echo 0)"
+        "$(tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate.*qt-default' && echo 1 || echo 0)"
     call "$HOOK.Focus" qt-frameless
     sleep 0.4
     check 'losing focus marks the frame as a backdrop' \
@@ -2798,11 +2798,11 @@ check 'the SSD dialog child appeared' \
 check 'the dialog child is tagged SSD' \
     "$([ "$CHILD_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${CHILD_TAG:-none}"
 for _ in $(seq 1 30); do
-    tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate.*probe-ssd-child' && break
+    tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate.*probe-ssd-child' && break
     sleep 0.1
 done
 check 'the Shell decorates the dialog child' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate.*probe-ssd-child' && echo 1 || echo 0)"
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate.*probe-ssd-child' && echo 1 || echo 0)"
 check 'the CSD main window stays untagged' \
     "$([ "$MAIN_TAG" != ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${MAIN_TAG:-none}"
 call "$HOOK.WindowClose" probe-ssd-child
@@ -2817,12 +2817,12 @@ SSD_DECORATION_TEST_DIALOG=1 setsid env WAYLAND_DISPLAY="$PROXY_DISPLAY" \
     "$CLIENT" >"$STATE/probe-modal.log" 2>&1 &
 PROBE4_PID=$!
 for _ in $(seq 1 100); do
-    tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate .* "probe-dialog"' && break
+    tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate .* "probe-dialog"' && break
     sleep 0.1
 done
 sleep 0.3
 check 'the modal dialog is decorated' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate .* "probe-dialog"' && echo 1 || echo 0)"
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate .* "probe-dialog"' && echo 1 || echo 0)"
 DIALOG_BUTTONS=$(field 'next((f["buttons"] for f in d["frames"] if f["title"] == "probe-dialog"), [])' 2>/dev/null || true)
 check 'a dialog offers only the close control' \
     "$([ "$DIALOG_BUTTONS" = "['Close']" ] && echo 1 || echo 0)" \
@@ -2856,10 +2856,10 @@ check 'the multi-window client opened three windows' \
 check 'every SSD toplevel is tagged' \
     "$([ "$TAGGED" -ge 2 ] && echo 1 || echo 0)" "tagged=$TAGGED"
 for _ in $(seq 1 30); do
-    [ "$(tail -n +$((MARK + 1)) "$LOG" | grep -c 'decorate')" -ge "$TAGGED" ] && break
+    [ "$(tail -n +$((MARK + 1)) "$LOG" | grep -c '\[window-tweaks\] decorate')" -ge "$TAGGED" ] && break
     sleep 0.1
 done
-FRAMES=$(tail -n +$((MARK + 1)) "$LOG" | grep -c 'decorate')
+FRAMES=$(tail -n +$((MARK + 1)) "$LOG" | grep -c '\[window-tweaks\] decorate')
 check 'each tagged toplevel gets its own frame' \
     "$([ "$FRAMES" -ge "$TAGGED" ] && echo 1 || echo 0)" "frames=$FRAMES tagged=$TAGGED"
 check 'the CSD window gets no frame' \
@@ -3075,17 +3075,17 @@ if [ "$SHELL_MAJOR" -ge 49 ]; then
         "$([ "$OVERRIDE_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" \
         "tag=${OVERRIDE_TAG:-none}"
     for _ in $(seq 1 30); do
-        tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && break
+        tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate' && break
         sleep 0.1
     done
     check 'the Shell decorates the client from the explicit upstream' \
-        "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+        "$(tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate' && echo 1 || echo 0)"
 else
     check 'an external proxy without the fd channel leaves 46-48 untagged' \
         "$([ -z "$OVERRIDE_TAG" ] && echo 1 || echo 0)" \
         "tag=${OVERRIDE_TAG:-none}"
     check 'the Shell leaves an external-proxy client undecorated on 46-48' \
-        "$(! tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+        "$(! tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate' && echo 1 || echo 0)"
 fi
 call "$HOOK.WindowClose" probe-default
 kill "$OVERRIDE_CLIENT_PID" 2>/dev/null || true
@@ -3151,17 +3151,17 @@ if [ "$SHELL_MAJOR" -ge 49 ]; then
         "$([ "$ACTIVATED_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" \
         "tag=${ACTIVATED_TAG:-none}"
     for _ in $(seq 1 30); do
-        tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && break
+        tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate' && break
         sleep 0.1
     done
     check 'the Shell decorates a client from the activated socket' \
-        "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+        "$(tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate' && echo 1 || echo 0)"
 else
     check 'an activated external proxy leaves 46-48 untagged' \
         "$([ -z "$ACTIVATED_TAG" ] && echo 1 || echo 0)" \
         "tag=${ACTIVATED_TAG:-none}"
     check 'the Shell leaves an activated-proxy client undecorated on 46-48' \
-        "$(! tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+        "$(! tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate' && echo 1 || echo 0)"
 fi
 call "$HOOK.WindowClose" probe-default
 kill "$ACTIVATED_CLIENT_PID" 2>/dev/null || true
@@ -3220,11 +3220,11 @@ LAUNCH_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["tag"] == "ssd-fra
 check 'a Shell launch inherits the proxy display' \
     "$([ "$LAUNCH_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${LAUNCH_TAG:-none}"
 for _ in $(seq 1 30); do
-    tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && break
+    tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate' && break
     sleep 0.1
 done
 check 'the Shell decorates a launched client' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate' && echo 1 || echo 0)"
 call "$HOOK.WindowClose" probe-default
 sleep 0.3
 
@@ -3267,11 +3267,11 @@ check 'the restarted proxy channel tags a new client' \
     "$([ "$RESTART_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" \
     "tag=${RESTART_TAG:-none}"
 for _ in $(seq 1 50); do
-    tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && break
+    tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate' && break
     sleep 0.1
 done
 check 'the Shell decorates a client through the rebuilt channel' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'decorate' && echo 1 || echo 0)"
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q '\[window-tweaks\] decorate' && echo 1 || echo 0)"
 call "$HOOK.WindowClose" probe-default
 kill "$RESTART_CLIENT_PID" 2>/dev/null || true
 RESTART_CLIENT_PID=
@@ -3371,16 +3371,16 @@ if [ "$SHELL_MAJOR" -ge 49 ]; then
     check 'the next client through the same proxy is tagged' \
         "$([ "$TAGGED" -ge 1 ] && echo 1 || echo 0)" "tagged=$TAGGED"
     for _ in $(seq 1 50); do
-        grep -q 'decorate' "$LATE_LOG" && break
+        grep -q '\[window-tweaks\] decorate' "$LATE_LOG" && break
         sleep 0.1
     done
     check 'the Shell decorates the late client' \
-        "$(grep -q 'decorate' "$LATE_LOG" && echo 1 || echo 0)"
+        "$(grep -q '\[window-tweaks\] decorate' "$LATE_LOG" && echo 1 || echo 0)"
 else
     check 'a pre-existing external proxy stays untagged on 46-48' \
         "$([ "$TAGGED" -eq 0 ] && echo 1 || echo 0)" "tagged=$TAGGED"
     check 'the Shell leaves the external-proxy client undecorated on 46-48' \
-        "$(! grep -q 'decorate' "$LATE_LOG" && echo 1 || echo 0)"
+        "$(! grep -q '\[window-tweaks\] decorate' "$LATE_LOG" && echo 1 || echo 0)"
 fi
 call "$HOOK.WindowClose" probe-default
 call "$HOOK.WindowClose" probe-default

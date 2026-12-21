@@ -2,80 +2,30 @@
 //
 // GNOME Shell 49+ exposes Meta.Window.get_tag(), set by
 // xdg_toplevel_tag_manager_v1. GNOME Shell 46-48 has no tag protocol; the
-// proxy publishes the same tags in per-proxy files under
-// `ssd-frame-tags/` and this source matches them to watched windows by the
-// proxy PID (what Mutter reports for proxied surfaces), app_id/title and
-// geometry. The version branch lives here so business code only asks for a
-// window's tag.
-
-import Gio from 'gi://Gio';
-import GLib from 'gi://GLib';
+// extension passes a tag channel descriptor to the decoration proxy when it
+// starts it, receives full/incremental frames with the live entries and
+// matches them to watched windows by the proxy PID (what Mutter reports for
+// proxied surfaces), app_id/title and geometry. Matching is push-driven:
+// proxy frames update the affected proxy only, and window changes trigger a
+// match for that window's proxy PID. The version branch lives here so business
+// code only asks for a window's tag.
 
 import {CAPS} from './runtime.js';
-import {matchProxyTags, parseProxyTagDocument} from './tagsPure.js';
-import {proxyTagDir} from '../infra/sessionStatus.js';
+import {matchProxyTags, normalizeAppId} from './tagsPure.js';
+import {
+    subscribeTagChannel,
+    tagChannelEntriesFor,
+    tagChannelSnapshot,
+} from '../features/proxy/process.js';
 
-function isProcessAlive(pid) {
-    return Number.isInteger(pid) && pid > 0 &&
-        GLib.file_test(`/proc/${pid}`, GLib.FileTest.EXISTS);
-}
-
-function readTagEntries(directory) {
-    if (!directory || !GLib.file_test(directory, GLib.FileTest.IS_DIR))
-        return [];
-    let dir = null;
-    try {
-        dir = GLib.Dir.open(directory, 0);
-    } catch (_e) {
-        return [];
-    }
-    const entries = [];
-    try {
-        let name;
-        while ((name = dir.read_name()) !== null) {
-            if (!name.endsWith('.json'))
-                continue;
-            const path = GLib.build_filenamev([directory, name]);
-            let text;
-            try {
-                const [ok, contents] =
-                    Gio.File.new_for_path(path).load_contents(null);
-                if (!ok)
-                    continue;
-                text = new TextDecoder().decode(contents);
-            } catch (_e) {
-                continue;
-            }
-            const document = parseProxyTagDocument(text);
-            if (!isProcessAlive(document.proxyPid))
-                continue;
-            entries.push(...document.entries);
-        }
-    } catch (_e) {
-        // A directory can change while we are walking it.
-    } finally {
-        try {
-            dir.close();
-        } catch (_e) {
-            // already closed
-        }
-    }
-    entries.sort((a, b) =>
-        a.proxyPid - b.proxyPid ||
-        a.client - b.client ||
-        a.win - b.win ||
-        (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
-    return entries;
-}
-
-function windowSnapshot(win, order) {
+function snapshotWindow(win, order) {
     let pid = 0;
     let title = '';
     let width = 0;
     let height = 0;
     const appIds = [];
     try {
-        pid = Number(win.get_pid?.() ?? 0);
+        pid = Number(win.get_pid?.() ?? 0) || 0;
         title = String(win.get_title?.() ?? '');
         const frame = win.get_frame_rect?.();
         if (frame) {
@@ -100,36 +50,86 @@ function windowSnapshot(win, order) {
         order: Number.isFinite(id) ? id : order,
         pid,
         appIds,
+        appIdsLower: appIds.map(normalizeAppId),
         title,
         width,
         height,
     };
 }
 
+function refreshGeometry(snapshot) {
+    try {
+        const frame = snapshot.key.get_frame_rect?.();
+        if (!frame)
+            return;
+        snapshot.width = Number(frame.width) || 0;
+        snapshot.height = Number(frame.height) || 0;
+    } catch (_e) {
+        // A closing window may refuse a property.
+    }
+}
+
 /**
  * Per-tracker tag lookup. On 49+ it reads Meta.Window.get_tag(); on 46-48 it
- * maintains the matched tags from the proxy runtime files and reports the
- * windows whose effective tag changed on each refresh.
+ * subscribes to the module-level proxy tag channel and matches only the
+ * proxy whose entries or windows changed. Tag changes are delivered through
+ * the optional `onChange(changedWindows)` callback.
  */
 export class WindowTagSource {
-    constructor({directory = null} = {}) {
-        this._directory = directory;
+    constructor({onChange = null} = {}) {
+        this._onChange = onChange;
         this._enabled = false;
+        this._native = Boolean(CAPS.nativeWindowTags);
         this._tags = new Map();
+        this._snapshots = new Map();
+        this._byPid = new Map();
+        this._entriesByPid = new Map();
+        this._unsubscribe = null;
     }
 
     enable() {
         this._enabled = true;
-        this._tags.clear();
+        this._clear();
+        if (this._native)
+            return;
+        const entries = tagChannelSnapshot();
+        if (entries.length)
+            this._loadEntries(entries);
+        this._unsubscribe = subscribeTagChannel(proxyPid =>
+            this._onProxyChanged(proxyPid));
     }
 
     disable() {
         this._enabled = false;
+        this._unsubscribe?.();
+        this._unsubscribe = null;
+        this._clear();
+    }
+
+    _clear() {
         this._tags.clear();
+        this._snapshots.clear();
+        this._byPid.clear();
+        this._entriesByPid.clear();
+    }
+
+    _loadEntries(entries) {
+        this._entriesByPid.clear();
+        for (const entry of entries) {
+            const ownerPid = Number(entry?.proxyPid || entry?.pid) || 0;
+            if (!ownerPid)
+                continue;
+            let list = this._entriesByPid.get(ownerPid);
+            if (!list) {
+                list = [];
+                this._entriesByPid.set(ownerPid, list);
+            }
+            list.push(entry);
+        }
     }
 
     tagFor(win) {
-        if (CAPS.nativeWindowTags) {
+        if (this._native) {
             try {
                 return win?.get_tag?.() ?? null;
             } catch (_e) {
@@ -139,24 +139,108 @@ export class WindowTagSource {
         return this._tags.get(win) ?? null;
     }
 
-    /**
-     * Re-read the runtime tag files and return the watched windows whose tag
-     * changed since the previous refresh. Native tag versions are event-driven
-     * and need no poll.
-     */
-    refresh(windows) {
-        if (CAPS.nativeWindowTags || !this._enabled)
+    _setSnapshot(win, snapshot) {
+        const previous = this._snapshots.get(win);
+        if (previous) {
+            const oldSet = this._byPid.get(previous.pid);
+            if (oldSet) {
+                oldSet.delete(previous);
+                if (oldSet.size === 0)
+                    this._byPid.delete(previous.pid);
+            }
+        }
+        this._snapshots.set(win, snapshot);
+        let set = this._byPid.get(snapshot.pid);
+        if (!set) {
+            set = new Set();
+            this._byPid.set(snapshot.pid, set);
+        }
+        set.add(snapshot);
+    }
+
+    /** Snapshot a newly watched window and match its proxy's entries. */
+    addWindow(win) {
+        if (!this._enabled || this._native || !win)
             return [];
-        const list = Array.from(windows ?? []);
-        const directory = this._directory ?? proxyTagDir();
-        const entries = readTagEntries(directory);
-        const snapshots = list.map((win, index) =>
-            windowSnapshot(win, index));
-        const matched = matchProxyTags(entries, snapshots);
+        const snapshot = snapshotWindow(win, this._snapshots.size);
+        this._setSnapshot(win, snapshot);
+        return this._rematchProxy(snapshot.pid);
+    }
+
+    /** Drop a window and let another window of the same proxy take its slot. */
+    removeWindow(win) {
+        if (!this._enabled || this._native || !win)
+            return [];
+        const snapshot = this._snapshots.get(win);
+        if (!snapshot)
+            return [];
+        this._snapshots.delete(win);
+        const set = this._byPid.get(snapshot.pid);
+        if (set) {
+            set.delete(snapshot);
+            if (set.size === 0)
+                this._byPid.delete(snapshot.pid);
+        }
+        this._tags.delete(win);
+        return this._rematchProxy(snapshot.pid);
+    }
+
+    /** Re-read a window's identity/geometry (shown, title or class changed). */
+    refreshWindow(win) {
+        if (!this._enabled || this._native || !win)
+            return [];
+        const previous = this._snapshots.get(win);
+        if (!previous)
+            return [];
+        const snapshot = snapshotWindow(win, previous.order);
+        this._setSnapshot(win, snapshot);
+        const changed = this._rematchProxy(snapshot.pid);
+        if (previous.pid !== snapshot.pid) {
+            for (const item of this._rematchProxy(previous.pid)) {
+                if (!changed.includes(item))
+                    changed.push(item);
+            }
+        }
+        return changed;
+    }
+
+    _refreshGeometryForProxy(proxyPid) {
+        const set = this._byPid.get(proxyPid);
+        if (!set)
+            return;
+        for (const snapshot of set)
+            refreshGeometry(snapshot);
+    }
+
+    _onProxyChanged(proxyPid) {
+        if (!this._enabled || this._native)
+            return;
+        const pid = Number(proxyPid) || 0;
+        if (!pid)
+            return;
+        const entries = tagChannelEntriesFor(pid);
+        if (entries.length)
+            this._entriesByPid.set(pid, entries);
+        else
+            this._entriesByPid.delete(pid);
+        this._refreshGeometryForProxy(pid);
+        this._rematchProxy(pid);
+    }
+
+    _rematchProxy(proxyPid) {
+        const set = this._byPid.get(proxyPid);
+        if (!set || set.size === 0)
+            return [];
+        const entries = this._entriesByPid.get(proxyPid) ?? [];
+        const windows = Array.from(set);
+        const matched = entries.length
+            ? matchProxyTags(entries, windows)
+            : null;
         const changed = [];
-        for (const win of list) {
+        for (const snapshot of windows) {
+            const win = snapshot.key;
             const previous = this._tags.get(win) ?? null;
-            const next = matched.get(win) ?? null;
+            const next = matched?.get(win) ?? null;
             if (previous === next)
                 continue;
             if (next === null)
@@ -165,11 +249,8 @@ export class WindowTagSource {
                 this._tags.set(win, next);
             changed.push(win);
         }
-        const watched = new Set(list);
-        for (const win of [...this._tags.keys()]) {
-            if (!watched.has(win))
-                this._tags.delete(win);
-        }
+        if (changed.length)
+            this._onChange?.(changed);
         return changed;
     }
 }

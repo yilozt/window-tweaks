@@ -7,8 +7,8 @@ client and Mutter and does three things:
    `org_kde_kwin_server_decoration_manager`;
 2. answers decoration negotiation according to the configured policy;
 3. tags each toplevel so the GNOME Shell extension knows whether to draw
-   chrome, through `xdg_toplevel_tag_manager_v1` on GNOME Shell 49+ and a
-   runtime tag map on GNOME Shell 46–48.
+   chrome, through `xdg_toplevel_tag_manager_v1` on GNOME Shell 49+ and an
+   inherited tag channel on GNOME Shell 46–48.
 
 Everything else is forwarded to Mutter unchanged. The proxy does not render,
 buffer frames or own client surfaces. The client remains a normal Mutter
@@ -70,26 +70,32 @@ A toplevel has one tag:
 The Shell extension decorates only `ssd-frame:ssd`.
 `SSD_DECORATION_NO_TAG=1` disables tagging for debugging.
 
-### Runtime tag map (GNOME Shell 46–48)
+### Tag channel (GNOME Shell 46–48)
 
 Mutter implements `xdg_toplevel_tag_manager_v1` only from GNOME Shell 49, so
-46–48 need a side channel. Each proxy process publishes its live toplevels in
-its own file:
+46–48 need a side channel. The Shell extension creates a connected AF_UNIX
+socket pair before spawning the proxy, passes one end as descriptor 3 and
+sets `SSD_FRAME_TAG_FD=3`; the parent closes its copy after the spawn.
+
+The proxy keeps its live toplevels in memory and a dedicated writer thread
+coalesces changes into newline-delimited JSON frames with a version field:
 
 ```
-$XDG_RUNTIME_DIR/ssd-frame-tags/<proxy-pid>.json
+{"version":1,"proxy_pid":123,"full":true,"entries":[...]}
+{"version":1,"proxy_pid":123,"full":false,"entries":[...],"removed":[[4,9]]}
 ```
 
-(Next to `SSD_FRAME_READY_PATH` when a test shell overrides the state
-directory.) The file is written atomically and contains the proxy PID, the
-client PID read with `SO_PEERCRED`, and per toplevel the app-id, title,
-`xdg_surface.set_window_geometry` rectangle and tag. Because a proxied Wayland
-surface belongs to the proxy's connection as far as Mutter is concerned,
-`Meta.Window.get_pid()` returns the proxy PID; the extension matches entries
-to windows by that PID, app-id/title, and geometry as a tie-breaker. A client
-disconnect or toplevel destroy removes the entries immediately, and the
-extension ignores files whose proxy PID is no longer alive. The files are
-ignored on GNOME Shell 49+, which uses the native protocol tag.
+Each entry carries the proxy PID, the client PID read with `SO_PEERCRED`, the
+toplevel app-id, title, `xdg_surface.set_window_geometry` rectangle and tag.
+Because a proxied Wayland surface belongs to the proxy's connection as far as
+Mutter is concerned, `Meta.Window.get_pid()` returns the proxy PID; the
+extension matches entries to windows by that PID, app-id/title, and geometry
+as a tie-breaker. A client disconnect or toplevel destroy removes entries
+immediately, and a closed channel or dead proxy drops that proxy's entries.
+The extension subscribes to the channel cache, so re-enabling the extension
+while the proxy stays alive restores existing windows without a proxy restart;
+a crashed proxy is restarted with a fresh channel. GNOME Shell 49+ uses the
+native protocol tag and no channel data is created.
 
 ## Environment
 
@@ -99,7 +105,8 @@ ignored on GNOME Shell 49+, which uses the native protocol tag.
 | `SSD_DECORATION_POLICY` | `gtk-default` or `explicit` |
 | `SSD_DECORATION_REQUIRE_SHELL` | `0` skips the extension readiness check |
 | `SSD_FRAME_READY_PATH` | readiness marker path override for a test shell |
-| `SSD_DECORATION_NO_TAG` | do not set `xdg_toplevel_tag` or publish the runtime tag map |
+| `SSD_DECORATION_NO_TAG` | do not set `xdg_toplevel_tag` or publish entries on the tag channel |
+| `SSD_FRAME_TAG_FD` | inherited tag channel descriptor passed by the extension (3) |
 | `SSD_DECORATION_DECISION_FILE` | write the latest JSON decision for a toplevel |
 | `SSD_DECORATION_CHILD_DEBUG` | keep the client's stdout and stderr attached |
 
@@ -115,7 +122,8 @@ manager so clients keep client-side decorations. See
 - On GNOME Shell 46–48, fallback matching requires a client PID visible to
   the proxy and an app-id/title/geometry combination that identifies each
   window of that client; two identical windows of one process with different
-  tags can only be distinguished by geometry.
+  tags can only be distinguished by geometry. External proxies started
+  without the inherited descriptor cannot deliver fallback tags on 46–48.
 - A KDE-only frameless window cannot be distinguished from a default-titlebar
   window under `gtk-default`; both are tagged SSD.
 - Wine detection expects the default `.exe` `app_id`.

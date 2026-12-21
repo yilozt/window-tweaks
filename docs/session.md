@@ -31,13 +31,18 @@ windows with title, class, application id and whether each is decorated. The
 preferences rule picker uses that list so a rule can start from a live
 application. Both files are removed on disable.
 
-For GNOME Shell 46–48, which lacks `xdg_toplevel_tag_manager_v1`, each proxy
-process also publishes `ssd-frame-tags/<proxy-pid>.json` in the same state
-directory. The extension matches its entries to `Meta.Window` by the proxy
-PID (what Mutter reports for proxied surfaces), app-id/title and geometry.
-Entries disappear when a toplevel is destroyed or its client disconnects;
-files from dead proxy PIDs are ignored. GNOME Shell 49+ uses native protocol
-tags, so the proxy does not publish the map and the extension does not read it.
+For GNOME Shell 46–48, which lacks `xdg_toplevel_tag_manager_v1`, the
+extension creates a connected descriptor before spawning the proxy, passes one
+end as descriptor 3 and sets `SSD_FRAME_TAG_FD=3`. The proxy writes versioned
+newline-delimited JSON frames (a full snapshot first, then incremental
+updates) with its live toplevel entries. The channel and its latest entries
+live in the extension's module-level supervisor, so they survive a
+disable/re-enable while the proxy stays alive; the tracker subscribes to the
+cache and matches entries to `Meta.Window` by the proxy PID (what Mutter
+reports for proxied surfaces), app-id/title and geometry. Entries disappear
+when a toplevel is destroyed, its client disconnects, or the channel closes;
+a crashed proxy is restarted with a fresh channel. GNOME Shell 49+ uses native
+protocol tags, so no channel data is created or read.
 
 Existing connections are never migrated. A proxy started before the extension
 keeps serving; clients connecting after enable are decorated without a

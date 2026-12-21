@@ -36,7 +36,7 @@ shared memory, IME, clipboard, popups and drag-and-drop need no forwarding.
 
 The proxy changes only the decoration negotiation and the toplevel tag.
 On GNOME Shell 49+ the tag travels through `xdg_toplevel_tag_manager_v1`; on
-46–48 the proxy publishes the same decisions in a secure runtime tag map and
+46–48 the proxy writes the same decisions over an inherited tag channel and
 the compat tag source matches them to windows. Chrome lives in
 `global.window_group` as Shell actors and is painted during the Shell's normal
 window composition.
@@ -65,8 +65,8 @@ classification rules.
 disable. The rest of the extension is split into explicit layers:
 
 - `lib/tracker.js` is the composition root. It owns the window table, tag
-  polling, layout and stacking, settings and per-app rules, and registers
-  features.
+  subscription/matching, layout and stacking, settings and per-app rules, and
+  registers features.
 - `lib/frame.js` owns one window's frame and coordinates the active
   `ChromeMode`, `FrameView`, `Stylist`, controllers and window signal handlers.
   `lib/frame/` holds its supporting pieces: the mode host context
@@ -99,8 +99,8 @@ disable. The rest of the extension is split into explicit layers:
   previews, rule editor, CSS and shared constants. It is only imported by
   `prefs.js` and prefs tests, never by the Shell extension runtime.
 - `lib/compat/` also holds the tag resolution adapter (`tags.js` /
-  `tagsPure.js`): native `Meta.Window.get_tag()` on 49+, proxy runtime tag map
-  matching on 46–48.
+  `tagsPure.js`): native `Meta.Window.get_tag()` on 49+, proxy tag-channel
+  cache and matching on 46–48.
 - `lib/infra/` holds logging, i18n and the session/readiness status files.
 - `lib/probe/adw-probe.js` is the short-lived gjs probe that dumps the
   installed libadwaita stylesheet; it ships with the extension and is invoked

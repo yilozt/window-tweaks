@@ -407,8 +407,13 @@ class ChromeEffect extends Clutter.Effect {
     }
 
     _ensurePipeline(actor) {
-        const context = getCoglContext(actor);
         const count = this._layerCount;
+        // The cached pipeline is invalidated on vfunc_set_actor() and on a
+        // layer-count change, so the fast path needs no GI context query on
+        // every paint.
+        if (this._pipeline && this._pipelineLayerCount === count)
+            return;
+        const context = getCoglContext(actor);
         if (this._pipeline && this._pipelineContext === context &&
             this._pipelineLayerCount === count)
             return;

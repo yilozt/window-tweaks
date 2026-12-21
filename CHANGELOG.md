@@ -6,8 +6,8 @@
   `extension/lib/compat/`.
 - Keeps Fullscreen to Window on GNOME Shell 50+ and hides it on 46–49, where
   `Meta.ExternalConstraint` is unavailable.
-- Delivers decoration tags to GNOME Shell 46–48 through a proxy runtime tag
-  map, since `xdg_toplevel_tag_manager_v1` starts at GNOME Shell 49.
+- Delivers decoration tags to GNOME Shell 46–48 through an inherited proxy
+  tag channel, since `xdg_toplevel_tag_manager_v1` starts at GNOME Shell 49.
 - Reads libadwaita stylesheets from the older 1.5–1.8 resource layouts so
   GNOME Shell 46–49 get the same theme radius, shadow and outline defaults.
 

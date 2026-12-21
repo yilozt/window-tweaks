@@ -20,6 +20,7 @@ import {
 import {
     buildGrabOpArgs,
     grabEventInfo,
+    grabEventTimestamp,
 } from '../extension/lib/compat/shellPure.js';
 import {
     legacyCursorNameCandidates,
@@ -27,8 +28,10 @@ import {
     normalizeCursorKey,
 } from '../extension/lib/compat/uiPure.js';
 import {
+    ProxyTagCache,
     matchProxyTags,
     parseProxyTagDocument,
+    parseProxyTagFrame,
 } from '../extension/lib/compat/tagsPure.js';
 
 let checks = 0;
@@ -243,6 +246,10 @@ uniform vec2 actorSize;`;
     const missing = grabEventInfo(null);
     check(missing.device, null, 'missing device');
     check(missing.timestamp, 0, 'missing timestamp');
+    check(grabEventTimestamp(event), 1234, 'timestamp only');
+    check(grabEventTimestamp({get_time: () => 99}), 99,
+        'timestamp ignores device');
+    check(grabEventTimestamp(null), 0, 'missing timestamp only');
 
     const oldArgs = buildGrabOpArgs({
         modernGrab: false,
@@ -334,7 +341,7 @@ uniform vec2 actorSize;`;
         .includes('WEST_RESIZE'), true, 'cursor w resolves 46-47 enum');
 }
 
-// Runtime proxy tag map parser and matcher (GNOME Shell 46-48 fallback).
+// Tag channel frame parser, cache and matcher (GNOME Shell 46-48 fallback).
 {
     const document = parseProxyTagDocument(JSON.stringify({
         version: 1,
@@ -378,6 +385,7 @@ uniform vec2 actorSize;`;
     check(malformed.proxyPid, 0, 'malformed doc has no pid');
     check(malformed.entries.length, 0, 'malformed doc has no entries');
     const filtered = parseProxyTagDocument(JSON.stringify({
+        version: 1,
         proxy_pid: 7,
         entries: [
             {client: 1, win: 1, pid: 0, tag: 'ssd-frame:ssd'},
@@ -441,6 +449,112 @@ uniform vec2 actorSize;`;
     checkArray([...matchProxyTags([
         {key: 'm', pid: 1, tag: 'ssd-frame:ssd'},
     ], [{key: 'w', pid: 1}]).keys()], ['w'], 'pid-only match');
+}
+
+
+// Tag channel frames, cache updates and disconnect cleanup.
+{
+    const full = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 321,
+        full: true,
+        entries: [
+            {
+                client: 4,
+                win: 9,
+                pid: 1234,
+                app_id: 'org.example.App',
+                title: 'Example Window',
+                geometry: [0, 0, 420, 260],
+                tag: 'ssd-frame:ssd',
+            },
+            {
+                client: 4,
+                win: 10,
+                pid: 1234,
+                app_id: null,
+                title: null,
+                geometry: null,
+                tag: 'ssd-frame:csd',
+            },
+        ],
+    }));
+    check(full.version, 1, 'frame version');
+    check(full.proxyPid, 321, 'frame proxy pid');
+    check(full.full, true, 'frame full flag');
+    check(full.entries.length, 2, 'frame entries');
+    check(full.entries[0].key, '321:4:9', 'frame entry key');
+    check(full.entries[0].appIdLower, 'org.example.app',
+        'frame entry normalized app id');
+    checkArray(full.removed, [], 'full frame has no removals');
+
+    const delta = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 321,
+        full: false,
+        entries: [{
+            client: 4,
+            win: 9,
+            pid: 1234,
+            app_id: 'org.example.App',
+            title: 'Renamed',
+            geometry: [0, 0, 500, 300],
+            tag: 'ssd-frame:ssd',
+        }],
+        removed: [[4, 10]],
+    }));
+    check(delta.full, false, 'delta full flag');
+    check(delta.entries[0].title, 'Renamed', 'delta entry title');
+    check(delta.removed.length, 1, 'delta removal count');
+    check(delta.removed[0].client, 4, 'delta removal client');
+    check(delta.removed[0].win, 10, 'delta removal win');
+
+    check(parseProxyTagFrame('{not json') === null, true,
+        'malformed frame ignored');
+    check(parseProxyTagFrame(JSON.stringify({
+        version: 99,
+        proxy_pid: 1,
+        entries: [],
+    })) === null, true, 'unsupported frame version ignored');
+    check(parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        entries: [],
+    })) === null, true, 'frame without proxy pid ignored');
+
+    const cache = new ProxyTagCache();
+    check(cache.applyFrame(full), true, 'cache accepts full frame');
+    check(cache.entriesFor(321).length, 2, 'cache full entries');
+    check(cache.hasProxy(321), true, 'cache proxy present');
+    check(cache.applyFrame(full), false, 'cache ignores identical full frame');
+    check(cache.applyFrame(delta), true, 'cache accepts delta frame');
+    const updated = cache.entriesFor(321);
+    check(updated.length, 1, 'cache delta removes entry');
+    check(updated[0].win, 9, 'cache delta keeps changed entry');
+    check(updated[0].title, 'Renamed', 'cache delta updates title');
+    checkArray(updated[0].geometry, [0, 0, 500, 300],
+        'cache delta updates geometry');
+    check(cache.applyFrame({
+        ...delta,
+        entries: [],
+        removed: [],
+    }), false, 'cache ignores empty delta');
+    check(cache.removeProxy(321), true, 'cache disconnect cleanup');
+    check(cache.entriesFor(321).length, 0, 'cache entries cleared');
+    check(cache.hasProxy(321), false, 'cache proxy removed');
+    check(cache.snapshot().length, 0, 'cache snapshot cleared');
+
+    const snapshots = [
+        {key: 's1', order: 1, pid: 321, appIds: ['Org.Example.App'],
+            title: 'Example Window', width: 420, height: 260},
+        {key: 's2', order: 2, pid: 321, appIds: ['org.example.app'],
+            appIdsLower: ['org.example.app'], title: 'Renamed',
+            width: 500, height: 300},
+    ];
+    const snapshotMatch = matchProxyTags(delta.entries, snapshots);
+    check(snapshotMatch.get('s2'), 'ssd-frame:ssd',
+        'snapshot with cached normalized app id matches');
+    check(snapshotMatch.has('s1'), false,
+        'renamed snapshot no longer matches old title');
 }
 
 console.log(`compat: ${checks} checks passed`);

@@ -259,6 +259,7 @@ run_variant() {
         SSD_FRAME_TEST_HOOK=1 \
         SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
         SSD_FRAME_TEST_EXTRA_EXTENSION_SRC="$ext_src" \
+        SSD_DECORATION_BIN="$PROXY" \
         SSD_FRAME_TEST_STATE="$run_state" \
             "$RUN_SHELL" --name "$name" --size 1280x800 \
             >"$start_out" 2>&1 || {
@@ -292,17 +293,22 @@ run_variant() {
         # shellcheck disable=SC1090
         . "$run_state/env.sh"
         local i
+        local proxy_display=${SSD_FRAME_SESSION_DISPLAY:-wayland-ssd}
+        # Connect through the extension-managed proxy: on 46-48 the fallback
+        # tag channel belongs to that proxy, while 49+ tags natively.
         for i in $(seq 1 "$SSD_CLIENTS"); do
-            setsid env SSD_DECORATION_TEST_SINGLE=1 \
+            setsid env WAYLAND_DISPLAY="$proxy_display" \
+                SSD_DECORATION_TEST_SINGLE=1 \
                 SSD_DECORATION_TEST_STAY=1 \
-                "$PROXY" -- "$CLIENT" \
+                "$CLIENT" \
                 >"$run_state/ssd-$i.log" 2>&1 &
             CLIENT_PIDS+=("$!")
         done
         for i in $(seq 1 "$CSD_CLIENTS"); do
-            setsid env SSD_DECORATION_TEST_CSD_ONLY=1 \
+            setsid env WAYLAND_DISPLAY="$proxy_display" \
+                SSD_DECORATION_TEST_CSD_ONLY=1 \
                 SSD_DECORATION_TEST_STAY=1 \
-                "$PROXY" -- "$CLIENT" \
+                "$CLIENT" \
                 >"$run_state/csd-$i.log" 2>&1 &
             CLIENT_PIDS+=("$!")
         done

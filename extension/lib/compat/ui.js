@@ -46,27 +46,39 @@ export function boxLayout(props = {}) {
 }
 
 const cursorCleanups = new WeakMap();
+const legacyCursorValues = new Map();
 let legacyCursorOwner = null;
+let legacyCursorShown = null;
+let legacyDefaultCursorValue = null;
 
 function legacyCursorValue(name) {
+    if (legacyCursorValues.has(name))
+        return legacyCursorValues.get(name);
+    let value = null;
     try {
         for (const candidate of legacyCursorNameCandidates(name)) {
-            const value = Meta.Cursor?.[candidate];
-            if (value !== undefined)
-                return value;
+            const found = Meta.Cursor?.[candidate];
+            if (found !== undefined) {
+                value = found;
+                break;
+            }
         }
-        return null;
     } catch (_e) {
-        return null;
+        value = null;
     }
+    legacyCursorValues.set(name, value);
+    return value;
 }
 
 function legacyDefaultCursor() {
+    if (legacyDefaultCursorValue !== null)
+        return legacyDefaultCursorValue;
     try {
-        return Meta.Cursor?.DEFAULT ?? 0;
+        legacyDefaultCursorValue = Meta.Cursor?.DEFAULT ?? 0;
     } catch (_e) {
-        return 0;
+        legacyDefaultCursorValue = 0;
     }
+    return legacyDefaultCursorValue;
 }
 
 function nativeCursorValue(name) {
@@ -86,6 +98,7 @@ function setLegacyCursor(actor, cursor) {
             cursorCleanups.delete(actor);
         if (legacyCursorOwner === actor) {
             legacyCursorOwner = null;
+            legacyCursorShown = null;
             try {
                 global.display.set_cursor(legacyDefaultCursor());
             } catch (_e) {
@@ -104,7 +117,12 @@ function setLegacyCursor(actor, cursor) {
     const show = () => {
         if (!actor.visible)
             return;
+        // Motion events arrive continuously during a resize; only touch the
+        // display when the owner or cursor value actually changes.
+        if (legacyCursorOwner === actor && legacyCursorShown === cursor)
+            return;
         legacyCursorOwner = actor;
+        legacyCursorShown = cursor;
         try {
             global.display.set_cursor(cursor);
         } catch (_e) {
@@ -115,6 +133,7 @@ function setLegacyCursor(actor, cursor) {
         if (legacyCursorOwner !== actor)
             return;
         legacyCursorOwner = null;
+        legacyCursorShown = null;
         try {
             global.display.set_cursor(legacyDefaultCursor());
         } catch (_e) {

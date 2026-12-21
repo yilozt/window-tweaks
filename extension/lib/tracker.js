@@ -38,9 +38,12 @@ import {WorkspaceAnimationFeature} from './features/workspaceAnimation/index.js'
 
 // Window state, geometry, focus, tag and workspace changes are signal-driven.
 // The poll is a slow safety net for untagged windows and missed state, not a
-// per-150 ms full sync/layout/restack of every managed window.
+// per-150 ms full sync/layout/restack of every managed window. Tag matching
+// is push-driven from the proxy channel. Position/size changes mark only that
+// window dirty for the next poll, and the full fallback sync stays at a low
+// rate (5 s) so steady-state idle work is just the timeout itself.
 const POLL_MS = 1000;
-const FALLBACK_SYNC_TICKS = 2;
+const FALLBACK_SYNC_TICKS = 5;
 const TAG_TIMEOUT_US = 5_000_000;
 const RULE_CHROME_MODES = new Set(['always', 'border', 'sliding', 'capsule']);
 const FEATURE_CLASSES = [
@@ -268,11 +271,14 @@ export class FrameTracker {
         this._watched = new Set();
         this._seenAt = new Map();
         this._skipped = new Set();
+        this._dirty = new Set();
         this._pollTicks = 0;
         this._sessionLocked = Boolean(Main.sessionMode.isLocked);
         this._syncDebugLogging();
         this._layout = this._readLayout();
-        this._tagSource = new WindowTagSource();
+        this._tagSource = new WindowTagSource({
+            onChange: changed => this._applyTagChanges(changed),
+        });
         this._tagSource.enable();
         this._context = new TrackerContext({
             settings: this._settings,
@@ -363,7 +369,6 @@ export class FrameTracker {
 
         for (const win of global.display.list_all_windows())
             this._watch(win);
-        this._refreshTags();
 
         debugLog('[window-tweaks] enabled');
     }
@@ -441,6 +446,7 @@ export class FrameTracker {
         this._watched.clear();
         this._seenAt.clear();
         this._skipped.clear();
+        this._dirty.clear();
         debugLog('[window-tweaks] disabled');
         setDebugLogging(false);
     }
@@ -461,12 +467,18 @@ export class FrameTracker {
 
         win.connectObject(
             'shown', () => {
-                this._refreshTags();
+                this._tagSource?.refreshWindow(win);
                 this._maybeDecorate(win);
             },
             'notify::tag', () => this._onTag(win),
+            'notify::title', () => this._onWindowInfoChanged(win),
+            'notify::wm-class', () => this._onWindowInfoChanged(win),
+            'notify::gtk-application-id', () => this._onWindowInfoChanged(win),
+            'position-changed', () => this._markDirty(win),
+            'size-changed', () => this._markDirty(win),
             'unmanaged', () => this._forget(win),
             this);
+        this._tagSource?.addWindow(win);
 
         this._maybeDecorate(win);
         if (!this._frames.has(win) && !this._csdFrames.has(win))
@@ -498,10 +510,18 @@ export class FrameTracker {
         return this._tagSource?.tagFor(win) ?? null;
     }
 
-    _refreshTags() {
-        if (!this._tagSource || this._destroyed)
+    _onWindowInfoChanged(win) {
+        if (!this._watched.has(win))
             return;
-        const changed = this._tagSource.refresh(this._watched);
+        this._tagSource?.refreshWindow(win);
+    }
+
+    _markDirty(win) {
+        if (this._watched.has(win))
+            this._dirty.add(win);
+    }
+
+    _applyTagChanges(changed) {
         for (const win of changed) {
             if (this._watched.has(win))
                 this._onTag(win);
@@ -546,9 +566,11 @@ export class FrameTracker {
     }
 
     _forget(win) {
+        this._tagSource?.removeWindow(win);
         this._watched.delete(win);
         this._seenAt.delete(win);
         this._skipped.delete(win);
+        this._dirty.delete(win);
         const frame = this._frames.get(win);
         if (frame) {
             this._frames.delete(win);
@@ -563,7 +585,6 @@ export class FrameTracker {
     }
 
     _poll() {
-        this._refreshTags();
         const now = GLib.get_monotonic_time();
         for (const win of this._watched) {
             if (this._frames.has(win) || this._csdFrames?.has(win) ||
@@ -578,6 +599,18 @@ export class FrameTracker {
                 this._skipped.add(win);
                 debugLog(`[window-tweaks] skip ${win.get_id()} ` +
                     'no tag after 5 s');
+            }
+        }
+        if (this._dirty.size > 0) {
+            const dirty = [...this._dirty];
+            this._dirty.clear();
+            for (const win of dirty) {
+                if (!this._watched.has(win))
+                    continue;
+                const frame = this._frames.get(win) ??
+                    this._csdFrames?.get(win);
+                if (frame && !frame._destroyed)
+                    frame.sync();
             }
         }
         this._context.poll();

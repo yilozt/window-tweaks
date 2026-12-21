@@ -107,6 +107,7 @@ echo "== starting the private shell =="
 SSD_FRAME_TEST_HOOK=1 \
 SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
 SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
+SSD_DECORATION_BIN=$PROBE \
 SSD_FRAME_TEST_EXTRA_MONITORS=$SIZE \
     "$RUN_SHELL" --name "$NAME" --size "$SIZE" >/dev/null ||
     die "shell start failed"
@@ -119,6 +120,7 @@ grep -qF '[window-tweaks] enabled' "$LOG" || die "extension did not load"
 
 # shellcheck disable=SC1090
 . "$STATE/env.sh"
+PROXY_DISPLAY=${SSD_FRAME_SESSION_DISPLAY:-wayland-ssd}
 SCALES=$(gjs -m "$SET_SCALE" 1,1.25 2>/dev/null | tail -n 1)
 [ -n "$SCALES" ] || die "could not apply fractional scales"
 SCALE2=${SCALES#*,}
@@ -138,7 +140,8 @@ gsettings --schemadir "$SCHEMA" set \
 export SSD_DECORATION_TEST_SINGLE=1
 export SSD_DECORATION_TEST_STAY=1
 export SSD_DECORATION_TEST_SIDEBAR=1
-setsid "$PROBE" -- "$CLIENT" >"$STATE/probe.log" 2>&1 &
+setsid env WAYLAND_DISPLAY="$PROXY_DISPLAY" "$CLIENT" \
+    >"$STATE/probe.log" 2>&1 &
 PROBE_PID=$!
 
 WINDOWS=0
@@ -154,7 +157,7 @@ for _ in $(seq 1 50); do
     sleep 0.1
 done
 check 'the unscaled monitor keeps the 37 px bar' \
-    "$(grep -qF 'decorate' "$LOG" && grep -qF 'scale=1 bar=37' "$LOG" && echo 1 || echo 0)"
+    "$(grep -qF '[window-tweaks] decorate' "$LOG" && grep -qF 'scale=1 bar=37' "$LOG" && echo 1 || echo 0)"
 
 echo "== moving to the scaled monitor =="
 MARK=$(wc -l < "$LOG")

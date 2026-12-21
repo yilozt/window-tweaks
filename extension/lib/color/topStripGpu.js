@@ -234,6 +234,11 @@ function ensureCache(actor) {
     const context = getCoglContext(actor);
     if (cache?.context === context)
         return cache;
+    const summarySource = [0, 0];
+    const summaryOutput = [0, 0];
+    const gridSource = [0, 0];
+    const gridTrim = [0, 0, 0, 0];
+    const gridSize = [STRIP_GRID_WIDTH, STRIP_GRID_HEIGHT];
     cache = {
         context,
         columnTemplate: newPipeline(context, COLUMN_DECLARATIONS,
@@ -241,6 +246,20 @@ function ensureCache(actor) {
         gridTemplate: newPipeline(context, GRID_DECLARATIONS, GRID_CODE),
         summary: null,
         grid: null,
+        summarySource,
+        summaryOutput,
+        summaryUniforms: [
+            ['sourceSize', summarySource],
+            ['outputSize', summaryOutput],
+        ],
+        gridSource,
+        gridTrim,
+        gridSize,
+        gridUniforms: [
+            ['sourceSize', gridSource],
+            ['trimRect', gridTrim],
+            ['gridSize', gridSize],
+        ],
     };
     return cache;
 }
@@ -254,10 +273,14 @@ function ensureTarget(state, kind, width, height, context) {
 }
 
 function drawPass(target, template, source, uniforms) {
-    const pipeline = template.pipeline.copy();
+    // Reuse the template pipeline: each pass draws synchronously before the
+    // caller awaits the readback, and only the bound texture changes.
+    const pipeline = template.pipeline;
     pipeline.set_layer_texture(0, source);
-    for (const [name, values] of Object.entries(uniforms))
-        template.snippet.setUniform(pipeline, name, values);
+    for (let i = 0; i < uniforms.length; i++) {
+        const pair = uniforms[i];
+        template.snippet.setUniform(pipeline, pair[0], pair[1]);
+    }
     const {framebuffer, width, height} = target;
     framebuffer.clear4f(Cogl.BufferBit.COLOR, 0.0, 0.0, 0.0, 0.0);
     framebuffer.draw_textured_rectangle(pipeline, 0, 0, width, height,
@@ -290,10 +313,12 @@ export async function sampleTopStripGpu(texture, actor) {
     try {
         const summaryTarget = ensureTarget(state, 'summary', sourceWidth, 2,
             state.context);
-        drawPass(summaryTarget, state.columnTemplate, texture, {
-            sourceSize: [sourceWidth, sourceHeight],
-            outputSize: [sourceWidth, 2],
-        });
+        state.summarySource[0] = sourceWidth;
+        state.summarySource[1] = sourceHeight;
+        state.summaryOutput[0] = sourceWidth;
+        state.summaryOutput[1] = 2;
+        drawPass(summaryTarget, state.columnTemplate, texture,
+            state.summaryUniforms);
         const summary = await compositeTextureToPixbuf(summaryTarget.texture,
             sourceWidth, 2);
         const analyzed = analyzeStripSummary(summary);
@@ -301,12 +326,13 @@ export async function sampleTopStripGpu(texture, actor) {
             return null;
         const gridTarget = ensureTarget(state, 'grid', STRIP_GRID_WIDTH,
             STRIP_GRID_HEIGHT, state.context);
-        drawPass(gridTarget, state.gridTemplate, texture, {
-            sourceSize: [sourceWidth, sourceHeight],
-            trimRect: [analyzed.trim.x, analyzed.trim.y,
-                analyzed.trim.width, analyzed.trim.height],
-            gridSize: [STRIP_GRID_WIDTH, STRIP_GRID_HEIGHT],
-        });
+        state.gridSource[0] = sourceWidth;
+        state.gridSource[1] = sourceHeight;
+        state.gridTrim[0] = analyzed.trim.x;
+        state.gridTrim[1] = analyzed.trim.y;
+        state.gridTrim[2] = analyzed.trim.width;
+        state.gridTrim[3] = analyzed.trim.height;
+        drawPass(gridTarget, state.gridTemplate, texture, state.gridUniforms);
         const grid = await compositeTextureToPixbuf(gridTarget.texture,
             STRIP_GRID_WIDTH, STRIP_GRID_HEIGHT);
         const sample = analyzeTopStripGrid(grid, analyzed.partition);

@@ -110,6 +110,7 @@ echo "== starting a two-monitor private shell =="
 SSD_FRAME_TEST_HOOK=1 \
 SSD_FRAME_TEST_EXTRA_EXTENSION=$EXT_UUID \
 SSD_FRAME_TEST_EXTRA_EXTENSION_SRC=$ROOT/extension \
+SSD_DECORATION_BIN=$PROBE \
 SSD_FRAME_TEST_EXTRA_MONITORS=$SIZE \
     "$RUN_SHELL" --name "$NAME" --size "$SIZE" >/dev/null ||
     die "shell start failed"
@@ -123,9 +124,11 @@ grep -qF '[window-tweaks] enabled' "$LOG" || die "extension did not load"
 
 # shellcheck disable=SC1090
 . "$STATE/env.sh"
+PROXY_DISPLAY=${SSD_FRAME_SESSION_DISPLAY:-wayland-ssd}
 export SSD_DECORATION_TEST_SINGLE=1
 export SSD_DECORATION_TEST_STAY=1
-setsid "$PROBE" -- "$CLIENT" >"$STATE/probe.log" 2>&1 &
+setsid env WAYLAND_DISPLAY="$PROXY_DISPLAY" "$CLIENT" \
+    >"$STATE/probe.log" 2>&1 &
 PROBE_PID=$!
 
 WINDOWS=0

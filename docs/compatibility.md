@@ -17,10 +17,10 @@ version branches.
 - `window.js` provides `isWindowMaximized()` and builds the optional
   `Meta.ExternalConstraint` class.
 - `tags.js` resolves a window's decoration tag. On GNOME Shell 49+ it reads
-  `Meta.Window.get_tag()`; on 46–48 it reads the proxy runtime tag files under
-  `ssd-frame-tags/` and refreshes matching windows from the tracker poll.
-  `tagsPure.js` holds the JSON parser and window matcher so plain gjs tests
-  cover them.
+  `Meta.Window.get_tag()`; on 46–48 it subscribes to the proxy tag channel
+  (`SSD_FRAME_TAG_FD`), caches entries per proxy PID and matches affected
+  windows when frames or window identity change. `tagsPure.js` holds the frame
+  parser, per-proxy cache and window matcher so plain gjs tests cover them.
 - `ui.js` maps `St.BoxLayout` orientation properties, sets resize cursors, and
   reads the system accent colour and theme-change signals.
 - `render.js` creates Cogl shader snippets and uploads vector uniforms. On
@@ -39,11 +39,12 @@ version branches.
   `Meta.Window.begin_grab_op()` takes six arguments including the window:
   `(window, op, device, sequence, timestamp, pos_hint)`. In addition, Mutter
   does not implement `xdg_toplevel_tag_manager_v1` and `Meta.Window` has no
-  `get_tag()` / `tag` property. The proxy publishes its tag decisions in
-  per-proxy JSON files (`ssd-frame-tags/<proxy-pid>.json`) and the compat tag
-  source matches them to windows by the proxy PID reported by
-  `Meta.Window.get_pid()`, app-id/title, and window geometry as a tie-breaker.
-  The capability flag is `CAPS.nativeWindowTags` (49+).
+  `get_tag()` / `tag` property. The extension passes the proxy a connected
+  tag-channel descriptor; the proxy writes versioned full/incremental JSON
+  frames and the compat tag source caches entries per proxy PID, matching
+  them to windows by the proxy PID reported by `Meta.Window.get_pid()`,
+  app-id/title, and window geometry as a tie-breaker. The capability flag is
+  `CAPS.nativeWindowTags` (49+).
 - **46–49**: `Meta.ExternalConstraint` is unavailable, so Fullscreen to Window
   is hidden and its panel hook is not installed. Per-actor
   `Clutter.CursorType`/`set_cursor_type()` is absent; resize handles simulate
@@ -55,7 +56,7 @@ version branches.
   `(window, op, sprite, timestamp, pos_hint)`, and
   `ClutterBackend.get_sprite()` is available. `xdg_toplevel_tag_manager_v1`
   and `Meta.Window.get_tag()` are available, so the proxy tag is delivered
-  natively and runtime tag files are not read.
+  natively and no tag channel data is created or read.
 - **50–51**: `Meta.ExternalConstraint` and native actor cursors are available.
 - **51**: `Clutter.get_default_backend()` and `St.BoxLayout:vertical` are
   removed; the compat layer selects the newer APIs only where available.
@@ -68,9 +69,10 @@ version branches.
   outline names.
 
 `tests/test-compat.gjs` covers version parsing, capability boundaries, uniform
-declaration rewriting, grab argument dispatch and the runtime tag-map parser
-and matcher. The default shader path can be forced through the scalar fallback
-for testing with `SSD_FRAME_FORCE_SCALAR_UNIFORMS=1`.
+declaration rewriting, grab argument dispatch and the tag-channel frame
+parser, cache, incremental updates, disconnect cleanup and matcher. The
+default shader path can be forced through the scalar fallback for testing
+with `SSD_FRAME_FORCE_SCALAR_UNIFORMS=1`.
 
 ## Unsupported
 

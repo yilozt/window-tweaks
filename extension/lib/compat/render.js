@@ -4,6 +4,10 @@
 // 48.0-48.5 and 49.0. On those versions vector uniform declarations are
 // rewritten to scalar uniforms plus macros and uploaded with set_uniform_1f.
 // Newer versions keep the direct vector upload path.
+//
+// Snippet wrappers are shared for identical declarations/code/hook/scalar
+// settings, so creating another window does not rewrite the declarations or
+// create another Cogl.Snippet. Uniform location caches remain per pipeline.
 
 import Cogl from 'gi://Cogl';
 import GLib from 'gi://GLib';
@@ -14,14 +18,24 @@ import {
     forceScalarUniforms,
     resolveScalarUniforms,
     rewriteUniformDeclarations,
-    scalarUniformUploads,
 } from './renderPure.js';
 
 const FORCE_SCALAR_UNIFORMS =
     forceScalarUniforms(GLib.getenv(FORCE_SCALAR_ENV));
+const MAX_CACHED_SNIPPETS = 32;
+const snippetCache = new Map();
+
+function locationFor(pipeline, cache, name) {
+    let location = cache.get(name);
+    if (location === undefined) {
+        location = pipeline.get_uniform_location(name);
+        cache.set(name, location);
+    }
+    return location;
+}
 
 /**
- * Create a shader snippet with version-appropriate uniform uploads.
+ * Create (or reuse) a shader snippet with version-appropriate uniform uploads.
  *
  * The returned object exposes `.snippet` (the Cogl.Snippet), `.declarations`,
  * `.layout`, `.scalar`, `.getLocation(pipeline, name)`,
@@ -34,51 +48,83 @@ export function createSnippet({
     hook = Cogl.SnippetHook.FRAGMENT,
     scalar = resolveScalarUniforms(CAPS, FORCE_SCALAR_UNIFORMS),
 } = {}) {
+    const key = `${scalar ? 1 : 0}\0${hook}\0${declarations}\0${code}`;
+    const cached = snippetCache.get(key);
+    if (cached)
+        return cached;
+
     const rewritten = rewriteUniformDeclarations(declarations, {scalar});
+    for (const entry of rewritten.layout.values()) {
+        // Reuse the precomputed component array on every upload instead of
+        // allocating upload descriptors in the per-frame path.
+        entry.uploadNames = entry.components;
+        entry.uploadCount = entry.components.length;
+    }
     const snippet = Cogl.Snippet.new(hook, rewritten.declarations, code);
     const locations = new WeakMap();
 
     const getLocation = (pipeline, name) => {
+        if (!pipeline)
+            return -1;
         let cache = locations.get(pipeline);
         if (!cache) {
             cache = new Map();
             locations.set(pipeline, cache);
         }
-        if (cache.has(name))
-            return cache.get(name);
-        const location = pipeline.get_uniform_location(name);
-        cache.set(name, location);
-        return location;
+        return locationFor(pipeline, cache, name);
     };
 
     const setUniform = (pipeline, name, values) => {
         if (!pipeline)
             return;
+        const entry = rewritten.layout.get(name);
         if (scalar) {
-            const uploads = scalarUniformUploads(rewritten.layout, name,
-                values);
-            if (uploads.length === 0) {
-                const location = getLocation(pipeline, name);
-                if (location >= 0)
-                    pipeline.set_uniform_1f(location,
-                        Number(values?.[0] ?? 0) || 0);
+            let cache = locations.get(pipeline);
+            if (!cache) {
+                cache = new Map();
+                locations.set(pipeline, cache);
+            }
+            if (!entry) {
+                const location = locationFor(pipeline, cache, name);
+                if (location >= 0) {
+                    const value = Array.isArray(values) ? values[0] : values;
+                    pipeline.set_uniform_1f(location, Number(value ?? 0) || 0);
+                }
                 return;
             }
-            for (const upload of uploads) {
-                const location = getLocation(pipeline, upload.name);
-                if (location >= 0)
-                    pipeline.set_uniform_1f(location, upload.value);
+            const names = entry.uploadNames;
+            if (entry.uploadCount === 1) {
+                // Scalar fast path: no temporary array or descriptor object.
+                const location = locationFor(pipeline, cache, names[0]);
+                if (location >= 0) {
+                    const value = Array.isArray(values) ? values[0] : values;
+                    pipeline.set_uniform_1f(location, Number(value ?? 0) || 0);
+                }
+                return;
+            }
+            const list = Array.isArray(values) ? values : null;
+            for (let i = 0; i < entry.uploadCount; i++) {
+                const location = locationFor(pipeline, cache, names[i]);
+                if (location < 0)
+                    continue;
+                const value = list ? list[i] : i === 0 ? values : undefined;
+                pipeline.set_uniform_1f(location, Number(value ?? 0) || 0);
             }
             return;
         }
-        const location = getLocation(pipeline, name);
+        let cache = locations.get(pipeline);
+        if (!cache) {
+            cache = new Map();
+            locations.set(pipeline, cache);
+        }
+        const location = locationFor(pipeline, cache, name);
         if (location < 0)
             return;
         const list = values ?? [];
         pipeline.set_uniform_float(location, list.length, 1, list);
     };
 
-    return {
+    const wrapper = {
         snippet,
         declarations: rewritten.declarations,
         layout: rewritten.layout,
@@ -95,4 +141,8 @@ export function createSnippet({
             return pipeline;
         },
     };
+    if (snippetCache.size >= MAX_CACHED_SNIPPETS)
+        snippetCache.delete(snippetCache.keys().next().value);
+    snippetCache.set(key, wrapper);
+    return wrapper;
 }

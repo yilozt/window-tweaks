@@ -263,7 +263,7 @@ struct ClientState {
     /// object *before* the `xdg_surface` for that `wl_surface`, so the decision
     /// has to be remembered until the toplevel exists.
     kde_modes: RefCell<Vec<(Rc<WlSurface>, Decor)>>,
-    /// Identity of this client connection for the runtime tag map fallback.
+    /// Identity of this client connection for the tag channel fallback.
     client_id: u64,
     client_pid: u32,
     publisher: Option<TagPublisher>,
@@ -330,7 +330,7 @@ fn publish_win(state: &ClientState, win: &Rc<RefCell<WinInfo>>) {
     let Some(publisher) = &state.publisher else {
         return;
     };
-    // 49+ has the native tag protocol; only 46-48 need the runtime map.
+    // 49+ has the native tag protocol; only 46-48 need the tag channel.
     if state.tag_manager.borrow().is_some() {
         return;
     }
@@ -369,7 +369,7 @@ fn set_tag(state: &ClientState, win: &Rc<RefCell<WinInfo>>, tag: &str, reason: &
         }
         None => {
             debugln!(
-                "[win {}] no tag manager; publishing {tag} in the runtime tag map",
+                "[win {}] no tag manager; publishing {tag} on the tag channel",
                 win.borrow().id
             );
         }

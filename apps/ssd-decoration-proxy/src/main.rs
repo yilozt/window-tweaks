@@ -34,8 +34,8 @@
 //! is tagged `ssd-frame:csd` so the Shell does not add a second titlebar.
 //!
 //! The extension reads the tag via `Meta.Window.get_tag()` on GNOME Shell 49+
-//! and from the runtime tag map (`tags.rs`) on 46–48, where Mutter does not
-//! implement `xdg_toplevel_tag_manager_v1`.
+//! and from the inherited tag channel (`tags.rs`) on 46–48, where Mutter does
+//! not implement `xdg_toplevel_tag_manager_v1`.
 //!
 //! `--check --display NAME` connects to a listening proxy and waits for a
 //! `wl_display.sync` round trip. A path check alone cannot tell a live proxy

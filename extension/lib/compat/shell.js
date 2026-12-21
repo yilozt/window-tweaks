@@ -3,7 +3,11 @@
 import Clutter from 'gi://Clutter';
 
 import {CAPS} from './runtime.js';
-import {buildGrabOpArgs, grabEventInfo} from './shellPure.js';
+import {
+    buildGrabOpArgs,
+    grabEventInfo,
+    grabEventTimestamp,
+} from './shellPure.js';
 
 /** The Clutter backend for an actor, or the default backend on 46. */
 export function getClutterBackend(actor = null) {
@@ -38,14 +42,22 @@ export function getGrabSprite(event) {
  * (op, sprite, timestamp, pos_hint).
  */
 export function beginGrabOp(win, op, event) {
+    if (CAPS.modernGrab) {
+        // The modern signature takes a sprite, not a device: skip the
+        // unnecessary event.get_device() query.
+        const sprite = getGrabSprite(event);
+        return win.begin_grab_op(...buildGrabOpArgs({
+            modernGrab: true,
+            op,
+            timestamp: grabEventTimestamp(event),
+            sprite,
+        }));
+    }
     const {device, timestamp} = grabEventInfo(event);
-    const sprite = CAPS.modernGrab ? getGrabSprite(event) : null;
-    const args = buildGrabOpArgs({
-        modernGrab: CAPS.modernGrab,
+    return win.begin_grab_op(...buildGrabOpArgs({
+        modernGrab: false,
         op,
         device,
         timestamp,
-        sprite,
-    });
-    return win.begin_grab_op(...args);
+    }));
 }

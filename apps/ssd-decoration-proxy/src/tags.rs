@@ -1,29 +1,34 @@
-//! Runtime window tag map shared with the Shell extension.
+//! Runtime window tag channel shared with the Shell extension.
 //!
 //! GNOME Shell 49+ exposes `xdg_toplevel_tag_manager_v1`, so the proxy can
 //! attach the tag directly to the toplevel. GNOME Shell 46-48 has no such
-//! protocol. For those versions the proxy publishes the same decisions in a
-//! secure runtime file, keyed by the client PID from `SO_PEERCRED` plus the
-//! toplevel `app_id`, title and geometry, and the extension matches them to
-//! `Meta.Window` objects.
+//! protocol. For those versions the extension passes a connected file
+//! descriptor to the proxy when it spawns it (`SSD_FRAME_TAG_FD`); the proxy
+//! writes newline-delimited JSON frames with the live tag entries, keyed by
+//! the client PID from `SO_PEERCRED` plus the toplevel `app_id`, title and
+//! geometry.
 //!
-//! Each proxy process owns one `<pid>.json` file under
-//! `<runtime-dir>/ssd-frame-tags/` (or next to `SSD_FRAME_READY_PATH` in a
-//! test shell), written atomically through a temporary file.
+//! Entries stay in memory here. A dedicated writer thread coalesces changes
+//! and writes full or incremental frames, so a blocked or closed channel
+//! never stalls a Wayland client thread.
 
 use std::{
     collections::BTreeMap,
-    env, fs,
+    env,
+    fs::File,
     io::Write,
-    os::unix::fs::OpenOptionsExt,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    os::fd::FromRawFd,
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, SyncSender},
+    },
+    thread,
 };
 
 use crate::debugln;
 
-const TAGS_DIR_NAME: &str = "ssd-frame-tags";
-const DOCUMENT_VERSION: u32 = 1;
+const FRAME_VERSION: u32 = 1;
+const TAG_FD_ENV: &str = "SSD_FRAME_TAG_FD";
 
 /// One live toplevel published for the fallback tag lookup.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,37 +45,47 @@ struct Entry {
 #[derive(Default)]
 struct Inner {
     entries: BTreeMap<(u64, u64), Entry>,
-    last_document: String,
 }
 
-/// Shared writer for one proxy process. Cloned into every client thread.
+/// Shared publisher for one proxy process. Cloned into every client thread.
 #[derive(Clone)]
 pub(crate) struct TagPublisher {
     inner: Arc<Mutex<Inner>>,
-    path: Option<PathBuf>,
-    proxy_pid: u32,
+    notify: Option<SyncSender<()>>,
     enabled: bool,
 }
 
 impl TagPublisher {
     pub(crate) fn new() -> Self {
-        let enabled = env::var_os("SSD_DECORATION_NO_TAG").is_none();
-        let proxy_pid = std::process::id();
-        let path = if enabled {
-            state_dir().map(|dir| {
-                let dir = dir.join(TAGS_DIR_NAME);
-                cleanup_stale(&dir, proxy_pid);
-                dir.join(format!("{proxy_pid}.json"))
-            })
-        } else {
-            None
-        };
+        if env::var_os("SSD_DECORATION_NO_TAG").is_some() {
+            return Self::disabled();
+        }
+        let fd = env::var(TAG_FD_ENV)
+            .ok()
+            .and_then(|value| value.trim().parse::<i32>().ok())
+            .filter(|fd| *fd > 2);
+        Self::from_fd(fd)
+    }
+
+    fn disabled() -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner::default())),
-            path,
-            proxy_pid,
-            enabled,
+            notify: None,
+            enabled: false,
         }
+    }
+
+    fn from_fd(fd: Option<i32>) -> Self {
+        let mut publisher = Self::disabled();
+        let Some(fd) = fd else {
+            return publisher;
+        };
+        let inner = publisher.inner.clone();
+        if let Some(notify) = spawn_writer(fd, std::process::id(), inner) {
+            publisher.notify = Some(notify);
+            publisher.enabled = true;
+        }
+        publisher
     }
 
     pub(crate) fn client_guard(&self, client: u64) -> ClientGuard {
@@ -116,7 +131,8 @@ impl TagPublisher {
                 inner.entries.remove(&key);
             }
         }
-        self.flush_locked(&mut inner);
+        drop(inner);
+        self.notify();
     }
 
     pub(crate) fn remove(&self, client: u64, win: u64) {
@@ -127,7 +143,8 @@ impl TagPublisher {
         if inner.entries.remove(&(client, win)).is_none() {
             return;
         }
-        self.flush_locked(&mut inner);
+        drop(inner);
+        self.notify();
     }
 
     fn remove_client(&self, client: u64) {
@@ -140,20 +157,15 @@ impl TagPublisher {
         if inner.entries.len() == before {
             return;
         }
-        self.flush_locked(&mut inner);
+        drop(inner);
+        self.notify();
     }
 
-    fn flush_locked(&self, inner: &mut Inner) {
-        let Some(path) = &self.path else {
-            return;
-        };
-        let document = serialize(self.proxy_pid, &inner.entries);
-        if document == inner.last_document {
-            return;
-        }
-        match write_atomic(path, document.as_bytes()) {
-            Ok(()) => inner.last_document = document,
-            Err(error) => debugln!("[tags] could not write {}: {error}", path.display()),
+    fn notify(&self) {
+        if let Some(notify) = &self.notify {
+            // A notification already pending is enough: the writer always
+            // diffs the latest map against what it last sent.
+            let _ = notify.try_send(());
         }
     }
 }
@@ -170,81 +182,115 @@ impl Drop for ClientGuard {
     }
 }
 
-fn state_dir() -> Option<PathBuf> {
-    if let Some(path) = env::var_os("SSD_FRAME_READY_PATH").filter(|path| !path.is_empty()) {
-        return Path::new(&path).parent().map(Path::to_path_buf);
-    }
-    let dir = env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty())?;
-    Some(PathBuf::from(dir))
-}
-
-fn cleanup_stale(dir: &Path, current_pid: u32) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
-            continue;
+fn spawn_writer(fd: i32, proxy_pid: u32, inner: Arc<Mutex<Inner>>) -> Option<SyncSender<()>> {
+    let (tx, rx) = mpsc::sync_channel::<()>(1);
+    // The supervisor transfers ownership of the connected socket to this
+    // process; the writer thread closes it when the channel breaks.
+    let file = unsafe { File::from_raw_fd(fd) };
+    let spawned = thread::Builder::new()
+        .name("tag-writer".into())
+        .spawn(move || writer_loop(file, proxy_pid, inner, rx));
+    match spawned {
+        Ok(_) => Some(tx),
+        Err(error) => {
+            debugln!("[tags] could not start tag writer: {error}");
+            None
         }
-        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-            continue;
+    }
+}
+
+fn writer_loop(mut file: File, proxy_pid: u32, inner: Arc<Mutex<Inner>>, rx: Receiver<()>) {
+    let mut last: Option<BTreeMap<(u64, u64), Entry>> = None;
+    while rx.recv().is_ok() {
+        while rx.try_recv().is_ok() {}
+        let current = inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .clone();
+        let frame = match &last {
+            None => {
+                if current.is_empty() {
+                    continue;
+                }
+                let entries: Vec<Entry> = current.values().cloned().collect();
+                serialize_frame(proxy_pid, true, &entries, &[])
+            }
+            Some(previous) => {
+                let removed: Vec<(u64, u64)> = previous
+                    .keys()
+                    .filter(|key| !current.contains_key(*key))
+                    .copied()
+                    .collect();
+                let changed: Vec<Entry> = current
+                    .iter()
+                    .filter(|(key, entry)| previous.get(*key) != Some(*entry))
+                    .map(|(_, entry)| entry.clone())
+                    .collect();
+                if changed.is_empty() && removed.is_empty() {
+                    continue;
+                }
+                serialize_frame(proxy_pid, false, &changed, &removed)
+            }
         };
-        let Ok(pid) = stem.parse::<u32>() else {
-            continue;
-        };
-        if pid == current_pid || Path::new(&format!("/proc/{pid}")).exists() {
-            continue;
+        if file.write_all(frame.as_bytes()).is_err() {
+            // The extension went away or the socket was closed: stop the
+            // writer without disturbing any client connection.
+            break;
         }
-        let _ = fs::remove_file(path);
+        last = Some(current);
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    file.write_all(bytes)?;
-    file.flush()?;
-    drop(file);
-    fs::rename(&tmp, path)
-}
-
-fn serialize(proxy_pid: u32, entries: &BTreeMap<(u64, u64), Entry>) -> String {
-    let mut out =
-        format!("{{\"version\":{DOCUMENT_VERSION},\"proxy_pid\":{proxy_pid},\"entries\":[");
-    for (index, entry) in entries.values().enumerate() {
+fn serialize_frame(
+    proxy_pid: u32,
+    full: bool,
+    entries: &[Entry],
+    removed: &[(u64, u64)],
+) -> String {
+    let mut out = format!(
+        "{{\"version\":{FRAME_VERSION},\"proxy_pid\":{proxy_pid},\"full\":{full},\"entries\":["
+    );
+    for (index, entry) in entries.iter().enumerate() {
         if index > 0 {
             out.push(',');
         }
-        out.push_str("{\"client\":");
-        out.push_str(&entry.client.to_string());
-        out.push_str(",\"win\":");
-        out.push_str(&entry.win.to_string());
-        out.push_str(",\"pid\":");
-        out.push_str(&entry.pid.to_string());
-        out.push_str(",\"app_id\":");
-        out.push_str(&json_string_option(entry.app_id.as_deref()));
-        out.push_str(",\"title\":");
-        out.push_str(&json_string_option(entry.title.as_deref()));
-        out.push_str(",\"geometry\":");
-        match entry.geometry {
-            Some([x, y, w, h]) => out.push_str(&format!("[{x},{y},{w},{h}]")),
-            None => out.push_str("null"),
-        }
-        out.push_str(",\"tag\":");
-        out.push_str(&json_string(&entry.tag));
-        out.push('}');
+        serialize_entry(&mut out, entry);
     }
-    out.push_str("]}\n");
+    out.push(']');
+    if !full {
+        out.push_str(",\"removed\":[");
+        for (index, (client, win)) in removed.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!("[{client},{win}]"));
+        }
+        out.push(']');
+    }
+    out.push_str("}\n");
     out
+}
+
+fn serialize_entry(out: &mut String, entry: &Entry) {
+    out.push_str("{\"client\":");
+    out.push_str(&entry.client.to_string());
+    out.push_str(",\"win\":");
+    out.push_str(&entry.win.to_string());
+    out.push_str(",\"pid\":");
+    out.push_str(&entry.pid.to_string());
+    out.push_str(",\"app_id\":");
+    out.push_str(&json_string_option(entry.app_id.as_deref()));
+    out.push_str(",\"title\":");
+    out.push_str(&json_string_option(entry.title.as_deref()));
+    out.push_str(",\"geometry\":");
+    match entry.geometry {
+        Some([x, y, w, h]) => out.push_str(&format!("[{x},{y},{w},{h}]")),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"tag\":");
+    out.push_str(&json_string(&entry.tag));
+    out.push('}');
 }
 
 fn json_string_option(value: Option<&str>) -> String {
@@ -272,48 +318,90 @@ fn json_string(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        io::{BufRead, BufReader},
+        os::fd::IntoRawFd,
+        os::unix::net::UnixStream,
+        time::Duration,
+    };
+
+    fn entry() -> Entry {
+        Entry {
+            client: 2,
+            win: 3,
+            pid: 42,
+            app_id: Some("org.example.App".into()),
+            title: Some("quote \" slash \\ newline\n".into()),
+            geometry: Some([0, 0, 420, 260]),
+            tag: "ssd-frame:ssd".into(),
+        }
+    }
 
     #[test]
-    fn serialized_entries_are_stable_and_escape_strings() {
-        let mut entries = BTreeMap::new();
-        entries.insert(
-            (2, 3),
-            Entry {
-                client: 2,
-                win: 3,
-                pid: 42,
-                app_id: Some("org.example.App".into()),
-                title: Some("quote \" slash \\ newline\n".into()),
-                geometry: Some([0, 0, 420, 260]),
-                tag: "ssd-frame:ssd".into(),
-            },
+    fn full_frame_contains_version_and_escaped_entries() {
+        let document = serialize_frame(123, true, &[entry()], &[]);
+        assert!(
+            document.starts_with("{\"version\":1,\"proxy_pid\":123,\"full\":true,\"entries\":[")
         );
-        let document = serialize(123, &entries);
-        assert!(document.starts_with("{\"version\":1,\"proxy_pid\":123,\"entries\":["));
         assert!(document.contains("\"client\":2,\"win\":3,\"pid\":42"));
         assert!(document.contains("\"app_id\":\"org.example.App\""));
         assert!(document.contains("\"title\":\"quote \\\" slash \\\\ newline\\n\""));
         assert!(document.contains("\"geometry\":[0,0,420,260]"));
         assert!(document.contains("\"tag\":\"ssd-frame:ssd\""));
+        assert!(!document.contains("\"removed\""));
+        assert!(document.ends_with("]}\n"));
     }
 
     #[test]
     fn missing_fields_serialize_as_null() {
-        let mut entries = BTreeMap::new();
-        entries.insert(
-            (1, 1),
-            Entry {
-                client: 1,
-                win: 1,
-                pid: 7,
-                app_id: None,
-                title: None,
-                geometry: None,
-                tag: "ssd-frame:none".into(),
-            },
-        );
-        let document = serialize(9, &entries);
+        let mut missing = entry();
+        missing.app_id = None;
+        missing.title = None;
+        missing.geometry = None;
+        missing.tag = "ssd-frame:none".into();
+        let document = serialize_frame(9, true, &[missing], &[]);
         assert!(document.contains("\"app_id\":null,\"title\":null,\"geometry\":null"));
         assert!(document.ends_with("]}\n"));
+    }
+
+    #[test]
+    fn writer_emits_full_then_incremental_frames() {
+        let (reader, writer) = UnixStream::pair().unwrap();
+        reader
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let publisher = TagPublisher::from_fd(Some(writer.into_raw_fd()));
+        publisher.set_entry(
+            2,
+            3,
+            42,
+            Some("org.example.App"),
+            Some("Example"),
+            Some([0, 0, 100, 100]),
+            Some("ssd-frame:ssd"),
+        );
+        let mut lines = BufReader::new(reader).lines();
+        let first = lines.next().unwrap().unwrap();
+        assert!(first.contains("\"full\":true"));
+        assert!(first.contains("\"win\":3"));
+        publisher.remove(2, 3);
+        let second = lines.next().unwrap().unwrap();
+        assert!(second.contains("\"full\":false"));
+        assert!(second.contains("\"entries\":[]"));
+        assert!(second.contains("\"removed\":[[2,3]]"));
+        drop(publisher);
+        assert!(lines.next().is_none());
+    }
+
+    #[test]
+    fn incremental_frame_lists_changed_entries_and_removals() {
+        let mut changed = entry();
+        changed.title = Some("Renamed".into());
+        let document = serialize_frame(9, false, &[changed], &[(4, 9), (5, 1)]);
+        assert!(
+            document.starts_with("{\"version\":1,\"proxy_pid\":9,\"full\":false,\"entries\":[")
+        );
+        assert!(document.contains("\"title\":\"Renamed\""));
+        assert!(document.contains("],\"removed\":[[4,9],[5,1]]}\n"));
     }
 }

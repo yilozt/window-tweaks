@@ -4,8 +4,10 @@
 // it every 30 s; the decoration proxy withholds server-side decoration when
 // the file is missing or older than 90 s. The prefs window also gets the list
 // of open windows from `ssd-frame-windows.json`, debounced so opening several
-// windows in a row is one write. Both files use sessionStatus.js paths so a
-// devkit test shell keeps its own state directory.
+// windows in a row is one write. The list is only rewritten when its content
+// changes; the 30 s refresh keeps the file's age valid for the prefs reader
+// without replacing unchanged JSON. Both files use sessionStatus.js paths so
+// a devkit test shell keeps its own state directory.
 
 import {debugLog} from '../infra/log.js';
 import Gio from 'gi://Gio';
@@ -45,19 +47,25 @@ export class WindowListFeature extends Feature {
         this._readyId = 0;
         this._windowsId = 0;
         this._destroyed = false;
+        this._watchedSignals = new Map();
+        this._lastWindowsJson = null;
     }
 
     enable(ctx) {
         super.enable(ctx);
         this._destroyed = false;
         this._windowsId = 0;
+        this._watchedSignals.clear();
+        this._lastWindowsJson = null;
         // The decoration proxy only advertises SSD while this file is fresh.
         this._writeReady();
         this._readyId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
             READY_REFRESH_SECONDS, () => {
                 this._writeReady();
-                // Keep the picker's list fresh even when no window changed.
-                this._writeWindows();
+                // Catch a missed window signal without rewriting identical
+                // content; otherwise only refresh the file age.
+                if (!this._writeWindows())
+                    this._refreshWindowsAge();
                 return GLib.SOURCE_CONTINUE;
             });
         this._scheduleWindowsWrite();
@@ -107,10 +115,10 @@ export class WindowListFeature extends Feature {
 
     _writeWindows() {
         if (this._destroyed)
-            return;
+            return false;
         const path = windowListFile();
         if (!path)
-            return;
+            return false;
         const windows = [];
         for (const win of this.ctx.watched) {
             try {
@@ -125,12 +133,41 @@ export class WindowListFeature extends Feature {
                 // a closing window is not worth publishing
             }
         }
+        const json = `${JSON.stringify(windows)}\n`;
+        if (json === this._lastWindowsJson)
+            return false;
         try {
             Gio.File.new_for_path(path).replace_contents(
-                `${JSON.stringify(windows)}\n`, null, false,
+                json, null, false,
                 Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+            this._lastWindowsJson = json;
+            return true;
         } catch (e) {
             debugLog(`[window-tweaks] could not write ${path}: ${e}`);
+            return false;
+        }
+    }
+
+    /**
+     * Keep the window list's mtime fresh so the prefs reader's 90 s age check
+     * does not reject an unchanged list. The JSON content is not rewritten.
+     */
+    _refreshWindowsAge() {
+        if (this._destroyed)
+            return;
+        const path = windowListFile();
+        if (!path)
+            return;
+        try {
+            const file = Gio.File.new_for_path(path);
+            if (!file.query_exists(null))
+                return;
+            file.set_attribute_uint64('time::modified',
+                Math.floor(GLib.get_real_time() / 1_000_000),
+                Gio.FileQueryInfoFlags.NONE, null);
+        } catch (_e) {
+            // A missing or read-only state directory is not worth logging
+            // every 30 s; the next content change will try again.
         }
     }
 
@@ -139,6 +176,7 @@ export class WindowListFeature extends Feature {
             GLib.source_remove(this._windowsId);
             this._windowsId = 0;
         }
+        this._lastWindowsJson = null;
         const path = windowListFile();
         if (!path)
             return;
@@ -149,16 +187,48 @@ export class WindowListFeature extends Feature {
         }
     }
 
-    onWindowAdded(_win, _frame) {
+    _connectWindow(win) {
+        if (this._watchedSignals.has(win))
+            return;
+        this._watchedSignals.set(win, true);
+        try {
+            win.connectObject(
+                'notify::title', () => this._scheduleWindowsWrite(),
+                'notify::wm-class', () => this._scheduleWindowsWrite(),
+                'notify::gtk-application-id',
+                () => this._scheduleWindowsWrite(),
+                this);
+        } catch (_e) {
+            // A closing window can refuse new handlers.
+        }
+    }
+
+    _disconnectWindow(win) {
+        if (!this._watchedSignals.delete(win))
+            return;
+        try {
+            win.disconnectObject(this);
+        } catch (_e) {
+            // already gone
+        }
+    }
+
+    onWindowAdded(win, _frame) {
+        this._connectWindow(win);
         this._scheduleWindowsWrite();
     }
 
-    onWindowRemoved(_win, _frame) {
+    onWindowRemoved(win, _frame) {
+        if (!this.ctx.watched.has(win))
+            this._disconnectWindow(win);
         this._scheduleWindowsWrite();
     }
 
     disable() {
         this._destroyed = true;
+        for (const win of [...this._watchedSignals.keys()])
+            this._disconnectWindow(win);
+        this._watchedSignals.clear();
         if (this._readyId) {
             GLib.source_remove(this._readyId);
             this._readyId = 0;

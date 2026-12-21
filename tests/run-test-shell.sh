@@ -13,6 +13,7 @@
 # Usage:
 #   tests/run-test-shell.sh --name ssd-frame
 #   tests/run-test-shell.sh --name ssd-frame --devkit
+#       (--wayland --devkit on GNOME 49+, --wayland --nested on 46-48)
 #   tests/run-test-shell.sh --name ssd-frame --exec ./app
 #   tests/run-test-shell.sh --name ssd-frame --stop
 #
@@ -33,6 +34,8 @@ EXTRA_EXTENSION_DISABLED=${SSD_FRAME_TEST_EXTRA_EXTENSION_DISABLED:-0}
 
 NAME=${SSD_FRAME_TEST_NAME:-}
 MODE=headless
+SHELL_DEVKIT=0
+SHELL_NESTED=0
 SIZE=1920x1080
 ACTION=start
 EXEC_CMD=()
@@ -50,6 +53,7 @@ Options:
   --name NAME        unique per-agent name (or SSD_FRAME_TEST_NAME)
   --headless         private headless shell (default)
   --devkit           nested shell in a window on the current display
+                     (--devkit on GNOME 49+, --nested on 46-48)
   --size WxH         virtual monitor size (default 1920x1080)
   --exec CMD [ARGS]  run CMD inside the shell after it is ready
   --exec=CMD         same, but ARGS are split on whitespace
@@ -270,8 +274,28 @@ for tool in gnome-shell dbus-run-session glib-compile-schemas gsettings pgrep; d
     command -v "$tool" >/dev/null 2>&1 ||
         fail "required tool not found: $tool"
 done
-if [ "$MODE" = devkit ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then
-    fail "--devkit needs WAYLAND_DISPLAY or DISPLAY to show its window"
+if [ "$MODE" = devkit ]; then
+    # GNOME 49+ has --devkit (mutter-devkit viewer).  GNOME 46-48 have no
+    # devkit; the reference nested invocation is `gnome-shell --wayland
+    # --nested`, which opens a nested Wayland compositor in an X11 window
+    # (see gnome-shell docs/building-and-running.md for 46-48 and mutter
+    # docs/building-and-running.md, plus tools/toolbox/run-gnome-shell.sh).
+    SHELL_HELP=$(gnome-shell --help 2>&1 || true)
+    case "$SHELL_HELP" in
+        *--devkit*) SHELL_DEVKIT=1 ;;
+    esac
+    case "$SHELL_HELP" in
+        *--nested*) SHELL_NESTED=1 ;;
+    esac
+    if [ "$SHELL_DEVKIT" = 0 ] && [ "$SHELL_NESTED" = 0 ]; then
+        fail "gnome-shell has neither --devkit nor --nested support"
+    fi
+    if [ "$SHELL_DEVKIT" = 0 ] && [ -z "${DISPLAY:-}" ]; then
+        fail "--devkit on this GNOME Shell uses --wayland --nested and needs DISPLAY"
+    fi
+    if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then
+        fail "--devkit needs WAYLAND_DISPLAY or DISPLAY to show its window"
+    fi
 fi
 
 if [ -f "$PID_FILE" ]; then
@@ -353,7 +377,11 @@ else
     # extension owns the default wayland-ssd socket. Give the nested shell its
     # own proxy socket so Shell launches route to the devkit, not the host.
     SHELL_PROXY_DISPLAY=${SSD_FRAME_SESSION_DISPLAY:-wayland-ssd-$NAME}
-    SHELL_ARGS=(--wayland --devkit)
+    if [ "$SHELL_DEVKIT" = 1 ]; then
+        SHELL_ARGS=(--wayland --devkit)
+    else
+        SHELL_ARGS=(--wayland --nested)
+    fi
 fi
 
 {
@@ -367,6 +395,9 @@ fi
     # Do not let an inherited GSETTINGS_SCHEMA_DIR hide the system schemas
     # (org.gnome.shell) from the gsettings calls below.
     echo 'unset GSETTINGS_SCHEMA_DIR'
+    # Let the private test extension (and an optional extension under test)
+    # load against older Shell majors without editing their metadata.
+    echo 'gsettings set org.gnome.shell disable-extension-version-validation true >/dev/null'
     printf 'export SSD_FRAME_TEST_ID=%q\n' "$NAME"
     printf 'export SSD_FRAME_TEST_HOOK=%q\n' "${SSD_FRAME_TEST_HOOK:-0}"
     if [ -n "$SHELL_WAYLAND" ]; then

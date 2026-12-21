@@ -73,15 +73,15 @@ echo "   marker:  $MARKER"
 echo "   windows: $WINDOWS"
 echo
 
-# The extension uses public Shell 51 APIs; an older Shell will not load it.
+# The extension supports GNOME Shell 46-51; older Shells will not load it.
 VERSION=$(gnome-shell --version 2>/dev/null | awk '{print $NF}')
 VERSION=${VERSION:-0}
 MAJOR=${VERSION%%.*}
 case "$MAJOR" in
     ''|*[!0-9]*) MAJOR=0 ;;
 esac
-check "GNOME Shell 51 or newer (found ${VERSION:-unknown})" \
-    "$([ "$MAJOR" -ge 51 ] && echo 1 || echo 0)"
+check "GNOME Shell 46-51 (found ${VERSION:-unknown})" \
+    "$([ "$MAJOR" -ge 46 ] && [ "$MAJOR" -le 51 ] && echo 1 || echo 0)"
 
 if command -v gnome-extensions >/dev/null 2>&1; then
     # Keep the tool's own labels untranslated; GNOME 51 reports State: ACTIVE.

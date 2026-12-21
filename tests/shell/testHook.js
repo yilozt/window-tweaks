@@ -201,6 +201,185 @@ function isNormalWindow(win) {
     return win.get_window_type() === Meta.WindowType.NORMAL &&
         !win.is_override_redirect();
 }
+const PROXY_TAGS_DIR = 'ssd-frame-tags';
+const PROXY_TAGS = new Set([
+    'ssd-frame:ssd',
+    'ssd-frame:csd',
+    'ssd-frame:none',
+]);
+
+function proxyTagDirectory() {
+    const ready = GLib.getenv('SSD_FRAME_READY_PATH');
+    if (ready) {
+        return GLib.build_filenamev([
+            GLib.path_get_dirname(ready), PROXY_TAGS_DIR,
+        ]);
+    }
+    const runtime = GLib.getenv('XDG_RUNTIME_DIR');
+    return runtime ? GLib.build_filenamev([runtime, PROXY_TAGS_DIR])
+        : null;
+}
+
+function readProxyTagEntries() {
+    const directory = proxyTagDirectory();
+    if (!directory || !GLib.file_test(directory, GLib.FileTest.IS_DIR))
+        return [];
+    let dir;
+    try {
+        dir = GLib.Dir.open(directory, 0);
+    } catch (_e) {
+        return [];
+    }
+    const entries = [];
+    try {
+        let name;
+        while ((name = dir.read_name()) !== null) {
+            if (!name.endsWith('.json'))
+                continue;
+            let doc;
+            try {
+                const [ok, contents] = Gio.File.new_for_path(
+                    GLib.build_filenamev([directory, name]))
+                    .load_contents(null);
+                if (!ok)
+                    continue;
+                doc = JSON.parse(new TextDecoder().decode(contents));
+            } catch (_e) {
+                continue;
+            }
+            const proxyPid = Number(doc?.proxy_pid);
+            if (!Number.isInteger(proxyPid) || proxyPid <= 0 ||
+                !GLib.file_test(`/proc/${proxyPid}`, GLib.FileTest.EXISTS))
+                continue;
+            for (const raw of Array.isArray(doc.entries) ? doc.entries : []) {
+                if (!raw || typeof raw !== 'object' ||
+                    !PROXY_TAGS.has(raw.tag))
+                    continue;
+                const pid = Number(raw.pid);
+                if (!Number.isInteger(pid) || pid <= 0)
+                    continue;
+                entries.push({
+                    proxyPid,
+                    client: Number(raw.client) || 0,
+                    win: Number(raw.win) || 0,
+                    appId: typeof raw.app_id === 'string' ? raw.app_id : '',
+                    title: typeof raw.title === 'string' ? raw.title : '',
+                    geometry: Array.isArray(raw.geometry) &&
+                        raw.geometry.length === 4
+                        ? raw.geometry.map(Number) : null,
+                    tag: raw.tag,
+                });
+            }
+        }
+    } catch (_e) {
+        // A directory can change while walking it.
+    } finally {
+        try {
+            dir.close();
+        } catch (_e) {
+            // already closed
+        }
+    }
+    entries.sort((a, b) => a.proxyPid - b.proxyPid ||
+        a.client - b.client || a.win - b.win ||
+        (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+    return entries;
+}
+
+function proxyFallbackTags(windows) {
+    const entries = readProxyTagEntries();
+    const result = new Map();
+    if (!entries.length)
+        return result;
+    const snapshots = windows.map((win, index) => {
+        let pid = 0;
+        let title = '';
+        let width = 0;
+        let height = 0;
+        const appIds = [];
+        try {
+            pid = Number(win.get_pid?.() ?? 0);
+            title = String(win.get_title?.() ?? '');
+            const rect = win.get_frame_rect?.();
+            width = Number(rect?.width) || 0;
+            height = Number(rect?.height) || 0;
+            for (const id of [
+                win.get_wm_class?.(),
+                win.get_wm_class_instance?.(),
+                win.get_gtk_application_id?.(),
+                win.get_sandboxed_app_id?.(),
+            ]) {
+                if (id)
+                    appIds.push(String(id).toLowerCase());
+            }
+        } catch (_e) {
+            // A closing window may refuse a property.
+        }
+        const id = Number(win.get_id?.() ?? index);
+        return {
+            win,
+            pid,
+            title,
+            width,
+            height,
+            appIds,
+            order: Number.isFinite(id) ? id : index,
+        };
+    });
+    const candidates = [];
+    for (let ei = 0; ei < entries.length; ei++) {
+        const entry = entries[ei];
+        const appId = entry.appId.toLowerCase();
+        for (let wi = 0; wi < snapshots.length; wi++) {
+            const snap = snapshots[wi];
+            if (snap.pid !== entry.proxyPid)
+                continue;
+            if (appId && !snap.appIds.includes(appId))
+                continue;
+            if (entry.title && snap.title !== entry.title)
+                continue;
+            let score = 0;
+            if (appId)
+                score += 4;
+            if (entry.title)
+                score += 4;
+            if (entry.geometry && entry.geometry[2] === snap.width &&
+                entry.geometry[3] === snap.height)
+                score += 2;
+            candidates.push({ei, wi, score, order: snap.order});
+        }
+    }
+    candidates.sort((a, b) => b.score - a.score ||
+        a.ei - b.ei || a.order - b.order || a.wi - b.wi);
+    const usedEntries = new Set();
+    const usedWindows = new Set();
+    for (const candidate of candidates) {
+        if (usedEntries.has(candidate.ei) ||
+            usedWindows.has(candidate.wi))
+            continue;
+        usedEntries.add(candidate.ei);
+        usedWindows.add(candidate.wi);
+        result.set(snapshots[candidate.wi].win,
+            entries[candidate.ei].tag);
+    }
+    return result;
+}
+
+
+function isWindowMaximized(win) {
+    try {
+        if (typeof win.is_maximized === 'function')
+            return Boolean(win.is_maximized());
+    } catch (_e) {
+        // fall through to the pre-49 properties
+    }
+    try {
+        return Boolean(win.maximized_horizontally &&
+            win.maximized_vertically);
+    } catch (_e) {
+        return false;
+    }
+}
 
 // The frame's single chrome actor: geometry, compiled shadow layers and
 // outline, read from the WindowChrome wrapper the extension attaches.
@@ -410,8 +589,12 @@ export class TestHook {
     _info() {
         const focus = global.display.focus_window;
         const [px, py] = global.get_pointer();
-        const windows = global.display.list_all_windows()
-            .filter(isNormalWindow)
+        const allNormal = global.display.list_all_windows()
+            .filter(isNormalWindow);
+        const fallbackTags = allNormal.length > 0 &&
+            !allNormal.some(win => typeof win.get_tag === 'function')
+            ? proxyFallbackTags(allNormal) : new Map();
+        const windows = allNormal
             .map(win => ({
                 id: win.get_id(),
                 wm_class: win.get_wm_class() || '',
@@ -424,7 +607,7 @@ export class TestHook {
                 gtk_app_menu_object_path: win.get_gtk_app_menu_object_path?.() || '',
                 sandboxed_app_id: win.get_sandboxed_app_id?.() || '',
                 title: win.get_title() || '',
-                tag: win.get_tag?.() || '',
+                tag: win.get_tag?.() || fallbackTags.get(win) || '',
                 decorated: Boolean(win.decorated),
                 client_type: win.get_client_type?.() ?? -1,
                 app_id: this._appId(win),
@@ -433,7 +616,7 @@ export class TestHook {
                 frame_rect: rectToJson(win.get_frame_rect()),
                 buffer_rect: rectToJson(win.get_buffer_rect()),
                 focused: win === focus,
-                maximized: win.is_maximized(),
+                maximized: isWindowMaximized(win),
                 fullscreen: win.is_fullscreen(),
                 minimized: Boolean(win.minimized),
                 effect_count: (win.get_compositor_private?.()
@@ -852,8 +1035,10 @@ export class TestHook {
                     ];
                     return layer.get_children().map(handle => {
                         const type = handle.get_cursor_type?.();
-                        const cursor = names.find(([key]) =>
-                            Clutter.CursorType[key] === type)?.[1] ?? '';
+                        const cursor = type === undefined ? '' :
+                            (names.find(([key]) =>
+                                Clutter.CursorType?.[key] === type)?.[1] ??
+                            '');
                         return {
                             cursor,
                             visible: Boolean(handle.visible),

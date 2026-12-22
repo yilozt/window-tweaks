@@ -4,11 +4,6 @@
 
 ![Window Tweaks before and after](assets/window-tweaks-comparison.svg)
 
-> [!NOTE]
-> Supports GNOME Shell 46–51. Fullscreen to Window requires GNOME Shell 51 or
-> newer (the `Meta.ExternalConstraintInfo.set_rect` API); on 46–50 that menu
-> entry is hidden and the other features remain available.
-
 ## Features
 
 - Adds SSD decorations to windows and takes its colours from the system theme.

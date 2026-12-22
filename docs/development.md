@@ -100,8 +100,10 @@ Some behavior needs real hardware or a live session:
 
 - open a 4K video fullscreen: the frame must disappear and playback should
   keep direct scanout and stay smooth;
-- move a window across monitors at fractional scales: the titlebar, strip and
-  compact border follow the scale;
+- move a window across monitors at fractional scales: the titlebar, reserved
+  strip and compact border keep their logical dimensions while Mutter scales
+  them into framebuffer pixels; scale-sensitive effects and sampling follow
+  the monitor;
 - force an RTL locale: controls move to the left and sidebar sampling mirrors;
 - unplug and re-plug a monitor with a decorated window on it: the frame follows
   without Mutter warnings;

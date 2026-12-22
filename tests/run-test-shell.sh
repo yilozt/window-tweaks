@@ -38,6 +38,7 @@ SHELL_DEVKIT=0
 SHELL_NESTED=0
 SIZE=1920x1080
 ACTION=start
+FRACTIONAL_SCALING=0
 EXEC_CMD=()
 STARTED=0
 
@@ -54,6 +55,8 @@ Options:
   --headless         private headless shell (default)
   --devkit           nested shell in a window on the current display
                      (--devkit on GNOME 49+, --nested on 46-48)
+  --fractional-scaling
+                     enable Mutter's experimental fractional scaling
   --size WxH         virtual monitor size (default 1920x1080)
   --exec CMD [ARGS]  run CMD inside the shell after it is ready
   --exec=CMD         same, but ARGS are split on whitespace
@@ -109,6 +112,10 @@ while [ $# -gt 0 ]; do
             ;;
         --devkit)
             MODE=devkit
+            shift
+            ;;
+        --fractional-scaling)
+            FRACTIONAL_SCALING=1
             shift
             ;;
         --size)
@@ -413,6 +420,11 @@ fi
     # Pin the private Shell's colour scheme explicitly instead of inheriting
     # the host's schema default (which may be prefer-dark).
     echo "gsettings set org.gnome.desktop.interface color-scheme default >/dev/null"
+    if [ "$FRACTIONAL_SCALING" = 1 ]; then
+        # GNOME 46-48 hide fractional monitor scales behind this Mutter
+        # experimental feature. Set it in the private dconf before Shell starts.
+        echo "gsettings set org.gnome.mutter experimental-features \"['scale-monitor-framebuffer']\" >/dev/null"
+    fi
     # A plain white desktop keeps the screenshot checks about the window and
     # its shadow, not the wallpaper. It is the private test dconf, never the
     # user's.

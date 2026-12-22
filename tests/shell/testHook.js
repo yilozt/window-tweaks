@@ -336,6 +336,7 @@ export class TestHook {
         this._exported = null;
         this._pointer = null;
         this._keyboard = null;
+        this._lastDrag = null;
         this._lastTimeUs = 0;
         this._deviceErrorLogged = false;
         this._alignmentId = 0;
@@ -569,6 +570,7 @@ export class TestHook {
                 title: focus.get_title() || '',
             } : null,
             pointer: {x: px, y: py},
+            last_drag: this._lastDrag,
             panel_visible: Boolean(Main.layoutManager.panelBox.visible),
             windows,
             frames: this._frames(),
@@ -677,10 +679,19 @@ export class TestHook {
         const interval = Math.max(4, Math.min(100, Number(intervalMs) || 16));
         const totalX = Number(dx) || 0;
         const totalY = Number(dy) || 0;
+        this._lastDrag = null;
         this._move(x, y);
         await this._wait(40);
+        const [startPointerX, startPointerY] = global.get_pointer();
+        const startRect = win.get_frame_rect();
+        this._lastDrag = {
+            pointer_x: Math.round(startPointerX),
+            pointer_y: Math.round(startPointerY),
+            window_x: startRect.x,
+            window_y: startRect.y,
+        };
         this._button(1, true);
-        await this._wait(40);
+        await this._wait(200);
         for (let i = 1; i <= count; i++) {
             this._move(Math.round(x + totalX * i / count),
                 Math.round(y + totalY * i / count));

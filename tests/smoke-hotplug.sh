@@ -68,6 +68,10 @@ fixture_start_shell --name "$NAME" --state "$STATE" --size "$SIZE" \
 fixture_wait_extension "$LOG" window-tweaks
 fixture_source_env "$STATE"
 
+SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
+gsettings --schemadir "$SCHEMA" set \
+    org.gnome.shell.extensions.window-tweaks titlebar-height 37
+
 export SSD_DECORATION_TEST_SINGLE=1
 export SSD_DECORATION_TEST_STAY=1
 spawn_group env WAYLAND_DISPLAY="$PROXY_DISPLAY" "$CLIENT" \

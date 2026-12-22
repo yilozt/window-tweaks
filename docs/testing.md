@@ -55,6 +55,9 @@ It needs no GNOME Shell or display.
 `--integration` runs `smoke-test.sh` (all cases), `smoke-monitors.sh`,
 `smoke-scale.sh`, `smoke-hotplug.sh`, `smoke-rtl.sh` and `latency-check.sh`;
 `perf-check.sh` runs when `--include-perf` or `RUN_PERF=1` is set.
+The fractional-scale fixture enables Mutter's `scale-monitor-framebuffer`
+experimental feature in its private dconf database before starting GNOME Shell;
+GNOME 46 needs this feature to expose fractional monitor scales.
 
 `--case NAME` dispatches through `smoke-test.sh`, which runs one (or a
 comma-separated list of) `tests/cases/<name>.sh` in a fresh process. A failed

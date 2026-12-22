@@ -255,7 +255,8 @@ CSS
 fixture_start_shell() {
     local shell_name=$NAME shell_state=$STATE shell_size=$SIZE
     local extra_monitors='' extra_extension='' extra_extension_src=''
-    local extra_extension_disabled=0 hook=0 adwaita_css='' revalidate=''
+    local extra_extension_disabled=0 hook=0 fractional_scaling=0
+    local adwaita_css='' revalidate=''
     local proxy_bin='' use_base_env=0
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -264,6 +265,7 @@ fixture_start_shell() {
             --size) shell_size=$2; shift 2 ;;
             --monitors) extra_monitors=$2; shift 2 ;;
             --hook) hook=1; shift ;;
+            --fractional-scaling) fractional_scaling=1; shift ;;
             --extension) extra_extension=$2; shift 2 ;;
             --extension-src) extra_extension_src=$2; shift 2 ;;
             --extension-disabled) extra_extension_disabled=1; shift ;;
@@ -291,18 +293,23 @@ fixture_start_shell() {
     [ -n "$revalidate" ] &&
         env_args+=(SSD_FRAME_TEST_REVALIDATE_SECONDS="$revalidate")
     [ -n "$proxy_bin" ] && env_args+=(SSD_DECORATION_BIN="$proxy_bin")
+    local -a fractional_args=()
+    [ "$fractional_scaling" = 1 ] &&
+        fractional_args+=(--fractional-scaling)
     mkdir -p "$shell_state" || die "cannot create $shell_state"
     local start_log=$shell_state/start.log
     if [ "$use_base_env" = 1 ]; then
         env "${BASE_ENV[@]}" "${env_args[@]}" \
             "$RUN_SHELL" --name "$shell_name" --size "$shell_size" \
-            "${SHELL_MODE_ARGS[@]}" >"$start_log" 2>&1 || {
+            "${SHELL_MODE_ARGS[@]}" "${fractional_args[@]}" \
+            >"$start_log" 2>&1 || {
             tail -n 30 "$start_log" >&2
             die "shell start failed"
         }
     else
         env "${env_args[@]}" "$RUN_SHELL" --name "$shell_name" \
             --size "$shell_size" "${SHELL_MODE_ARGS[@]}" \
+            "${fractional_args[@]}" \
             >"$start_log" 2>&1 || {
             tail -n 30 "$start_log" >&2
             die "shell start failed"

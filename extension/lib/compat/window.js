@@ -1,14 +1,20 @@
 // Meta.Window compatibility: maximized state and external constraints.
+//
+// Runtime: imports runtime.js (CAPS) and GObject/Meta. Capability policy:
+// the version table selects the expected API family; the runtime typeof probe
+// is authoritative for the exact method shape, so a true capability entry can
+// never enable a feature whose API is missing in the running Shell.
 
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 
 import {CAPS} from './runtime.js';
 
-function hasConstraintRectSetter() {
+function hasConstraintRuntime() {
     try {
-        return typeof Meta.ExternalConstraintInfo?.prototype?.set_rect ===
-            'function';
+        return Boolean(Meta.ExternalConstraint) &&
+            typeof Meta.ExternalConstraintInfo?.prototype?.set_rect ===
+                'function';
     } catch (_e) {
         return false;
     }
@@ -16,9 +22,9 @@ function hasConstraintRectSetter() {
 
 // Meta.ExternalConstraint exists on 50, but its info struct only exposes the
 // inout MtkRectangle pointer as a read-only boxed copy. The setter arrives in
-// 51, so gate the feature on the capability that actually works.
+// 51, so gate the feature on the runtime API that actually works.
 export const supportsExternalConstraint = Boolean(
-    CAPS.externalConstraint && hasConstraintRectSetter());
+    CAPS.externalConstraint && hasConstraintRuntime());
 
 /** Whether a window is maximized on both axes, without throwing on 46-48. */
 export function isWindowMaximized(win) {
@@ -78,10 +84,11 @@ let constraintSerial = 0;
 /**
  * Build a GObject class backing an external window constraint.
  *
- * On 50+ the generated class implements Meta.ExternalConstraint and defines
- * vfunc_constrain. On 46-49 it is a plain GObject.Object with no
- * vfunc_constrain at all, because GJS rejects that vfunc when the interface
- * is not implemented. The callbacks receive the instance as `this`:
+ * On 51+ (when the runtime setter is present) the generated class implements
+ * Meta.ExternalConstraint and defines vfunc_constrain. Otherwise it is a plain
+ * GObject.Object with no vfunc_constrain at all, because GJS rejects that vfunc
+ * when the interface is not implemented. The callbacks receive the instance
+ * as `this`:
  * `init(...args)` runs after construction and `constrain(window, info)` is
  * the interface method.
  */
@@ -93,7 +100,7 @@ export function createExternalConstraintClass({
     const typeName = name ??
         `WindowTweaksExternalConstraint${++constraintSerial}`;
     const properties = {GTypeName: typeName};
-    if (CAPS.externalConstraint && Meta.ExternalConstraint) {
+    if (supportsExternalConstraint) {
         properties.Implements = [Meta.ExternalConstraint];
         return GObject.registerClass(properties, class extends GObject.Object {
             _init(...args) {
@@ -114,7 +121,11 @@ export function createExternalConstraintClass({
     });
 }
 
-/** Add an external constraint when supported, returning whether it was added. */
+/**
+ * Add an external constraint when supported, returning whether it was added.
+ * The capability guard is defensive: callers are assembled only on supported
+ * Shells, but a direct call must not fail on a missing window method.
+ */
 export function addExternalConstraint(win, constraint) {
     if (!supportsExternalConstraint || !win || !constraint)
         return false;

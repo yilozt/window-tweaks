@@ -47,8 +47,9 @@ tests/smoke-test.sh --devkit --case theme   # nested/devkit Shell on the current
 ```
 
 `--fast` runs `test-geometry.gjs`, `test-modes.gjs`, `test-compat.gjs`,
-`check-colors.gjs`, `check-install.sh`, `bash -n` on all shell scripts,
-`shellcheck -x -S warning` (when installed) and `python3 -m compileall tests`.
+`check-boundaries.sh`, `check-colors.gjs`, `check-install.sh`, `bash -n` on all
+shell scripts, `shellcheck -x -S warning` (when installed) and
+`python3 -m compileall tests`.
 It needs no GNOME Shell or display.
 
 `--integration` runs `smoke-test.sh` (all cases), `smoke-monitors.sh`,

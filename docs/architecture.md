@@ -37,9 +37,9 @@ shared memory, IME, clipboard, popups and drag-and-drop need no forwarding.
 The proxy changes only the decoration negotiation and the toplevel tag.
 On GNOME Shell 49+ the tag travels through `xdg_toplevel_tag_manager_v1`; on
 46–48 the proxy writes the same decisions over an inherited tag channel and
-the compat tag source matches them to windows. Chrome lives in
-`global.window_group` as Shell actors and is painted during the Shell's normal
-window composition.
+the proxy tag source in `features/proxyTags/` matches them to windows. Chrome
+lives in `global.window_group` as Shell actors and is painted during the
+Shell's normal window composition.
 
 ## Decoration proxy
 
@@ -98,9 +98,15 @@ disable. The rest of the extension is split into explicit layers:
 - `lib/prefs/` contains the preferences application: window construction,
   previews, rule editor, CSS and shared constants. It is only imported by
   `prefs.js` and prefs tests, never by the Shell extension runtime.
-- `lib/compat/` also holds the tag resolution adapter (`tags.js` /
-  `tagsPure.js`): native `Meta.Window.get_tag()` on 49+, proxy tag-channel
-  cache and matching on 46–48.
+- `lib/compat/` holds only the Shell version/capability table, thin API
+  adapters and pure mapping helpers (`version.js`/`runtime.js`, `shell.js`,
+  `window.js`, `layout.js`, `cursor.js`, `theme.js`, native `tags.js`,
+  `render.js` and prefs-only `prefs.js`). Stateful or I/O-heavy fallbacks live
+  outside it: `behavior/legacyCursor.js` (46–49 cursors),
+  `features/proxyTags/` (tag source assembly, native/proxy implementations and
+  channel) and `core/tagMatcher.js` (pure frame parser/cache/matcher).
+  `tests/check-boundaries.sh` enforces that prefs and pure tests stay off the
+  Shell runtime and version config.
 - `lib/infra/` holds logging, i18n and the session/readiness status files.
 - `lib/probe/adw-probe.js` is the short-lived gjs probe that dumps the
   installed libadwaita stylesheet; it ships with the extension and is invoked

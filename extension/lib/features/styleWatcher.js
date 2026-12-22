@@ -14,7 +14,7 @@ import {Feature} from './feature.js';
 import {readLibadwaitaStyle} from '../style/adwaitaStyle.js';
 import {computeChromeStyle} from '../style/chromeStyle.js';
 import {readUserCss} from '../style/userStyle.js';
-import {systemAccent} from '../style/accent.js';
+import {systemAccent} from '../compat/theme.js';
 
 // A file monitor reports a write several times (truncate, write, close); a
 // short delay folds those events into one probe and one style pass.

@@ -109,9 +109,11 @@ surviving proxy and decorates open windows again.
   decoration protocols and applies no tag before the client's first commit. A
   client that can use CSD does so; others stay undecorated.
 - X11 and Xwayland windows are out of scope; only Wayland toplevels are tagged.
-- The extension supports GNOME Shell 46–51. Shell version differences live in
-  `extension/lib/compat/`; on GNOME Shell 46–49 Fullscreen to Window is hidden
-  because it needs `Meta.ExternalConstraint` (GNOME Shell 50+). Other features
+- The extension supports GNOME Shell 46–51. Shell version differences live at
+  the `extension/lib/compat/` boundary, with stateful fallbacks owned by
+  `behavior/`, `features/` and `core/`; on GNOME Shell 46–50 Fullscreen to
+  Window is not registered because it needs
+  `Meta.ExternalConstraintInfo.set_rect()` (GNOME Shell 51+). Other features
   remain available. An unsupported Shell gets no SSD chrome, not a nested
   fallback.
 - Wine's Wayland driver paints its own Win32 frame and is tagged CSD, so the

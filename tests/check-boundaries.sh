@@ -1,0 +1,172 @@
+#!/bin/bash
+# Static dependency-boundary checks for the extension layers.
+#
+# Verifies that:
+#   - the compat barrel (lib/compat/index.js) stays deleted and unreferenced;
+#   - Shell version/capability symbols only appear inside lib/compat/;
+#   - the preferences import chain never reaches runtime.js, Shell config or
+#     Shell GI modules (Clutter/Meta/St/Shell);
+#   - pure-logic test import chains never reach runtime.js, Shell config or GI;
+#   - every compat module annotates whether it depends on runtime.js.
+#
+# Usage: tests/check-boundaries.sh
+# Exit status: 0 all checks pass, 1 one or more checks failed, 2 bad usage.
+
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/.." && pwd)
+
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "!! python3 is required for boundary checks" >&2
+    exit 2
+fi
+
+python3 - "$ROOT" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+failures = []
+
+
+def fail(message):
+    failures.append(message)
+
+
+def rel(path):
+    return str(path.relative_to(root))
+
+
+def read(path):
+    return path.read_text(encoding='utf-8')
+
+
+# 1. The compat barrel is gone and nothing imports it.
+barrel = root / 'extension/lib/compat/index.js'
+if barrel.exists():
+    fail('compat barrel still exists: extension/lib/compat/index.js')
+
+import_re = re.compile(
+    r'''(?:from\s+|import\s*\(\s*)['"]([^'"]+)['"]''',
+    re.MULTILINE)
+
+
+def resolve_local(path, spec):
+    target = (path.parent / spec).resolve()
+    if target.suffix not in ('.js', '.gjs'):
+        for ext in ('.js', '.gjs'):
+            candidate = target.with_suffix(ext)
+            if candidate.exists():
+                return candidate
+        if (target / 'index.js').exists():
+            return target / 'index.js'
+    return target
+
+
+def local_imports(path):
+    text = read(path)
+    return [resolve_local(path, spec) for spec in import_re.findall(text)
+            if spec.startswith('.')]
+
+
+def closure(entry):
+    seen = set()
+    pending = [entry.resolve()]
+    external = set()
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        if not path.exists():
+            continue
+        for line in read(path).splitlines():
+            match = re.search(r'''^(?:import\s+.*from\s+|export\s+.*from\s+|import\s*)['"]([^'"]+)['"]''', line)
+            if match and not match.group(1).startswith('.'):
+                external.add(match.group(1))
+        pending.extend(local_imports(path))
+    return seen, external
+
+
+def check_no_imports(path):
+    text = read(path)
+    for spec in import_re.findall(text):
+        if spec.endswith('compat/index.js'):
+            fail(f'{rel(path)} imports the removed compat barrel')
+
+
+for path in list((root / 'extension').rglob('*.js')) + list((root / 'tests').rglob('*.gjs')):
+    check_no_imports(path)
+
+# Every local import in the extension must resolve to a real file.
+for path in sorted((root / 'extension').rglob('*.js')):
+    for target in local_imports(path):
+        if not target.exists():
+            fail(f'{rel(path)} imports missing local module {target}')
+
+# 2. Version/capability symbols stay inside lib/compat/.
+version_symbol_re = re.compile(r'\b(?:CAPS|SHELL_VERSION|PACKAGE_VERSION)\b')
+business = [root / 'extension/extension.js', root / 'extension/prefs.js']
+business += [p for p in (root / 'extension/lib').rglob('*.js')
+             if 'compat' not in p.relative_to(root / 'extension/lib').parts[:1]]
+for path in business:
+    if not path.exists():
+        continue
+    for lineno, line in enumerate(read(path).splitlines(), 1):
+        if version_symbol_re.search(line):
+            fail(f'{rel(path)}:{lineno} references a compat version/capability symbol')
+
+# 3. Preferences closure stays away from Shell runtime and Shell GI modules.
+prefs_forbidden = (
+    'compat/runtime.js',
+    'resource:///org/gnome/shell/misc/config.js',
+    'gi://Clutter',
+    'gi://Meta',
+    'gi://St',
+    'gi://Shell',
+)
+prefs_files, prefs_external = closure(root / 'extension/prefs.js')
+for path in sorted(prefs_files):
+    text = read(path) if path.exists() else ''
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if any(token in line for token in prefs_forbidden):
+            fail(f'prefs import chain touches forbidden module at {rel(path)}:{lineno}')
+for spec in sorted(prefs_external):
+    if any(token in spec for token in prefs_forbidden):
+        fail(f'prefs import chain imports forbidden module {spec}')
+
+# 4. Pure logic tests do not touch GI, Shell config or compat/runtime.js.
+pure_tests = [
+    root / 'tests/test-compat.gjs',
+    root / 'tests/test-geometry.gjs',
+    root / 'tests/test-modes.gjs',
+]
+pure_forbidden = (
+    'compat/runtime.js',
+    'resource:///org/gnome/shell/misc/config.js',
+    'gi://',
+)
+for entry in pure_tests:
+    files, external = closure(entry)
+    for path in sorted(files):
+        text = read(path) if path.exists() else ''
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if any(token in line for token in pure_forbidden):
+                fail(f'pure test closure touches forbidden module at {rel(path)}:{lineno}')
+    for spec in sorted(external):
+        if any(token in spec for token in pure_forbidden):
+            fail(f'{rel(entry)} imports forbidden module {spec}')
+
+# 5. Every compat module states whether it depends on runtime.js.
+for path in sorted((root / 'extension/lib/compat').glob('*.js')):
+    if 'Runtime:' not in read(path):
+        fail(f'{rel(path)} does not annotate its runtime.js dependency')
+
+if failures:
+    for message in failures:
+        print(f'FAIL {message}')
+    sys.exit(1)
+print('ok   compatibility layer boundaries')
+PY

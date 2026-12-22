@@ -4,6 +4,11 @@
 // window rect, the rect the fullscreen toplevel is pinned to, the external
 // constraint and the top-edge resize guard. The shell frame keeps only the
 // public getter/setter and the signal wiring.
+//
+// The capability is resolved once at construction by
+// createFullscreenController(). Unsupported Shells get a no-op controller that
+// still tracks the remembered normal rect for drag restore but never registers
+// a Meta.ExternalConstraint class or grab handlers.
 
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -90,17 +95,29 @@ function constrainWindow(controller, info) {
     return true;
 }
 
-export const WindowFullscreenConstraint = createExternalConstraintClass({
-    name: 'WindowFullscreenConstraint',
-    init(controller) {
-        this._controller = controller;
-    },
-    constrain(_window, info) {
-        return constrainWindow(this._controller, info);
-    },
-});
+let WindowFullscreenConstraintClass = null;
 
-export class FullscreenController {
+function windowFullscreenConstraintClass() {
+    if (!WindowFullscreenConstraintClass) {
+        WindowFullscreenConstraintClass = createExternalConstraintClass({
+            name: 'WindowFullscreenConstraint',
+            init(controller) {
+                this._controller = controller;
+            },
+            constrain(_window, info) {
+                return constrainWindow(this._controller, info);
+            },
+        });
+    }
+    return WindowFullscreenConstraintClass;
+}
+
+/**
+ * Geometry and normal-rect tracking shared by both controller variants. The
+ * drag controller uses constrainWindowRect() for quarter-tile restore even
+ * when Fullscreen to Window is unavailable, so this part always exists.
+ */
+class FullscreenControllerBase {
     constructor(frame) {
         this.frame = frame;
         this.enabled = false;
@@ -111,6 +128,125 @@ export class FullscreenController {
         this.topResizeActive = false;
         this.topResizeClamped = false;
         this.restoreId = 0;
+    }
+
+    /** Whether the mode is on and the client is actually fullscreen. */
+    windowFullActive() {
+        const frame = this.frame;
+        if (!this.enabled || frame._destroyed || frame._closing)
+            return false;
+        return Boolean(frame.win?.is_fullscreen?.());
+    }
+
+    /** Unsupported controllers keep the mode off; supported ones override. */
+    setEnabled(_enabled) {}
+
+    registerConstraint() {}
+
+    unregisterConstraint() {}
+
+    onGrabOpBegin(_op) {}
+
+    onGrabOpEnd() {}
+
+    applyWindowRect() {}
+
+    /** A fallback window rect for a window that never had a normal one. */
+    defaultWindowRect() {
+        const frame = this.frame;
+        const area = frame._workArea();
+        if (!area)
+            return {x: 0, y: 0, width: 800, height: 600};
+        const width = Math.max(
+            Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * frame._scale),
+            Math.round(area.width * WINDOW_FULLSCREEN_SHARE));
+        const height = Math.max(
+            Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * frame._scale),
+            Math.round(area.height * WINDOW_FULLSCREEN_SHARE));
+        return {
+            x: area.x + Math.round((area.width - width) / 2),
+            y: area.y + Math.round((area.height - height) / 2),
+            width,
+            height,
+        };
+    }
+
+    /** The rect the constraint enforces, clamped to the window's work area. */
+    constrainWindowRect() {
+        const frame = this.frame;
+        const source = this.windowRect ?? this.normalRect ??
+            this.defaultWindowRect();
+        const area = frame._workAreaForRect(source);
+        const minWidth = Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * frame._scale);
+        const minHeight =
+            Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * frame._scale);
+        let width = Math.max(minWidth, Math.round(source.width));
+        let height = Math.max(minHeight, Math.round(source.height));
+        if (!area) {
+            return new Mtk.Rectangle({x: Math.round(source.x),
+                y: Math.round(source.y), width, height});
+        }
+        // The reserved titlebar lies above the client and has to stay on the
+        // work area too; a compact or transparent-overlay chrome floats over
+        // the client and needs no room above it.
+        const bar = frame._compactMode() || frame._titlebarOverlayActive()
+            ? 0 : frame.height;
+        width = Math.min(width, area.width);
+        height = Math.min(height, Math.max(minHeight, area.height - bar));
+        const x = Math.min(Math.max(Math.round(source.x), area.x),
+            area.x + area.width - width);
+        const y = Math.min(Math.max(Math.round(source.y), area.y + bar),
+            area.y + area.height - height);
+        return new Mtk.Rectangle({x, y, width, height});
+    }
+
+    /** A fullscreen state change still needs the frame sync on every Shell. */
+    onFullscreenChanged() {
+        this.frame.sync();
+    }
+
+    /** Track a manual move before the client rect changes. */
+    onMove(x, y) {
+        if (this.windowFullActive() && this.windowRect) {
+            this.windowRect.x = x;
+            this.windowRect.y = y;
+            this.windowRectDirty = true;
+        }
+    }
+
+    /** Track a manual resize before the client rect changes. */
+    onResize(x, y, width, height) {
+        if (this.windowFullActive()) {
+            this.windowRect = {x, y, width, height};
+            this.windowRectDirty = true;
+        }
+    }
+
+    /**
+     * Remember the last normal rect; it is the window a later fullscreen is
+     * pinned to. A dormant CSD frame still tracks it without building a view.
+     */
+    rememberNormalRect(r, width = Math.max(1, r.width),
+        height = Math.max(1, r.height)) {
+        const frame = this.frame;
+        if (frame.win.is_fullscreen() || frame.win.minimized ||
+            isWindowMaximized(frame.win) ||
+            frame.win.maximized_horizontally ||
+            frame.win.maximized_vertically ||
+            isQuarterTiledRect(r, frame._workArea()))
+            return;
+        this.normalRect = {x: r.x, y: r.y, width, height};
+        if (this.enabled)
+            this.windowRect = {...this.normalRect};
+    }
+
+    destroy() {}
+}
+
+/** Full implementation for Shells with a usable Meta.ExternalConstraint. */
+class ConstraintFullscreenController extends FullscreenControllerBase {
+    constructor(frame) {
+        super(frame);
         this._grabBeginId = global.display.connect('grab-op-begin',
             (_display, win, op) => {
                 if (win === frame.win)
@@ -123,14 +259,6 @@ export class FullscreenController {
             });
     }
 
-    /** Whether the mode is on and the client is actually fullscreen. */
-    windowFullActive() {
-        const frame = this.frame;
-        if (!this.enabled || frame._destroyed || frame._closing)
-            return false;
-        return Boolean(frame.win?.is_fullscreen?.());
-    }
-
     /**
      * Switch "fullscreen to window" for this window. The client is not
      * unfullscreened: the mode only decides whether the fullscreen rectangle
@@ -140,8 +268,7 @@ export class FullscreenController {
      */
     setEnabled(enabled) {
         const frame = this.frame;
-        if (!supportsExternalConstraint || frame._destroyed ||
-            Boolean(enabled) === this.enabled)
+        if (frame._destroyed || Boolean(enabled) === this.enabled)
             return;
         this.enabled = Boolean(enabled);
         frame._invalidateDecision();
@@ -183,9 +310,12 @@ export class FullscreenController {
 
     registerConstraint() {
         const frame = this.frame;
-        if (!supportsExternalConstraint || this.constraint || !frame.win)
+        // Defensive: the controller is assembled only on supported Shells, and
+        // addExternalConstraint still checks the per-window method exists.
+        if (this.constraint || !frame.win)
             return;
-        const constraint = new WindowFullscreenConstraint(this);
+        const ConstraintClass = windowFullscreenConstraintClass();
+        const constraint = new ConstraintClass(this);
         if (addExternalConstraint(frame.win, constraint))
             this.constraint = constraint;
         else
@@ -214,7 +344,7 @@ export class FullscreenController {
      */
     onGrabOpBegin(op) {
         const frame = this.frame;
-        if (!supportsExternalConstraint || !frame.reserved ||
+        if (!frame.reserved ||
             frame._overlay || frame._compactMode() ||
             frame._titlebarOverlayActive() || frame._squareState())
             return;
@@ -249,55 +379,6 @@ export class FullscreenController {
         frame.win.move_resize_frame(true, rect.x, rect.y,
             rect.width, rect.height);
         frame._invalidateGeometryCache();
-    }
-
-    /** The rect the constraint enforces, clamped to the window's work area. */
-    constrainWindowRect() {
-        const frame = this.frame;
-        const source = this.windowRect ?? this.normalRect ??
-            this.defaultWindowRect();
-        const area = frame._workAreaForRect(source);
-        const minWidth = Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * frame._scale);
-        const minHeight =
-            Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * frame._scale);
-        let width = Math.max(minWidth, Math.round(source.width));
-        let height = Math.max(minHeight, Math.round(source.height));
-        if (!area) {
-            return new Mtk.Rectangle({x: Math.round(source.x),
-                y: Math.round(source.y), width, height});
-        }
-        // The reserved titlebar lies above the client and has to stay on the
-        // work area too; a compact or transparent-overlay chrome floats over
-        // the client and needs no room above it.
-        const bar = frame._compactMode() || frame._titlebarOverlayActive()
-            ? 0 : frame.height;
-        width = Math.min(width, area.width);
-        height = Math.min(height, Math.max(minHeight, area.height - bar));
-        const x = Math.min(Math.max(Math.round(source.x), area.x),
-            area.x + area.width - width);
-        const y = Math.min(Math.max(Math.round(source.y), area.y + bar),
-            area.y + area.height - height);
-        return new Mtk.Rectangle({x, y, width, height});
-    }
-
-    /** A fallback window rect for a window that never had a normal one. */
-    defaultWindowRect() {
-        const frame = this.frame;
-        const area = frame._workArea();
-        if (!area)
-            return {x: 0, y: 0, width: 800, height: 600};
-        const width = Math.max(
-            Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * frame._scale),
-            Math.round(area.width * WINDOW_FULLSCREEN_SHARE));
-        const height = Math.max(
-            Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * frame._scale),
-            Math.round(area.height * WINDOW_FULLSCREEN_SHARE));
-        return {
-            x: area.x + Math.round((area.width - width) / 2),
-            y: area.y + Math.round((area.height - height) / 2),
-            width,
-            height,
-        };
     }
 
     /**
@@ -344,41 +425,6 @@ export class FullscreenController {
             });
     }
 
-    /** Track a manual move before the client rect changes. */
-    onMove(x, y) {
-        if (this.windowFullActive() && this.windowRect) {
-            this.windowRect.x = x;
-            this.windowRect.y = y;
-            this.windowRectDirty = true;
-        }
-    }
-
-    /** Track a manual resize before the client rect changes. */
-    onResize(x, y, width, height) {
-        if (this.windowFullActive()) {
-            this.windowRect = {x, y, width, height};
-            this.windowRectDirty = true;
-        }
-    }
-
-    /**
-     * Remember the last normal rect; it is the window a later fullscreen is
-     * pinned to. A dormant CSD frame still tracks it without building a view.
-     */
-    rememberNormalRect(r, width = Math.max(1, r.width),
-        height = Math.max(1, r.height)) {
-        const frame = this.frame;
-        if (frame.win.is_fullscreen() || frame.win.minimized ||
-            isWindowMaximized(frame.win) ||
-            frame.win.maximized_horizontally ||
-            frame.win.maximized_vertically ||
-            isQuarterTiledRect(r, frame._workArea()))
-            return;
-        this.normalRect = {x: r.x, y: r.y, width, height};
-        if (this.enabled)
-            this.windowRect = {...this.normalRect};
-    }
-
     destroy() {
         const frame = this.frame;
         if (this.restoreId) {
@@ -398,4 +444,14 @@ export class FullscreenController {
             this._grabEndId = 0;
         }
     }
+}
+
+/** No-op variant for Shells without Meta.ExternalConstraintInfo.set_rect. */
+class UnsupportedFullscreenController extends FullscreenControllerBase {}
+
+/** Choose the controller implementation once at the composition point. */
+export function createFullscreenController(frame) {
+    return supportsExternalConstraint
+        ? new ConstraintFullscreenController(frame)
+        : new UnsupportedFullscreenController(frame);
 }

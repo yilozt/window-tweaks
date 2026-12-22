@@ -6,7 +6,6 @@
 // cannot replace the grabbed size with the monitor.
 
 import {beginGrabOp} from '../compat/shell.js';
-import {supportsExternalConstraint} from '../compat/window.js';
 import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
 
@@ -22,6 +21,8 @@ export class ResizeController {
     /**
      * @param {object} options
      * @param {Meta.Window} options.win the decorated window
+     * @param {boolean} [options.constraintSupported=true] whether the Shell
+     *   has a usable Meta.ExternalConstraint for clamping top-edge resizes
      * @param {() => object} options.getView live FrameView getter
      * @param {() => boolean} options.isDestroyed whether the frame is gone
      * @param {() => boolean} options.isWindowFullActive fullscreen-to-window
@@ -40,6 +41,7 @@ export class ResizeController {
      */
     constructor(options = {}) {
         this._win = options.win;
+        this._constraintSupported = options.constraintSupported ?? true;
         this._getView = options.getView ?? (() => null);
         this._isDestroyed = options.isDestroyed ?? (() => false);
         this._isWindowFullActive =
@@ -65,7 +67,7 @@ export class ResizeController {
     /** A press on one of the edge handles. */
     onResizePress(op, event, handle) {
         if (this._isWindowFullActive() ||
-            (!supportsExternalConstraint && this._needsTopResizeGuard(op)))
+            (!this._constraintSupported && this._needsTopResizeGuard(op)))
             this._startWindowResize(op, event, handle);
         else
             this._beginResize(op, event);

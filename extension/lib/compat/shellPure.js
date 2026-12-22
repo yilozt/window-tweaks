@@ -1,4 +1,5 @@
 // Pure grab argument dispatch for the Meta.Window.begin_grab_op changes.
+// Runtime: none (pure).
 
 /** Extract only the timestamp needed by the modern grab signature. */
 export function grabEventTimestamp(event) {

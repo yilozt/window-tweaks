@@ -1,5 +1,6 @@
 // The only compat module that reads the running Shell version.
-// Every other runtime compat module imports SHELL_VERSION and CAPS from here.
+// Runtime: imports Shell config (PACKAGE_VERSION). Every other runtime compat
+// module imports SHELL_VERSION and CAPS from here.
 
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 

@@ -17,6 +17,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {isQuarterTiledRect} from '../../core/geometry.js';
+import {readNativeWindowTag} from '../../compat/tags.js';
 import {isWindowMaximized} from '../../compat/window.js';
 import {CloneSourceGroup} from '../../chrome/cloneSource.js';
 import {RoundedMaskMap} from '../../chrome/decorationEffect.js';
@@ -484,11 +485,7 @@ export class CsdRounder {
     _tag(win) {
         if (this._tagLookup)
             return this._tagLookup(win);
-        try {
-            return win.get_tag?.() ?? null;
-        } catch (_e) {
-            return null;
-        }
+        return readNativeWindowTag(win);
     }
 
     _sync(record) {

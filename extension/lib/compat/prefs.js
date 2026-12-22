@@ -1,7 +1,8 @@
 // Preferences-only widget compatibility helpers.
 //
-// Kept free of Shell runtime imports so the preferences process never loads
-// the Shell version module. Adw.ButtonRow landed in libadwaita 1.6 (GNOME 47).
+// Runtime: no runtime.js and no Shell GI imports, so the preferences process
+// never loads the Shell version module. Adw.ButtonRow landed in libadwaita
+// 1.6 (GNOME 47).
 
 import Adw from 'gi://Adw';
 

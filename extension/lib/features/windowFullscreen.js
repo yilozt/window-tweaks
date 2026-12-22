@@ -3,6 +3,8 @@
 // The frame implements the mode with a Meta.ExternalConstraint (see
 // frame.js): the client stays a fullscreen toplevel, but its rectangle is
 // pinned to a normal window and the frame keeps its titlebar and corners.
+// The tracker registers this feature only when the running Shell exposes a
+// usable Meta.ExternalConstraintInfo.set_rect() (GNOME Shell 51+).
 //
 // The Shell hides the top panel whenever a monitor has a fullscreen window.
 // A window fullscreened into its own rect does not cover the monitor, so the
@@ -14,7 +16,6 @@ import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js'
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
-import {supportsExternalConstraint} from '../compat/window.js';
 import {Feature} from './feature.js';
 
 // The menu lists screenshot, hide and maximize before move; the new entry
@@ -45,8 +46,6 @@ export class WindowFullscreenFeature extends Feature {
         super.enable(ctx);
         this._frameForWindow ??= ctx?.frameForWindow ?? null;
         this._lookupFrame ??= ctx?.lookupFrame ?? this._frameForWindow;
-        if (!supportsExternalConstraint)
-            return;
         this._menuHandler = (menu, window) => this._addItem(menu, window);
         ctx?.windowMenu?.add(this._menuHandler);
         this._patchPanelVisibility();

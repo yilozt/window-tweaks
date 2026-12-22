@@ -3,4 +3,4 @@
 // layer falls back to the default blue on GNOME 46 where the accent API is
 // missing.
 
-export {systemAccent} from '../compat/ui.js';
+export {systemAccent} from '../compat/theme.js';

@@ -13,7 +13,7 @@
 // (session mode, Shell shutdown, another extension's rebase) leaves the
 // proxy alive instead of silently killing clients.
 
-import {boxLayout} from '../../compat/ui.js';
+import {boxLayout} from '../../compat/layout.js';
 import {_} from '../../infra/i18n.js';
 import {debugLog} from '../../infra/log.js';
 import Clutter from 'gi://Clutter';

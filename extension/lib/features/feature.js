@@ -9,6 +9,7 @@
 // Features are registered in order and disabled in reverse order.
 
 import {DEFAULT_CORNER_RADIUS} from '../core/defaults.js';
+import {readNativeWindowTag} from '../compat/tags.js';
 
 export class Feature {
     static id = '';
@@ -90,13 +91,8 @@ export class TrackerContext {
         this.frameForWindow = frameForWindow;
         this.lookupFrame = lookupFrame;
         this.frameForClientActor = frameForClientActor;
-        this.tagForWindow = tagForWindow ?? (win => {
-            try {
-                return win?.get_tag?.() ?? null;
-            } catch (_e) {
-                return null;
-            }
-        });
+        this.tagForWindow = tagForWindow ??
+            (win => readNativeWindowTag(win));
         // A disable confirmation action handed from DisableGuardFeature to
         // ProxySessionFeature: {stopProxy, relaunch} or null.
         this.pendingDisable = null;

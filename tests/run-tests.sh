@@ -112,6 +112,7 @@ run_fast() {
     run_step "pure geometry tests" run_gjs "$HERE/test-geometry.gjs"
     run_step "pure mode tests" run_gjs "$HERE/test-modes.gjs"
     run_step "pure compatibility tests" run_gjs "$HERE/test-compat.gjs"
+    run_step "compat dependency boundaries" "$HERE/check-boundaries.sh"
     run_step "colour derivation checks" run_gjs "$HERE/check-colors.gjs"
     run_step "installer layout checks" "$HERE/check-install.sh"
 
@@ -233,6 +234,7 @@ case "$MODE" in
         echo "  test-geometry.gjs"
         echo "  test-modes.gjs"
         echo "  test-compat.gjs"
+        echo "  check-boundaries.sh"
         echo "  check-colors.gjs"
         echo "  check-install.sh"
         echo "  bash -n, shellcheck, python3 -m compileall"

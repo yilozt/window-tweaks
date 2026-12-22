@@ -20,8 +20,10 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
     from './core/defaults.js';
 import {TAG_SSD} from './core/tags.js';
-import {WindowTagSource} from './compat/tags.js';
-import {connectThemeSignals, disconnectThemeSignals} from './compat/ui.js';
+import {connectThemeSignals, disconnectThemeSignals}
+    from './compat/theme.js';
+import {supportsExternalConstraint} from './compat/window.js';
+import {createWindowTagSource} from './features/proxyTags/index.js';
 import {Frame} from './frame.js';
 import {TrackerContext} from './features/feature.js';
 import {StyleWatcherFeature} from './features/styleWatcher.js';
@@ -46,12 +48,15 @@ const POLL_MS = 1000;
 const FALLBACK_SYNC_TICKS = 5;
 const TAG_TIMEOUT_US = 5_000_000;
 const RULE_CHROME_MODES = new Set(['always', 'border', 'sliding', 'capsule']);
+// Fullscreen to Window is only registered when the runtime exposes a usable
+// Meta.ExternalConstraint rectangle setter; unsupported Shells skip both its
+// menu entry and its panel-visibility hook.
 const FEATURE_CLASSES = [
     StyleWatcherFeature,
     WindowListFeature,
     LaunchRouteFeature,
     WindowMenuFeature,
-    WindowFullscreenFeature,
+    ...(supportsExternalConstraint ? [WindowFullscreenFeature] : []),
     WindowSettingsFeature,
     DisableGuardFeature,
     ProxySessionFeature,
@@ -276,7 +281,7 @@ export class FrameTracker {
         this._sessionLocked = Boolean(Main.sessionMode.isLocked);
         this._syncDebugLogging();
         this._layout = this._readLayout();
-        this._tagSource = new WindowTagSource({
+        this._tagSource = createWindowTagSource({
             onChange: changed => this._applyTagChanges(changed),
         });
         this._tagSource.enable();

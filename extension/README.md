@@ -2,6 +2,8 @@
 
 The `window-tweaks@yilozt` GNOME Shell extension adds server-side decorations and rounded corners to windows, adapting automatically to the system theme. It supports GNOME Shell 46–51; Fullscreen to Window requires the `Meta.ExternalConstraintInfo.set_rect` API in GNOME Shell 51+, and the other features remain available on 46–50 through the compatibility layer.
 
+The compatibility layer in `extension/lib/compat/` owns only the version/capability table, thin Shell API adapters and pure mapping helpers. Stateful or I/O-heavy fallbacks live in their owning layer: legacy cursor simulation in `lib/behavior/legacyCursor.js`, the GNOME 46–48 proxy tag channel in `lib/features/proxyTags/` with pure parsing/matching in `lib/core/tagMatcher.js`. Capability decisions are resolved once at assembly: the tracker and frame choose the constraint or no-op fullscreen implementation, `ResizeController` receives `constraintSupported`, and the tag source factory selects native `Meta.Window.get_tag()` (49+) or proxy matching (46–48). See [`../docs/compatibility.md`](../docs/compatibility.md) for the module boundaries and capability policy.
+
 ## Settings
 
 The schema is `org.gnome.shell.extensions.window-tweaks`:

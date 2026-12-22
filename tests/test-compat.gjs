@@ -1,4 +1,5 @@
-// Standalone pure-logic tests for lib/compat/ helpers.
+// Standalone pure-logic tests for the compatibility helpers, the tag matcher
+// and the shader declaration sources.
 //
 // Run with: gjs -m tests/test-compat.gjs
 // No GNOME Shell, GI module, display or Shell config is touched.
@@ -16,6 +17,7 @@ import {
     rewriteUniformDeclarations,
     scalarUniformUploads,
     uniformComponentNames,
+    validateUniformDeclarations,
 } from '../extension/lib/compat/renderPure.js';
 import {
     buildGrabOpArgs,
@@ -24,15 +26,24 @@ import {
 } from '../extension/lib/compat/shellPure.js';
 import {
     legacyCursorNameCandidates,
-    mapBoxLayoutProps,
     normalizeCursorKey,
-} from '../extension/lib/compat/uiPure.js';
+} from '../extension/lib/compat/cursorPure.js';
+import {mapBoxLayoutProps} from '../extension/lib/compat/layoutPure.js';
+import {DECORATION_SHADER} from '../extension/lib/chrome/decorationShader.js';
+import {
+    MAX_SHADOW_LAYERS,
+    WINDOW_CHROME_SHADERS,
+} from '../extension/lib/chrome/windowChromeShader.js';
+import {
+    TOP_STRIP_COLUMN_SHADER,
+    TOP_STRIP_GRID_SHADER,
+} from '../extension/lib/color/topStripShader.js';
 import {
     ProxyTagCache,
     matchProxyTags,
     parseProxyTagDocument,
     parseProxyTagFrame,
-} from '../extension/lib/compat/tagsPure.js';
+} from '../extension/lib/core/tagMatcher.js';
 
 let checks = 0;
 
@@ -51,6 +62,18 @@ function checkArray(actual, expected, label) {
     assert(Array.isArray(actual) && actual.length === expected.length &&
         actual.every((value, index) => Object.is(value, expected[index])),
     `${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+
+function throws(fn, pattern, label) {
+    checks++;
+    try {
+        fn();
+    } catch (e) {
+        if (pattern.test(String(e)))
+            return;
+        throw new Error(`FAIL: ${label}: unexpected error ${e}`);
+    }
+    throw new Error(`FAIL: ${label}: expected an error`);
 }
 
 // Version parsing uses numeric segments, not floating point.
@@ -191,6 +214,120 @@ float helper(vec2 p) {
     check(forceScalarUniforms('true'), false, 'force scalar env true');
     check(forceScalarUniforms(''), false, 'force scalar env empty');
     check(forceScalarUniforms(null), false, 'force scalar env missing');
+}
+
+
+// Unsupported or duplicated uniform declarations fail loudly.
+{
+    throws(() => rewriteUniformDeclarations('uniform mat4 transform;',
+        {scalar: true}), /unsupported shader uniform declaration/,
+    'mat4 declaration rejected');
+    throws(() => rewriteUniformDeclarations('uniform vec2 a, b;',
+        {scalar: true}), /unsupported shader uniform declaration/,
+    'multiple declarators rejected');
+    throws(() => rewriteUniformDeclarations(
+        'uniform vec2 a;\nuniform float a;', {scalar: true}),
+    /duplicate shader uniform declaration/, 'duplicate uniform rejected');
+    throws(() => validateUniformDeclarations('uniform vec4 missing;',
+        new Map()), /not parsed into the layout/,
+    'missing layout entry rejected');
+    check(validateUniformDeclarations('uniform vec4 present;',
+        new Map([['present', {size: 4}]])), 1,
+    'validation counts parsed uniforms');
+}
+
+// Every real shader source rewrites all uniforms into matching components.
+{
+    const checkShaderSource = (label, source, expected) => {
+        const scalar = rewriteUniformDeclarations(source.declarations,
+            {scalar: true});
+        const direct = rewriteUniformDeclarations(source.declarations,
+            {scalar: false});
+        check(validateUniformDeclarations(source.declarations, scalar.layout),
+            expected.length, `${label} scalar uniform count`);
+        checkArray([...scalar.layout.keys()].sort(),
+            expected.map(([name]) => name).sort(), `${label} uniform names`);
+        assert(typeof source.code === 'string' && source.code.length > 0,
+            `${label} code present`);
+        for (const [name, size] of expected) {
+            const entry = scalar.layout.get(name);
+            check(entry.size, size, `${label} ${name} size`);
+            checkArray(entry.components, uniformComponentNames(name, size),
+                `${label} ${name} components`);
+            if (size > 1) {
+                check(entry.scalar, true, `${label} ${name} scalar flag`);
+                for (const component of entry.components) {
+                    assert(scalar.declarations.includes(
+                        `uniform float ${component};`),
+                    `${label} ${name} scalar ${component}`);
+                }
+                assert(scalar.declarations.includes(
+                    `#define ${name} vec${size}(${entry.components.join(', ')})`),
+                `${label} ${name} macro`);
+                const values = Array.from({length: size},
+                    (_, index) => index + 1);
+                const uploads = scalarUniformUploads(scalar.layout, name,
+                    values);
+                checkArray(uploads.map(item => item.name), entry.components,
+                    `${label} ${name} upload components`);
+                checkArray(uploads.map(item => item.value), values,
+                    `${label} ${name} upload values`);
+            } else {
+                check(entry.scalar, false, `${label} ${name} scalar flag`);
+                assert(scalar.declarations.includes(
+                    `uniform float ${name};`),
+                `${label} ${name} scalar kept`);
+            }
+        }
+        check(validateUniformDeclarations(source.declarations, direct.layout),
+            expected.length, `${label} direct uniform count`);
+        check(direct.declarations, source.declarations,
+            `${label} direct unchanged`);
+        for (const [name, size] of expected) {
+            const entry = direct.layout.get(name);
+            check(entry.size, size, `${label} direct ${name} size`);
+            check(entry.scalar, false, `${label} direct ${name} scalar flag`);
+            checkArray(entry.components, [name],
+                `${label} direct ${name} components`);
+        }
+    };
+
+    checkShaderSource('decoration shader', DECORATION_SHADER, [
+        ['actorSize', 2],
+        ['windowOffset', 2],
+        ['windowSize', 2],
+        ['radii', 4],
+        ['fboMap', 4],
+        ['texelScale', 1],
+    ]);
+    checkShaderSource('top strip column shader', TOP_STRIP_COLUMN_SHADER, [
+        ['sourceSize', 2],
+        ['outputSize', 2],
+    ]);
+    checkShaderSource('top strip grid shader', TOP_STRIP_GRID_SHADER, [
+        ['sourceSize', 2],
+        ['trimRect', 4],
+        ['gridSize', 2],
+    ]);
+    for (let count = 0; count <= MAX_SHADOW_LAYERS; count++) {
+        const expected = [
+            ['actorSize', 2],
+            ['windowOffset', 2],
+            ['windowSize', 2],
+            ['radii', 4],
+            ['texelScale', 1],
+            ['paintOpacity', 1],
+            ['shadowOpacity', 1],
+            ['outlineColor', 4],
+            ['outlineWidth', 1],
+        ];
+        for (let i = 0; i < count; i++) {
+            expected.push([`shadowShape${i}`, 4]);
+            expected.push([`shadowColor${i}`, 4]);
+        }
+        checkShaderSource(`window chrome shader[${count}]`,
+            WINDOW_CHROME_SHADERS[count], expected);
+    }
 }
 
 // Multi-instance shadow uniforms keep distinct names per layer.

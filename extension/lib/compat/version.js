@@ -1,5 +1,6 @@
 // Shell version parsing and the capability table shared by the compat layer.
-// Pure logic only: no GI or Shell imports, so tests can load it in plain gjs.
+// Runtime: none (pure). No GI or Shell imports, so tests can load it in plain
+// gjs.
 
 const VERSION_RE = /^(\d+(?:\.\d+)*)/;
 

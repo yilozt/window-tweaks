@@ -15,7 +15,9 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {ColorSampler} from './behavior/colorSampler.js';
-import {isWindowMaximized} from './compat/window.js';
+import {readNativeWindowTag} from './compat/tags.js';
+import {isWindowMaximized, supportsExternalConstraint}
+    from './compat/window.js';
 import {DragController} from './behavior/dragController.js';
 import {HoverController} from './behavior/hoverController.js';
 import {ResizeController} from './behavior/resizeController.js';
@@ -24,7 +26,7 @@ import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
     from './core/defaults.js';
 import {DecorationLayers} from './frame/layers.js';
 import {createModeContext} from './frame/modeContext.js';
-import {FullscreenController, WINDOW_FULLSCREEN_MIN_HEIGHT,
+import {createFullscreenController, WINDOW_FULLSCREEN_MIN_HEIGHT,
     WINDOW_FULLSCREEN_MIN_WIDTH} from './frame/fullscreen.js';
 import {computeFrameDecision, isQuarterTiledRect, normalizeChromeMode}
     from './core/geometry.js';
@@ -99,7 +101,7 @@ export class Frame {
         this._mode = getMode(this._chromeMode).create(this._modeCtx);
         this._baseHeight = options.height ?? DEFAULT_TITLEBAR_HEIGHT;
         this._scale = this._monitorScale();
-        this.height = Math.round(this._logicalBarHeight() * this._scale);
+        this.height = Math.round(this._logicalBarHeight());
         this._settingsRadius = options.radius ?? CORNER_RADIUS;
         this._showIcon = options.showIcon ?? true;
         this._showTitle = options.showTitle ?? true;
@@ -117,8 +119,10 @@ export class Frame {
         this._contrastBackdropShadow = null;
         this._themeMode = null;
         // "Fullscreen to Window" controller owns the mode flag, pinned rect,
-        // remembered normal rect, grab handlers and external constraint.
-        this._fullscreen = new FullscreenController(this);
+        // remembered normal rect, grab handlers and external constraint. The
+        // capability is resolved once here: unsupported Shells get a no-op
+        // controller that still tracks the geometry for drag restore.
+        this._fullscreen = createFullscreenController(this);
         this._overlayTitlebar = false;
         this._clientVisibleId = 0;
         this._damagedId = 0;
@@ -168,7 +172,6 @@ export class Frame {
             isTitlebarOverlayActive: () =>
                 this._currentDecision().titlebarOverlayActive,
             isTitlebarHidden: () => this._currentDecision().titlebarHidden,
-            getScale: () => this._scale,
             animationsEnabled: () => this._animationsEnabled(),
             relayout: force => {
                 if (this._destroyed)
@@ -192,7 +195,6 @@ export class Frame {
             isTitlebarOverlayActive: () => this._titlebarOverlayActive(),
             isQuarterTiled: () => this._decision(true).quarterTiled,
             getRestoreRect: () => this._fullscreen.constrainWindowRect(),
-            getScale: () => this._scale,
             getHeight: () => this.height,
             monitorAt: (x, y) => this._monitorAt(x, y),
             monitor: () => this._monitor(),
@@ -207,11 +209,11 @@ export class Frame {
         });
         this._resizeController = new ResizeController({
             win,
+            constraintSupported: supportsExternalConstraint,
             getView: () => this._view,
             isDestroyed: () => this._destroyed,
             isWindowFullActive: () => this._windowFullActive(),
             getWindowRect: () => this._fullscreen.windowRect,
-            getScale: () => this._scale,
             isCompactMode: () => this._compactMode(),
             isOverlay: () => this._overlay,
             isTitlebarOverlayActive: () => this._titlebarOverlayActive(),
@@ -221,8 +223,8 @@ export class Frame {
                 this._resizeFrame(x, y, width, height),
             workAreaForRect: rect => this._workAreaForRect(rect),
             getMinSize: () => ({
-                width: Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * this._scale),
-                height: Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * this._scale),
+                width: WINDOW_FULLSCREEN_MIN_WIDTH,
+                height: WINDOW_FULLSCREEN_MIN_HEIGHT,
             }),
         });
 
@@ -339,7 +341,7 @@ export class Frame {
 
         debugLog(`[window-tweaks] ${this._chromeOnly ? 'csd frame' : 'decorate'} ` +
             `${win.get_id()} ` +
-            `"${this._title()}" tag=${win.get_tag?.() ?? TAG_SSD} ` +
+            `"${this._title()}" tag=${readNativeWindowTag(win) ?? TAG_SSD} ` +
             `dialog=${this._isDialog} ` +
             `chrome=${this._chromeMode} scale=${this._scale} bar=${this.height}`);
     }
@@ -833,8 +835,7 @@ export class Frame {
         }
         let heightChanged = false;
         if (height !== undefined && height !== this._baseHeight) {
-            const newHeight = Math.round(
-                this._logicalBarHeight(height) * this._scale);
+            const newHeight = Math.round(this._logicalBarHeight(height));
             const delta = newHeight - this.height;
             debugLog(`[window-tweaks] height ${this.win.get_id()} ` +
                 `${this._baseHeight} -> ${height} delta=${delta}`);
@@ -1200,8 +1201,8 @@ export class Frame {
 
     _borderWidth() {
         const width = Number(this._themeStyle?.outlineWidth ?? BORDER_WIDTH);
-        return Math.max(1, Math.round((Number.isFinite(width) ? width
-            : BORDER_WIDTH) * this._scale));
+        return Math.max(1, Math.round(Number.isFinite(width)
+            ? width : BORDER_WIDTH));
     }
 
     /**
@@ -1230,7 +1231,7 @@ export class Frame {
         const viewTitlebar = view?.titlebar;
         if (view)
             this._mode.build(this._modeCtx);
-        const newHeight = Math.round(this._logicalBarHeight() * this._scale);
+        const newHeight = Math.round(this._logicalBarHeight());
         const deltaHeight = newHeight - oldHeight;
         this.height = newHeight;
         this._invalidateDecision();
@@ -1309,8 +1310,7 @@ export class Frame {
         if (height !== undefined && height !== this._baseHeight) {
             // Reserved mode moved the client down by the old height; move it
             // by the difference so the strip stays exact.
-            const newHeight = Math.round(
-                this._logicalBarHeight(height) * this._scale);
+            const newHeight = Math.round(this._logicalBarHeight(height));
             const delta = newHeight - this.height;
             debugLog(`[window-tweaks] height ${this.win.get_id()} ` +
                 `${this._baseHeight} -> ${height} delta=${delta}`);
@@ -1769,34 +1769,20 @@ export class Frame {
 
         this._rememberNormalRect(r, width, height);
 
-        // The titlebar height is configured in logical pixels; the stage is in
-        // device pixels, so a fractional monitor scale changes both the bar and
-        // the reserved strip.
         const scale = this._monitorScale();
-        let scaleChanged = false;
         if (scale !== this._scale) {
-            scaleChanged = true;
             const oldScale = this._scale;
             this._scale = scale;
-            const newHeight = Math.round(
-                this._logicalBarHeight() * scale);
-            const delta = newHeight - this.height;
-            this.height = newHeight;
-            this._invalidateDecision();
+            // Actor coordinates and window rectangles are logical pixels.
+            // The monitor scale only selects icon density and antialiases
+            // effects, so the bar keeps its logical height.
             debugLog(`[window-tweaks] scale ${this.win.get_id()} ` +
                 `${oldScale} -> ${scale} bar=${this.height}`);
-            if (this._barAbove()) {
-                const current = this._frameRect();
-                // A drag across monitors keeps the grabbed point on the bar;
-                // without this the next motion would undo the strip move.
-                this._dragController.adjustWinY(delta);
-                this._moveFrame(current.x, current.y + delta);
-            }
         }
 
         let decision = this._decision();
         const overlay = decision.overlayMode;
-        if (!scaleChanged && this._lastLayout != null &&
+        if (this._lastLayout != null &&
             overlay === this._overlay) {
             const buffer = this._bufferRect();
             if (this._layoutInputSignature({rect: r, width, height,

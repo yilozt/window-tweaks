@@ -734,11 +734,9 @@ export function computeChromeStyle({baseCss = null, userCss = null,
 
     const windowMap = propertyMap(windowTree.window);
     const backdropWindowMap = propertyMap(windowBackdropTree.window);
-    // The frame uses the corner-radius setting over libadwaita's fallback,
-    // but an explicit value in the user's gtk.css still outranks the setting.
-    // Keep track of which layer supplied the radius so frames can apply that
-    // precedence without confusing libadwaita's own window.csd radius for a
-    // user override.
+    // Track whether the window radius came from the user's gtk.css rather
+    // than the libadwaita base, so callers can distinguish an explicit theme
+    // radius from the installed stylesheet's default.
     const radiusNames = [
         '--window-radius',
         'border-radius',

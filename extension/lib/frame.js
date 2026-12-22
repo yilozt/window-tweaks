@@ -103,6 +103,7 @@ export class Frame {
         this._scale = this._monitorScale();
         this.height = Math.round(this._logicalBarHeight());
         this._settingsRadius = options.radius ?? CORNER_RADIUS;
+        this._radiusOverride = Boolean(options.radiusOverride);
         this._showIcon = options.showIcon ?? true;
         this._showTitle = options.showTitle ?? true;
         this._radius = this._settingsRadius;
@@ -742,19 +743,19 @@ export class Frame {
         this._styleVersion++;
         this._themeStyle = mergeChromeStyles(this._baseStyle, this._userStyle);
         const theme = this._themeStyle;
-        // Precedence: explicit user gtk.css radius, explicit corner-radius
-        // setting, libadwaita fallback, then schema default. `_settingsRadius`
-        // already resolves the setting/libadwaita/default layers in
-        // TrackerContext.effectiveRadius().
-        const userRadius = Boolean(theme?.radiusFromUser) ||
-            Boolean(this._baseStyle);
-        const radius = userRadius && theme?.radius !== null &&
-            theme?.radius !== undefined
-            ? theme.radius : this._settingsRadius;
+        // Precedence: explicit corner-radius setting, theme/user gtk.css
+        // radius, installed libadwaita, then schema default. An inherited
+        // setting follows the CSS radius (including its per-corner values);
+        // a custom setting overrides it for all four corners.
+        const themeRadius = theme?.radius !== null &&
+            theme?.radius !== undefined ? theme.radius : null;
+        const radius = this._radiusOverride
+            ? this._settingsRadius
+            : (themeRadius ?? this._settingsRadius);
         this._radius = Math.min(Math.max(radius, 0), 64);
-        const radii = userRadius && theme?.radii
-            ? theme.radii
-            : [this._radius, this._radius, this._radius, this._radius];
+        const radii = this._radiusOverride || !theme?.radii
+            ? [this._radius, this._radius, this._radius, this._radius]
+            : theme.radii;
         this._radii = radii.map(value => Math.min(Math.max(value, 0), 64));
 
         // libadwaita gives message dialogs a lighter shadow of their own.
@@ -819,9 +820,14 @@ export class Frame {
             this._userStyle = userStyle;
             styleDirty = true;
         }
-        const {height, radius, showIcon, showTitle} = settings;
+        const {height, radius, radiusOverride, showIcon, showTitle} = settings;
         if (radius !== undefined && radius !== this._settingsRadius) {
             this._settingsRadius = radius;
+            styleDirty = true;
+        }
+        if (radiusOverride !== undefined &&
+            radiusOverride !== this._radiusOverride) {
+            this._radiusOverride = Boolean(radiusOverride);
             styleDirty = true;
         }
         let barContentChanged = false;
@@ -1282,15 +1288,21 @@ export class Frame {
             `${this._chromeMode} reserved=${this.reserved}`);
     }
 
-    setSettings({height, radius, showIcon, showTitle, chromeMode, autoColors}) {
+    setSettings({height, radius, radiusOverride, showIcon, showTitle,
+        chromeMode, autoColors}) {
         if (this._destroyed)
             return;
         if (chromeMode !== undefined && chromeMode !== this._chromeMode)
             this._setChromeMode(chromeMode);
         if (autoColors !== undefined && autoColors !== this._autoColors)
             this._setAutoColors(autoColors);
-        if (radius !== undefined && radius !== this._settingsRadius) {
-            this._settingsRadius = radius;
+        const nextOverride = radiusOverride === undefined
+            ? this._radiusOverride : Boolean(radiusOverride);
+        if ((radius !== undefined && radius !== this._settingsRadius) ||
+            nextOverride !== this._radiusOverride) {
+            if (radius !== undefined)
+                this._settingsRadius = radius;
+            this._radiusOverride = nextOverride;
             this.applyUserStyle(this._userStyle);
         }
         let barContentChanged = false;

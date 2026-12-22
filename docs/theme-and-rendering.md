@@ -17,8 +17,8 @@ re-lays every open frame without restarting the Shell.
 
 Precedence is:
 
-1. explicit user `gtk.css` values;
-2. an explicit corner-radius setting override;
+1. an explicit corner-radius setting override;
+2. explicit user `gtk.css`/theme values;
 3. installed libadwaita values;
 4. schema defaults.
 

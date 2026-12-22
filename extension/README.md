@@ -12,7 +12,7 @@ The schema is `org.gnome.shell.extensions.window-tweaks`:
 | --- | --- | --- |
 | `chrome-mode` | `always` | `always`, `border`, `sliding`, `capsule` or `hover-transparent` |
 | `titlebar-height` | `37` | Titlebar height in logical pixels; follows the theme until changed |
-| `corner-radius` | `15` | Corner radius fallback when the theme does not define one |
+| `corner-radius` | `15` | Explicit window corner radius override; follows the theme radius when unset |
 | `show-icon` | `true` | Show the window icon |
 | `show-title` | `true` | Show the window title |
 | `auto-colors` | `false` | Tint the titlebar from the window's top edge |

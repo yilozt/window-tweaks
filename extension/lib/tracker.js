@@ -86,6 +86,7 @@ export class FrameTracker {
             chromeMode: 'always',
             height: DEFAULT_TITLEBAR_HEIGHT,
             radius: DEFAULT_CORNER_RADIUS,
+            radiusOverride: false,
             showIcon: true,
             showTitle: true,
             autoColors: false,
@@ -186,6 +187,7 @@ export class FrameTracker {
                 : 'always',
             height: this._context.effectiveHeight(),
             radius: this._context.effectiveRadius(),
+            radiusOverride: this._context.hasRadiusOverride(),
             showIcon: this._settings.get_boolean('show-icon'),
             showTitle: this._settings.get_boolean('show-title'),
             autoColors: this._settings.get_boolean('auto-colors'),
@@ -256,6 +258,7 @@ export class FrameTracker {
             frame.setSettings({
                 height: this._config.height,
                 radius: this._config.radius,
+                radiusOverride: this._config.radiusOverride,
                 showIcon: this._config.showIcon,
                 showTitle: this._config.showTitle,
                 autoColors: false,
@@ -309,6 +312,7 @@ export class FrameTracker {
             this._context.register(new FeatureClass());
         this._context.enable();
         this._config.radius = this._context.effectiveRadius();
+        this._config.radiusOverride = this._context.hasRadiusOverride();
         this._context.config = this._config;
 
         const monitorManager = global.backend.get_monitor_manager();

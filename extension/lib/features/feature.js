@@ -194,13 +194,19 @@ export class TrackerContext {
         return this.userStyle?.metrics?.titlebarHeight ?? setting;
     }
 
+    /** Whether the user set an explicit window corner-radius override. */
+    hasRadiusOverride() {
+        return Boolean(this.settings &&
+            this.settings.get_user_value('corner-radius') !== null);
+    }
+
     effectiveRadius() {
         if (!this.settings)
             return this.config.radius ?? DEFAULT_CORNER_RADIUS;
-        // An explicit user value wins; otherwise follow libadwaita.
-        if (this.settings.get_user_value('corner-radius') !== null)
+        // An explicit user value wins; otherwise follow the theme.
+        if (this.hasRadiusOverride())
             return this.settings.get_int('corner-radius');
-        return this.systemStyle?.radius ??
+        return this.userStyle?.radius ?? this.systemStyle?.radius ??
             this.settings.get_int('corner-radius');
     }
 }

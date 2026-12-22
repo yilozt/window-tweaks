@@ -82,8 +82,8 @@ NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 check 're-decorating reserves the strip again' \
     "$([ "$NEW_Y" = "$BASE_Y" ] && echo 1 || echo 0)" "y=$NEW_Y"
 
-# The corner-radius setting overrides the libadwaita fallback, while an
-# explicit radius in the user's gtk.css still wins over the setting.
+# The corner-radius setting overrides the theme CSS radius, and resetting it
+# falls back to the gtk.css radius.
 cp "$GTK_CSS" "$GTK_CSS.radius"
 python3 - "$GTK_CSS" <<'PY_RADIUS'
 import sys
@@ -111,15 +111,22 @@ check 'the corner radius setting reaches the window' \
     "radii=${CUSTOM_RADII:-none} titlebar=${CUSTOM_TITLE:-none}"
 mv "$GTK_CSS.radius" "$GTK_CSS"
 sleep 0.9
+OVERRIDE_RADII=$(field 'next(("|".join(str(round(float(x))) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-default"), "")')
+OVERRIDE_TITLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+check 'a custom corner radius setting overrides the gtk.css radius' \
+    "$([ "$OVERRIDE_RADII" = '0|0|26|26' ] &&
+        printf '%s' "$OVERRIDE_TITLE" | grep -qF 'border-radius: 26px 26px 0 0' &&
+        echo 1 || echo 0)" \
+    "radii=${OVERRIDE_RADII:-none} titlebar=${OVERRIDE_TITLE:-none}"
+"${GSETTINGS[@]}" reset org.gnome.shell.extensions.window-tweaks corner-radius
+sleep 0.9
 CSS_RADII=$(field 'next(("|".join(str(round(float(x))) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-default"), "")')
 CSS_TITLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
-check 'an explicit gtk.css radius wins over the corner radius setting' \
+check 'resetting the corner radius returns to the gtk.css radius' \
     "$([ "$CSS_RADII" = '0|0|16|20' ] &&
         printf '%s' "$CSS_TITLE" | grep -qF 'border-radius: 4px 6px 0 0' &&
         echo 1 || echo 0)" \
     "radii=${CSS_RADII:-none} titlebar=${CSS_TITLE:-none}"
-"${GSETTINGS[@]}" reset org.gnome.shell.extensions.window-tweaks corner-radius
-sleep 0.5
 
 echo "== decoration layout =="
 MARK=$(wc -l < "$LOG")

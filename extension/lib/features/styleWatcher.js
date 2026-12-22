@@ -259,7 +259,8 @@ export class StyleWatcherFeature extends Feature {
         this._watchStyleFiles();
         const settings = {
             height: ctx.effectiveHeight(),
-            radius: ctx.config.radius,
+            radius: ctx.effectiveRadius(),
+            radiusOverride: ctx.hasRadiusOverride(),
         };
         for (const frame of ctx.frames.values()) {
             frame.applyStyleUpdate({

@@ -24,7 +24,7 @@
       <default>15</default>
       <range min="0" max="32"/>
       <summary>Window corner radius</summary>
-      <description>Used when ~/.config/gtk-4.0/gtk.css does not set --window-radius.</description>
+      <description>Overrides the theme and ~/.config/gtk-4.0/gtk.css corner radius when explicitly set; when unset the theme radius is followed.</description>
     </key>
     <key name="show-icon" type="b">
       <default>true</default>

@@ -317,12 +317,13 @@ fn json_string(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::{
-        io::{BufRead, BufReader},
-        os::fd::IntoRawFd,
-        os::unix::net::UnixStream,
-        time::Duration,
+    use {
+        super::*,
+        std::{
+            io::{BufRead, BufReader},
+            os::{fd::IntoRawFd, unix::net::UnixStream},
+            time::Duration,
+        },
     };
 
     fn entry() -> Entry {

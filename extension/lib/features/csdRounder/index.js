@@ -55,6 +55,14 @@ export class CsdRounderFeature extends Feature {
         return rounder.applySettings({enabled, themeShadow, cornerRadius: radius});
     }
 
+    onWindowAdded(win, _frame) {
+        this._rounder?.watchWindow(win);
+    }
+
+    onWindowRemoved(win, _frame) {
+        this._rounder?.forgetWindow(win);
+    }
+
     onSettingsChanged(_config) {
         const changed = this._syncSettings();
         // Unchanged controls still re-evaluate windows after any settings

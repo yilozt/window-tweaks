@@ -132,7 +132,6 @@ export class CsdRounder {
         this._shadowLookCache = new Map();
         this._modeLookup = null;
         this._tagLookup = null;
-        this._signals = [];
         this._extensionsSignal = 0;
         this._rwcEnabled = false;
         this._rwcKnown = false;
@@ -140,31 +139,17 @@ export class CsdRounder {
         this._destroyed = false;
     }
 
+    /**
+     * Start extension-state tracking. Window discovery and monitor/restack
+     * events come from FrameTracker through CsdRounderFeature, so the rounder
+     * does not keep a second window registry lifecycle.
+     */
     enable() {
-        this._signals = [
-            [global.display, global.display.connect('window-created',
-                (_display, win) => this._watch(win))],
-            [global.display, global.display.connect('restacked',
-                () => this._restackAll())],
-            [global.backend.get_monitor_manager(),
-                global.backend.get_monitor_manager().connect(
-                    'monitors-changed', () => this._syncAll())],
-        ];
         this._watchExtensions();
-        for (const win of global.display.list_all_windows())
-            this._watch(win);
     }
 
     destroy() {
         this._destroyed = true;
-        for (const [obj, id] of this._signals) {
-            try {
-                obj.disconnect(id);
-            } catch (_e) {
-                // already gone
-            }
-        }
-        this._signals = [];
         if (this._extensionsSignal) {
             try {
                 Gio.DBus.session.signal_unsubscribe(this._extensionsSignal);
@@ -174,7 +159,7 @@ export class CsdRounder {
             this._extensionsSignal = 0;
         }
         for (const win of [...this._windows.keys()])
-            this._forget(win);
+            this.forgetWindow(win);
         this._windows.clear();
         this._toolkits.clear();
         this._shadowLookCache.clear();
@@ -303,7 +288,8 @@ export class CsdRounder {
         return look;
     }
 
-    _watch(win) {
+    /** Begin tracking one window reported by the tracker lifecycle. */
+    watchWindow(win) {
         if (this._destroyed || this._windows.has(win))
             return;
         if (!ROUNDABLE_TYPES.has(win.get_window_type()) ||
@@ -336,7 +322,7 @@ export class CsdRounder {
             'notify::maximized-vertically', () => this._sync(record),
             'notify::fullscreen', () => this._sync(record),
             'notify::minimized', () => this._sync(record),
-            'unmanaged', () => this._forget(win),
+            'unmanaged', () => this.forgetWindow(win),
             this);
         actor.connectObject(
             'notify::size', () => this._sync(record),
@@ -349,7 +335,8 @@ export class CsdRounder {
         this._probeToolkit(win, record);
     }
 
-    _forget(win) {
+    /** Stop tracking a window the tracker forgot or that closed. */
+    forgetWindow(win) {
         const record = this._windows.get(win);
         if (!record)
             return;
@@ -635,10 +622,6 @@ export class CsdRounder {
     _syncAll() {
         for (const record of this._windows.values())
             this._sync(record);
-    }
-
-    _restackAll() {
-        this.restackAll();
     }
 
     /**

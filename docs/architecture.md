@@ -108,7 +108,9 @@ disable. The rest of the extension is split into explicit layers:
   `windowMenu.js` owns the single Shell window-menu patch; features contribute
   entries through its `windowMenu` service instead of patching the menu
   themselves. `features/contracts.js` holds the pure service registry, theme
-  state and disable-handoff contracts.
+  state and disable-handoff contracts. The CSD rounder follows the tracker's
+  window-added/removed/sync/restack events instead of keeping a second global
+  window-created lifecycle.
 - `lib/prefs/` contains the preferences application: window construction,
   previews, rule editor, CSS and shared constants. It is only imported by
   `prefs.js` and prefs tests, never by the Shell extension runtime.

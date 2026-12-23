@@ -205,6 +205,9 @@ def cmd_drag(pid, label):
     before = snapshot(pid)
     hook("StartFrameProbe")
     hook("DragWindow", "probe-default", 120, 30, 60, 16)
+    # DragWindow returns before the async motion completes on GNOME 46/48;
+    # wait for the scheduled sequence (60 steps * 16ms + margins).
+    time.sleep(2.0)
     frame = hook_json("StopFrameProbe")
     after = snapshot(pid)
     row = delta(before, after, label, "drag")

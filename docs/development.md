@@ -13,7 +13,8 @@ Test output, screenshots, Shell logs and proxy logs stay under
 - `scripts/install.sh` installs or uninstalls the extension and bundled proxy.
 - `tests/` holds the test runners, shared test libraries under `tests/lib/`,
   scenario cases under `tests/cases/`, the private test-shell harness, checks
-  and test clients. `tests/clients/` carries the GTK and Qt test windows.
+  and test clients. `tests/clients/` carries the GTK4/GJS test windows and
+  top-strip probe; the libadwaita stylesheet probe is `extension/lib/probe/adw-probe.js`.
   `.github/workflows/scripts/` contains the isolated headless integration
   environment used by CI.
   See [`testing.md`](testing.md) for the test architecture, hook API,
@@ -55,10 +56,11 @@ tests/check-colors.gjs
 gjs -m tests/test-geometry.gjs
 ```
 
-`smoke-test.sh` cases are grouped as `theme`, `chrome-modes`,
-`input-geometry`, `fullscreen`, `lock-screen` and `proxy-systemd`; each owns
-its private Shell state directory and cleans up its processes through the
-shared fixture. `--case NAME` runs one case, `--list` prints descriptions.
+`smoke-test.sh` cases are grouped as `theme`, `chrome-modes`, `tile-modes`,
+`input-geometry`, `fullscreen`, `lock-screen`, `proxy-systemd` and
+`topstrip-input`; each owns its private Shell state directory and cleans up
+its processes through the shared fixture. `--case NAME` runs one case,
+`--list` prints descriptions.
 See [`testing.md`](testing.md) for the library contracts, hook D-Bus API,
 environment variables, artifact layout and adding-scenario guide.
 
@@ -84,8 +86,10 @@ The test shell reads live frame state through one debug entry:
 - chrome and clone-source actors carry `_debug` with their chrome or clone
   group fields.
 
-Avoid ad-hoc `actor._ssd*` test hooks. Runtime code outside the documented
-fullscreen hooks uses public Shell, Meta and St APIs.
+Avoid ad-hoc `actor._ssd*` test hooks. Runtime code uses public Shell, Meta
+and St APIs; the only private Shell hooks are the documented single
+window-menu patch, the Fullscreen to Window panel-visibility patch and the
+debug fields above.
 
 Diagnostic logging is off by default. Enable **Debug logging** in the
 preferences window (the `debug-logging` GSettings key) to write the extension's

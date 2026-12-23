@@ -20,15 +20,16 @@
 #
 # Usage:
 #   tests/perf-check.sh
-#   tests/perf-check.sh --base 53e865f --head HEAD
+#   tests/perf-check.sh --base ca0fbc3 --head HEAD
 #   tests/perf-check.sh --seconds 15 --state /tmp/ssd-frame-perf-mine
 #
-# Preconditions: git history with both refs, cargo, gjs, python3,
-# headless gnome-shell, GTK4 client build deps, dbus-run-session, gsettings.
+# Preconditions: git history with both refs, gjs, python3, headless
+# gnome-shell, GTK4/GJS runtime, dbus-run-session, gsettings, and cargo unless
+# SSD_DECORATION_BIN points at an existing proxy binary.
 # Environment:
 #   SSD_FRAME_PERF_BASE, SSD_FRAME_PERF_HEAD, SSD_FRAME_PERF_SECONDS,
 #   SSD_FRAME_PERF_EMPTY_SECONDS, SSD_FRAME_PERF_SSD_CLIENTS,
-#   SSD_FRAME_PERF_CSD_CLIENTS, CARGO, TMPDIR.
+#   SSD_FRAME_PERF_CSD_CLIENTS, SSD_DECORATION_BIN, CARGO, TMPDIR.
 # Artifacts: <state>/perf-results.json and per-scenario logs; temporary git
 # worktrees are removed unless --keep is passed.
 # Exit status: 0 checks within budget, 1 regression, 2 setup/bad usage.
@@ -41,11 +42,11 @@ export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 RUN_SHELL=$ROOT/tests/run-test-shell.sh
-CLIENT=$ROOT/tests/clients/test-client
-PROXY=$ROOT/target/debug/ssd-decoration-proxy
+CLIENT=${SSD_FRAME_TEST_CLIENT:-$ROOT/tests/clients/test-client.gjs}
+PROXY=${SSD_DECORATION_BIN:-$ROOT/target/debug/ssd-decoration-proxy}
 CARGO=${CARGO:-$HOME/.cargo/bin/cargo}
 [ -x "$CARGO" ] || CARGO=cargo
-BASE_REF=${SSD_FRAME_PERF_BASE:-53e865f}
+BASE_REF=${SSD_FRAME_PERF_BASE:-ca0fbc3}
 HEAD_REF=${SSD_FRAME_PERF_HEAD:-HEAD}
 SECONDS_PER_SCENARIO=${SSD_FRAME_PERF_SECONDS:-12}
 EMPTY_SECONDS=${SSD_FRAME_PERF_EMPTY_SECONDS:-6}
@@ -63,7 +64,7 @@ Usage:
   tests/perf-check.sh [options]
 
 Options:
-  --base REF        baseline git ref (default: 53e865f or SSD_FRAME_PERF_BASE)
+  --base REF        baseline git ref (default: ca0fbc3 or SSD_FRAME_PERF_BASE)
   --head REF        optimized git ref (default: HEAD or SSD_FRAME_PERF_HEAD)
   --seconds N       measurement window for always/capsule (default: 12)
   --empty-seconds N measurement window with no windows (default: 6)
@@ -166,13 +167,14 @@ for tool in git gjs python3 gnome-shell dbus-run-session glib-compile-schemas \
 done
 
 echo "== prerequisites =="
-"$CARGO" build -p ssd-decoration-proxy >/dev/null ||
-    die "could not build ssd-decoration-proxy"
-if [ ! -x "$CLIENT" ] || [ "$ROOT/tests/clients/test-client.c" -nt "$CLIENT" ]; then
-    # shellcheck disable=SC2046
-    cc -O2 -o "$CLIENT" "$ROOT/tests/clients/test-client.c" \
-        $(pkg-config --cflags --libs gtk4) ||
-        die "could not build test client"
+if [ -n "${SSD_DECORATION_BIN:-}" ]; then
+    [ -x "$PROXY" ] || die "SSD_DECORATION_BIN is not executable: $PROXY"
+else
+    "$CARGO" build -p ssd-decoration-proxy >/dev/null ||
+        die "could not build ssd-decoration-proxy"
+fi
+if [ ! -x "$CLIENT" ]; then
+    die "test client is not executable: $CLIENT"
 fi
 
 rm -rf "$BASE_WT" "$HEAD_WT"

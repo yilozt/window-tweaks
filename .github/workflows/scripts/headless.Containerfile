@@ -1,8 +1,9 @@
 # Minimal headless GNOME Shell image for the integration test suite.
 #
-# It carries the GNOME Shell runtime, GTK/Qt client build deps, the Wayland
-# protocol tools needed by build-probe.sh and Rust for the proxy/perf check
-# (INSTALL_RUST=0 builds a smaller runtime-only image). The repository is
+# It carries the GNOME Shell runtime, GTK4/GJS client runtime and GI bindings,
+# the Wayland protocol tools needed by build-probe.sh and Rust for the local
+# proxy/perf build (INSTALL_RUST=0 builds a smaller runtime-only image; CI
+# supplies a prebuilt static proxy built by the musl-release job). The repository is
 # mounted read-only by .github/workflows/scripts/headless.sh; artifacts stay in the
 # mounted /artifacts volume.
 #
@@ -14,7 +15,6 @@
 ARG BASE_IMAGE=ubuntu:24.04
 FROM ${BASE_IMAGE}
 
-ARG UBUNTU_SUITE=noble
 ARG APT_MIRROR=http://archive.ubuntu.com/ubuntu
 ARG INSTALL_RUST=1
 ARG RUST_VERSION=1.89.0
@@ -63,8 +63,6 @@ RUN find /etc/apt -maxdepth 2 -type f \
         libwayland-server0 \
         build-essential \
         pkg-config \
-        libgtk-4-dev \
-        qt6-base-dev \
         libwayland-dev \
         libwayland-bin \
         libxkbcommon-dev \

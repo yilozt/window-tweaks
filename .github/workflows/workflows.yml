@@ -121,20 +121,58 @@ jobs:
         with:
           name: window-tweaks-${{ matrix.target }}
           path: dist/window-tweaks-${{ matrix.target }}.zip
+      - name: Upload static proxy for integration tests
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ssd-decoration-proxy-x86_64-unknown-linux-musl
+          path: target/x86_64-unknown-linux-musl/release/ssd-decoration-proxy
+          if-no-files-found: error
 
   integration:
-    # PRs run the fast checks only; the headless Shell suites run nightly,
-    # manually and on main pushes. perf-check runs on nightly/manual only.
+    # Reuse the static musl proxy built above instead of compiling a proxy in
+    # every Shell image. Run the headless Shell suites on PRs and main;
+    # perf-check runs only on nightly/manual runs.
+    name: integration (GNOME Shell ${{ matrix.version }})
+    needs: musl-release
     if: >-
+      github.event_name == 'pull_request' ||
       github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: 46
+            base-image: ubuntu:24.04
+          - version: 47
+            base-image: ubuntu:24.10
+            apt-mirror: http://old-releases.ubuntu.com/ubuntu
+          - version: 48
+            base-image: debian:trixie
+          # 25.10 is a non-LTS release: add an old-releases apt-mirror here
+          # when it leaves archive.ubuntu.com at the end of its support.
+          - version: 49
+            base-image: ubuntu:25.10
+          - version: 50
+            base-image: ubuntu:26.04
+          - version: 51
+            base-image: ubuntu:26.10
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Download static decoration proxy
+        uses: actions/download-artifact@v4
+        with:
+          name: ssd-decoration-proxy-x86_64-unknown-linux-musl
+          path: ${{ runner.temp }}/window-tweaks-proxy
+      - name: Mark static proxy executable
+        run: |
+          chmod +x "${{ runner.temp }}/window-tweaks-proxy/ssd-decoration-proxy"
       - name: Ensure podman is available
         run: |
           if ! command -v podman >/dev/null 2>&1; then
@@ -153,9 +191,21 @@ jobs:
           else
             .github/workflows/scripts/headless.sh --artifacts "$artifacts"
           fi
+        env:
+          HEADLESS_IMAGE: localhost/window-tweaks-headless:${{ matrix.version }}
+          HEADLESS_BUILD_ARGS: >-
+            --build-arg BASE_IMAGE=${{ matrix.base-image }}
+            --build-arg INSTALL_RUST=0
+          HEADLESS_APT_MIRROR: ${{ matrix.apt-mirror }}
+          HEADLESS_PROXY_BIN: ${{ runner.temp }}/window-tweaks-proxy/ssd-decoration-proxy
+      - name: Prune runtime sockets before artifact upload
+        if: failure()
+        run: |
+          find "${RUNNER_TEMP}/window-tweaks-artifacts" \
+            -type d -name runtime -prune -exec rm -rf {} +
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: integration-artifacts
+          name: integration-artifacts-${{ matrix.version }}
           path: ${{ runner.temp }}/window-tweaks-artifacts
           if-no-files-found: ignore

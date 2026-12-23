@@ -27,12 +27,16 @@ const logical = state[1].map((monitor, index) => {
     const preferred = modes.find(mode => mode[6]['is-preferred']) ?? modes[0];
     const supported = preferred[5];
     const wanted = requested[index] ?? requested[0] ?? 1;
+    // Keep integer scales out of a fractional request: a mode that only
+    // advertises 1/2/3 would otherwise silently run the "fractional" test at
+    // 2x and still satisfy the width assertion.
     const choices = wanted > 1
-        ? supported.filter(value => value > 1)
+        ? supported.filter(value => value > 1 && value % 1 !== 0)
         : supported;
     if (choices.length === 0) {
         throw new Error(`monitor ${connector} has no fractional scales; ` +
-            'enable Mutter scale-monitor-framebuffer before starting Shell');
+            'Mutter 46-49 need scale-monitor-framebuffer before starting ' +
+            'Shell');
     }
     // Not every fractional scale is available on the mode; take the closest
     // supported value rather than silently accepting an integer-scale test.

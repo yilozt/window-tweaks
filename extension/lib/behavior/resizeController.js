@@ -17,6 +17,23 @@ const GRIP_EDGE = 14;
 const GRIP_CORNER = 24;
 const GRIP_OUTSET = 8;
 
+/** Whether a handle may resize with the given allowed edges. */
+function edgeAllowed(kind, edges) {
+    if (!edges)
+        return true;
+    switch (kind) {
+    case 'n': return Boolean(edges.top);
+    case 's': return Boolean(edges.bottom);
+    case 'w': return Boolean(edges.left);
+    case 'e': return Boolean(edges.right);
+    case 'nw': return Boolean(edges.top && edges.left);
+    case 'ne': return Boolean(edges.top && edges.right);
+    case 'sw': return Boolean(edges.bottom && edges.left);
+    case 'se': return Boolean(edges.bottom && edges.right);
+    default: return true;
+    }
+}
+
 export class ResizeController {
     /**
      * @param {object} options
@@ -35,6 +52,7 @@ export class ResizeController {
      * @param {() => number} options.getBorderWidth border width getter
      * @param {(x: number, y: number, w: number, h: number) => void}
      *   options.resizeFrame resize hook
+     * @param {() => ?object} options.resizeEdges allowed edges, or null for all
      * @param {(rect: object) => ?object} options.workAreaForRect work area
      * @param {() => {width: number, height: number}} options.getMinSize
      *   minimum window size in stage pixels
@@ -55,6 +73,7 @@ export class ResizeController {
         this._getHeight = options.getHeight ?? (() => 0);
         this._getBorderWidth = options.getBorderWidth ?? (() => 1);
         this._resizeFrame = options.resizeFrame ?? (() => {});
+        this._resizeEdges = options.resizeEdges ?? (() => null);
         this._workAreaForRect = options.workAreaForRect ?? (() => null);
         this._getMinSize = options.getMinSize ??
             (() => ({width: 200, height: 120}));
@@ -263,10 +282,15 @@ export class ResizeController {
                 Math.max(1, layerWidth - 2 * corner), edge],
             se: [layerWidth - corner, layerHeight - corner, corner, corner],
         };
+        const edges = this._resizeEdges();
         for (const [kind, handle] of view.resizeHandles) {
             const [x, y, w, h] = rects[kind];
             handle.set_position(x, y);
             handle.set_size(w, h);
+            // A native half tile is anchored on three sides: hide the handles
+            // that would break that anchor instead of letting the resize move
+            // it.
+            handle.visible = edgeAllowed(kind, edges);
         }
     }
 

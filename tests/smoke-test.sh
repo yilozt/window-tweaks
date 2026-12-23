@@ -37,15 +37,17 @@ usage() {
         sed '$d; s/^# \{0,1\}//'
 }
 
-CASES=(theme chrome-modes input-geometry fullscreen lock-screen proxy-systemd)
+CASES=(theme chrome-modes tile-modes input-geometry fullscreen lock-screen proxy-systemd topstrip-input)
 case_description() {
     case "$1" in
         theme) echo 'private shell, tagging, published list, colour/theme reload, contrast, metrics' ;;
         chrome-modes) echo 'settings, layouts, chrome modes, colour/sidebar sampling' ;;
-        input-geometry) echo 'drag, menu, maximize/tile, overview/workspace, resize/snap, clients, CSD' ;;
+        tile-modes) echo 'Mutter maximize and native left/right tile chrome in every mode' ;;
+        input-geometry) echo 'drag, menu, maximize/tile, overview/workspace, resize, clients, CSD' ;;
         fullscreen) echo 'fullscreen, fullscreen-to-window, CSD and untagged CSD' ;;
         lock-screen) echo 'lock screen session mode, effect repaint, fullscreen-to-window' ;;
         proxy-systemd) echo 'proxy upstream/socket activation, installer, disable flow, JS checks' ;;
+        topstrip-input) echo 'maximized top-strip click and right-click delivery to a GTK demo' ;;
         *) return 1 ;;
     esac
 }

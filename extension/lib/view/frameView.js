@@ -426,15 +426,6 @@ export class FrameView {
         return this.controls;
     }
 
-    /** A transient snap preview rectangle, styled with the accent colour. */
-    createSnapPreview() {
-        return new St.Widget({
-            style_class: 'ssd-snap-preview',
-            reactive: false,
-            visible: false,
-        });
-    }
-
     setBorderClass(enabled) {
         if (!this.actor)
             return;

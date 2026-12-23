@@ -4,7 +4,7 @@
 # no-extension and late-extension shells, disable confirmation with connected
 # clients, and the non-shell JS checks (colour/style/preferences/shadow).
 #
-# Preconditions: GTK test client build deps, ssd-decoration-proxy build,
+# Preconditions: GTK4/GJS test client runtime, ssd-decoration-proxy build,
 # gnome-shell with the extension under test.
 # Run directly with: SSD_FRAME_TEST_NAME=... tests/cases/proxy-systemd.sh
 # Artifacts: $STATE-{noext,late,disable}/... and $STATE/{*.log,prefs*.png}
@@ -672,7 +672,8 @@ check 'the preferences window builds' \
     "$([ "$PREFS_STATUS" = 0 ] && echo 1 || echo 0)"
 check 'the preferences window logs no warnings' \
     "$(if grep -E 'CRITICAL|WARNING' "$PREFS_LOG" |
-        grep -v 'Theme parser error' | grep -q .; then
+        grep -vE 'Theme parser error|Glycin running without sandbox' |
+        grep -q .; then
         echo 0
     else
         echo 1

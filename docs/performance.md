@@ -23,7 +23,7 @@ stage `after-update` signal during drag and overview transitions.
 Use `--base` and `--head` to select the revisions:
 
 ```sh
-tests/perf-check.sh --base 53e865f --head deb56df
+tests/perf-check.sh --base ca0fbc3 --head deb56df
 ```
 
 The script prints a summary table and writes raw results, logs and per-scenario

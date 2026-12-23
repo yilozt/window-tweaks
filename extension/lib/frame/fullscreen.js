@@ -7,14 +7,13 @@
 //
 // The capability is resolved once at construction by
 // createFullscreenController(). Unsupported Shells get a no-op controller that
-// still tracks the remembered normal rect for drag restore but never registers
-// a Meta.ExternalConstraint class or grab handlers.
+// still tracks the remembered normal rect for fullscreen-to-window restore
+// but never registers a Meta.ExternalConstraint class or grab handlers.
 
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
 
-import {isQuarterTiledRect} from '../core/geometry.js';
 import {
     addExternalConstraint,
     createExternalConstraintClass,
@@ -113,9 +112,7 @@ function windowFullscreenConstraintClass() {
 }
 
 /**
- * Geometry and normal-rect tracking shared by both controller variants. The
- * drag controller uses constrainWindowRect() for quarter-tile restore even
- * when Fullscreen to Window is unavailable, so this part always exists.
+ * Geometry and normal-rect tracking shared by both controller variants.
  */
 class FullscreenControllerBase {
     constructor(frame) {
@@ -232,8 +229,7 @@ class FullscreenControllerBase {
         if (frame.win.is_fullscreen() || frame.win.minimized ||
             isWindowMaximized(frame.win) ||
             frame.win.maximized_horizontally ||
-            frame.win.maximized_vertically ||
-            isQuarterTiledRect(r, frame._workArea()))
+            frame.win.maximized_vertically)
             return;
         this.normalRect = {x: r.x, y: r.y, width, height};
         if (this.enabled)

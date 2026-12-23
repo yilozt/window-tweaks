@@ -85,8 +85,6 @@ export class Stylist {
         this._shadowSource = null;
         this._partitionLayout = null;
         this._themeClasses = null;
-        this._accentPreview = null;
-        this._accentStyle = null;
         this._controlsThemeStyle = null;
         this._controlsKey = null;
     }
@@ -118,8 +116,6 @@ export class Stylist {
         this._shadowSource = null;
         this._partitionLayout = null;
         this._themeClasses = null;
-        this._accentPreview = null;
-        this._accentStyle = null;
         this._controlsThemeStyle = null;
         this._controlsKey = null;
     }
@@ -933,19 +929,5 @@ export class Stylist {
             'ssd-frame-hc'])
             view.actor.remove_style_class_name(name);
         view.actor.add_style_class_name(`ssd-frame-${mode}`);
-    }
-
-    /** Style the snap preview rectangle with the accent colour. */
-    applyAccent(preview, accent) {
-        if (!preview)
-            return;
-        const style = `background-color: ${accent}; ` +
-            `border: 2px solid ${accent};`;
-        if (this._accentPreview === preview && this._accentStyle === style)
-            return;
-        this._accentPreview = preview;
-        this._accentStyle = style;
-        preview.set_style(style);
-        preview.opacity = 72;
     }
 }

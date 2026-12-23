@@ -1,9 +1,9 @@
 #!/bin/bash
 # Input/geometry case: titlebar drag and alignment probe, window menu,
-# maximize/restore, half-maximized tiling, overview, minimize, workspaces,
-# edge resizing, snapping, overlay release, quarter snap and drag restore,
-# close button, Qt and GTK client variants, dialogs, multi-window CSD effects
-# and CSD rounding/shadow behavior.
+# maximize/restore, horizontally/vertically maximized windows, the work-area
+# top reservation, overview, minimize, workspaces, edge resizing, app-rule
+# chrome release, close button, client variants, dialogs, multi-window CSD
+# effects and CSD rounding/shadow behavior.
 #
 # Preconditions: same private-shell theme fixture as the theme case; this case
 # owns its shell and starts probe-default in the work area. Input and geometry
@@ -192,47 +192,47 @@ X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 call "$HOOK.CaptureStage" "$STATE/p0-restored.png"
 
-echo "== half-maximized (edge tiled) window =="
+echo "== half-maximized (one axis) window =="
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SetMaximizeFlags" probe-default true false
 sleep 0.8
 HALF=$(field 'd["windows"][0]["maximized"]')
-check 'a half-maximized window stays unmaximized' \
+check 'a horizontally maximized window stays unmaximized' \
     "$([ "$HALF" = False ] && echo 1 || echo 0)"
 HALF_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
-check 'a half-maximized window draws a square frame' \
+check 'a horizontally maximized window draws a square frame' \
     "$(printf '%s\n' "$HALF_STYLE" |
         grep -qF 'border-radius: 0px 0px 0px 0px' && echo 1 || echo 0)" \
     "$HALF_STYLE"
-check 'a half-maximized window drops the content effect' \
+check 'a horizontally maximized window drops the content effect' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'effect .* off' &&
         echo 1 || echo 0)"
 HALF_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
-check 'a half-maximized window leaves the actor effect-free' \
+check 'a horizontally maximized window leaves the actor effect-free' \
     "$([ "$HALF_EFFECTS" = 0 ] && echo 1 || echo 0)" \
     "effects=${HALF_EFFECTS:-unknown}"
 HALF_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
-check 'a left/right half-tiled window hides its titlebar' \
+check 'a horizontally maximized window hides its titlebar' \
     "$([ "$HALF_BAR" = False ] && echo 1 || echo 0)" \
     "titlebar_visible=${HALF_BAR:-unknown}"
 call "$HOOK.SetMaximizeFlags" probe-default false true
 sleep 0.8
 VERT_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
-check 'a top/bottom half-tiled window hides its titlebar' \
+check 'a vertically maximized window hides its titlebar' \
     "$([ "$VERT_BAR" = False ] && echo 1 || echo 0)" \
     "titlebar_visible=${VERT_BAR:-unknown}"
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SetMaximizeFlags" probe-default false false
 sleep 0.8
 RESTORED_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
-check 'leaving the half-maximized state restores the frame radius' \
+check 'leaving the one-axis maximize restores the frame radius' \
     "$(printf '%s\n' "$RESTORED_STYLE" |
         grep -qF '16px 20px' && echo 1 || echo 0)" "$RESTORED_STYLE"
-check 'leaving the half-maximized state restores the content effect' \
+check 'leaving the one-axis maximize restores the content effect' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'effect .* on' &&
         echo 1 || echo 0)"
 REST_HALF_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
-check 'leaving the half-maximized state reattaches the effect' \
+check 'leaving the one-axis maximize reattaches the effect' \
     "$([ "${REST_HALF_EFFECTS:-0}" -ge 1 ] && echo 1 || echo 0)" \
     "effects=${REST_HALF_EFFECTS:-unknown}"
 
@@ -330,8 +330,7 @@ H=$NEW_H
 
 # A top resize that runs into the panel must stop at the work-area top: the
 # reserved titlebar is part of the window, so the client may not be resized
-# under the panel and flip the frame into the overlay state with its
-# titlebar hidden.
+# under the panel and put the titlebar outside the work area.
 AREA_Y=$(field 'next(f["work_area"]["y"] for f in d.get("frames", []) if f["title"] == "probe-default")')
 MARK=$(wc -l < "$LOG")
 TOP=$((Y - THEME_BAR + 2))
@@ -358,91 +357,164 @@ check 'a top resize keeps the content below the titlebar' \
 Y=$NEW_WIN_Y
 H=$NEW_H
 
-echo "== snapping to the left half =="
+echo "== a normal window at the work-area top =="
+# No tile flags: the always mode keeps the reserved strip and moves the client
+# down so the titlebar and shadow stay inside the work area. The titlebar must
+# not hide just because the client touches the top edge.
+AREA_Y=$(field 'next(f["work_area"]["y"] for f in d.get("frames", []) if f["title"] == "probe-default")')
 MARK=$(wc -l < "$LOG")
-call "$HOOK.PointerMove" "$((X + W / 2))" "$((Y - 19))"
-call "$HOOK.PointerButton" 1 true
-sleep 0.2
-call "$HOOK.PointerMove" 6 300
-sleep 0.3
-call "$HOOK.CaptureStage" "$STATE/p1-snap-preview.png"
-call "$HOOK.PointerButton" 1 false
-sleep 0.8
+call "$HOOK.WindowMove" probe-default 60 "$AREA_Y"
+wait_field TOP_WIN_Y 5 'd["windows"][0]["frame_rect"]["y"]' \
+    "$((AREA_Y + THEME_BAR))" || true
+wait_field TOP_BAR 5 \
+    'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)' \
+    True || true
+TOP_FRAME_Y=$(field 'next(f["y"] for f in d.get("frames", []) if f["title"] == "probe-default")')
+TOP_WIN_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+TOP_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'a top-edge normal window keeps its reserved titlebar' \
+    "$([ "$TOP_BAR" = True ] && echo 1 || echo 0)" \
+    "titlebar_visible=${TOP_BAR:-unknown}"
+check 'a top-edge normal window keeps the client below the strip' \
+    "$([ "$TOP_WIN_Y" = $((AREA_Y + THEME_BAR)) ] && echo 1 || echo 0)" \
+    "client_y=$TOP_WIN_Y expected=$((AREA_Y + THEME_BAR)) frame_y=$TOP_FRAME_Y"
+check 'a top-edge normal window does not switch to the overlay' \
+    "$(! tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'mode .* overlay' && echo 1 || echo 0)"
 
-read -r SX SY SW SH <<<"$(info | python3 -c '
+# Dragging the titlebar to the top edge hands the window to Mutter's move
+# grab, so the top hot zone maximizes it exactly like a stock GNOME window.
+read -r DRAG_X DRAG_Y DRAG_W _ <<<"$(info | python3 -c '
 import json, sys
 r = json.load(sys.stdin)["windows"][0]["frame_rect"]
 print(r["x"], r["y"], r["width"], r["height"])
 ')"
-check 'the drag snaps to the left half' \
-    "$([ "$SX" = 0 ] && [ "$SY" = 32 ] && [ "$SW" = 640 ] && [ "$SH" = 768 ] && echo 1 || echo 0)" \
-    "rect=$SX,$SY ${SW}x$SH"
-check 'the frame switches to overlay mode' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
-check 'the overlay window uses a flat shadow' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'shadow .* flat' && echo 1 || echo 0)"
-RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
-check 'the snapped window squares its bottom corners' \
-    "$([ "$RADII" = "0 0 0 0" ] && echo 1 || echo 0)" \
-    "radii=${RADII:-none}"
-SNAP_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
-check 'a snapped window hides its titlebar' \
-    "$([ "$SNAP_BAR" = False ] && echo 1 || echo 0)" \
-    "titlebar_visible=${SNAP_BAR:-unknown}"
-call "$HOOK.CaptureStage" "$STATE/p1-snapped.png"
-
-echo "== moving a snapped window off the top edge =="
-# The snapped window has no reserved strip and no titlebar. Moving the client
-# away from the work-area top returns it to the reserved layout.
-MARK=$(wc -l < "$LOG")
-DRAG_X=40
-DRAG_Y=$((SY + 200 + THEME_BAR))
-call "$HOOK.WindowMove" probe-default "$DRAG_X" "$DRAG_Y"
-sleep 0.7
-DRAG_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-DRAG_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
-check 'moving the snapped window off the top edge clears the overlay' \
-    "$([ "$DRAG_X" = 40 ] && [ "$DRAG_Y" = $((SY + 200 + THEME_BAR)) ] &&
-        echo 1 || echo 0)" "rect=$DRAG_X,$DRAG_Y"
-check 'the frame returns to the reserved layout' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* reserved' && echo 1 || echo 0)"
-MOVED_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
-check 'leaving the top edge shows the titlebar again' \
-    "$([ "$MOVED_BAR" = True ] && echo 1 || echo 0)" \
-    "titlebar_visible=${MOVED_BAR:-unknown}"
-
-# Dragging a reserved window up keeps its bar in the work area instead of
-# letting it slide behind the top panel and flipping the frame to overlay.
-MARK=$(wc -l < "$LOG")
-BAR_Y=$((DRAG_Y - THEME_BAR))
-call "$HOOK.PointerMove" "$((DRAG_X + SW / 2))" "$((BAR_Y + 19))"
+call "$HOOK.PointerMove" "$((DRAG_X + DRAG_W / 2))" \
+    "$((DRAG_Y - THEME_BAR + 19))"
 call "$HOOK.PointerButton" 1 true
 sleep 0.2
-call "$HOOK.PointerMove" "$((DRAG_X + SW / 2))" 0
+for y in 40 30 20 10 2; do
+    call "$HOOK.PointerMove" "$((DRAG_X + DRAG_W / 2))" "$y"
+    sleep 0.12
+done
 sleep 0.3
-TOP_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'dragging a reserved window up stops the bar at the work area top' \
-    "$([ "$TOP_Y" = $((AREA_Y + THEME_BAR)) ] && echo 1 || echo 0)" \
-    "y=$TOP_Y expected=$((AREA_Y + THEME_BAR))"
-check 'the reserved window does not flip into the overlay' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 0 || echo 1)"
-call "$HOOK.PointerMove" "$((DRAG_X + SW / 2))" 120
-sleep 0.2
 call "$HOOK.PointerButton" 1 false
-sleep 0.5
+sleep 0.8
+DRAG_MAX=$(field 'd["windows"][0]["maximized"]')
+check 'dragging the titlebar to the top maximizes through Mutter' \
+    "$([ "$DRAG_MAX" = True ] && echo 1 || echo 0)" \
+    "maximized=${DRAG_MAX:-unknown}"
+DRAG_MAX_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'a titlebar-drag maximize hides the titlebar' \
+    "$([ "$DRAG_MAX_BAR" = False ] && echo 1 || echo 0)" \
+    "titlebar_visible=${DRAG_MAX_BAR:-unknown}"
+call "$HOOK.SetMaximized" probe-default false
+sleep 0.8
+DRAG_MAX_BACK=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'restoring after the titlebar maximize shows the titlebar' \
+    "$([ "$DRAG_MAX_BACK" = True ] && echo 1 || echo 0)" \
+    "titlebar_visible=${DRAG_MAX_BACK:-unknown}"
 
-MARK=$(wc -l < "$LOG")
-call "$HOOK.WindowMove" probe-default "$SX" "$SY"
+# A side edge drop becomes a real Mutter half tile: vertical flag, hidden
+# titlebar, and only the free edge keeps a resize handle.
+call "$HOOK.WindowMove" probe-default 100 200
 sleep 0.6
-RESTORED_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'moving back to the top edge returns to the overlay state' \
-    "$([ "$RESTORED_Y" = "$SY" ] && tail -n +$((MARK + 1)) "$LOG" |
-        grep -q 'mode .* overlay' && echo 1 || echo 0)" "y=$RESTORED_Y"
+read -r DRAG_X DRAG_Y DRAG_W _ <<<"$(info | python3 -c '
+import json, sys
+r = json.load(sys.stdin)["windows"][0]["frame_rect"]
+print(r["x"], r["y"], r["width"], r["height"])
+')"
+call "$HOOK.PointerMove" "$((DRAG_X + DRAG_W / 2))" \
+    "$((DRAG_Y - THEME_BAR + 19))"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+for x in 300 250 200 150 100 60 30 10 2; do
+    call "$HOOK.PointerMove" "$x" 300
+    sleep 0.12
+done
+sleep 0.4
+call "$HOOK.PointerButton" 1 false
+sleep 1.0
+read -r AREA_X AREA_Y AREA_W AREA_H <<<"$(field 'next("%d %d %d %d" % (f["work_area"]["x"], f["work_area"]["y"], f["work_area"]["width"], f["work_area"]["height"]) for f in d.get("frames", []) if f.get("title") == "probe-default")')"
+DRAG_TILE=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'dragging the titlebar to the left edge tiles through Mutter' \
+    "$([ "$DRAG_TILE" = "$AREA_X $AREA_Y $((AREA_W / 2)) $AREA_H" ] &&
+        echo 1 || echo 0)" \
+    "rect=$DRAG_TILE expected=$AREA_X,$AREA_Y $((AREA_W / 2))x$AREA_H"
+DRAG_TILE_MV=$(field 'd["windows"][0]["maximized_vertically"]')
+check 'the titlebar left tile carries Mutter vertical flag' \
+    "$([ "$DRAG_TILE_MV" = True ] && echo 1 || echo 0)" \
+    "maximized_vertically=${DRAG_TILE_MV:-unknown}"
+DRAG_TILE_ANCHOR=$(field 'next((f.get("half_anchor") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'the titlebar left tile reports a left anchor' \
+    "$([ "$DRAG_TILE_ANCHOR" = left ] && echo 1 || echo 0)" \
+    "anchor=${DRAG_TILE_ANCHOR:-unknown}"
+DRAG_TILE_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'the titlebar left tile hides its titlebar' \
+    "$([ "$DRAG_TILE_BAR" = False ] && echo 1 || echo 0)" \
+    "titlebar_visible=${DRAG_TILE_BAR:-unknown}"
+DRAG_TILE_HANDLES=$(field 'str([h["cursor"] for h in next((f.get("resize_handles", []) for f in d.get("frames", []) if f.get("title") == "probe-default"), []) if h["visible"]])')
+check 'the titlebar left tile keeps only the free right handle' \
+    "$([ "$DRAG_TILE_HANDLES" = "['e']" ] && echo 1 || echo 0)" \
+    "handles=${DRAG_TILE_HANDLES:-unknown}"
+call "$HOOK.SetMaximized" probe-default false
+sleep 0.8
+DRAG_TILE_BACK=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'restoring the titlebar tile shows the titlebar again' \
+    "$([ "$DRAG_TILE_BACK" = True ] && echo 1 || echo 0)" \
+    "titlebar_visible=${DRAG_TILE_BACK:-unknown}"
 
-# The window is tiled at the top edge now. It may still remember a reserved
-# strip from an earlier state, but an overlay window keeps Mutter's rect; a
-# rule that drops the chrome must not shift it up by the titlebar height.
-echo "== releasing an overlay window =="
+# The mirrored side edge: a right-edge drop tiles the other half and keeps
+# only the free left resize handle.
+call "$HOOK.WindowMove" probe-default 100 200
+sleep 0.6
+read -r DRAG_X DRAG_Y DRAG_W _ <<<"$(info | python3 -c '
+import json, sys
+r = json.load(sys.stdin)["windows"][0]["frame_rect"]
+print(r["x"], r["y"], r["width"], r["height"])
+')"
+MID_X=$((DRAG_X + DRAG_W / 2))
+RIGHT_TARGET=$((AREA_X + AREA_W - 2))
+call "$HOOK.PointerMove" "$MID_X" "$((DRAG_Y - THEME_BAR + 19))"
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+for step in 2 3 4 5 6 7 8; do
+    call "$HOOK.PointerMove" \
+        "$((MID_X + (RIGHT_TARGET - MID_X) * step / 8))" 300
+    sleep 0.12
+done
+sleep 0.4
+call "$HOOK.PointerButton" 1 false
+sleep 1.0
+DRAG_RTILE=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'dragging the titlebar to the right edge tiles through Mutter' \
+    "$([ "$DRAG_RTILE" = "$((AREA_X + AREA_W / 2)) $AREA_Y $((AREA_W / 2)) $AREA_H" ] &&
+        echo 1 || echo 0)" \
+    "rect=$DRAG_RTILE expected=$((AREA_X + AREA_W / 2)),$AREA_Y $((AREA_W / 2))x$AREA_H"
+DRAG_RTILE_ANCHOR=$(field 'next((f.get("half_anchor") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'the titlebar right tile reports a right anchor' \
+    "$([ "$DRAG_RTILE_ANCHOR" = right ] && echo 1 || echo 0)" \
+    "anchor=${DRAG_RTILE_ANCHOR:-unknown}"
+DRAG_RTILE_HANDLES=$(field 'str([h["cursor"] for h in next((f.get("resize_handles", []) for f in d.get("frames", []) if f.get("title") == "probe-default"), []) if h["visible"]])')
+check 'the titlebar right tile keeps only the free left handle' \
+    "$([ "$DRAG_RTILE_HANDLES" = "['w']" ] && echo 1 || echo 0)" \
+    "handles=${DRAG_RTILE_HANDLES:-unknown}"
+DRAG_RTILE_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'the titlebar right tile hides its titlebar' \
+    "$([ "$DRAG_RTILE_BAR" = False ] && echo 1 || echo 0)" \
+    "titlebar_visible=${DRAG_RTILE_BAR:-unknown}"
+call "$HOOK.SetMaximized" probe-default false
+sleep 0.8
+DRAG_RTILE_BACK=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'restoring the right titlebar tile shows the titlebar again' \
+    "$([ "$DRAG_RTILE_BACK" = True ] && echo 1 || echo 0)" \
+    "titlebar_visible=${DRAG_RTILE_BACK:-unknown}"
+
+# A tiled window keeps Mutter's rect even when a rule drops the chrome;
+# the frame must not shift it up by the titlebar height.
+echo "== releasing a tiled window =="
+call "$HOOK.SetMaximizeFlags" probe-default true false
+sleep 0.7
 OVERLAY_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules \
@@ -466,6 +538,9 @@ check 'the overlay window regains its chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q '\[window-tweaks\] decorate' && echo 1 || echo 0)"
 
+call "$HOOK.SetMaximized" probe-default false
+sleep 0.7
+
 echo "== closing from the reserved titlebar =="
 call "$HOOK.WindowMove" probe-default 100 300
 sleep 0.7
@@ -474,132 +549,21 @@ check 'moving an overlay window away restores its titlebar' \
     "$([ "$RESERVED_BAR" = True ] && echo 1 || echo 0)" \
     "titlebar_visible=${RESERVED_BAR:-unknown}"
 
-echo "== quarter snapping and drag restore =="
-QWIN=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
-read -r QX QY QW _ <<<"$QWIN"
-QAREA=$(field 'next("%d %d %d %d" % (f["work_area"]["x"], f["work_area"]["y"], f["work_area"]["width"], f["work_area"]["height"]) for f in d.get("frames", []) if f.get("title") == "probe-default")')
-read -r AX AY AW AH <<<"$QAREA"
-QHALF_W=$((AW / 2))
-QHALF_H=$((AH / 2))
-call "$HOOK.PointerMove" "$((QX + QW / 2))" "$((QY - 19))"
-call "$HOOK.PointerButton" 1 true
-sleep 0.2
-call "$HOOK.PointerMove" "$((AX + 6))" "$((AY + 2))"
-sleep 0.3
-call "$HOOK.PointerButton" 1 false
-sleep 0.8
-QPOS=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
-check 'the drag snaps to the top-left quarter' \
-    "$([ "$QPOS" = "$AX $AY $QHALF_W $QHALF_H" ] && echo 1 || echo 0)" \
-    "rect=$QPOS expected=$AX,$AY ${QHALF_W}x${QHALF_H}"
-QSTYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
-check 'a quarter-tiled frame is square' \
-    "$(printf '%s\n' "$QSTYLE" |
-        grep -qF 'border-radius: 0px 0px 0px 0px' && echo 1 || echo 0)" \
-    "$QSTYLE"
-QEFFECTS=$(field 'next(w.get("effect_count", -1) for w in d["windows"] if w["title"] == "probe-default")')
-check 'a quarter-tiled window drops the content effect' \
-    "$([ "$QEFFECTS" = 0 ] && echo 1 || echo 0)" \
-    "effects=${QEFFECTS:-unknown}"
-QBAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
-check 'a quarter-tiled window keeps a draggable titlebar' \
-    "$([ "$QBAR" = True ] && echo 1 || echo 0)" \
-    "titlebar_visible=${QBAR:-unknown}"
-MARK=$(wc -l < "$LOG")
-call "$HOOK.PointerMove" "$((AX + QHALF_W / 2))" "$((AY + 19))"
-call "$HOOK.PointerButton" 1 true
-sleep 0.2
-call "$HOOK.PointerMove" "$((AX + QHALF_W / 2))" "$((AY + 19 + 150))"
-sleep 0.3
-call "$HOOK.PointerButton" 1 false
-sleep 0.8
-QREST=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
-read -r _ RY RW RH <<<"$QREST"
-check 'dragging the quarter titlebar restores the normal width' \
-    "$([ "$RW" = "$QW" ] && echo 1 || echo 0)" \
-    "rect=$QREST width=$QW"
-check 'dragging the quarter titlebar restores a normal height' \
-    "$([ "$RH" -gt "$QHALF_H" ] && [ "$RY" -gt "$AY" ] && echo 1 || echo 0)" \
-    "rect=$QREST"
-check 'the restored window returns to the reserved layout' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* reserved' && echo 1 || echo 0)"
-QREST_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
-check 'the restored quarter window gets its radius back' \
-    "$(printf '%s\n' "$QREST_STYLE" |
-        grep -qF 'border-radius: 0px 0px 0px 0px' && echo 0 || echo 1)" \
-    "$QREST_STYLE"
-QREST_EFFECTS=$(field 'next(w.get("effect_count", -1) for w in d["windows"] if w["title"] == "probe-default")')
-check 'the restored quarter window reattaches the content effect' \
-    "$([ "${QREST_EFFECTS:-0}" -ge 1 ] && echo 1 || echo 0)" \
-    "effects=${QREST_EFFECTS:-unknown}"
-
+# The restore keeps the pointer on the bar, which can leave the window's right
+# edge off-screen; bring it fully into view before clicking the close button.
 CLOSE_POS=$(field 'next((str(b["x"] + b["width"] // 2) + "," +
     str(b["y"] + b["height"] // 2) for f in d.get("frames", [])
     if f.get("title") == "probe-default"
     for b in f.get("button_rects", []) if b.get("name") == "Close"), "0,0")')
 CLOSE_X=${CLOSE_POS%,*}
 CLOSE_Y=${CLOSE_POS#*,}
-echo "   close button at $CLOSE_POS (window width $SW)"
+echo "   close button at $CLOSE_POS"
 call "$HOOK.PointerClick" "$CLOSE_X" "$CLOSE_Y" 1
 WINDOWS=
 wait_field WINDOWS 3 'len(d["windows"])' 0 || true
 CLOSED=0
 [ "$WINDOWS" = 0 ] && CLOSED=1
 check 'the close button closes the client' "$CLOSED"
-
-echo "== Qt client =="
-QT_BIN=$ROOT/tests/clients/test-client-qt
-if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists Qt6Widgets; then
-    if [ ! -x "$QT_BIN" ] ||
-        [ "$ROOT/tests/clients/test-client-qt.cpp" -nt "$QT_BIN" ]; then
-        # shellcheck disable=SC2046
-        g++ -std=c++17 -fPIC -O2 -o "$QT_BIN" \
-            "$ROOT/tests/clients/test-client-qt.cpp" \
-            $(pkg-config --cflags --libs Qt6Widgets) ||
-            die "could not build the Qt client"
-    fi
-    MARK=$(wc -l < "$LOG")
-    spawn_group env WAYLAND_DISPLAY="$PROXY_DISPLAY" "$QT_BIN" \
-        >"$STATE/probe-qt.log" 2>&1
-    QT_PROXY_PID=$SPAWNED_PID
-    COUNT=0
-    wait_field_ge COUNT 10 'len(d["windows"])' 2 || true
-    COUNT=${COUNT:-0}
-    QT_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["title"] == "qt-default"), "")' 2>/dev/null || true)
-    FRAME_TAG=$(field 'next((w["tag"] for w in d["windows"] if w["title"] == "qt-frameless"), "")' 2>/dev/null || true)
-    check 'the Qt client windows appeared' \
-        "$([ "$COUNT" -ge 2 ] && echo 1 || echo 0)" "windows=$COUNT"
-    check 'the Qt default window is tagged SSD' \
-        "$([ "$QT_TAG" = ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${QT_TAG:-none}"
-    check 'the Qt frameless window is not tagged SSD' \
-        "$([ "$FRAME_TAG" != ssd-frame:ssd ] && echo 1 || echo 0)" "tag=${FRAME_TAG:-none}"
-    QT_BARE_EFFECTS=$(field 'next((w.get("effect_count", 0) for w in d["windows"] if w["title"] == "qt-frameless"), 0)')
-    check 'a frameless window gets no rounding effect' \
-        "$([ "$QT_BARE_EFFECTS" = 0 ] && echo 1 || echo 0)" \
-        "frameless=$QT_BARE_EFFECTS"
-    check 'the Shell decorated the Qt window' \
-        "$(tail -n +$((MARK + 1)) "$LOG" |
-            grep -q '\[window-tweaks\] decorate.*qt-default' && echo 1 || echo 0)"
-    call "$HOOK.Focus" qt-frameless
-    sleep 0.4
-    check 'losing focus marks the frame as a backdrop' \
-        "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'focus .* false' && echo 1 || echo 0)"
-    check 'the backdrop shadow replaces the focused shadow' \
-        "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'shadow .* backdrop' && echo 1 || echo 0)"
-    check 'the backdrop titlebar takes the gtk.css window colour' \
-        "$(tail -n +$((MARK + 1)) "$LOG" |
-            grep -q 'titlebar .* bg=#1b1b1b ' && echo 1 || echo 0)"
-    check 'the backdrop fades the titlebar contents to half' \
-        "$(tail -n +$((MARK + 1)) "$LOG" |
-            grep -q 'focus .* false handle=128' && echo 1 || echo 0)"
-    call "$HOOK.WindowClose" qt-default
-    call "$HOOK.WindowClose" qt-frameless
-    sleep 0.3
-    stop_spawned "$QT_PROXY_PID"
-    QT_PROXY_PID=
-else
-    echo "   skip Qt: Qt6Widgets is not installed"
-fi
 
 echo "== a dialog child in a CSD application =="
 MARK=$(wc -l < "$LOG")

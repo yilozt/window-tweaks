@@ -102,7 +102,7 @@ is shown at, so fractional scales do not resample the content at
 corners stay square while a reserved titlebar sits above them; compact modes
 round all four corners.
 
-Fullscreen, maximized and quarter-tiled windows drop the content effect and
+Fullscreen, maximized and natively tiled windows drop the content effect and
 stay square. Maximized, natively tiled and fullscreen states use the theme's
 square state rules.
 

@@ -92,13 +92,17 @@ def analyse(path: Path) -> dict:
             presented += 1
             if record.get("estimated"):
                 estimated += 1
+    # The first frames include shell/proxy warmup and can skew percentiles.
+    warm = 10 if len(client) > 30 else 0
+    client_stats = client[warm:] if warm else client
+    refresh_stats = refresh[warm:] if warm and len(refresh) > warm else refresh
     return {
         "path": path,
         "stages": {name: summarise(values) for name, values in stages.items()},
         "end_to_end": summarise(end_to_end),
-        "client": summarise(client),
+        "client": summarise(client_stats),
         "direct": summarise(direct),
-        "refresh": summarise(refresh),
+        "refresh": summarise(refresh_stats),
         "presented": presented,
         "estimated": estimated,
     }

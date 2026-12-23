@@ -56,7 +56,8 @@ Options:
   --devkit           nested shell in a window on the current display
                      (--devkit on GNOME 49+, --nested on 46-48)
   --fractional-scaling
-                     enable Mutter's experimental fractional scaling
+                     enable Mutter's fractional-scaling test fixture
+                     (sets the experimental flag on GNOME 46-49)
   --size WxH         virtual monitor size (default 1920x1080)
   --exec CMD [ARGS]  run CMD inside the shell after it is ready
   --exec=CMD         same, but ARGS are split on whitespace
@@ -176,6 +177,14 @@ esac
 if ! [[ $SIZE =~ ^[1-9][0-9]*x[1-9][0-9]*$ ]]; then
     die "invalid --size '$SIZE' (expected WxH, e.g. 1920x1080)"
 fi
+
+MUTTER_VERSION=$(mutter --version 2>/dev/null | awk '{print $NF}')
+[ -n "$MUTTER_VERSION" ] ||
+    MUTTER_VERSION=$(gnome-shell --version 2>/dev/null | awk '{print $NF}')
+MUTTER_MAJOR=${MUTTER_VERSION%%.*}
+case "$MUTTER_MAJOR" in
+    ''|*[!0-9]*) MUTTER_MAJOR=0 ;;
+esac
 
 STATE=${SSD_FRAME_TEST_STATE:-${TMPDIR:-/tmp}/ssd-frame-test-$(id -u)-$NAME}
 case "$STATE" in
@@ -420,10 +429,19 @@ fi
     # Pin the private Shell's colour scheme explicitly instead of inheriting
     # the host's schema default (which may be prefer-dark).
     echo "gsettings set org.gnome.desktop.interface color-scheme default >/dev/null"
+    # Keep startup errors in the headless session from popping a notification
+    # banner over window input targets.
+    echo "gsettings set org.gnome.desktop.notifications show-banners false >/dev/null"
+    # The schema default also leaves edge tiling off. The extension hands
+    # titlebar drags to Mutter for native edge tiling and maximize, so enable
+    # it in the private dconf like a desktop session.
+    echo "gsettings set org.gnome.mutter edge-tiling true >/dev/null"
     if [ "$FRACTIONAL_SCALING" = 1 ]; then
-        # GNOME 46-48 hide fractional monitor scales behind this Mutter
-        # experimental feature. Set it in the private dconf before Shell starts.
-        echo "gsettings set org.gnome.mutter experimental-features \"['scale-monitor-framebuffer']\" >/dev/null"
+        # Mutter 46-49 hide fractional monitor scales behind this experimental
+        # feature; Mutter 50+ enable them by default and removed the key.
+        if [ "$MUTTER_MAJOR" -ge 46 ] && [ "$MUTTER_MAJOR" -le 49 ]; then
+            echo "gsettings set org.gnome.mutter experimental-features \"['scale-monitor-framebuffer']\" >/dev/null"
+        fi
     fi
     # A plain white desktop keeps the screenshot checks about the window and
     # its shadow, not the wallpaper. It is the private test dconf, never the
@@ -540,9 +558,16 @@ else
     CLIENT_DISPLAY=$WAYLAND_SOCK
 fi
 
-printf '   waiting for the extension'
-for _ in $(seq 1 300); do
-    grep -qF "[ssd-frame] enabled" "$LOG" && break
+# With the hook enabled, wait until it reports the startup cover pane gone;
+# input before that is swallowed by the cover pane. Without the hook there is
+# nothing to wait for beyond the extension.
+READY_LINE='[ssd-frame] enabled'
+if [ "${SSD_FRAME_TEST_HOOK:-0}" = 1 ]; then
+    READY_LINE='[ssd-frame] test hook ready'
+fi
+printf '   waiting for the test shell'
+for _ in $(seq 1 600); do
+    grep -qF "$READY_LINE" "$LOG" && break
     if ! kill -0 "$SHELL_PID" 2>/dev/null; then
         echo
         echo "!! the shell exited while loading the extension" >&2
@@ -553,8 +578,8 @@ for _ in $(seq 1 300); do
     sleep 0.1
 done
 echo
-if ! grep -qF "[ssd-frame] enabled" "$LOG"; then
-    echo "!! the extension was not enabled; see $LOG" >&2
+if ! grep -qF "$READY_LINE" "$LOG"; then
+    echo "!! the test shell did not become ready; see $LOG" >&2
     grep -aE 'ssd-frame|extension|Extension' "$LOG" | tail -n 20 >&2
     fail "extension load failed"
 fi

@@ -58,7 +58,7 @@ Capability decisions are made once at the assembly or creation point:
 - `createFullscreenController()` chooses the constraint controller or the
   unsupported no-op controller. Unsupported Shells never register a
   `Meta.ExternalConstraint` GObject class or grab handlers, while still
-  tracking the remembered normal rect for quarter-tile drag restore.
+  tracking the remembered normal rect for fullscreen-to-window restore.
 - `ResizeController` receives `constraintSupported` at construction and uses
   its own pointer-tracked resize for the top-edge guard when the constraint
   cannot clamp it.

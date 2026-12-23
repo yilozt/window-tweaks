@@ -78,7 +78,7 @@ export class WindowFullscreenFeature extends Feature {
         item.setOrnament(frame.windowFullscreen
             ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
         item.connect('activate', () => {
-            if (frame._destroyed)
+            if (frame.destroyed)
                 return;
             frame.setWindowFullscreen(!frame.windowFullscreen);
             this._refreshPanel();

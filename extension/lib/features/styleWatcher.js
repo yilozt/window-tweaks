@@ -11,7 +11,7 @@ import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import {Feature} from './feature.js';
-import {readLibadwaitaStyle} from '../style/adwaitaStyle.js';
+import {readLibadwaitaStyle} from '../style/libadwaitaProbe.js';
 import {computeChromeStyle} from '../style/chromeStyle.js';
 import {readUserCss} from '../style/userStyle.js';
 import {systemAccent} from '../compat/theme.js';

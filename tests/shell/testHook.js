@@ -782,7 +782,7 @@ export class TestHook {
         probe.samples++;
         for (const top of global.window_group.get_children()) {
             const frame = debugStateOf(top)?.frame;
-            if (!frame || frame._destroyed || !top.visible ||
+            if (!frame || frame.destroyed || !top.visible ||
                 !frame.clientActor)
                 continue;
             const state = frame.debugState();

@@ -24,7 +24,8 @@ Precedence is:
 
 ## CSS cascade
 
-`lib/style/` turns the stylesheets into the frame style: `cssSyntax.js` parses
+`lib/style/` turns the stylesheets into the frame style: `adwaitaSyntax.js`
+parses the libadwaita probe output, `cssSyntax.js` parses
 the structure, `cssSelector.js` matches selectors, `styleValues.js` evaluates
 value grammars, `chromeStyle.js` runs the cascade and `userStyle.js` reads and
 merges the user's `gtk.css` over the libadwaita base. The cascade targets a

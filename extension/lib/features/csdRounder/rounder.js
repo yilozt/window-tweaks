@@ -23,7 +23,8 @@ import {CloneSourceGroup} from '../../chrome/cloneSource.js';
 import {RoundedMaskMap} from '../../chrome/decorationEffect.js';
 import {RoundedContentEffect} from '../../chrome/sharpContentEffect.js';
 import {TAG_SSD} from '../../core/tags.js';
-import {SELF_ROUNDING, probeToolkit} from '../../core/toolkit.js';
+import {SELF_ROUNDING} from '../../core/toolkit.js';
+import {probeToolkit} from './toolkitProbe.js';
 import {WindowChrome, parseShadowColor, parseShadowText} from '../../chrome/windowChrome.js';
 
 const RWC_UUID = 'rounded-window-corners@ztrahmet.github.io';
@@ -177,21 +178,6 @@ export class CsdRounder {
         this._windows.clear();
         this._toolkits.clear();
         this._shadowLookCache.clear();
-    }
-
-    /** The user's switch; disabling removes every effect and chrome actor. */
-    setEnabled(enabled) {
-        this.applySettings({enabled});
-    }
-
-    /** An explicit CSD radius, or null to follow the style's radii. */
-    setCornerRadius(radius) {
-        this.applySettings({cornerRadius: radius});
-    }
-
-    /** Whether the theme shadow and outline replace the window's shadow. */
-    setThemeShadow(enabled) {
-        this.applySettings({themeShadow: enabled});
     }
 
     /**

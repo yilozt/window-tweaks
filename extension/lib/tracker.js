@@ -20,6 +20,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
     from './core/defaults.js';
 import {TAG_SSD} from './core/tags.js';
+import {hasMode, normalizeChromeMode} from './modes/registry.js';
 import {connectThemeSignals, disconnectThemeSignals}
     from './compat/theme.js';
 import {VirtualKeyboard} from './compat/keyboard.js';
@@ -48,9 +49,6 @@ import {WorkspaceAnimationFeature} from './features/workspaceAnimation/index.js'
 const POLL_MS = 1000;
 const FALLBACK_SYNC_TICKS = 5;
 const TAG_TIMEOUT_US = 5_000_000;
-const RULE_CHROME_MODES = new Set([
-    'always', 'border', 'sliding', 'capsule', 'hover-transparent',
-]);
 // Fullscreen to Window is only registered when the runtime exposes a usable
 // Meta.ExternalConstraint rectangle setter; unsupported Shells skip both its
 // menu entry and its panel-visibility hook.
@@ -108,12 +106,12 @@ export class FrameTracker {
      * mode frames, otherwise the CSD rounder chrome for a CSD window. */
     _frameForClientActor(actor) {
         for (const frame of this._frames?.values() ?? []) {
-            if (frame.clientActor === actor && !frame._destroyed)
+            if (frame.clientActor === actor && !frame.destroyed)
                 return frame;
         }
         for (const frame of this._csdFrames?.values() ?? []) {
-            if (frame.clientActor === actor && !frame._destroyed &&
-                frame._chromeActive)
+            if (frame.clientActor === actor && !frame.destroyed &&
+                frame.chromeActive)
                 return frame;
         }
         return this._context?.csdRounder?.decoratorForActor?.(actor) ?? null;
@@ -175,7 +173,7 @@ export class FrameTracker {
                     .map(rule => ({
                         glob: globToRegExp(rule.glob),
                         chrome: rule.chrome === 'none' ||
-                            RULE_CHROME_MODES.has(rule.chrome)
+                            hasMode(rule.chrome)
                             ? rule.chrome
                             : 'full',
                         colors: rule.colors !== false,
@@ -184,11 +182,9 @@ export class FrameTracker {
         } catch (e) {
             debugLog(`[window-tweaks] ignoring app-rules: ${e}`);
         }
-        const mode = this._settings.get_string('chrome-mode');
         this._config = {
-            chromeMode: ['border', 'sliding', 'capsule', 'hover-transparent'].includes(mode)
-                ? mode
-                : 'always',
+            chromeMode: normalizeChromeMode(
+                this._settings.get_string('chrome-mode')),
             height: this._context.effectiveHeight(),
             radius: this._context.effectiveRadius(),
             radiusOverride: this._context.hasRadiusOverride(),
@@ -227,7 +223,7 @@ export class FrameTracker {
     /** A rule can give one application its own chrome mode. */
     _chromeModeFor(win) {
         const chrome = this._ruleFor(win)?.chrome;
-        return RULE_CHROME_MODES.has(chrome) ? chrome : this._config.chromeMode;
+        return hasMode(chrome) ? chrome : this._config.chromeMode;
     }
 
     _onSettingsChanged() {
@@ -625,7 +621,7 @@ export class FrameTracker {
                     continue;
                 const frame = this._frames.get(win) ??
                     this._csdFrames?.get(win);
-                if (frame && !frame._destroyed)
+                if (frame && !frame.destroyed)
                     frame.sync();
             }
         }

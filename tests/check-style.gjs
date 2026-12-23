@@ -13,7 +13,7 @@ import {
     normalizeShadow,
     parseLibadwaitaStyle,
     shadowLayers,
-} from '../extension/lib/style/adwaitaStyle.js';
+} from '../extension/lib/style/adwaitaSyntax.js';
 import {parseStylesheet} from '../extension/lib/style/cssSyntax.js';
 import {parseDecorationLayout} from '../extension/lib/core/decorations.js';
 import {SELF_ROUNDING, toolkitFromMaps} from '../extension/lib/core/toolkit.js';

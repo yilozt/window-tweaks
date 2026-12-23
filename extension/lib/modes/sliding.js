@@ -9,22 +9,22 @@
 
 import {debugLog} from '../infra/log.js';
 import {ChromeMode} from '../core/mode.js';
+import {frameBoxGeometry} from '../core/modeGeometry.js';
 
 const SLIDE_OPEN_MS = 140;
 const SLIDE_CLOSE_MS = 120;
 
-function borderWidthOf(state) {
-    if (Number.isFinite(state?.borderWidth))
-        return Math.max(1, state.borderWidth);
-    const outline = Number.isFinite(state?.outlineWidth)
-        ? state.outlineWidth : 1;
-    const scale = Number.isFinite(state?.scale) ? state.scale : 1;
-    return Math.max(1, Math.round(outline * scale));
-}
 
 export class SlidingMode extends ChromeMode {
     static id = 'sliding';
     static reserveStrip = false;
+    static policy = Object.freeze({
+        ...ChromeMode.policy,
+        sliding: true,
+        compact: true,
+        hoverPoll: true,
+        overlayFromTransition: true,
+    });
 
     constructor(ctx = null) {
         super(ctx);
@@ -40,52 +40,7 @@ export class SlidingMode extends ChromeMode {
      * the whole client rect, like the always mode.
      */
     geometry(state = {}) {
-        const rect = state.rect ?? {x: 0, y: 0, width: 1, height: 1};
-        const clientX = Number.isFinite(rect?.x) ? rect.x : 0;
-        const clientY = Number.isFinite(rect?.y) ? rect.y : 0;
-        const clientWidth = Math.max(1,
-            Number.isFinite(rect?.width) ? rect.width : 1);
-        const clientHeight = Math.max(1,
-            Number.isFinite(rect?.height) ? rect.height : 1);
-        let barHeight = 0;
-        if (Number.isFinite(state.height))
-            barHeight = state.height;
-        else if (Number.isFinite(state.barHeight))
-            barHeight = state.barHeight;
-        barHeight = Math.max(0, barHeight);
-
-        const overlayTitlebar = Boolean(state.titlebarOverlayActive ??
-            state.windowFullActive);
-        let x = clientX;
-        let y = clientY;
-        let width = clientWidth;
-        let height = clientHeight;
-        let overlay = false;
-        if (overlayTitlebar) {
-            // The frame follows the whole client rect so the bar shows the
-            // content underneath.
-        } else if (state.overlay) {
-            // No room above the client: the revealed bar is the top strip.
-            overlay = true;
-            height = barHeight;
-        } else {
-            const border = borderWidthOf(state);
-            x = clientX - border;
-            y = clientY - border;
-            width = clientWidth + 2 * border;
-            height = clientHeight + 2 * border;
-        }
-        return {
-            x,
-            y,
-            width,
-            height,
-            frame: {x, y, width, height},
-            barHeight,
-            overlay,
-            reserveStrip: false,
-            titlebarOverlayActive: overlayTitlebar,
-        };
+        return frameBoxGeometry(state, {border: true});
     }
 
     transitionState() {

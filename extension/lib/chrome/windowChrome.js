@@ -19,7 +19,7 @@ import St from 'gi://St';
 
 import {createSnippet} from '../compat/render.js';
 import {getCoglContext} from '../compat/shell.js';
-import {shadowLayers} from '../style/adwaitaStyle.js';
+import {shadowLayers} from '../style/adwaitaSyntax.js';
 
 import {buildChromeStrips} from './chromeStrips.js';
 import {redrawClip} from './paintClip.js';

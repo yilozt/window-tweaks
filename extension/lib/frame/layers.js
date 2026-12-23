@@ -23,14 +23,14 @@ export class DecorationLayers {
      * hidden by the overview itself, so it keeps their decoration too.
      */
     cloneLayersShown(includeOverview = false) {
-        if (this._frame._destroyed || this._frame._closing)
+        if (this._frame.destroyed || this._frame.closing)
             return false;
-        if (this._frame._chromeOnly && !this._frame._chromeActive)
+        if (this._frame.chromeOnly && !this._frame.chromeActive)
             return false;
         const win = this._frame.win;
         if (!includeOverview && win.minimized)
             return false;
-        if (win.is_fullscreen() && !this._frame._fullscreen.enabled)
+        if (win.is_fullscreen() && !this._frame.windowFullscreen)
             return false;
         return includeOverview || !Main.overview.visible;
     }
@@ -46,10 +46,10 @@ export class DecorationLayers {
         if (!this.cloneLayersShown(includeOverview))
             return [];
         const layers = [];
-        const view = this._frame._view;
+        const view = this._frame.view;
         if (view?.actor) {
             layers.push({actor: view.actor, kind: 'frame',
-                above: this._frame._frameAboveClient()});
+                above: this._frame.isFrameAboveClient()});
         }
         if (view?.chrome?.actor && view.chrome.active)
             layers.push({actor: view.chrome.actor, kind: 'chrome',
@@ -78,8 +78,8 @@ export class DecorationLayers {
      * overview owns preview clones and destroyed on leaving the overview.
      */
     overviewCloneSource() {
-        if (this._frame._destroyed || !this._frame.clientActor ||
-            !this._frame._view?.actor)
+        if (this._frame.destroyed || !this._frame.clientActor ||
+            !this._frame.view?.actor)
             return null;
         if (!this._overviewCloneGroup) {
             this._overviewCloneGroup = new CloneSourceGroup(
@@ -94,7 +94,7 @@ export class DecorationLayers {
     }
 
     syncOverviewCloneSource() {
-        if (this._frame._destroyed || !this._overviewCloneGroup)
+        if (this._frame.destroyed || !this._overviewCloneGroup)
             return;
         this._overviewCloneGroup.sync();
     }

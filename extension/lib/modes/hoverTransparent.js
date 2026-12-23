@@ -8,12 +8,18 @@
 
 import {debugLog} from '../infra/log.js';
 import {ChromeMode} from '../core/mode.js';
+import {frameBoxGeometry} from '../core/modeGeometry.js';
 
 const FADE_MS = 120;
 
 export class HoverTransparentMode extends ChromeMode {
     static id = 'hover-transparent';
     static reserveStrip = false;
+    static policy = Object.freeze({
+        ...ChromeMode.policy,
+        hoverTransparent: true,
+        hoverPoll: true,
+    });
 
     constructor(ctx = null) {
         super(ctx);
@@ -28,30 +34,7 @@ export class HoverTransparentMode extends ChromeMode {
      * shows the content underneath.
      */
     geometry(state = {}) {
-        const rect = state.rect ?? {x: 0, y: 0, width: 1, height: 1};
-        const x = Number.isFinite(rect?.x) ? rect.x : 0;
-        const y = Number.isFinite(rect?.y) ? rect.y : 0;
-        const width = Math.max(1,
-            Number.isFinite(rect?.width) ? rect.width : 1);
-        const height = Math.max(1,
-            Number.isFinite(rect?.height) ? rect.height : 1);
-        let barHeight = 0;
-        if (Number.isFinite(state.height))
-            barHeight = state.height;
-        else if (Number.isFinite(state.barHeight))
-            barHeight = state.barHeight;
-        barHeight = Math.max(0, barHeight);
-        return {
-            x,
-            y,
-            width,
-            height,
-            frame: {x, y, width, height},
-            barHeight,
-            overlay: false,
-            reserveStrip: false,
-            titlebarOverlayActive: true,
-        };
+        return frameBoxGeometry(state, {overlayTitlebar: true});
     }
 
     build(ctx) {

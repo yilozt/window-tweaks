@@ -4,24 +4,11 @@
 // plain WindowState snapshot from Meta.Window and its settings, and every
 // predicate below only reads that snapshot. Keeping the decisions pure makes
 // mode and edge behaviour testable without a running Shell.
+//
+// The concrete mode id and flags arrive through state.modePolicy; this module
+// never branches on mode names.
 
-export const CHROME_MODES = Object.freeze([
-    'always',
-    'border',
-    'sliding',
-    'capsule',
-    'hover-transparent',
-]);
-
-/** Resolve an unknown/absent chrome mode to the default reserved mode. */
-export function normalizeChromeMode(mode) {
-    return CHROME_MODES.includes(mode) ? mode : 'always';
-}
-
-function chromeModeOf(state) {
-    const mode = state?.chromeMode ?? state?.settings?.chromeMode;
-    return mode ?? 'always';
-}
+import {ChromeMode} from './mode.js';
 
 function windowFlags(state) {
     const win = state?.window ?? {};
@@ -125,8 +112,8 @@ export function tileResizeEdges(anchor) {
  * Compute the full FrameDecision from a plain WindowState:
  *
  *   {
- *     settings: {chromeMode?},       // config snapshot (chromeMode fallback)
- *     chromeMode,                    // effective per-window chrome mode
+ *     modePolicy,                    // ChromeMode policy flags
+ *     chromeMode,                    // id used for logging/tests only
  *     windowFullActive,              // "fullscreen to window" is on + active
  *     slidingOpen, slideClosing,     // sliding bar transition flags
  *     overlay,                       // cached overlay flag from the last layout
@@ -141,19 +128,22 @@ export function tileResizeEdges(anchor) {
  *   }
  */
 export function computeFrameDecision(state = {}) {
-    const chromeMode = chromeModeOf(state);
+    const chromeMode = state.chromeMode ??
+        state.settings?.chromeMode ?? 'always';
+    const policy = state.modePolicy ?? ChromeMode.policy;
     const windowFullActive = Boolean(state.windowFullActive);
     const flags = windowFlags(state);
     const overlay = Boolean(state.overlay);
 
-    const borderMode = chromeMode === 'border';
-    const sliding = chromeMode === 'sliding';
-    const capsuleMode = chromeMode === 'capsule';
-    const transparentHoverMode = chromeMode === 'hover-transparent';
+    const borderMode = Boolean(policy.border);
+    const sliding = Boolean(policy.sliding);
+    const capsuleMode = Boolean(policy.capsule);
+    const transparentHoverMode = Boolean(policy.hoverTransparent);
     const titlebarOverlayActive = transparentHoverMode || windowFullActive;
-    const floatingBar = capsuleMode;
-    const compactMode = sliding || capsuleMode;
-    const hoverPollMode = compactMode || titlebarOverlayActive;
+    const floatingBar = Boolean(policy.floating);
+    const compactMode = Boolean(policy.compact);
+    const hoverPollMode = Boolean(policy.hoverPoll) ||
+        titlebarOverlayActive;
 
     // Mutter owns maximize and edge tiling. A left/right tile sets the
     // vertical maximize flag and the rectangle names which half it fills; a
@@ -197,20 +187,17 @@ export function computeFrameDecision(state = {}) {
 
     let overlayMode = false;
     if (!flags.fullscreen && !titlebarOverlayActive) {
-        if (sliding) {
+        if (policy.overlayFromTransition)
             overlayMode = Boolean(state.slidingOpen || state.slideClosing);
-        } else if (capsuleMode) {
-            overlayMode = false;
-        } else if (tiled) {
+        else if (policy.overlayFromTiled && tiled)
             overlayMode = true;
-        }
         // A normal window keeps its mode geometry at the work-area top; only
-        // the always mode reserves the strip by moving the client down, which
-        // the frame does while decorating.
+        // the reserved modes reserve the strip by moving the client down,
+        // which the frame does while decorating.
     }
 
     const frameAboveClient = !compactMode || overlay ||
-        titlebarOverlayActive || capsuleMode;
+        titlebarOverlayActive || Boolean(policy.capsule);
 
     return {
         chromeMode,

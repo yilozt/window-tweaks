@@ -4,7 +4,10 @@
 // decoration cascade (chromeStyle.js). The functions are pure and do not
 // touch files or GI.
 
-import {normalizeShadow, shadowLayers} from './adwaitaStyle.js';
+import {normalizeShadow, shadowLayers} from './adwaitaSyntax.js';
+import {splitTop} from './cssText.js';
+
+export {splitTop};
 
 export const MAX_REFERENCE_DEPTH = 16;
 
@@ -59,25 +62,6 @@ export function colorText(r, g, b, a = 1) {
         `${channelValue(b)}, ${alphaValue(a)})`;
 }
 
-/** Split on a top-level separator, ignoring separators inside functions. */
-export function splitTop(text, separator = ',') {
-    const parts = [];
-    let depth = 0;
-    let start = 0;
-    for (let i = 0; i < text.length; i++) {
-        const ch = text[i];
-        if (ch === '(')
-            depth++;
-        else if (ch === ')')
-            depth--;
-        else if (ch === separator && depth === 0) {
-            parts.push(text.slice(start, i));
-            start = i + 1;
-        }
-    }
-    parts.push(text.slice(start));
-    return parts;
-}
 
 export function mediaMatches(prelude, dark, contrast) {
     let result = true;

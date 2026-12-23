@@ -17,8 +17,10 @@ import {registerPrefsStyle} from './css.js';
 import {ChromeModePreview, CsdPreview, clamp, registerPreviewIcons}
     from './previews.js';
 import {RuleEditor} from './rules.js';
+import {CHROME_MODES} from '../modes/registry.js';
 
 export {ROUNDED_CORNERS_UUID, RULES_KEY, SCHEMA_ID} from './constants.js';
+export {CHROME_MODES} from '../modes/registry.js';
 
 export function conflictingExtensions(uuids) {
     return Array.isArray(uuids) && uuids.includes(ROUNDED_CORNERS_UUID)
@@ -26,8 +28,6 @@ export function conflictingExtensions(uuids) {
         : [];
 }
 
-export const CHROME_MODES = ['always', 'border', 'sliding', 'capsule',
-    'hover-transparent'];
 const MODE_CHOICES = [
     {value: 'always', title: _('Fixed titlebar'),
         subtitle: _('Always visible'),

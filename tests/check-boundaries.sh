@@ -7,7 +7,9 @@
 #   - the preferences import chain never reaches runtime.js, Shell config or
 #     Shell GI modules (Clutter/Meta/St/Shell);
 #   - pure-logic test import chains never reach runtime.js, Shell config or GI;
-#   - every compat module annotates whether it depends on runtime.js.
+#   - every compat module annotates whether it depends on runtime.js;
+#   - core logic and pure style grammar modules stay free of GI imports;
+#   - Frame collaborators use its public facade instead of private fields.
 #
 # Usage: tests/check-boundaries.sh
 # Exit status: 0 all checks pass, 1 one or more checks failed, 2 bad usage.
@@ -159,7 +161,46 @@ for entry in pure_tests:
         if any(token in spec for token in pure_forbidden):
             fail(f'{rel(entry)} imports forbidden module {spec}')
 
-# 5. Every compat module states whether it depends on runtime.js.
+# 5. Core logic and pure style grammar modules stay GI-free.
+core_dir = (root / 'extension/lib/core').resolve()
+for entry in sorted(core_dir.glob('*.js')):
+    files, external = closure(entry)
+    for spec in sorted(external):
+        if spec.startswith('gi://'):
+            fail(f'{rel(entry)} core closure imports {spec}')
+    for path in sorted(files):
+        if path.suffix == '.js' and core_dir not in path.resolve().parents:
+            fail(f'{rel(entry)} core closure reaches {rel(path)}')
+
+pure_style = (
+    'style/adwaitaSyntax.js',
+    'style/styleValues.js',
+    'style/cssSyntax.js',
+    'style/cssSelector.js',
+    'style/chromeStyle.js',
+)
+for name in pure_style:
+    entry = root / 'extension/lib' / name
+    files, external = closure(entry)
+    for spec in sorted(external):
+        if spec.startswith('gi://'):
+            fail(f'{rel(entry)} pure style closure imports {spec}')
+    for path in sorted(files):
+        text = read(path) if path.exists() else ''
+        if any(line.strip().startswith('import ') and 'gi://' in line
+               for line in text.splitlines()):
+            fail(f'{rel(entry)} pure style closure reaches {rel(path)}')
+
+# 6. Frame collaborators use the public host facade, never private fields.
+frame_private_re = re.compile(r'\b_?frame\._[A-Za-z]')
+for path in sorted((root / 'extension').rglob('*.js')):
+    if path.resolve() == (root / 'extension/lib/frame.js').resolve():
+        continue
+    for lineno, line in enumerate(read(path).splitlines(), 1):
+        if frame_private_re.search(line):
+            fail(f'{rel(path)}:{lineno} accesses Frame private state')
+
+# 7. Every compat module states whether it depends on runtime.js.
 for path in sorted((root / 'extension/lib/compat').glob('*.js')):
     if 'Runtime:' not in read(path):
         fail(f'{rel(path)} does not annotate its runtime.js dependency')

@@ -132,7 +132,7 @@ export class WorkspaceAnimationMirror {
                 name: 'ssd-frame-animation-source',
                 includeContent: false,
                 win: source.meta_window ?? null,
-                frame: frame._destroyed ? null : frame,
+                frame: frame.destroyed ? null : frame,
                 layers,
             });
             cloneGroup.sync();

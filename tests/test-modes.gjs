@@ -4,7 +4,7 @@
 // No GNOME Shell, GI module or display is touched.
 
 import {ChromeMode} from '../extension/lib/core/mode.js';
-import {getMode, registerMode} from '../extension/lib/core/modeRegistry.js';
+import {getMode, registerMode} from '../extension/lib/modes/registry.js';
 import {AlwaysMode} from '../extension/lib/modes/always.js';
 import {BorderMode} from '../extension/lib/modes/border.js';
 import {SlidingMode} from '../extension/lib/modes/sliding.js';
@@ -644,6 +644,20 @@ function check(value, expected, label) {
         'registered hover-transparent');
     check(getMode('missing-mode').id, 'always', 'unknown fallback');
     check(getMode(undefined).id, 'always', 'undefined fallback');
+    check(AlwaysMode.policy === ChromeMode.policy, true,
+        'always uses base policy');
+    check(BorderMode.policy.border, true, 'border policy flag');
+    check(SlidingMode.policy.sliding && SlidingMode.policy.compact &&
+        SlidingMode.policy.overlayFromTransition, true,
+        'sliding policy flags');
+    check(CapsuleMode.policy.capsule && CapsuleMode.policy.floating &&
+        CapsuleMode.policy.overlayFromTiled === false, true,
+        'capsule policy flags');
+    check(HoverTransparentMode.policy.hoverTransparent &&
+        HoverTransparentMode.policy.hoverPoll, true,
+        'hover-transparent policy flags');
+    check(AlwaysMode.create({}).policy, ChromeMode.policy,
+        'instance exposes static policy');
 
     class TestMode extends ChromeMode {
         static id = 'test-mode';

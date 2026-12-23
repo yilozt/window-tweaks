@@ -6,6 +6,8 @@
 // combinators, classes, attributes and pseudo-classes. Specificity is computed
 // here too, so the cascade does not need heuristics.
 
+import {skipString, splitTop} from './cssText.js';
+
 const IDENT = /[A-Za-z0-9_-]/;
 
 function isSpace(ch) {
@@ -30,21 +32,6 @@ function readIdent(text, index) {
     return {value: out, index};
 }
 
-function skipString(text, index) {
-    const quote = text[index];
-    index++;
-    while (index < text.length) {
-        const ch = text[index];
-        index++;
-        if (ch === '\\') {
-            index++;
-            continue;
-        }
-        if (ch === quote)
-            return index;
-    }
-    return index;
-}
 
 function readBalanced(text, index, open = '(', close = ')') {
     let depth = 0;
@@ -71,28 +58,6 @@ function readBalanced(text, index, open = '(', close = ')') {
     return {body: text.slice(start + 1), index};
 }
 
-function splitTop(text, separator) {
-    const parts = [];
-    let depth = 0;
-    let start = 0;
-    for (let i = 0; i < text.length; i++) {
-        const ch = text[i];
-        if (ch === '"' || ch === '\'') {
-            i = skipString(text, i) - 1;
-            continue;
-        }
-        if (ch === '(' || ch === '[')
-            depth++;
-        else if (ch === ')' || ch === ']')
-            depth--;
-        else if (ch === separator && depth === 0) {
-            parts.push(text.slice(start, i));
-            start = i + 1;
-        }
-    }
-    parts.push(text.slice(start));
-    return parts;
-}
 
 function parseAttribute(body) {
     const match = body.trim().match(

@@ -27,9 +27,9 @@ import {DecorationLayers} from './frame/layers.js';
 import {createModeContext} from './frame/modeContext.js';
 import {createFullscreenController, WINDOW_FULLSCREEN_MIN_HEIGHT,
     WINDOW_FULLSCREEN_MIN_WIDTH} from './frame/fullscreen.js';
-import {computeFrameDecision, normalizeChromeMode,
-    tileResizeEdges} from './core/geometry.js';
-import {getMode} from './core/modeRegistry.js';
+import {computeFrameDecision, tileResizeEdges}
+    from './core/geometry.js';
+import {getMode, normalizeChromeMode} from './modes/registry.js';
 import {RoundedContentEffect} from './chrome/sharpContentEffect.js';
 import {TAG_SSD} from './core/tags.js';
 import {parseDecorationLayout} from './core/decorations.js';
@@ -385,6 +385,209 @@ export class Frame {
             `"${this._title()}" tag=${readNativeWindowTag(win) ?? TAG_SSD} ` +
             `dialog=${this._isDialog} ` +
             `chrome=${this._chromeMode} scale=${this._scale} bar=${this.height}`);
+    }
+
+    // -----------------------------------------------------------------------
+    // Public host facade
+    //
+    // Frame collaborators (fullscreen controller, clone layers, mode host and
+    // features) use these accessors instead of reading or mutating Frame's
+    // private fields. Keeping the surface here makes the coupling explicit.
+
+    get destroyed() {
+        return this._destroyed;
+    }
+
+    get closing() {
+        return this._closing;
+    }
+
+    get chromeOnly() {
+        return this._chromeOnly;
+    }
+
+    get chromeActive() {
+        return this._chromeActive;
+    }
+
+    get view() {
+        return this._view;
+    }
+
+    get scale() {
+        return this._scale;
+    }
+
+    get radii() {
+        return this._radii;
+    }
+
+    get styleVersion() {
+        return this._styleVersion;
+    }
+
+    get themeVersion() {
+        return this._themeVersion;
+    }
+
+    get colorVersion() {
+        return this._colorVersion;
+    }
+
+    getConfigSnapshot() {
+        return {
+            chromeMode: this._chromeMode,
+            height: this._baseHeight,
+            radius: this._settingsRadius,
+            showIcon: this._showIcon,
+            showTitle: this._showTitle,
+            autoColors: this._autoColors,
+        };
+    }
+
+    getStyleSnapshot() {
+        return {
+            themeStyle: this._themeStyle,
+            contentColors: this._contentColors,
+            themeMode: this._themeMode,
+            systemStyle: this._systemStyle,
+            shadow: this._shadow,
+            backdropShadow: this._backdropShadow,
+            contrastShadow: this._contrastShadow,
+            contrastBackdropShadow: this._contrastBackdropShadow,
+        };
+    }
+
+    getGeometryState(extra = {}) {
+        return this._geometryState(extra);
+    }
+
+    getDecision() {
+        return this._currentDecision();
+    }
+
+    getCachedFrameRect() {
+        return this._cachedFrameRect();
+    }
+
+    isDragging() {
+        return Boolean(this._dragController?.dragging);
+    }
+
+    isTitlebarHidden() {
+        return this._titlebarHidden();
+    }
+
+    isSquareState() {
+        return this._squareState();
+    }
+
+    areAnimationsEnabled() {
+        return this._animationsEnabled();
+    }
+
+    getBorderWidth() {
+        return this._borderWidth();
+    }
+
+    getThemeScale() {
+        return this._themeScale();
+    }
+
+    isCompactMode() {
+        return this._compactMode();
+    }
+
+    isTitlebarOverlayActive() {
+        return this._titlebarOverlayActive();
+    }
+
+    isOverlay() {
+        return this._overlay;
+    }
+
+    isHoverPollMode() {
+        return this._hoverPollMode();
+    }
+
+    isFrameAboveClient() {
+        return this._frameAboveClient();
+    }
+
+    isRtl() {
+        return this._view?.titlebar?.get_text_direction?.() ===
+            Clutter.TextDirection.RTL;
+    }
+
+    getWorkArea() {
+        return this._workArea();
+    }
+
+    getWorkAreaForRect(rect) {
+        return this._workAreaForRect(rect);
+    }
+
+    invalidateDecision() {
+        this._invalidateDecision();
+    }
+
+    invalidateGeometryCache() {
+        this._invalidateGeometryCache();
+    }
+
+    invalidateHover() {
+        this._hoverController?.invalidate();
+    }
+
+    refreshTitlebarStyle() {
+        this._applyTitlebarStyle();
+    }
+
+    relayout(force = false) {
+        if (this._destroyed)
+            return;
+        if (force)
+            this._lastLayout = null;
+        this._layout();
+    }
+
+    /**
+     * Toggle the dormant CSD frame's chrome tree. This is the only entry point
+     * allowed to mutate the chrome-only active flag.
+     */
+    setChromeActive(active) {
+        if (!this._chromeOnly || this._chromeActive === active)
+            return;
+        this._chromeActive = active;
+        this._invalidateDecision();
+        if (active)
+            this._activateChromeView();
+        if (active && this._hoverPollMode() && this._view?.actor?.visible)
+            this._hoverController.start();
+        else {
+            this._hoverController.closeOverlayBar(true);
+            this._hoverController.stop();
+        }
+    }
+
+    /**
+     * Re-evaluate square/chrome state after a window-mode toggle and repaint in
+     * one pass. Fullscreen-to-window owns the state; Frame owns the refresh.
+     */
+    refreshWindowMode() {
+        if (this._destroyed)
+            return;
+        this._square = this._squareState();
+        this._invalidateDecision();
+        this._stylist.invalidateTitlebar();
+        this._stylist.invalidateShadow();
+        this._lastLayout = null;
+        this.sync();
+        this._applyTitlebarStyle();
+        this._applyFrameStyle();
+        this._layout();
+        this.restack();
+        this._onModeChanged?.();
     }
 
     /** Connect titlebar press handlers once the view tree exists. */
@@ -886,22 +1089,31 @@ export class Frame {
         this._layout();
     }
 
-    /** libadwaita's stylesheet, re-read after a light/dark switch. */
-    setBaseStyle(style) {
-        this._baseStyle = style ?? null;
-        this.applyUserStyle(this._userStyle);
-    }
-
     /**
-     * The installed libadwaita stylesheet, re-read after a package update or
-     * a theme change. It supplies the palette fallback, the separator and the
-     * shadow variants, so the chrome is laid out again with the new values.
+     * Update the logical titlebar height and move a reserved strip by the
+     * delta. Returns whether the height changed; the caller decides whether
+     * to relayout as part of a wider update.
      */
-    setSystemStyle(style) {
-        if (this._destroyed || style === this._systemStyle)
-            return;
-        this._systemStyle = style ?? null;
-        this.applyUserStyle(this._userStyle);
+    _applyHeightChange(height) {
+        if (height === undefined || height === this._baseHeight)
+            return false;
+        const newHeight = Math.round(this._logicalBarHeight(height));
+        const delta = newHeight - this.height;
+        debugLog(`[window-tweaks] height ${this.win.get_id()} ` +
+            `${this._baseHeight} -> ${height} delta=${delta}`);
+        this._baseHeight = height;
+        this.height = newHeight;
+        this._invalidateDecision();
+        if (this._barAbove() && delta !== 0) {
+            const r = this._frameRect();
+            // A drag keeps its grab point on the bar, so its baseline moves
+            // with the strip as well.
+            this._dragController.adjustWinY(delta);
+            this._moveFrame(r.x, r.y + delta);
+        }
+        this._stylist.invalidateTitlebar();
+        this._lastLayout = null;
+        return true;
     }
 
     /**
@@ -948,26 +1160,7 @@ export class Frame {
             this._showTitle = showTitle;
             barContentChanged = true;
         }
-        let heightChanged = false;
-        if (height !== undefined && height !== this._baseHeight) {
-            const newHeight = Math.round(this._logicalBarHeight(height));
-            const delta = newHeight - this.height;
-            debugLog(`[window-tweaks] height ${this.win.get_id()} ` +
-                `${this._baseHeight} -> ${height} delta=${delta}`);
-            this._baseHeight = height;
-            this.height = newHeight;
-            this._invalidateDecision();
-            if (this._barAbove() && delta !== 0) {
-                const r = this._frameRect();
-                // A drag keeps its grab point on the bar, so its baseline
-                // moves with the strip as well.
-                this._dragController.adjustWinY(delta);
-                this._moveFrame(r.x, r.y + delta);
-            }
-            this._stylist.invalidateTitlebar();
-            this._lastLayout = null;
-            heightChanged = true;
-        }
+        const heightChanged = this._applyHeightChange(height);
         if (barContentChanged) {
             this._syncBarContent();
             this._lastLayout = null;
@@ -1058,6 +1251,7 @@ export class Frame {
         const transition = this._mode.transitionState?.() ?? null;
         return {
             chromeMode: this._chromeMode,
+            modePolicy: this._mode?.policy,
             windowFullActive: this._windowFullActive(),
             slidingOpen: Boolean(transition?.slidingOpen),
             slideClosing: Boolean(transition?.slideClosing),
@@ -1432,27 +1626,8 @@ export class Frame {
             this._lastLayout = null;
             this._layout();
         }
-        if (height !== undefined && height !== this._baseHeight) {
-            // Reserved mode moved the client down by the old height; move it
-            // by the difference so the strip stays exact.
-            const newHeight = Math.round(this._logicalBarHeight(height));
-            const delta = newHeight - this.height;
-            debugLog(`[window-tweaks] height ${this.win.get_id()} ` +
-                `${this._baseHeight} -> ${height} delta=${delta}`);
-            this._baseHeight = height;
-            this.height = newHeight;
-            this._invalidateDecision();
-            if (this._barAbove() && delta !== 0) {
-                const r = this._frameRect();
-                // A drag keeps its grab point on the bar, so its baseline
-                // moves with the strip as well.
-                this._dragController.adjustWinY(delta);
-                this._moveFrame(r.x, r.y + delta);
-            }
-            this._stylist.invalidateTitlebar();
-            this._lastLayout = null;
+        if (this._applyHeightChange(height))
             this._layout();
-        }
     }
 
     /** Attach or drop the per-frame damage notification for colour sampling. */

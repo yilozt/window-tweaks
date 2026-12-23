@@ -174,7 +174,7 @@ export class OverviewMirror {
         const frames = new Set();
         for (const [clone, record] of [...this._clones]) {
             this._restore(clone, record);
-            if (record.frame && !record.frame._destroyed)
+            if (record.frame && !record.frame.destroyed)
                 frames.add(record.frame);
         }
         this._clones.clear();
@@ -250,7 +250,7 @@ export class OverviewMirror {
             return;
         }
         const frame = record.frame;
-        if (!frame || frame._destroyed || !frame.clientActor ||
+        if (!frame || frame.destroyed || !frame.clientActor ||
             frame.clientActor.is_destroyed?.()) {
             this._restore(clone, record);
             this._clones.delete(clone);

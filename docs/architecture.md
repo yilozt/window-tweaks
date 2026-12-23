@@ -72,18 +72,21 @@ disable. The rest of the extension is split into explicit layers:
   `lib/frame/` holds its supporting pieces: the mode host context
   (`modeContext.js`), the fullscreen-to-window controller and constraint (`fullscreen.js`) and
   the overview/workspace clone layers (`layers.js`).
-- `lib/core/` is logic shared across the extension without Shell UI
-  dependencies: geometry decisions, the `ChromeMode` contract, the static mode
-  registry, decoration tags, default sizes, decoration-layout parsing and
-  toolkit detection.
-- `lib/modes/` contains one strategy per chrome mode.
+- `lib/core/` is pure logic shared across the extension without Shell or GI
+  dependencies: geometry decisions, the `ChromeMode` contract and policy
+  flags, shared mode box geometry, decoration tags, default sizes,
+  decoration-layout parsing and toolkit detection.
+- `lib/modes/` contains one strategy per chrome mode. `registry.js` is the
+  single source of mode ids, registration and normalization; it lives beside
+  the implementations so core stays independent from concrete modes.
 - `lib/view/` builds the actor tree (base chrome eagerly, optional pills,
   partition bands, drag dots and resize handles on first use), window controls
   and the cached actor styles computed from theme and sampled colours.
 - `lib/behavior/` owns timers and pointer state: hover, drag, resize and
   colour sampling.
-- `lib/style/` holds the theme pipeline: libadwaita probing and parsing, the
-  CSS syntax tree and selector matcher, value grammars, the decoration cascade
+- `lib/style/` holds the theme pipeline: libadwaita probing and parsing
+  (`libadwaitaProbe.js` with the pure `adwaitaSyntax.js` parser), the CSS
+  syntax tree and selector matcher, value grammars, the decoration cascade
   and user `gtk.css` reading/merging.
 - `lib/color/` owns the sampling analysis pipeline (CPU and GPU strip
   analysis and window colour readback).
@@ -110,18 +113,19 @@ disable. The rest of the extension is split into explicit layers:
 - `lib/infra/` holds logging, i18n and the session/readiness status files.
 - `lib/probe/adw-probe.js` is the short-lived gjs probe that dumps the
   installed libadwaita stylesheet; it ships with the extension and is invoked
-  by `style/adwaitaStyle.js`.
+  by `style/libadwaitaProbe.js`.
 
-A new chrome mode is a file under `lib/modes/` plus a registry entry. A new
-non-mode responsibility is a feature under `lib/features/` plus one entry in
-the feature list. `Frame` does not branch on mode names; the active mode
-provides geometry, titlebar arrangement and transitions through the host
-context.
+A new chrome mode is a file under `lib/modes/` plus a registry entry and its
+policy flags on the mode class. A new non-mode responsibility is a feature
+under `lib/features/` plus one entry in the feature list. `Frame` does not
+branch on mode names; the active mode provides geometry, titlebar arrangement
+and transitions through the host context, and pure decisions consume its
+declared policy flags.
 
 ## Extension points
 
-`FrameTracker` registers modes through `core/modeRegistry.js` and features
-through a fixed class list. Unknown mode ids fall back to `always`.
+`FrameTracker` normalizes modes through `modes/registry.js`; unknown mode ids
+fall back to `always`.
 
 Features implement the lifecycle in `features/feature.js` and receive
 everything through `TrackerContext`: settings, theme, windows, layout, poll,

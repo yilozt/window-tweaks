@@ -1,19 +1,13 @@
-// Radius, window shadow, headerbar palette and headerbar shade from the
-// installed libadwaita stylesheet.
+// Pure libadwaita stylesheet syntax extraction.
 //
-// libadwaita draws its window shadow in CSS (`window.csd { box-shadow: ... }`),
-// its radius in `--window-radius`, its headerbar colours in `@define-color`
-// and the line under its headerbar as `headerbar_shade_color`. The Shell must
-// not load that stylesheet into its own theme, so a short gjs process prints
-// it and this module extracts the values the chrome needs.
+// Parses the installed libadwaita stylesheet text into the radius, shadow,
+// palette and headerbar values the chrome needs. Reading the stylesheet from
+// the installed library lives in libadwaitaProbe.js so value grammars can
+// reuse this module without loading GI or spawning a probe.
 
-import Gio from 'gi://Gio';
-import GLib from 'gi://GLib';
+import {splitTop} from './cssText.js';
 
 const COMMENT = /\/\*[\s\S]*?\*\//g;
-// The probe's leading comment names the library file it dumped, so the
-// extension can watch it for a package update.
-const LIBRARY = /\/\*\s*ssd-frame libadwaita-library:\s*([^*]*?)\s*\*\//;
 const RADIUS = /--window-radius\s*:\s*([\d.]+)px/;
 const WINDOW_CSD = /window\.csd\s*\{([^}]*)\}/;
 const WINDOW_BACKDROP = /window\.csd:backdrop\s*\{([^}]*)\}/;
@@ -36,22 +30,7 @@ const DEFINE = /@define-color\s+([\w-]+)\s+([^;]+);/g;
 const DARK_DEFINES = /@media \(prefers-color-scheme: dark\)\s*\{([^{}]*)\}/g;
 
 function splitLayers(value) {
-    const layers = [];
-    let depth = 0;
-    let start = 0;
-    for (let i = 0; i < value.length; i++) {
-        const ch = value[i];
-        if (ch === '(')
-            depth++;
-        else if (ch === ')')
-            depth--;
-        else if (ch === ',' && depth === 0) {
-            layers.push(value.slice(start, i));
-            start = i + 1;
-        }
-    }
-    layers.push(value.slice(start));
-    return layers.map(layer => layer.trim()).filter(Boolean);
+    return splitTop(value).map(layer => layer.trim()).filter(Boolean);
 }
 
 function normalizeColor(color) {
@@ -193,37 +172,4 @@ export function parseLibadwaitaStyle(css) {
         palette,
         layers: shadow ? splitLayers(shadow).length : 0,
     };
-}
-
-/**
- * @param {string} extensionPath
- * @returns {{radius: number|null, shadow: string|null,
- *   outline: string|null, headerbarShade: string|null, layers: number,
- *   library: string|null}|null}
- */
-export function readLibadwaitaStyle(extensionPath) {
-    const tool = GLib.build_filenamev([
-        extensionPath, 'lib', 'probe', 'adw-probe.js',
-    ]);
-    try {
-        const process = Gio.Subprocess.new(
-            ['gjs', '-m', tool],
-            Gio.SubprocessFlags.STDOUT_PIPE |
-                Gio.SubprocessFlags.STDERR_SILENCE);
-        const [, stdout] = process.communicate_utf8(null, null);
-        if (!process.get_successful() || !stdout)
-            return null;
-        const style = parseLibadwaitaStyle(stdout);
-        if (style) {
-            // The Shell reader parses the same stylesheet for the chrome's
-            // window, headerbar and control rules.
-            style.css = stdout;
-            // Where the sheet lives: the mapped library, or the file the
-            // test override read. The tracker watches it for a theme update.
-            style.library = stdout.match(LIBRARY)?.[1] || null;
-        }
-        return style;
-    } catch (_e) {
-        return null;
-    }
 }

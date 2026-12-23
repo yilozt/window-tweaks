@@ -4,7 +4,6 @@
 // No GNOME Shell, GI module or display is touched.
 
 import {
-    CHROME_MODES,
     computeFrameDecision,
     computeOverlayMode,
     halfTileAnchor,
@@ -25,9 +24,13 @@ import {
     isTitlebarHidden,
     isTitlebarOverlayActive,
     isTransparentHoverMode,
-    normalizeChromeMode,
     tileResizeEdges,
 } from '../extension/lib/core/geometry.js';
+import {
+    CHROME_MODES,
+    modePolicyFor,
+    normalizeChromeMode,
+} from '../extension/lib/modes/registry.js';
 
 let checks = 0;
 
@@ -46,9 +49,11 @@ const WORK_AREA = {x: 0, y: 24, width: 1280, height: 776};
 const RECT = {x: 100, y: 100, width: 800, height: 600};
 
 function makeState(overrides = {}) {
-    const {window: windowOverrides = {}, ...rest} = overrides;
+    const {window: windowOverrides = {}, settings, ...rest} = overrides;
+    const chromeMode = rest.chromeMode ?? settings?.chromeMode ?? 'always';
     const merged = {
-        chromeMode: 'always',
+        chromeMode,
+        modePolicy: rest.modePolicy ?? modePolicyFor(chromeMode),
         windowFullActive: false,
         slidingOpen: false,
         slideClosing: false,
@@ -68,6 +73,7 @@ function makeState(overrides = {}) {
         workArea: WORK_AREA,
         ...rest,
     };
+    merged.modePolicy = rest.modePolicy ?? modePolicyFor(chromeMode);
     merged.settings = {chromeMode: merged.chromeMode};
     return merged;
 }
@@ -95,11 +101,14 @@ function makeState(overrides = {}) {
     check(d.frameAboveClient, true, 'default frameAboveClient');
 }
 
-// Settings chromeMode is used when state.chromeMode is absent.
+// The mode policy drives decisions; chromeMode is only a label.
 {
-    const s = makeState({chromeMode: undefined});
-    s.settings = {chromeMode: 'border'};
-    check(computeFrameDecision(s).borderMode, true, 'settings chromeMode');
+    const s = makeState({chromeMode: 'border'});
+    check(computeFrameDecision(s).borderMode, true, 'border mode policy');
+    check(computeFrameDecision(makeState({
+        chromeMode: 'border',
+        modePolicy: modePolicyFor('always'),
+    })).borderMode, false, 'policy overrides mode label');
     check(normalizeChromeMode(undefined), 'always', 'normalize undefined');
     check(normalizeChromeMode('nope'), 'always', 'normalize unknown');
     for (const mode of CHROME_MODES)

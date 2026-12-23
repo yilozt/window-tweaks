@@ -57,7 +57,7 @@ function constrainWindow(controller, info) {
     if (!controller)
         return true;
     const frame = controller.frame;
-    if (!frame || frame._destroyed)
+    if (!frame || frame.destroyed)
         return true;
     if (controller.windowFullActive()) {
         setConstraintRect(info, controller.constrainWindowRect());
@@ -65,7 +65,7 @@ function constrainWindow(controller, info) {
     }
     if (!controller.topResizeActive)
         return true;
-    const area = frame._workArea();
+    const area = frame.getWorkArea();
     const rect = info.new_rect;
     if (!area || !rect) {
         if (!controller.topResizeClamped) {
@@ -75,7 +75,7 @@ function constrainWindow(controller, info) {
         }
         return true;
     }
-    const bar = frame._compactMode() ? 0 : frame.height;
+    const bar = frame.isCompactMode() ? 0 : frame.height;
     const minY = area.y + bar;
     if (rect.y >= minY)
         return true;
@@ -130,7 +130,7 @@ class FullscreenControllerBase {
     /** Whether the mode is on and the client is actually fullscreen. */
     windowFullActive() {
         const frame = this.frame;
-        if (!this.enabled || frame._destroyed || frame._closing)
+        if (!this.enabled || frame.destroyed || frame.closing)
             return false;
         return Boolean(frame.win?.is_fullscreen?.());
     }
@@ -151,14 +151,14 @@ class FullscreenControllerBase {
     /** A fallback window rect for a window that never had a normal one. */
     defaultWindowRect() {
         const frame = this.frame;
-        const area = frame._workArea();
+        const area = frame.getWorkArea();
         if (!area)
             return {x: 0, y: 0, width: 800, height: 600};
         const width = Math.max(
-            Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * frame._scale),
+            Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * frame.scale),
             Math.round(area.width * WINDOW_FULLSCREEN_SHARE));
         const height = Math.max(
-            Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * frame._scale),
+            Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * frame.scale),
             Math.round(area.height * WINDOW_FULLSCREEN_SHARE));
         return {
             x: area.x + Math.round((area.width - width) / 2),
@@ -173,10 +173,10 @@ class FullscreenControllerBase {
         const frame = this.frame;
         const source = this.windowRect ?? this.normalRect ??
             this.defaultWindowRect();
-        const area = frame._workAreaForRect(source);
-        const minWidth = Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * frame._scale);
+        const area = frame.getWorkAreaForRect(source);
+        const minWidth = Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * frame.scale);
         const minHeight =
-            Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * frame._scale);
+            Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * frame.scale);
         let width = Math.max(minWidth, Math.round(source.width));
         let height = Math.max(minHeight, Math.round(source.height));
         if (!area) {
@@ -186,7 +186,7 @@ class FullscreenControllerBase {
         // The reserved titlebar lies above the client and has to stay on the
         // work area too; a compact or transparent-overlay chrome floats over
         // the client and needs no room above it.
-        const bar = frame._compactMode() || frame._titlebarOverlayActive()
+        const bar = frame.isCompactMode() || frame.isTitlebarOverlayActive()
             ? 0 : frame.height;
         width = Math.min(width, area.width);
         height = Math.min(height, Math.max(minHeight, area.height - bar));
@@ -264,22 +264,12 @@ class ConstraintFullscreenController extends FullscreenControllerBase {
      */
     setEnabled(enabled) {
         const frame = this.frame;
-        if (frame._destroyed || Boolean(enabled) === this.enabled)
+        if (frame.destroyed || Boolean(enabled) === this.enabled)
             return;
         this.enabled = Boolean(enabled);
-        frame._invalidateDecision();
-        if (frame._chromeOnly && frame._chromeActive !== this.enabled) {
-            frame._chromeActive = this.enabled;
-            if (frame._chromeActive)
-                frame._activateChromeView();
-            if (frame._chromeActive && frame._hoverPollMode() &&
-                frame._view?.actor?.visible) {
-                frame._hoverController.start();
-            } else {
-                frame._hoverController.closeOverlayBar(true);
-                frame._hoverController.stop();
-            }
-        }
+        frame.invalidateDecision();
+        if (frame.chromeOnly)
+            frame.setChromeActive(this.enabled);
         if (this.enabled) {
             this.windowRect = {...(this.normalRect ?
                 this.normalRect : this.defaultWindowRect())};
@@ -290,16 +280,7 @@ class ConstraintFullscreenController extends FullscreenControllerBase {
         } else {
             this.unregisterConstraint();
         }
-        frame._square = frame._squareState();
-        frame._stylist.invalidateTitlebar();
-        frame._stylist.invalidateShadow();
-        frame._lastLayout = null;
-        frame.sync();
-        frame._applyTitlebarStyle();
-        frame._applyFrameStyle();
-        frame._layout();
-        frame.restack();
-        frame._onModeChanged?.();
+        frame.refreshWindowMode();
         debugLog(`[window-tweaks] window-fullscreen ` +
             `${frame.win.get_id()} ${this.enabled ? 'on' : 'off'}`);
     }
@@ -327,7 +308,7 @@ class ConstraintFullscreenController extends FullscreenControllerBase {
         removeExternalConstraint(frame.win, constraint);
         // Without the constraint, fullscreen owns the monitor again; the next
         // move applies that, so the client is not left at the old window rect.
-        if (!frame._destroyed && !frame._closing && frame.win.is_fullscreen())
+        if (!frame.destroyed && !frame.closing && frame.win.is_fullscreen())
             this.applyWindowRect();
     }
 
@@ -341,8 +322,8 @@ class ConstraintFullscreenController extends FullscreenControllerBase {
     onGrabOpBegin(op) {
         const frame = this.frame;
         if (!frame.reserved ||
-            frame._overlay || frame._compactMode() ||
-            frame._titlebarOverlayActive() || frame._squareState())
+            frame.isOverlay() || frame.isCompactMode() ||
+            frame.isTitlebarOverlayActive() || frame.isSquareState())
             return;
         if (op !== Meta.GrabOp.RESIZING_N &&
             op !== Meta.GrabOp.RESIZING_NW &&
@@ -357,7 +338,7 @@ class ConstraintFullscreenController extends FullscreenControllerBase {
 
     onGrabOpEnd() {
         const frame = this.frame;
-        frame._hoverController?.invalidate();
+        frame.invalidateHover();
         if (!this.topResizeActive)
             return;
         this.topResizeActive = false;
@@ -369,12 +350,12 @@ class ConstraintFullscreenController extends FullscreenControllerBase {
     applyWindowRect() {
         const frame = this.frame;
         const rect = this.windowRect;
-        if (!rect || frame._destroyed || frame._closing)
+        if (!rect || frame.destroyed || frame.closing)
             return;
-        frame._invalidateGeometryCache();
+        frame.invalidateGeometryCache();
         frame.win.move_resize_frame(true, rect.x, rect.y,
             rect.width, rect.height);
-        frame._invalidateGeometryCache();
+        frame.invalidateGeometryCache();
     }
 
     /**
@@ -385,7 +366,7 @@ class ConstraintFullscreenController extends FullscreenControllerBase {
      */
     onFullscreenChanged() {
         const frame = this.frame;
-        if (frame._destroyed)
+        if (frame.destroyed)
             return;
         if (frame.win.is_fullscreen()) {
             if (this.enabled && !this.windowRect) {
@@ -411,7 +392,7 @@ class ConstraintFullscreenController extends FullscreenControllerBase {
         this.restoreId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
             WINDOW_FULLSCREEN_RESTORE_MS, () => {
                 this.restoreId = 0;
-                if (frame._destroyed || frame._closing ||
+                if (frame.destroyed || frame.closing ||
                     frame.win.is_fullscreen() || frame.win.minimized)
                     return GLib.SOURCE_REMOVE;
                 this.normalRect = {...rect};

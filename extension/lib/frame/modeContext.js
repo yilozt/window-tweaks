@@ -12,20 +12,13 @@ import {RoundedContentEffect} from '../chrome/sharpContentEffect.js';
 export function createModeContext(frame) {
     return {
         get view() {
-            return frame._view;
+            return frame.view;
         },
         get win() {
             return frame.win;
         },
         get config() {
-            return {
-                chromeMode: frame._chromeMode,
-                height: frame._baseHeight,
-                radius: frame._settingsRadius,
-                showIcon: frame._showIcon,
-                showTitle: frame._showTitle,
-                autoColors: frame._autoColors,
-            };
+            return frame.getConfigSnapshot();
         },
         get window() {
             const win = frame.win;
@@ -38,61 +31,52 @@ export function createModeContext(frame) {
             };
         },
         get style() {
-            return {
-                themeStyle: frame._themeStyle,
-                contentColors: frame._contentColors,
-                themeMode: frame._themeMode,
-                systemStyle: frame._systemStyle,
-                shadow: frame._shadow,
-                backdropShadow: frame._backdropShadow,
-                contrastShadow: frame._contrastShadow,
-                contrastBackdropShadow: frame._contrastBackdropShadow,
-            };
+            return frame.getStyleSnapshot();
         },
         get scale() {
-            return frame._scale;
+            return frame.scale;
         },
         get height() {
             return frame.height;
         },
         get state() {
-            return frame._geometryState();
+            return frame.getGeometryState();
         },
         get decision() {
-            return frame._cachedDecision ?? frame._decision();
+            return frame.getDecision();
         },
         get frameRect() {
-            return frame._cachedFrameRect();
+            return frame.getCachedFrameRect();
         },
         get styleVersion() {
-            return frame._styleVersion;
+            return frame.styleVersion;
         },
         get themeVersion() {
-            return frame._themeVersion;
+            return frame.themeVersion;
         },
         get colorVersion() {
-            return frame._colorVersion;
+            return frame.colorVersion;
         },
         get destroyed() {
-            return frame._destroyed;
+            return frame.destroyed;
         },
         get closing() {
-            return frame._closing;
+            return frame.closing;
         },
         get dragging() {
-            return Boolean(frame._dragController?.dragging);
+            return frame.isDragging();
         },
         get titlebarHidden() {
-            return frame._titlebarHidden();
+            return frame.isTitlebarHidden();
         },
         get squareState() {
-            return frame._squareState();
+            return frame.isSquareState();
         },
         get radii() {
-            return frame._radii;
+            return frame.radii;
         },
         get animationsEnabled() {
-            return frame._animationsEnabled();
+            return frame.areAnimationsEnabled();
         },
         get animationMode() {
             return Clutter.AnimationMode;
@@ -101,31 +85,26 @@ export function createModeContext(frame) {
             return Clutter.ActorAlign;
         },
         get rtl() {
-            return frame._view?.titlebar?.get_text_direction?.() ===
-                Clutter.TextDirection.RTL;
+            return frame.isRtl();
         },
         get borderWidth() {
-            return frame._borderWidth();
+            return frame.getBorderWidth();
         },
         get themeScale() {
-            return frame._themeScale();
+            return frame.getThemeScale();
         },
         createRoundedEffect() {
             return new RoundedContentEffect();
         },
         applyTitlebarStyle() {
-            if (!frame._destroyed)
-                frame._applyTitlebarStyle();
+            if (!frame.destroyed)
+                frame.refreshTitlebarStyle();
         },
         relayout(force = false) {
-            if (frame._destroyed)
-                return;
-            if (force)
-                frame._lastLayout = null;
-            frame._layout();
+            frame.relayout(force);
         },
         restack() {
-            if (!frame._destroyed)
+            if (!frame.destroyed)
                 frame.restack();
         },
     };

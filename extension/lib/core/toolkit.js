@@ -5,9 +5,6 @@
 // other toolkits get the Shell clip. A process's memory map names the UI
 // library it loaded, and the more specific libraries come first.
 
-import Gio from 'gi://Gio';
-
-Gio._promisify?.(Gio.File.prototype, 'load_contents_async');
 
 export const SELF_ROUNDING = new Set(['libadwaita', 'libhandy']);
 
@@ -32,23 +29,4 @@ export function toolkitFromMaps(maps) {
     if (typeof maps !== 'string' || !maps)
         return null;
     return TOOLKITS.find(([, marker]) => marker.test(maps))?.[0] ?? null;
-}
-
-/**
- * Read `/proc/<pid>/maps` asynchronously and return the toolkit name.
- * A sandboxed or vanished process returns null.
- *
- * @param {number} pid
- * @returns {Promise<?string>}
- */
-export async function probeToolkit(pid) {
-    if (!pid || pid <= 0)
-        return null;
-    try {
-        const file = Gio.File.new_for_path(`/proc/${pid}/maps`);
-        const [bytes] = await file.load_contents_async(null);
-        return toolkitFromMaps(new TextDecoder().decode(bytes));
-    } catch (_e) {
-        return null;
-    }
 }

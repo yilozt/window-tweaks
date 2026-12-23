@@ -142,7 +142,7 @@ feature graph.
   `defaults-light.css` / `defaults-dark.css`; 1.8 (GNOME 49) uses
   `default.css` / `high-contrast.css`; 1.9+ (GNOME 50–51) uses `gtk.css`.
   `extension/lib/probe/adw-probe.js` falls back to those resources and
-  `adwaitaStyle.js` reads the older `--window-radius` and high-contrast
+  `adwaitaSyntax.js` reads the older `--window-radius` and high-contrast
   outline names.
 
 `tests/test-compat.gjs` covers version parsing, capability boundaries, uniform

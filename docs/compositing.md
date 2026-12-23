@@ -53,12 +53,14 @@ the overview.
 
 ## Fullscreen to Window
 
-The Shell window menu gains a "Fullscreen to Window" entry. It pins a
-fullscreen toplevel to a window rectangle instead of the monitor while the
-client keeps its fullscreen state. A fullscreen video or page fills the window
-rect, the frame keeps its rounded chrome, and a transparent hover titlebar
-overlays the content for dragging and window controls. Edge handles still
-resize the window, and the top panel stays visible while the mode is active.
+The Shell window menu gains a "Fullscreen to Window" entry when the running
+Shell exposes `Meta.ExternalConstraintInfo.set_rect()` (GNOME Shell 51+). It
+pins a fullscreen toplevel to a window rectangle instead of the monitor while
+the client keeps its fullscreen state. A fullscreen video or page fills the
+window rect, the frame keeps its rounded chrome, and a transparent hover
+titlebar overlays the content for dragging and window controls. Edge handles
+still resize the window, and the top panel stays visible while the mode is
+active.
 
 The frame implements this with a `Meta.ExternalConstraint`. Mutter's fullscreen
 constraint runs first and sets the monitor rect; the external constraint runs

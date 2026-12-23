@@ -21,6 +21,7 @@ The schema is `org.gnome.shell.extensions.window-tweaks`:
 | `csd-theme-shadow` | `true` | Draw the theme shadow around rounded CSD windows |
 | `csd-corner-radius` | `15` | CSD corner radius override; follows `corner-radius` until changed |
 | `route-launches` | `true` | Route new Shell launches through the session proxy |
+| `debug-logging` | `false` | Write detailed extension and proxy diagnostics to the journal |
 | `app-rules` | `[]` | Per-app rules |
 
 Per-app rules match `wm_class`, instance and application ids:

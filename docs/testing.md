@@ -17,10 +17,12 @@ tests/
   cases/
     theme.sh
     chrome-modes.sh
+    tile-modes.sh
     input-geometry.sh
     fullscreen.sh
     lock-screen.sh
     proxy-systemd.sh
+    topstrip-input.sh
   smoke-test.sh            # thin --list / --case dispatcher for cases/
   smoke-monitors.sh
   smoke-scale.sh
@@ -56,8 +58,9 @@ It needs no GNOME Shell or display.
 `smoke-scale.sh`, `smoke-hotplug.sh`, `smoke-rtl.sh` and `latency-check.sh`;
 `perf-check.sh` runs when `--include-perf` or `RUN_PERF=1` is set.
 The fractional-scale fixture enables Mutter's `scale-monitor-framebuffer`
-experimental feature in its private dconf database before starting GNOME Shell;
-GNOME 46 needs this feature to expose fractional monitor scales.
+experimental feature in its private dconf database before starting GNOME
+Shell on Mutter 46-49. Mutter 50+ expose fractional monitor scales by default
+and removed the key, so the fixture starts without it there.
 
 `--case NAME` dispatches through `smoke-test.sh`, which runs one (or a
 comma-separated list of) `tests/cases/<name>.sh` in a fresh process. A failed
@@ -77,11 +80,13 @@ job or PR artifact instead of committing a snapshot.
 ## CI layers
 
 - **fast** (`test-fast` job, every push/PR): `tests/run-tests.sh --fast`.
-- **integration** (`integration` job, nightly `schedule`, `workflow_dispatch`
-  and pushes to `main`): `.github/workflows/scripts/headless.sh` runs the headless suites
-  inside an isolated Ubuntu/GNOME Shell container. Nightly/manual runs also
-  pass `--include-perf`; artifacts are uploaded on failure.
-- **Rust build jobs** remain independent of the test-suite jobs.
+- **integration** (`integration` job, PRs, nightly `schedule`,
+  `workflow_dispatch` and pushes to `main`): reuses the static musl proxy
+  artifact from `musl-release` and runs the headless suites inside an
+  isolated GNOME Shell container. Nightly/manual runs also pass
+  `--include-perf`; artifacts are uploaded on failure.
+- **Rust build jobs** remain independent of the test-suite jobs except that
+  `integration` consumes the `x86_64-unknown-linux-musl` proxy artifact.
 
 ## Harness contract (`tests/lib/harness.sh`)
 
@@ -137,7 +142,7 @@ honored.
 - `fixture_state_path NAME [SUFFIX]` computes the path without changing
   globals.
 - `fixture_build` builds (or validates `SSD_DECORATION_BIN` for) the proxy and
-  builds the GTK client when needed.
+  validates the GJS GTK test client.
 - `fixture_write_theme` writes the shared `gtk-4.0/{gtk,palette}.css` fixture
   and copies libadwaita to `$STATE/libadwaita.css` (`ADW_CSS`).
 - `fixture_start_shell` starts one registered private shell. Options:
@@ -150,7 +155,7 @@ honored.
   and prints the recent log on failure.
 - `fixture_prepare_theme_shell` = build + theme fixture + primary shell with
   hooks/extension + source env + export the common probe test env.
-- `fixture_launch_main_probe` starts the main GTK client through the proxy.
+- `fixture_launch_main_probe` starts the main GJS GTK client through the proxy.
 - `fixture_wait_main_ready` waits for `probe-default`, decorated log, moves it
   to `100,200`, warms up/paints and parks the pointer away.
 
@@ -232,7 +237,7 @@ Environment variables used by the tests:
 | `SSD_FRAME_TEST_SIZE` | Virtual monitor size (default `1280x800`). |
 | `SSD_FRAME_TEST_STATE` | Override the state directory. |
 | `SSD_DECORATION_BIN` | Use an existing proxy binary instead of building/copying. |
-| `SSD_FRAME_TEST_CLIENT` | Use an existing GTK test client binary. |
+| `SSD_FRAME_TEST_CLIENT` | Use an existing test client executable (default: `tests/clients/test-client.gjs`). |
 | `CARGO`, `CC` | Build tool overrides. |
 | `TMPDIR` | Parent directory for default state/artifact directories. |
 | `SSD_FRAME_TEST_HOOK=1` | Enable the test hook extension. |
@@ -242,7 +247,7 @@ Environment variables used by the tests:
 | `SSD_FRAME_SESSION_DISPLAY` | Proxy display name exposed by `run-test-shell.sh` (`wayland-ssd` by default); clients connect to it via `PROXY_DISPLAY`. |
 | `SSD_FRAME_TAG_FD` | Inherited tag-channel socket passed by the extension to its proxy on GNOME Shell 46–48; 49+ use `xdg_toplevel_tag_manager_v1`. |
 | `SSD_FRAME_TEST_REVALIDATE_SECONDS` | Poll interval used by compatibility paths. |
-| `SSD_DECORATION_TEST_*` | Test client fixture controls (see `tests/clients/test-client.c`): `SINGLE`, `STAY`, `CSD_ONLY`, `CSD_CHILD`, `SSD_CHILD`, `DIALOG`, `PHOTO`, `SIDEBAR=ltr|rtl`, `SQUARE`, `CORNER`, `NAME`, `RECOLOR_FILE`, `MAXIMIZE`, `RESTORE`, `RENAME`, `HOLD`, `MENU_OPEN`. |
+| `SSD_DECORATION_TEST_*` | Test client fixture controls (see `tests/clients/test-client.gjs`): `SINGLE`, `STAY`, `CSD_ONLY`, `CSD_CHILD`, `SSD_CHILD`, `DIALOG`, `PHOTO`, `SIDEBAR=ltr|rtl`, `SQUARE`, `CORNER`, `NAME`, `RECOLOR_FILE`, `MAXIMIZE`, `RESTORE`, `RENAME`, `HOLD`, `MENU`, `MENU_OPEN`. |
 
 ## Adding a scenario or check
 
@@ -268,13 +273,24 @@ Environment variables used by the tests:
 
 ## Headless podman environment
 
-`.github/workflows/scripts/headless.Containerfile` builds an Ubuntu 24.04 image with the
-GNOME Shell headless runtime, GJS/GI bindings, GTK/Qt client build
-dependencies, Wayland protocol tools, Python, git and Rust (set
-`--build-arg INSTALL_RUST=0` for a smaller image without perf support).
+The integration CI matrix tests GNOME Shell 46 on Ubuntu 24.04, 47 on Ubuntu
+24.10 (old-releases), 48 on Debian 13, 49 on Ubuntu 25.10, 50 on Ubuntu 26.04
+and 51 on Ubuntu 26.10. Each image includes the Shell headless runtime,
+GJS/GI bindings including GTK4/Adw, Wayland protocol tools, Python and git;
+CI builds them with `--build-arg INSTALL_RUST=0` because the
+`musl-release` job builds the static `x86_64-unknown-linux-musl` proxy once and
+the integration job downloads and mounts that binary instead of compiling it
+in every Shell image. Local runs without `HEADLESS_PROXY_BIN` still build the
+proxy inside the container and therefore need the default Rust install
+(`INSTALL_RUST=1`). Per-row `apt-mirror` values pass
+`HEADLESS_APT_MIRROR` for end-of-life Ubuntu suites that moved to
+old-releases.
 `.github/workflows/scripts/headless.sh` builds the image when missing, mounts the checkout
 read-only and the artifact directory, copies the checkout inside the
-container, builds the proxy there, starts the system D-Bus and runs the
-requested command. It never writes to the host checkout. For local builds,
-`HEADLESS_APT_MIRROR` and `HEADLESS_RUST_MIRROR` override the Ubuntu and
-rustup mirrors; `HEADLESS_BUILD_ARGS` passes extra `podman build` arguments.
+container, starts the system D-Bus and runs the requested command. It never
+writes to the host checkout. Pass `--proxy-bin PATH` or set
+`HEADLESS_PROXY_BIN` to mount an existing proxy binary read-only at
+`/work/ssd-decoration-proxy` and export `SSD_DECORATION_BIN` to the tests
+inside the container. For local builds, `HEADLESS_APT_MIRROR` and
+`HEADLESS_RUST_MIRROR` override the Ubuntu and rustup mirrors;
+`HEADLESS_BUILD_ARGS` passes extra `podman build` arguments.

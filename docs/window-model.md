@@ -18,51 +18,61 @@ titlebar extends one stage pixel into the content to avoid a fractional-scale
 seam.
 
 Mutter has no public API to enlarge a window's frame margins, so the titlebar
-always lies outside `Meta.Window.get_frame_rect()`. Tiling, snap zones,
-constraints and transient placement therefore work from the client rect, and
-the controller adapts the frame to the state Mutter chose.
+always lies outside `Meta.Window.get_frame_rect()`. Tiling, constraints and
+transient placement therefore work from the client rect, and the controller
+adapts the frame to the state Mutter chose.
 
 ## Window states
 
 - **Normal floating window:** the reserved strip is active and the client is
-  offset below it. Moving the window moves the client and frame together.
-- **Window with no room above it:** a tiled, snapped or work-area-top window
-  switches to the overlay state instead of pushing the client under a panel.
-- **Maximized window:** the client keeps Mutter's rect and the frame draws no
-  titlebar; the content fills the work area and the corner radius and content
-  effect are dropped.
-- **Tiled or snapped window:** the client keeps the exact rect Mutter placed
-  and the frame draws no titlebar for half tiles. A quarter tile draws a square
-  frame and an overlay titlebar so it can be dragged back out of the tiled
-  state; leaving the tiled state restores the reserved strip and the last
-  normal window size.
+  offset below it. Moving the window moves the client, titlebar and shadow
+  together. The reserved modes (`always` and `border`) move the client down to
+  keep the strip at the work-area top; the `sliding`, `capsule` and
+  `hover-transparent` modes keep their own geometry and titlebar there. No
+  mode hides a normal window's titlebar just because it touches the work-area
+  top.
+- **Maximized window:** Mutter owns the flags and the rectangle. The frame hides
+  its titlebar and the frame and content are square with no rounded clipping.
+- **Natively tiled window:** Mutter owns edge tiling. A left/right half is
+  reported through the vertical maximize flag plus a rectangle anchored to the
+  matching work-area edges; the frame reads both and draws the same square,
+  unclipped chrome as a maximized window. A top-edge drop is a maximize, not a
+  half. The extension keeps no tile state of its own, and a plain window
+  resized to the same rectangle (no tile flag) keeps its normal titlebar and
+  rounded content.
 - **Fullscreen window:** the frame hides and the content effect is disabled so
   the client buffer can stay on the direct scanout path. A fullscreen-to-window
   toggle is handled separately in [`compositing.md`](compositing.md).
 
-A left/right or top/bottom half-tiled window, a maximized window and a window
-snapped to a half by this extension all hide their titlebar, including the
-sliding bar and hover pills. A quarter-tiled window keeps an overlay titlebar:
-the frame and content are square, and dragging the bar restores the window to
-its last normal size under the pointer. A titlebar at the work-area top sits
-flush with the panel edge; a window snapped to the bottom edge keeps square
-bottom corners.
+Every native half tile hides its titlebar, including the sliding bar and hover
+pills. A window whose client touches the work-area bottom keeps square bottom
+corners.
 
-## Dragging and snapping
+Maximized and tiled states deliberately draw no titlebar, so the extension owns
+no drag target there: the frame only reads Mutter's flags and rectangle and
+paints the square, unclipped frame. Restoring or re-tiling is Mutter's own
+saved-rectangle and keybinding path; there is no extension-side tile state or
+invisible strip to hand back.
 
-Titlebar drag starts a stage grab and moves the client by the pointer delta.
-A native Mutter move grab anchors the pointer inside the client frame, which
-sits below the titlebar, so the frame implements the drag itself.
+## Dragging
 
-Dragging near a monitor edge shows a translucent snap preview. Releasing at
-the left or right edge fills that half, a corner fills a quarter, and the top
-edge maximizes. Snapped windows use `move_resize_frame` rather than Mutter's
-tile state, keep at least a minimum portion of the window on the monitor, and
-draw no titlebar. Moving a snapped window away from the top edge restores the
-reserved strip.
+A titlebar press starts the frame's own stage grab, which keeps the grabbed
+point on the bar and handles clicks and double-clicks. Once the pointer leaves
+a small radius the window is moved by the drag delta and handed to Mutter's
+move grab: `MetaWindowDrag` then owns the pointer, shows the native tile
+preview, and applies left/right tiling or a top-edge maximize on release. The
+extension keeps no tile state of its own.
+
+A reserved titlebar sits above the client rectangle, where Mutter clamps the
+drag anchor to the first client pixel. For those modes the pointer is warped
+onto the client's top edge and the grab is hinted one pixel above it, so the
+clamped anchor tracks the pointer instead of jumping the window; the bar stays
+attached at that edge for the rest of the drag. A window dragged to the
+work-area top without triggering the maximize zone is clamped back down after
+the grab, so the reserved bar and shadow stay inside the work area.
 
 Double-clicking the titlebar maximizes or restores the window. The compact
-`border` strip and floating hover bars use the same drag, snap and double-click
+`border` strip and floating hover bars use the same drag and double-click
 behavior.
 
 ## Resizing
@@ -74,11 +84,18 @@ panel or a dock, and keeps a wide band inside the frame edge and corners. The
 top handle covers the outer edge of the titlebar, so the whole decorated window
 resizes as one surface.
 
+A native half tile is anchored to three work-area edges, so only its free side
+keeps a resize handle: a left half resizes from the right edge only and a right
+half from the left edge only. When the free edge is resized Mutter keeps its
+tile flag and the frame keeps the tiled chrome, but the rectangle is no longer
+a half, so the remaining handles become available again.
+
 Mutter only knows the client rectangle, so a north-edge resize could push the
-client under the panel and leave the frame in overlay mode. The frame applies
-an external constraint during a north, north-west or north-east grab to keep
-the client below the work-area top. Dragging the whole window to the top edge
-still enters the overlay state; only resizing is clamped.
+client under the panel and leave the reserved titlebar outside the work area.
+The frame applies an external constraint during a north, north-west or
+north-east grab to keep the client below the work-area top. The reserved modes
+(`always` and `border`) keep the reserved titlebar and shadow drawn at the top
+edge; the other modes keep their own geometry there.
 
 ## Monitor changes
 

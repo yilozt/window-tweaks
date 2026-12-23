@@ -4,6 +4,9 @@
 
 ![Window Tweaks before and after](assets/window-tweaks-comparison.svg)
 
+> [!IMPORTANT]
+> This project is a vibe coding product.
+
 ## Features
 
 - Adds SSD decorations to windows and takes its colours from the system theme.

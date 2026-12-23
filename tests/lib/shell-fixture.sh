@@ -121,7 +121,7 @@ fixture_init() {
     RUN_SHELL=$ROOT/tests/run-test-shell.sh
     PROXY_OVERRIDE=${SSD_DECORATION_BIN:-}
     PROBE=${PROXY_OVERRIDE:-$ROOT/target/debug/ssd-decoration-proxy}
-    CLIENT=${SSD_FRAME_TEST_CLIENT:-$ROOT/tests/clients/test-client}
+    CLIENT=${SSD_FRAME_TEST_CLIENT:-$ROOT/tests/clients/test-client.gjs}
     EXT_UUID=window-tweaks@yilozt
     HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
     HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
@@ -148,13 +148,6 @@ fixture_build_proxy() {
 }
 
 fixture_build_client() {
-    if [ -z "${SSD_FRAME_TEST_CLIENT:-}" ] &&
-        { [ ! -x "$CLIENT" ] || [ "$ROOT/tests/clients/test-client.c" -nt "$CLIENT" ]; }; then
-        # shellcheck disable=SC2046
-        cc -O2 -o "$CLIENT" "$ROOT/tests/clients/test-client.c" \
-            $(pkg-config --cflags --libs gtk4) ||
-            die "could not build the GTK client"
-    fi
     [ -x "$CLIENT" ] || die "test client is not executable: $CLIENT"
 }
 
@@ -357,9 +350,9 @@ fixture_wait_extension() {
 }
 
 # fixture_prepare_theme_shell
-# Builds the proxy/client, writes the default theme fixture, starts the
-# primary private shell with the extension and hooks, and sources env.sh.
-# It also exports the probe test environment used by the main client.
+# Builds the proxy, writes the default theme fixture, starts the primary
+# private shell with the extension and hooks, and sources env.sh.
+# It also exports the probe test environment used by the main GJS client.
 fixture_prepare_theme_shell() {
     fixture_build
     fixture_write_theme
@@ -377,7 +370,7 @@ fixture_prepare_theme_shell() {
 }
 
 # fixture_launch_main_probe
-# Starts the main GTK client through the proxy on its own process group.
+# Starts the main GJS GTK client through the proxy on its own process group.
 fixture_launch_main_probe() {
     # The tag channel belongs to the extension-managed proxy on 46-48, so
     # clients connect to that proxy directly on every supported Shell version.

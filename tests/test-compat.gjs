@@ -412,6 +412,22 @@ uniform vec2 actorSize;`;
         [7, null, 0, null], 'modern grab null sprite');
     checkArray(buildGrabOpArgs({modernGrab: false, op: 7}),
         [7, null, null, 0, null], 'old grab null device');
+
+    const hint = {x: 4, y: 5};
+    checkArray(buildGrabOpArgs({
+        modernGrab: true,
+        op: 7,
+        sprite,
+        timestamp: 1234,
+        posHint: hint,
+    }), [7, sprite, 1234, hint], 'modern grab pos hint');
+    checkArray(buildGrabOpArgs({
+        modernGrab: false,
+        op: 7,
+        device,
+        timestamp: 1234,
+        posHint: hint,
+    }), [7, device, null, 1234, hint], 'old grab pos hint');
 }
 
 // BoxLayout property mapping and cursor key normalization.

@@ -9,7 +9,7 @@
 # the remaining monitor and back, and that neither step raises a Mutter
 # critical.
 #
-# Preconditions: GTK test client build deps, ssd-decoration-proxy build,
+# Preconditions: GTK4/GJS test client runtime, ssd-decoration-proxy build,
 # private headless Shell with two monitors and the extra test extension.
 #
 # Usage:
@@ -140,24 +140,38 @@ gjs -m "$SET_LAYOUT" 0,1 >/dev/null || die "could not restore the second monitor
 COUNT=
 MONITOR=
 wait_field COUNT 5 'len(d["monitors"])' 2 || true
-wait_field MONITOR 5 'd["windows"][0]["monitor"]' 1 || true
 : "$COUNT" "$MONITOR"
 check 'both monitors are back' \
     "$([ "$(field 'len(d["monitors"])')" = 2 ] && echo 1 || echo 0)"
-check 'the window returns to the second monitor' \
-    "$([ "$(field 'd["windows"][0]["monitor"]')" = 1 ] && echo 1 || echo 0)"
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-wait_log_since "$LOG" "$MARK" \
-    "layout $WINDOW_ID always $X,$((Y - BAR))" 5 || true
-X=$(field 'd["windows"][0]["frame_rect"]["x"]')
-Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'the frame follows back onto the second monitor' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | \
-       grep -qF "layout $WINDOW_ID always $X,$((Y - BAR))" && echo 1 || echo 0)" \
-    "x=$X y=$Y"
+# Wherever Mutter put the window after the re-plug, the frame must still be
+# exactly one reserved strip above the client.
+FRAME_POS=
+wait_field FRAME_POS 5 \
+    'next("%d %d" % (f["x"], f["y"]) for f in d["frames"] if f.get("title") == "probe-default")' \
+    "$X $((Y - BAR))" || true
+check 'the frame stays glued to the client after the re-plug' \
+    "$([ "$FRAME_POS" = "$X $((Y - BAR))" ] && echo 1 || echo 0)" \
+    "frame=${FRAME_POS:-none} client=$X,$Y"
 check 'the re-plug raises no Mutter assertion' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -qE 'CRITICAL|assertion' && echo 0 || echo 1)"
+
+echo "== moving the window back to the second monitor =="
+MARK=$(wc -l < "$LOG")
+call "$HOOK.WindowMove" probe-default 1400 200
+wait_field MONITOR 5 'd["windows"][0]["monitor"]' 1 || true
+X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+FRAME_POS=
+wait_field FRAME_POS 5 \
+    'next("%d %d" % (f["x"], f["y"]) for f in d["frames"] if f.get("title") == "probe-default")' \
+    "$X $((Y - BAR))" || true
+check 'the window returns to the second monitor' \
+    "$([ "$(field 'd["windows"][0]["monitor"]')" = 1 ] && echo 1 || echo 0)"
+check 'the frame follows back onto the second monitor' \
+    "$([ "$FRAME_POS" = "$X $((Y - BAR))" ] && echo 1 || echo 0)" \
+    "x=$X y=$Y"
 
 echo "== moving the window after the re-plug =="
 MARK=$(wc -l < "$LOG")

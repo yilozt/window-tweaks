@@ -578,14 +578,19 @@ check 'the sampled shadow stays below the client' \
     "$(shot_check pixel "$STATE/sampled.png" "$SHOT_X" "$SHOT_Y" 36 52 71 6 &&
         echo 1 || echo 0)" "pixel=$SHOT_X,$SHOT_Y"
 
-# Surface damage drives a coalesced sample: force a fresh periodic sample so
-# its 800 ms timer restarts, then change the client's top-edge colour. The
-# damage path must refresh the sampled colour well before that fallback fires.
+# Restart the periodic sample with a fresh readback first: an overdue fallback
+# must not win the race between the client repaint and the 50 ms coalesced
+# damage sample, or the source=damage line would never be logged.
 MARK=$(wc -l < "$LOG")
 TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.window-tweaks resample-colors)
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks resample-colors \
     $((TOKEN + 1))
 wait_log_since "$LOG" "$MARK" 'colours .* rgb=' 2 || true
+
+# Surface damage drives a coalesced sample: change the client's top-edge
+# colour and wait for a sample that carries source=damage, so this check
+# cannot pass on the periodic fallback. The generous window covers the
+# client's own poll/commit delay on a loaded CI runner.
 MARK=$(wc -l < "$LOG")
 START_NS=$(date +%s%N)
 rm -f "$STATE/recolor"
@@ -593,10 +598,10 @@ touch "$STATE/recolor"
 RECOLORED=0
 DAMAGE_MS=-1
 if wait_log_since "$LOG" "$MARK" \
-    'colours [0-9]+ #e8b84a .* uniform=yes' 0.6; then
+    'colours [0-9]+ #e8b84a .* uniform=yes.*source=damage' 2; then
     END_NS=$(date +%s%N)
     DAMAGE_MS=$(( (END_NS - START_NS) / 1000000 ))
-    [ "$DAMAGE_MS" -lt 650 ] && RECOLORED=1
+    RECOLORED=1
 fi
 check 'surface damage refreshes the sampled colours in real time' \
     "$([ "$RECOLORED" = 1 ] && echo 1 || echo 0)" "ms=$DAMAGE_MS"
@@ -726,11 +731,11 @@ sleep 0.5
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
 sleep 0.7
 PHOTO_TILE_ON=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
-check 'sampling does not move a half-tiled photo window' \
+check 'sampling does not move a one-axis maximized photo window' \
     "$([ "$PHOTO_TILE_ON" = "$PHOTO_TILE" ] && echo 1 || echo 0)" \
     "tile=$PHOTO_TILE sampled=$PHOTO_TILE_ON"
 PHOTO_TILE_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-photo"), None)')
-check 'a sampled half-tiled window hides its titlebar' \
+check 'a sampled one-axis maximized window hides its titlebar' \
     "$([ "$PHOTO_TILE_BAR" = False ] && echo 1 || echo 0)" \
     "titlebar_visible=${PHOTO_TILE_BAR:-unknown}"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false

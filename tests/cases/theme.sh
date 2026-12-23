@@ -3,7 +3,7 @@
 # real-session check, colour schemes, live gtk.css/libadwaita reload, hover art,
 # high contrast and theme metrics.
 #
-# Preconditions: GTK test client build deps, ssd-decoration-proxy build,
+# Preconditions: GTK4/GJS test client runtime, ssd-decoration-proxy build,
 # gnome-shell with the extension under test.
 # Run directly with: SSD_FRAME_TEST_NAME=... tests/cases/theme.sh
 # or through tests/smoke-test.sh --case theme.
@@ -41,9 +41,7 @@ check 'the proxy tagged the toplevel ssd-frame:ssd' \
 wait_log_contains "$LOG" '\[window-tweaks\] decorate' 5 || true
 check 'the Shell decorated the window' \
     "$(grep -qF '[window-tweaks] decorate' "$LOG" && echo 1 || echo 0)"
-# Mutter's initial placement differs across Shell versions; some releases put
-# the window close to the work-area top where the reserved strip would extend
-# above the panel and the frame correctly switches to overlay mode. Move it
+# Mutter's initial placement differs across Shell versions; move the window
 # into the middle of the work area before checking the reserved layout.
 call "$HOOK.WindowMove" probe-default 100 200
 sleep 0.8
@@ -207,6 +205,9 @@ wait_log_since "$LOG" "$MARK" 'theme .* dark' 2 || true
 MARK=$(wc -l < "$LOG")
 gsettings set org.gnome.desktop.interface color-scheme prefer-light
 wait_log_since "$LOG" "$MARK" 'theme .* light' 2 || true
+wait_log_since "$LOG" "$MARK" \
+    'style radius=20 radii=4,6,16,20 headerbar=#7a1f1f accent=#123456 shadow=user' \
+    2 || true
 check 'the light scheme reaches the frame' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q 'theme .* light' && echo 1 || echo 0)"
@@ -222,6 +223,9 @@ check 'the titlebar takes the light gtk.css colour' \
 MARK=$(wc -l < "$LOG")
 gsettings set org.gnome.desktop.interface color-scheme prefer-dark
 wait_log_since "$LOG" "$MARK" 'theme .* dark' 2 || true
+wait_log_since "$LOG" "$MARK" \
+    'style radius=20 radii=4,6,16,20 headerbar=#202020 accent=#123456 shadow=user' \
+    2 || true
 check 'the dark scheme reaches the frame' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q 'theme .* dark' && echo 1 || echo 0)"
@@ -370,6 +374,11 @@ echo "== high contrast =="
 MARK=$(wc -l < "$LOG")
 gsettings set org.gnome.desktop.a11y.interface high-contrast true
 wait_log_since "$LOG" "$MARK" 'theme .* hc' 2 || true
+# The palette, titlebar and shadow lines follow the theme line in separate
+# layout passes; wait for them before reading the log.
+wait_log_since "$LOG" "$MARK" 'titlebar .* shade=none' 2 || true
+wait_log_since "$LOG" "$MARK" \
+    'shadow [0-9]+ (focus|backdrop) ring=rgba\(255, 255, 255, 0\.3\)' 2 || true
 check 'the high-contrast theme reaches the frame' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'theme .* hc' && echo 1 || echo 0)"
 check 'high contrast raises the window rim' \

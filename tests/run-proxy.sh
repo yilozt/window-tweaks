@@ -7,7 +7,6 @@
 #
 #   . /tmp/ssd-frame-test-$(id -u)-ssd-frame/env.sh
 #   tests/run-proxy.sh gtk
-#   tests/run-proxy.sh qt
 #   tests/run-proxy.sh -- gnome-calculator
 #
 # SSD_DECORATION_POLICY=gtk-default|explicit selects the decoration
@@ -46,8 +45,7 @@ if [ "${1:-}" = "--" ]; then
 fi
 
 case "${1:-gtk}" in
-    gtk) client=./tests/clients/test-client ;;
-    qt)  client=./tests/clients/test-client-qt ;;
+    gtk) client=./tests/clients/test-client.gjs ;;
     *)   client=$1 ;;
 esac
 

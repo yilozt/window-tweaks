@@ -7,7 +7,7 @@
 # across monitor scale changes. Also checks the compact titlebar and dragging
 # across a scale boundary.
 #
-# Preconditions: GTK test client build deps, ssd-decoration-proxy build,
+# Preconditions: GTK4/GJS test client runtime, ssd-decoration-proxy build,
 # private headless Shell with two monitors and the extra test extension.
 #
 # Usage:
@@ -116,14 +116,25 @@ BAR=$(sed -n 's/.*scale [0-9]* [0-9.]* -> [0-9.]* bar=\([0-9]*\).*/\1/p' "$LOG" 
 check 'the logical bar height stays 37 px on the scaled monitor' \
     "$([ "$BAR" = 37 ] && echo 1 || echo 0)" "bar=${BAR:-none}"
 NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+TOP=$(sed -n 's/.*layout [0-9]* always [0-9-]*,\([0-9-]*\) [0-9]*x[0-9]*/\1/p' \
+    "$LOG" | tail -n 1)
 check 'the reserved strip moves with the bar' \
-    "$([ "$NEW_Y" = 237 ] && echo 1 || echo 0)" \
-    "y=$NEW_Y expected=200+37"
-gsettings --schemadir "$SCHEMA" set \
-    org.gnome.shell.extensions.window-tweaks resample-colors 1
-wait_log_contains "$LOG" 'colours .* partition=left' 10 || true
+    "$([ -n "$TOP" ] && [ $((NEW_Y - TOP)) = 37 ] &&
+       echo 1 || echo 0)" "y=$NEW_Y top=${TOP:-none} bar=37"
+# Only a sample taken after the move to the scaled monitor proves the scale;
+# an earlier partition sample from the unscaled monitor must not satisfy this.
+PARTITION_OK=0
+for token in 1 2 3; do
+    gsettings --schemadir "$SCHEMA" set \
+        org.gnome.shell.extensions.window-tweaks resample-colors "$token"
+    if wait_log_since "$LOG" "$MARK" \
+        'colours .* partition=left' 10; then
+        PARTITION_OK=1
+        break
+    fi
+done
 check 'the sidebar partition is sampled at the fractional scale' \
-    "$(grep -q 'colours .* partition=left' "$LOG" && echo 1 || echo 0)"
+    "$PARTITION_OK" "mark=$MARK"
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
 # No gtk.css here, so the installed libadwaita window radius applies. Radii
 # are logical actor pixels and do not change with the monitor scale.
@@ -163,7 +174,7 @@ check 'the reserved strip follows the live scale change' \
        echo 1 || echo 0)" "y=$NEW_Y top=${TOP:-none} bar=$EXPECTED3"
 check 'the live scale change is logged' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -q "scale .* -> $SCALE3 bar=" && echo 1 || echo 0)"
+        grep -q "scale .* -> $SCALE3 bar=37" && echo 1 || echo 0)"
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
 EXPECTED_RADII="0 0 $ADW_DEFAULT_RADIUS $ADW_DEFAULT_RADIUS"
 check 'the content radii stay logical after a live scale change' \
@@ -218,26 +229,47 @@ echo "== dragging across the scale boundary =="
 DX=$(field 'd["windows"][0]["frame_rect"]["x"]')
 DY=$(field 'd["windows"][0]["frame_rect"]["y"]')
 DW=$(field 'd["windows"][0]["frame_rect"]["width"]')
-# Drag from the centre of the titlebar, then across the scale boundary. The
-# hook spaces pointer events so Shell can process the monitor transition
-# between motions.
+TARGET_X=$(field 'd["monitors"][1]["x"] + d["monitors"][1]["width"] // 2')
+# Drag from the centre of the titlebar, then across the scale boundary.
+# Step manually via PointerMove/Button so the sequence does not depend on the
+# hook's async DragWindow behaviour.
 START_X=$((DX + DW / 2))
 START_Y=$((DY - 18))
-call "$HOOK.DragWindow" probe-default "$((1450 - START_X))" \
-    "$((280 - START_Y))" 10 30
-sleep 0.3
+START_WINDOW_X=$DX
+START_WINDOW_Y=$DY
+call "$HOOK.Warmup"
+call "$HOOK.PointerMove" "$START_X" "$START_Y"
+sleep 0.2
+call "$HOOK.PointerMove" "$START_X" "$START_Y"
+sleep 0.1
+START_POINTER_X=$(field 'd["pointer"]["x"]')
+START_POINTER_Y=$(field 'd["pointer"]["y"]')
+call "$HOOK.PointerButton" 1 true
+sleep 0.4
+TOTAL_X=$((TARGET_X - START_X))
+TOTAL_Y=$((280 - START_Y))
+STEPS=20
+i=1
+while [ "$i" -le "$STEPS" ]; do
+    call "$HOOK.PointerMove" \
+        "$((START_X + TOTAL_X * i / STEPS))" \
+        "$((START_Y + TOTAL_Y * i / STEPS))"
+    sleep 0.05
+    i=$((i + 1))
+done
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.4
 DRAG_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 POINTER_X=$(field 'd["pointer"]["x"]')
 POINTER_Y=$(field 'd["pointer"]["y"]')
-START_POINTER_X=$(field 'd["last_drag"]["pointer_x"]')
-START_POINTER_Y=$(field 'd["last_drag"]["pointer_y"]')
-START_WINDOW_X=$(field 'd["last_drag"]["window_x"]')
-START_WINDOW_Y=$(field 'd["last_drag"]["window_y"]')
 DRAG_MONITOR=$(field 'd["windows"][0]["monitor"]')
 POINTER_MONITOR=$(field 'next((i for i, m in enumerate(d["monitors"]) if m["x"] <= d["pointer"]["x"] < m["x"] + m["width"] and m["y"] <= d["pointer"]["y"] < m["y"] + m["height"]), -1)')
 # Compare against the actual Clutter pointer coordinate; Mutter can transform
-# injected pointer coordinates on a fractionally scaled monitor.
-EXPECTED_DRAG_Y=$((START_WINDOW_Y + POINTER_Y - START_POINTER_Y))
+# injected pointer coordinates on a fractionally scaled monitor. The drag
+# handoff warps the pointer onto the client top, so the client's top edge
+# tracks the pointer rather than the original titlebar offset.
+EXPECTED_DRAG_Y=$POINTER_Y
 check 'the drag begins on the titlebar' \
     "$([ "$START_POINTER_X" -ge "$START_WINDOW_X" ] &&
        [ "$START_POINTER_X" -lt $((START_WINDOW_X + DW)) ] &&
@@ -249,7 +281,7 @@ check 'the drag crosses onto the scaled monitor' \
     "$([ "$DRAG_MONITOR" = 1 ] && [ "$POINTER_MONITOR" = 1 ] &&
        echo 1 || echo 0)" \
     "window-monitor=$DRAG_MONITOR pointer-monitor=$POINTER_MONITOR pointer=$POINTER_X,$POINTER_Y"
-check 'the dragged bar keeps its grab point across the scale change' \
+check 'the dragged window follows the pointer across the scale change' \
     "$([ "$DRAG_Y" = "$EXPECTED_DRAG_Y" ] && echo 1 || echo 0)" \
     "y=$DRAG_Y pointer=$POINTER_Y expected=$EXPECTED_DRAG_Y"
 call "$HOOK.WindowClose" probe-default

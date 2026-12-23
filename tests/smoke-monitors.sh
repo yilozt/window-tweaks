@@ -6,7 +6,7 @@
 # to the overlay state with no titlebar (no top panel on that monitor) instead
 # of drawing the bar over the content.
 #
-# Preconditions: GTK test client build deps, ssd-decoration-proxy build,
+# Preconditions: GTK4/GJS test client runtime, ssd-decoration-proxy build,
 # private headless Shell with the extra test extension.
 #
 # Usage:
@@ -62,6 +62,10 @@ fixture_start_shell --name "$NAME" --state "$STATE" --size "$SIZE" \
     --extension-src "$ROOT/extension" --proxy-bin "$PROBE"
 fixture_wait_extension "$LOG" window-tweaks
 fixture_source_env "$STATE"
+
+SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
+gsettings --schemadir "$SCHEMA" set \
+    org.gnome.shell.extensions.window-tweaks titlebar-height 37
 
 export SSD_DECORATION_TEST_SINGLE=1
 export SSD_DECORATION_TEST_STAY=1

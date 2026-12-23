@@ -7,6 +7,7 @@ import {
     CHROME_MODES,
     computeFrameDecision,
     computeOverlayMode,
+    halfTileAnchor,
     isBarAbove,
     isBorderMode,
     isCapsuleMode,
@@ -15,8 +16,8 @@ import {
     isFloatingBar,
     isFlushBottom,
     isFrameAboveClient,
+    isHalfTiledRect,
     isHoverPollMode,
-    isQuarterTiled,
     isQuarterTiledRect,
     isSideTiled,
     isSlidingMode,
@@ -25,6 +26,7 @@ import {
     isTitlebarOverlayActive,
     isTransparentHoverMode,
     normalizeChromeMode,
+    tileResizeEdges,
 } from '../extension/lib/core/geometry.js';
 
 let checks = 0;
@@ -180,7 +182,7 @@ function makeState(overrides = {}) {
     check(d.overlayMode, false, 'hover overlayMode');
     check(d.barAbove, false, 'hover barAbove');
     check(d.flatTitlebar, true, 'hover flatTitlebar');
-    check(d.titlebarHidden, true, 'hover cached overlay hidden');
+    check(d.titlebarHidden, false, 'hover overlay does not hide titlebar');
 }
 
 // Square and side-tiled flags.
@@ -200,23 +202,25 @@ function makeState(overrides = {}) {
         window: {fullscreen: true, maximized: true},
     })), false, 'window-fullscreen not square');
 
+    // sideTiled follows the rectangle: a half-maximize flag alone is not a
+    // side tile, the rectangle has to be a left/right half of the work area.
     check(isSideTiled(makeState({
         window: {maximizedHorizontally: true},
-    })), true, 'sideTiled horizontal only');
+    })), false, 'sideTiled horizontal flag alone');
+    const left = {...RECT, x: 0, y: 24, width: 640, height: 776};
     check(isSideTiled(makeState({
+        rect: left,
         window: {maximizedHorizontally: true, maximizedVertically: true},
-    })), false, 'sideTiled both halves');
+    })), true, 'sideTiled left half rect');
     check(isSideTiled(makeState({
         window: {maximizedVertically: true},
     })), false, 'sideTiled vertical only');
 }
 
-// Quarter tiles: square corners, no content effect and an overlay titlebar
-// that stays draggable to leave the tiled state.
+// Quarter tiles are another tiler's business: the frame only reports the
+// quarter rectangle for the CSD rounder, never as a decorated tile.
 {
     const quarter = {...RECT, x: 0, y: 24, width: 640, height: 388};
-    const state = makeState({rect: quarter});
-    const d = computeFrameDecision(state);
     check(isQuarterTiledRect(quarter, WORK_AREA), true, 'quarter rect');
     check(isQuarterTiledRect({...quarter, x: 640}, WORK_AREA), true,
         'quarter rect right');
@@ -230,30 +234,129 @@ function makeState(overrides = {}) {
         'quarter rect not half');
     check(isQuarterTiledRect({...quarter, height: 776}, WORK_AREA), false,
         'quarter rect full height');
-    check(isQuarterTiledRect({...quarter, x: 100}, WORK_AREA), false,
-        'quarter rect not anchored');
-    check(isQuarterTiled(state), true, 'quarter decision flag');
-    check(d.square, true, 'quarter is square');
-    check(d.quarterTiled, true, 'quarter flag');
-    check(d.sideTiled, false, 'quarter is not side tiled');
-    check(d.titlebarHidden, false, 'quarter keeps titlebar');
-    check(d.overlayMode, true, 'quarter overlays the titlebar');
-    check(d.barAbove, false, 'quarter bar is not reserved');
-    check(isSquareState(state), true, 'quarter square wrapper');
-    check(isTitlebarHidden(state), false, 'quarter titlebar wrapper');
-    check(isTitlebarHidden(makeState({
-        chromeMode: 'hover-transparent',
-        rect: quarter,
-    })), false, 'quarter hover titlebar wrapper');
+    const d = computeFrameDecision(makeState({rect: quarter}));
+    check(d.square, false, 'quarter rect without flags is not square');
+    check(d.halfTiled, false, 'quarter rect without flags is not tiled');
+    check(d.titlebarHidden, false, 'quarter rect without flags keeps titlebar');
+}
+
+// Native half tiles: Mutter's private tile mode only has left/right halves and
+// reports them through the vertical maximize flag, so the rectangle names the
+// anchored side. A top-edge drop is a maximize, not a half.
+{
+    const left = {...RECT, x: 0, y: 24, width: 640, height: 776};
+    const right = {...RECT, x: 640, y: 24, width: 640, height: 776};
+    const top = {...RECT, x: 0, y: 24, width: 1280, height: 388};
+    const bottom = {...RECT, x: 0, y: 412, width: 1280, height: 388};
+    const tiledFlags = {
+        left: {maximizedVertically: true},
+        right: {maximizedVertically: true},
+    };
+    check(isHalfTiledRect(left, WORK_AREA), true, 'half rect left');
+    check(isHalfTiledRect(right, WORK_AREA), true, 'half rect right');
+    check(isHalfTiledRect(top, WORK_AREA), false,
+        'a top half is not a Mutter tile rect');
+    check(isHalfTiledRect(bottom, WORK_AREA), false,
+        'a bottom half is not a Mutter tile rect');
+    check(isHalfTiledRect({...left, x: 10}, WORK_AREA), false,
+        'half rect floating');
+    check(isHalfTiledRect({...left, width: 520}, WORK_AREA), false,
+        'half rect resized');
+    check(halfTileAnchor(left, WORK_AREA), 'left', 'anchor left');
+    check(halfTileAnchor(right, WORK_AREA), 'right', 'anchor right');
+    check(halfTileAnchor(top, WORK_AREA), null,
+        'a top half is not a native tile anchor');
+    check(halfTileAnchor(bottom, WORK_AREA), null,
+        'a bottom half is not a native tile anchor');
+    check(halfTileAnchor({...left, x: 10}, WORK_AREA), null,
+        'anchor floating');
+    check(halfTileAnchor({...left, width: 520}, WORK_AREA), null,
+        'anchor resized');
+
+    // A plain half-sized rectangle carries no tile flags: it keeps its
+    // normal chrome.
+    const plainHalf = computeFrameDecision(makeState({rect: left}));
+    check(plainHalf.halfTiled, false, 'half rect alone is not a tile');
+    check(plainHalf.sideTiled, false, 'half rect alone is not side tiled');
+    check(plainHalf.square, false, 'half rect alone is not square');
+    check(plainHalf.titlebarHidden, false, 'half rect alone keeps its titlebar');
+
+    for (const [side, rect] of [['left', left], ['right', right]]) {
+        const state = makeState({rect, window: tiledFlags[side]});
+        const d = computeFrameDecision(state);
+        check(d.halfTiled, true, `${side} half flag`);
+        check(d.halfAnchor, side, `${side} half anchor`);
+        check(d.sideTiled, true, `${side} half sideTiled`);
+        check(d.square, true, `${side} half is square`);
+        check(d.titlebarHidden, true, `${side} half hides titlebar`);
+        check(d.overlayMode, true, `${side} half uses overlay geometry`);
+        check(d.barAbove, false, `${side} half bar is not reserved`);
+        check(isSquareState(state), true, `${side} half square wrapper`);
+        check(isTitlebarHidden(state), true, `${side} half titlebar wrapper`);
+    }
+
+    // While Mutter keeps the tile flag through a free-edge resize, the
+    // rectangle is no longer a half: the chrome stays tiled and the anchor
+    // drops, so the remaining handles stay available.
+    const resized = {...left, width: 520, height: 700};
+    const resizedState = makeState({rect: resized,
+        window: {maximizedVertically: true}});
+    const held = computeFrameDecision(resizedState);
+    check(held.halfTiled, false, 'resized tile is not a half rect');
+    check(held.halfAnchor, null, 'resized tile has no anchor');
+    check(held.square, true, 'resized tile stays square');
+    check(held.titlebarHidden, true, 'resized tile keeps titlebar hidden');
+    check(held.overlayMode, true, 'resized tile keeps overlay geometry');
+
     check(isTitlebarHidden(makeState({
         windowFullActive: true,
         window: {fullscreen: true},
-        rect: quarter,
-    })), false, 'window-fullscreen quarter not tiled');
+        rect: left,
+    })), false, 'window-fullscreen half not tiled');
 }
 
-// Titlebar hidden rules: tiled/maximized/edge-snapped/overlay, but not
-// fullscreen-to-window.
+// Resize handles follow the anchor: a half tile may only move its free side,
+// because the other three edges sit on the work-area boundary.
+{
+    const left = tileResizeEdges('left');
+    check(left.left, false, 'left half anchor: left edge locked');
+    check(left.right, true, 'left half anchor: right edge free');
+    check(left.top, false, 'left half anchor: top edge locked');
+    check(left.bottom, false, 'left half anchor: bottom edge locked');
+    const right = tileResizeEdges('right');
+    check(right.left, true, 'right half anchor: left edge free');
+    check(right.right, false, 'right half anchor: right edge locked');
+    check(right.top, false, 'right half anchor: top edge locked');
+    check(right.bottom, false, 'right half anchor: bottom edge locked');
+    check(tileResizeEdges('top'), null, 'a top half keeps every edge');
+    check(tileResizeEdges('bottom'), null, 'a bottom half keeps every edge');
+    check(tileResizeEdges(null), null, 'no anchor keeps every edge');
+}
+
+// A normal window at the work-area top, even at a half-size rectangle, keeps
+// each mode's own chrome. Only a Mutter tile flag may hide the titlebar or
+// switch to overlay geometry; touching the top edge never does.
+{
+    const atTop = {...RECT, y: WORK_AREA.y};
+    const halfAtTop = {...atTop, x: 0, width: WORK_AREA.width / 2,
+        height: WORK_AREA.height};
+    for (const chromeMode of CHROME_MODES) {
+        const top = computeFrameDecision(makeState({chromeMode, rect: atTop}));
+        check(top.titlebarHidden, false, `${chromeMode} top-edge titlebar`);
+        check(top.overlayMode, false, `${chromeMode} top-edge overlay`);
+
+        const half = computeFrameDecision(
+            makeState({chromeMode, rect: halfAtTop}));
+        check(half.titlebarHidden, false,
+            `${chromeMode} plain half keeps its titlebar`);
+        check(half.overlayMode, false, `${chromeMode} plain half no overlay`);
+        check(half.halfTiled, false, `${chromeMode} plain half is not tiled`);
+    }
+}
+
+// Titlebar hidden rules: only explicit maximize/tile states hide the titlebar.
+// A normal window moved to the top edge is not maximized; keep the titlebar so
+// the user can drag it back.
 {
     for (const window of [
         {maximized: true},
@@ -266,21 +369,21 @@ function makeState(overrides = {}) {
     }
     check(isTitlebarHidden(makeState({
         overlay: true,
-    })), true, 'hidden cached overlay');
+    })), false, 'overlay alone does not hide titlebar');
     check(isTitlebarHidden(makeState({
         chromeMode: 'sliding',
         overlay: true,
     })), false, 'sliding ignores cached overlay');
     check(isTitlebarHidden(makeState({
         rect: {...RECT, y: 24},
-    })), true, 'hidden at work-area top');
+    })), false, 'top-edge window keeps titlebar');
     check(isTitlebarHidden(makeState({
         rect: {...RECT, y: 25},
     })), false, 'visible below work-area top');
     check(isTitlebarHidden(makeState({
         workArea: null,
         rect: {...RECT, y: 0},
-    })), false, 'hidden without workArea');
+    })), false, 'visible without workArea');
     check(isTitlebarHidden(makeState({
         windowFullActive: true,
         window: {fullscreen: true, maximizedHorizontally: true},
@@ -363,13 +466,27 @@ function makeState(overrides = {}) {
         window: {maximizedVertically: true},
     })), true, 'overlay half vertical');
     check(computeOverlayMode(makeState({
+        rect: {...RECT, x: 0, y: 24, width: 640, height: 776},
+        window: {maximizedHorizontally: true, maximizedVertically: true},
+    })), true, 'overlay native half tile');
+    check(computeOverlayMode(makeState({
         rect: {...RECT, y: 60},
         height: 37,
-    })), true, 'overlay top edge overlap');
+    })), false, 'always top-edge overlap keeps reserved strip');
     check(computeOverlayMode(makeState({
         rect: {...RECT, y: 61},
         height: 37,
-    })), false, 'overlay exactly at work-area top');
+    })), false, 'always top-edge stays reserved');
+    check(computeOverlayMode(makeState({
+        chromeMode: 'border',
+        rect: {...RECT, y: 60},
+        height: 37,
+    })), false, 'border top-edge keeps its own geometry');
+    check(computeOverlayMode(makeState({
+        chromeMode: 'border',
+        rect: {...RECT, y: 61},
+        height: 37,
+    })), false, 'border below the top edge keeps its own geometry');
     check(computeOverlayMode(makeState({workArea: null, rect: {...RECT, y: 0}})),
         false, 'overlay no workArea');
 }

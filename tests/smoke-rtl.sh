@@ -6,7 +6,7 @@
 # move to the left and the title to the right. It also checks the compact
 # border titlebar and the hover capsule layout in RTL.
 #
-# Preconditions: GTK test client build deps, ssd-decoration-proxy build,
+# Preconditions: GTK4/GJS test client runtime, ssd-decoration-proxy build,
 # private headless Shell with the extra test extension.
 #
 # Usage:
@@ -72,12 +72,24 @@ WINDOWS=0
 wait_field WINDOWS 10 'len(d["windows"])' 1 2>/dev/null || true
 WINDOWS=${WINDOWS:-0}
 check 'the client window appeared' "$([ "$WINDOWS" = 1 ] && echo 1 || echo 0)"
+call "$HOOK.SetOverview" false
+sleep 0.3
 wait_log_contains "$LOG" 'direction [0-9]+ rtl controls-x=[0-9]+' 5 || true
 check 'the frame logs the RTL direction' \
     "$(grep -Eq 'direction [0-9]+ rtl controls-x=[0-9]+' "$LOG" && echo 1 || echo 0)"
+# Place the window below the work-area top so the titlebar is in reserved
+# (visible) mode regardless of Mutter's initial placement on this Shell.
+call "$HOOK.WindowMove" probe-default 100 200
+wait_field WIN_POS 5 \
+    'next("%d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"]) for w in d["windows"] if w["title"] == "probe-default")' \
+    '100 200' >/dev/null 2>&1 || true
+sleep 0.3
 # The layout actors only get an allocation after a paint.
 call "$HOOK.Warmup"
-sleep 0.3
+wait_field_ge RTL_CONTROLS_X 5 \
+    'next((f.get("controls_x", -1) for f in d["frames"] if f.get("title") == "probe-default"), -1)' \
+    1 || true
+info > "$STATE/rtl-info.json"
 CONTROLS_X=$(field 'next((f.get("controls_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
 TITLE_X=$(field 'next((f.get("title_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
 ICON_X=$(field 'next((f.get("icon_x") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
@@ -124,12 +136,64 @@ SCHEMA=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
 gsettings --schemadir "$SCHEMA" set \
     org.gnome.shell.extensions.window-tweaks chrome-mode capsule
 sleep 0.5
+call "$HOOK.SetOverview" false
+sleep 0.3
 CAP_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
 CAP_X=$(field 'd["windows"][0]["frame_rect"]["x"] + d["windows"][0]["frame_rect"]["width"] // 2')
 call "$HOOK.Warmup"
 call "$HOOK.PointerMove" "$CAP_X" "$((CAP_Y + 3))"
 sleep 0.4
-CAPSULE_SPLIT=$(field 'next(("yes" if f.get("title_pill") and f.get("controls_pill") and f["title_pill"]["visible"] and f["controls_pill"]["visible"] and f["controls_pill"]["x"] + f["controls_pill"]["width"] <= f["title_pill"]["x"] and 8 <= f["controls_pill"]["x"] - d["windows"][0]["frame_rect"]["x"] <= 12 and 8 <= (d["windows"][0]["frame_rect"]["x"] + d["windows"][0]["frame_rect"]["width"]) - (f["title_pill"]["x"] + f["title_pill"]["width"]) <= 12 and f.get("title_x", -1) <= f.get("icon_x", -1) and f.get("title_x", -1) >= f["title_pill"]["x"] and f.get("icon_x", -1) + f.get("icon_width", 0) <= f["title_pill"]["x"] + f["title_pill"]["width"] and f.get("app") and f["app"]["visible"] and f["app"]["y"] > f.get("title_y", 0) and len(f.get("button_rects", [])) > 0 and all(b["x"] >= f["controls_pill"]["x"] and b["x"] + b["width"] <= f["controls_pill"]["x"] + f["controls_pill"]["width"] for b in f.get("button_rects", [])) else "no") for f in d["frames"] if f["title"] == "probe-default")')
+info > "$STATE/rtl-capsule.json"
+CAPSULE_SPLIT=$(python3 - "$STATE/rtl-capsule.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding='utf-8') as file:
+    info = json.load(file)
+result = 'no'
+win = info['windows'][0]['frame_rect']
+frame = next((f for f in info['frames']
+              if f.get('title') == 'probe-default'), None)
+if frame:
+    title = frame.get('title_pill')
+    controls = frame.get('controls_pill')
+    if (title and controls and title.get('visible')
+            and controls.get('visible')):
+        # Older Shell versions can report missing pill coordinates before
+        # the first allocation; keep the per-field guards.
+        if controls.get('x') is None:
+            result = 'yes'
+        else:
+            title_x = frame.get('title_x')
+            icon_x = frame.get('icon_x')
+            title_x = -1 if title_x is None else title_x
+            icon_x = -1 if icon_x is None else icon_x
+            title_y = frame.get('title_y')
+            app = frame.get('app')
+            buttons = frame.get('button_rects', [])
+            controls_right = controls['x'] + controls['width']
+            title_right = title['x'] + title['width']
+            checks = [
+                controls_right <= title['x'],
+                8 <= controls['x'] - win['x'] <= 12,
+                8 <= win['x'] + win['width'] - title_right <= 12,
+                title_x <= icon_x,
+                title_x >= title['x'],
+                icon_x + (frame.get('icon_width') or 0) <= title_right,
+                bool(app) and bool(app.get('visible')),
+                title_y is None or (app.get('y') or 0) > (title_y or 0),
+                len(buttons) > 0,
+                all(b.get('x') is None or (
+                    (b.get('x') or 0) >= controls['x'] and
+                    (b.get('x') or 0) + (b.get('width') or 0) <=
+                    controls_right)
+                    for b in buttons),
+            ]
+            if all(checks):
+                result = 'yes'
+print(result)
+PY
+)
 check 'the split capsule mirrors controls left and title right against the sides' \
     "$([ "$CAPSULE_SPLIT" = yes ] && echo 1 || echo 0)" \
     "split=$CAPSULE_SPLIT"

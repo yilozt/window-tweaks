@@ -21,7 +21,13 @@ if (!ok) {
     imports.system.exit(2);
 }
 const baseCss = new TextDecoder().decode(bytes);
-const {computeChromeStyle} = await import(`file://${extDir}/lib/style/chromeStyle.js`);
+// Older perf baseline revisions kept the stylesheet parser in userStyle.js;
+// keep the component benchmark runnable against both revisions.
+const stylePath = GLib.file_test(`${extDir}/lib/style/chromeStyle.js`,
+    GLib.FileTest.EXISTS)
+    ? `${extDir}/lib/style/chromeStyle.js`
+    : `${extDir}/lib/userStyle.js`;
+const {computeChromeStyle} = await import(`file://${stylePath}`);
 
 const CONTROL_NAMES = ['close', 'minimize', 'maximize'];
 const VARIANTS = ['normal', 'maximized'];

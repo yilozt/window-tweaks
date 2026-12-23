@@ -174,6 +174,13 @@ const FOCUS_POLL_MS = 50;
 const OVERVIEW_WAIT_MS = 150;
 const WARMUP_WAIT_MS = 200;
 const CAPTURE_SETTLE_MS = 250;
+// The Shell keeps a full-stage cover pane above every window until its
+// startup animation finishes; input injected before that lands on the cover
+// pane. Tests may change monitor scales immediately after the shell starts,
+// which can delay the startup animation, so report readiness only once the
+// cover pane is gone (with a bound so a stuck animation cannot hang a run).
+const STARTUP_POLL_MS = 50;
+const STARTUP_TIMEOUT_MS = 15000;
 
 const MODIFIER_KEYSYMS = {
     shift: 0xffe1, // Shift_L
@@ -336,7 +343,6 @@ export class TestHook {
         this._exported = null;
         this._pointer = null;
         this._keyboard = null;
-        this._lastDrag = null;
         this._lastTimeUs = 0;
         this._deviceErrorLogged = false;
         this._alignmentId = 0;
@@ -351,6 +357,7 @@ export class TestHook {
         this._workspaceAnimationWatchId = 0;
         this._workspaceAnimationGroupId = 0;
         this._lockGrab = null;
+        this._startupWatchId = 0;
     }
 
     // ------------------------------------------------------------------
@@ -388,8 +395,29 @@ export class TestHook {
             return false;
         }
 
-        console.log('[ssd-frame] test hook ready');
+        console.log('[ssd-frame] test hook exported');
+        this._watchStartup();
         return true;
+    }
+
+    /**
+     * Log the ready marker only after the Shell's startup cover pane is gone.
+     * run-test-shell.sh waits for this line, so every test starts with input
+     * reaching the windows instead of the cover pane.
+     */
+    _watchStartup() {
+        const started = GLib.get_monotonic_time();
+        this._startupWatchId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            STARTUP_POLL_MS, () => {
+                const starting = Boolean(Main.layoutManager?._startingUp);
+                const elapsed = (GLib.get_monotonic_time() - started) / 1000;
+                if (starting && elapsed < STARTUP_TIMEOUT_MS)
+                    return GLib.SOURCE_CONTINUE;
+                this._startupWatchId = 0;
+                console.log(`[ssd-frame] test hook ready` +
+                    (starting ? ' (startup still running)' : ''));
+                return GLib.SOURCE_REMOVE;
+            });
     }
 
     destroy() {
@@ -406,6 +434,10 @@ export class TestHook {
         this._exported = null;
 
         this._clearWorkspaceWatches();
+        if (this._startupWatchId) {
+            GLib.source_remove(this._startupWatchId);
+            this._startupWatchId = 0;
+        }
         if (this._frameProbeId) {
             global.stage.disconnect(this._frameProbeId);
             this._frameProbeId = 0;
@@ -475,6 +507,15 @@ export class TestHook {
                 buffer_rect: rectToJson(win.get_buffer_rect()),
                 focused: win === focus,
                 maximized: isWindowMaximized(win),
+                maximized_horizontally: Boolean(win.maximized_horizontally),
+                maximized_vertically: Boolean(win.maximized_vertically),
+                tile_match: (() => {
+                    try {
+                        return win.get_tile_match?.()?.get_id?.() ?? null;
+                    } catch (_e) {
+                        return null;
+                    }
+                })(),
                 fullscreen: win.is_fullscreen(),
                 minimized: Boolean(win.minimized),
                 effect_count: (win.get_compositor_private?.()
@@ -570,7 +611,6 @@ export class TestHook {
                 title: focus.get_title() || '',
             } : null,
             pointer: {x: px, y: py},
-            last_drag: this._lastDrag,
             panel_visible: Boolean(Main.layoutManager.panelBox.visible),
             windows,
             frames: this._frames(),
@@ -679,19 +719,13 @@ export class TestHook {
         const interval = Math.max(4, Math.min(100, Number(intervalMs) || 16));
         const totalX = Number(dx) || 0;
         const totalY = Number(dy) || 0;
-        this._lastDrag = null;
         this._move(x, y);
-        await this._wait(40);
-        const [startPointerX, startPointerY] = global.get_pointer();
-        const startRect = win.get_frame_rect();
-        this._lastDrag = {
-            pointer_x: Math.round(startPointerX),
-            pointer_y: Math.round(startPointerY),
-            window_x: startRect.x,
-            window_y: startRect.y,
-        };
+        await this._wait(100);
+        // Re-apply: the first absolute motion after Warmup can be dropped.
+        this._move(x, y);
+        await this._wait(50);
         this._button(1, true);
-        await this._wait(200);
+        await this._wait(400);
         for (let i = 1; i <= count; i++) {
             this._move(Math.round(x + totalX * i / count),
                 Math.round(y + totalY * i / count));
@@ -819,6 +853,8 @@ export class TestHook {
                 app: null,
                 visible: Boolean(top.visible),
                 window_fullscreen: Boolean(state?.windowFullscreen),
+                titlebar_hidden: Boolean(state?.titlebarHidden),
+                half_anchor: state?.halfAnchor ?? null,
                 style: top.get_style() ?? '',
                 x: Math.round(top.x),
                 y: Math.round(top.y),
@@ -935,32 +971,24 @@ export class TestHook {
             if (index >= 0 && index + 1 < siblings.length)
                 frame.above = windowTitle(siblings[index + 1]);
             // The x property of a layout child stays 0: St allocates the
-            // children instead of setting a fixed position. Sum the allocation
-            // origins up to the frame to get a stage position a mirroring
-            // check can compare. A test has to warm the stage up first, or
-            // the actors carry no allocation yet.
-            const stageXOf = actor => {
-                let x = top.x;
-                for (let item = actor; item && item !== top;
-                    item = item.get_parent())
-                    x += item.get_allocation_box().get_x();
-                return x;
-            };
-            const stageYOf = actor => {
-                let y = top.y;
-                for (let item = actor; item && item !== top;
-                    item = item.get_parent())
-                    y += item.get_allocation_box().get_y();
-                return y;
+            // children instead of setting a fixed position. Read the
+            // transformed stage position a mirroring check can compare. A test
+            // has to warm the stage up first, or the actors carry no
+            // allocation yet.
+            const stagePositionOf = actor => {
+                const pos = actor.get_transformed_position();
+                if (Array.isArray(pos))
+                    return pos;
+                return [pos?.x ?? 0, pos?.y ?? 0];
             };
             const visit = actor => {
-                const stageX = stageXOf(actor);
+                const [stageX, stageY] = stagePositionOf(actor);
                 if (actor instanceof St.Label &&
                     hasStyleClass(actor, 'ssd-frame-title'))
                     frame.title = actor.text ?? '';
                 if (hasStyleClass(actor, 'ssd-frame-title')) {
                     frame.title_x = Math.round(stageX);
-                    frame.title_y = Math.round(stageYOf(actor));
+                    frame.title_y = Math.round(stageY);
                     frame.title_width = Math.round(actor.width);
                     frame.title_height = Math.round(actor.height);
                     frame.title_visible = Boolean(actor.visible);
@@ -983,7 +1011,7 @@ export class TestHook {
                 }
                 if (hasStyleClass(actor, 'ssd-frame-titlebar')) {
                     frame.titlebar_y = actor.translation_y;
-                    frame.titlebar_stage_y = Math.round(stageYOf(actor));
+                    frame.titlebar_stage_y = Math.round(stageY);
                     frame.titlebar_visible = actor.visible;
                     frame.titlebar_width = Math.round(actor.width);
                     frame.titlebar_height = Math.round(
@@ -1004,8 +1032,8 @@ export class TestHook {
                     frame.dot_rects = dots.map(dot => {
                         const [dw, dh] = dot.get_transformed_size();
                         return {
-                            x: Math.round(stageXOf(dot)),
-                            y: Math.round(stageYOf(dot)),
+                            x: Math.round(stagePositionOf(dot)[0]),
+                            y: Math.round(stagePositionOf(dot)[1]),
                             width: Math.round(dw),
                             height: Math.round(dh),
                             visible: Boolean(dot.visible),
@@ -1016,7 +1044,7 @@ export class TestHook {
                     frame.app = {
                         text: actor.text ?? '',
                         x: Math.round(stageX),
-                        y: Math.round(stageYOf(actor)),
+                        y: Math.round(stageY),
                         width: Math.round(actor.width),
                         height: Math.round(actor.height),
                         visible: Boolean(actor.visible),
@@ -1025,7 +1053,7 @@ export class TestHook {
                 if (hasStyleClass(actor, 'ssd-frame-pill')) {
                     const pill = {
                         x: Math.round(stageX),
-                        y: Math.round(stageYOf(actor)),
+                        y: Math.round(stageY),
                         width: Math.round(actor.width),
                         height: Math.round(actor.height),
                         visible: Boolean(actor.visible),
@@ -1821,7 +1849,7 @@ export class TestHook {
         }
     }
 
-    WindowMove(match, x, y) {
+    async WindowMove(match, x, y) {
         if (!this._enabled)
             return false;
         const win = this._findWindow(match);
@@ -1829,13 +1857,40 @@ export class TestHook {
             console.log(`[ssd-frame] test hook: WindowMove: no window matches "${match}"`);
             return false;
         }
-        try {
-            win.move_frame(true, Math.round(x), Math.round(y));
+        const targetX = Math.round(x);
+        const targetY = Math.round(y);
+        const initial = win.get_frame_rect();
+        const startX = initial.x;
+        const startY = initial.y;
+        if (startX === targetX && startY === targetY)
             return true;
-        } catch (e) {
-            console.log(`[ssd-frame] test hook: WindowMove failed: ${e}`);
-            return false;
+        // A move requested while the client is still completing its initial
+        // map can be dropped by the compositor. Re-request while the rect has
+        // not moved, but stop as soon as the compositor applies a different
+        // position: a constrained move (such as the reserved-strip clamp) must
+        // not be fought until the deadline.
+        const deadline = Date.now() + 2000;
+        while (this._enabled) {
+            try {
+                win.move_frame(true, targetX, targetY);
+            } catch (e) {
+                console.log(`[ssd-frame] test hook: WindowMove failed: ${e}`);
+                return false;
+            }
+            await this._wait(50);
+            const rect = win.get_frame_rect();
+            if (rect.x === targetX && rect.y === targetY)
+                return true;
+            // A reserved work-area-top move can be clamped below the target
+            // y by the frame; accept that constrained x, but keep retrying
+            // when the requested x never arrived (the initial map drop case).
+            if (rect.x === targetX && rect.y > targetY &&
+                rect.y !== startY)
+                return true;
+            if (Date.now() >= deadline)
+                return false;
         }
+        return false;
     }
 
     _findWindow(match) {

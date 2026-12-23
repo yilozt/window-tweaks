@@ -62,7 +62,12 @@ export function setActorCursor(actor, cursorKey) {
     if (cursor === null)
         return null;
     const cleanup = setLegacyCursor(actor, cursor);
-    cursorCleanups.set(actor, cleanup);
+    const tracked = () => {
+        if (cursorCleanups.get(actor) === tracked)
+            cursorCleanups.delete(actor);
+        cleanup();
+    };
+    cursorCleanups.set(actor, tracked);
     actor._debug = Object.assign(actor._debug ?? {}, {cursor: name});
-    return cleanup;
+    return tracked;
 }

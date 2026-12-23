@@ -9,7 +9,6 @@ import Meta from 'gi://Meta';
 
 import {legacyCursorNameCandidates} from '../compat/cursorPure.js';
 
-const cursorCleanups = new WeakMap();
 const legacyCursorValues = new Map();
 let legacyCursorOwner = null;
 let legacyCursorShown = null;
@@ -52,12 +51,8 @@ function legacyDefaultCursor() {
  * restore the default on leave, hide and destroy.
  */
 export function setLegacyCursor(actor, cursor) {
-    cursorCleanups.get(actor)?.();
     const ids = [];
     const cleanup = () => {
-        const previous = cursorCleanups.get(actor);
-        if (previous === cleanup)
-            cursorCleanups.delete(actor);
         if (legacyCursorOwner === actor) {
             legacyCursorOwner = null;
             legacyCursorShown = null;
@@ -120,22 +115,5 @@ export function setLegacyCursor(actor, cursor) {
                 hide();
         })],
         [actor, actor.connect('destroy', () => cleanup())]);
-    cursorCleanups.set(actor, cleanup);
     return cleanup;
-}
-
-/** Drop a cursor set on an actor, whether native or legacy. */
-export function releaseActorCursor(actor) {
-    cursorCleanups.get(actor)?.();
-}
-
-/** Register the cleanup for a native cursor set on an actor. */
-export function registerActorCursorCleanup(actor, cleanup) {
-    const tracked = () => {
-        if (cursorCleanups.get(actor) === tracked)
-            cursorCleanups.delete(actor);
-        cleanup();
-    };
-    cursorCleanups.set(actor, tracked);
-    return tracked;
 }

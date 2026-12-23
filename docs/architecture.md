@@ -116,9 +116,10 @@ disable. The rest of the extension is split into explicit layers:
   adapters and pure mapping helpers (`version.js`/`runtime.js`, `shell.js`,
   `keyboard.js`, `window.js`, `layout.js`, `cursor.js`, `theme.js`, native
   `tags.js`, `render.js` and prefs-only `prefs.js`). Stateful or I/O-heavy
-  fallbacks live outside it: `behavior/legacyCursor.js` (46–49 cursors),
-  `features/proxyTags/` (tag source assembly, native/proxy implementations and
-  channel) and `core/tagMatcher.js` (pure frame parser/cache/matcher).
+  fallbacks live outside it: `behavior/cursor.js` + `behavior/legacyCursor.js`
+  (46–49 cursor facade and simulation), `features/proxyTags/` (tag source
+  assembly, native/proxy implementations and channel) and
+  `core/tagMatcher.js` (pure frame parser/cache/matcher).
   `tests/check-boundaries.sh` enforces that prefs and pure tests stay off the
   Shell runtime and version config.
 - `lib/infra/` holds logging, i18n and the session/readiness status files.

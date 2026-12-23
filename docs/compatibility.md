@@ -19,13 +19,15 @@ otherwise use Shell APIs without version branches.
   `cursor.js`, `theme.js`, `tags.js`, `render.js` and `prefs.js`. Each selects
   the API shape for the running Shell; pure mapping/parsing lives in the
   matching `*Pure.js` modules (`shellPure.js`, `keyboardPure.js`,
-  `layoutPure.js`, `cursorPure.js`, `renderPure.js`). `prefs.js` has no
-  `runtime.js` or Shell GI import so the preferences process never loads Shell
-  config.
+  `layoutPure.js`, `cursorPure.js`, `renderPure.js`). `cursor.js` only exposes
+  native `Clutter.CursorType` resolution; the stateful native/legacy cursor
+  facade lives in `behavior/cursor.js`. `prefs.js` has no `runtime.js` or
+  Shell GI import so the preferences process never loads Shell config.
 - **Moved out of compat**: stateful or I/O-heavy implementations live with
   their owner instead of growing a second business layer in `compat/`:
-  - legacy cursor simulation (owner, display cursor, cleanup handlers) is
-    `behavior/legacyCursor.js`;
+  - legacy cursor simulation (owner, display cursor) is
+    `behavior/legacyCursor.js`; the version-selecting facade and cleanup
+    registration are `behavior/cursor.js`;
   - the proxy tag channel is `features/proxyTags/channel.js`; tag source
     assembly and implementations are `features/proxyTags/` (with the pure
     frame parser, cache and matcher in `core/tagMatcher.js`);
@@ -86,9 +88,10 @@ feature graph.
   reads `Meta.Window.get_tag()` (`readNativeWindowTag`).
 - `layout.js` maps `St.BoxLayout` orientation properties (`orientation` on
   48+, `vertical` on 46–47); `layoutPure.js` holds the pure mapping.
-- `cursor.js` sets resize cursors: native `Clutter.CursorType` on 50+, and a
-  delegation to `behavior/legacyCursor.js` on 46–49. `cursorPure.js` holds
-  cursor-key normalization and the 46–47 enum aliases.
+- `cursor.js` resolves native `Clutter.CursorType` values on 50+ and
+  `cursorPure.js` holds cursor-key normalization and the 46–47 enum aliases.
+  `behavior/cursor.js` selects the native path or `behavior/legacyCursor.js`
+  on 46–49 and owns cleanup registration for both.
 - `theme.js` reads the system accent colour and connects/disconnects
   theme-change signals, omitting `accent-color` on 46.
 - `render.js` creates Cogl shader snippets and uploads vector uniforms. On

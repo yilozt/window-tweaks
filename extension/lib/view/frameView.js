@@ -16,7 +16,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {setActorCursor} from '../compat/cursor.js';
+import {setActorCursor} from '../behavior/cursor.js';
 import {boxLayout} from '../compat/layout.js';
 import {WindowChrome} from '../chrome/windowChrome.js';
 import {WindowControl} from './windowControl.js';

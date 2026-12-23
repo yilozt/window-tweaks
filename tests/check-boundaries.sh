@@ -13,7 +13,8 @@
 #   - features use TrackerContext queries/services, not raw maps or slots;
 #   - the shared decoration surface stays below frame and feature layers so
 #     it cannot introduce an import cycle;
-#   - view helpers expose stable accessors instead of leaking private fields.
+#   - view helpers expose stable accessors instead of leaking private fields;
+#   - compat modules stay below business layers and never import behavior/.
 #
 # Usage: tests/check-boundaries.sh
 # Exit status: 0 all checks pass, 1 one or more checks failed, 2 bad usage.
@@ -112,7 +113,14 @@ for path in sorted((root / 'extension').rglob('*.js')):
         if not target.exists():
             fail(f'{rel(path)} imports missing local module {target}')
 
-# 2. Version/capability symbols stay inside lib/compat/.
+# 2. Compat imports stay inside compat/ (pure helpers and thin adapters only).
+compat_dir = (root / 'extension/lib/compat').resolve()
+for path in sorted(compat_dir.glob('*.js')):
+    for target in local_imports(path):
+        if compat_dir not in target.resolve().parents:
+            fail(f'{rel(path)} compat module imports upper layer {rel(target)}')
+
+# 3. Version/capability symbols stay inside lib/compat/.
 version_symbol_re = re.compile(r'\b(?:CAPS|SHELL_VERSION|PACKAGE_VERSION)\b')
 business = [root / 'extension/extension.js', root / 'extension/prefs.js']
 business += [p for p in (root / 'extension/lib').rglob('*.js')

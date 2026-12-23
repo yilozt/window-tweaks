@@ -1,19 +1,16 @@
-// Per-actor resize cursor compatibility across Shell 46-51.
+// Native per-actor resize cursor compatibility across Shell 46-51.
 //
-// Runtime: imports runtime.js (CAPS) and Clutter. 50+ uses native
-// Clutter.CursorType; 46-49 delegates to the stateful simulation in
-// behavior/legacyCursor.js.
+// Runtime: imports runtime.js (CAPS) and Clutter. Shell 50+ exposes native
+// Clutter.CursorType per-actor cursors; older Shells use the stateful
+// simulation in behavior/cursor.js. This module only maps a cursor key to the
+// native enum so compat never imports the behavior layer.
 
 import Clutter from 'gi://Clutter';
 
-import {
-    legacyCursorValue,
-    registerActorCursorCleanup,
-    releaseActorCursor,
-    setLegacyCursor,
-} from '../behavior/legacyCursor.js';
-import {normalizeCursorKey} from './cursorPure.js';
 import {CAPS} from './runtime.js';
+
+/** Whether the running Shell has per-actor Clutter cursor types. */
+export const supportsNativeActorCursor = Boolean(CAPS.nativeCursor);
 
 function nativeCursorValue(name) {
     try {
@@ -24,41 +21,9 @@ function nativeCursorValue(name) {
     }
 }
 
-/**
- * Set a stable cursor key (for example 'nw-resize') on an actor.
- * 50+ uses native Clutter.CursorType; 46-49 simulates it with Meta.Cursor
- * and global.display.set_cursor, restoring the default on leave, hide and
- * destroy.
- */
-export function setActorCursor(actor, cursorKey) {
-    if (!actor)
+/** Resolve a normalized cursor key to Clutter.CursorType on 50+, else null. */
+export function nativeCursorType(name) {
+    if (!supportsNativeActorCursor)
         return null;
-    const name = normalizeCursorKey(cursorKey);
-    if (!name)
-        return null;
-    releaseActorCursor(actor);
-    if (CAPS.nativeCursor) {
-        const type = nativeCursorValue(name);
-        const defaultType = nativeCursorValue('DEFAULT');
-        if (type !== null && typeof actor.set_cursor_type === 'function') {
-            actor.set_cursor_type(type);
-            actor._debug = Object.assign(actor._debug ?? {}, {cursor: name});
-            const cleanup = () => {
-                try {
-                    if (defaultType !== null)
-                        actor.set_cursor_type(defaultType);
-                } catch (_e) {
-                    // The actor can already be destroyed.
-                }
-            };
-            return registerActorCursorCleanup(actor, cleanup);
-        }
-        return null;
-    }
-    const cursor = legacyCursorValue(name);
-    if (cursor === null)
-        return null;
-    const cleanup = setLegacyCursor(actor, cursor);
-    actor._debug = Object.assign(actor._debug ?? {}, {cursor: name});
-    return cleanup;
+    return nativeCursorValue(name);
 }

@@ -430,6 +430,21 @@ export class FrameView {
         });
     }
 
+    get destroyed() {
+        return this._destroyed;
+    }
+
+    /** Remember which decoration-layout side owns an actor. */
+    setDecorationSide(actor, side) {
+        if (actor)
+            actor.decorationSide = side ?? null;
+    }
+
+    /** The decoration-layout side recorded for a titlebar actor. */
+    getDecorationSide(actor) {
+        return actor?.decorationSide ?? null;
+    }
+
     /** Stable alias for the active window-controls container. */
     get controlsBox() {
         return this.controls;

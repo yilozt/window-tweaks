@@ -272,12 +272,12 @@ export class CapsuleMode extends ChromeMode {
             buttons.push([
                 name,
                 button?.visible ? 1 : 0,
-                button?._control ?? '',
-                button?._decorationSide ?? '',
-                button?._hover ? 1 : 0,
-                button?._active ? 1 : 0,
-                button?._backdrop ? 1 : 0,
-                button?._maximized ? 1 : 0,
+                button?.controlName ?? '',
+                button?.decorationSide ?? '',
+                button?.hoverState ? 1 : 0,
+                button?.pressedState ? 1 : 0,
+                button?.backdropState ? 1 : 0,
+                button?.maximizedState ? 1 : 0,
             ]);
         }
         return [

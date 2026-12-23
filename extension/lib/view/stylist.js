@@ -163,7 +163,7 @@ export class Stylist {
      * the light/dark theme class owns the controls.
      */
     setTitlebarContrast(view, contrast) {
-        if (!view || view._destroyed || !view.titlebar)
+        if (!view || view.destroyed || !view.titlebar)
             return;
         const name = contrast ? `ssd-frame-${contrast}` : null;
         if (this._titlebarContrast === name)
@@ -263,14 +263,14 @@ export class Stylist {
                     : parent === view.controlsPill ? 'p'
                         : parent === view.controls ? 'c' : 'o';
             buttons.push([
-                name, button._decorationSide ?? '', place,
+                name, view.getDecorationSide(button) ?? '', place,
             ]);
         }
         const controlsChildren = [];
         for (const child of view.controls?.get_children?.() ?? []) {
             if (child instanceof WindowControl) {
                 controlsChildren.push([
-                    child._control, child._decorationSide ?? '',
+                    child.controlName, view.getDecorationSide(child) ?? '',
                 ]);
             }
         }
@@ -295,7 +295,7 @@ export class Stylist {
             view.controls === view.startBox ? 's'
                 : view.controls === view.endBox ? 'e'
                     : view.controls === view.controlsPill ? 'p' : 'o',
-            view.icon?._decorationSide ?? '',
+            view.getDecorationSide(view.icon) ?? '',
             iconPlace,
             buttons,
             controlsChildren,
@@ -303,7 +303,7 @@ export class Stylist {
     }
 
     applyControlStyles(view, themeStyle, sampledColors, state) {
-        if (!view || view._destroyed || !view.buttons)
+        if (!view || view.destroyed || !view.buttons)
             return;
         const key = this._controlStyleKey(view, themeStyle,
             sampledColors, state);
@@ -321,8 +321,8 @@ export class Stylist {
         const focused = Boolean(state.focused);
         for (const [name, button] of view.buttons) {
             const controlStyle = styles?.[name] ?? null;
-            const sideStyle = controlStyle?.sides?.[button._decorationSide] ??
-                controlStyle;
+            const sideStyle = controlStyle?.sides?.[
+                view.getDecorationSide(button)] ?? controlStyle;
             button.setThemeStyle(sideStyle);
             button.setContentOpacity(opacity);
             button.setScale(state.scale);
@@ -362,7 +362,7 @@ export class Stylist {
         const padding = cssBox(metrics?.titlebarPadding ?? '0 6px');
         let marginLeft = 0;
         let marginRight = 0;
-        const iconSide = icon._decorationSide;
+        const iconSide = view.getDecorationSide(icon);
         const parent = icon.get_parent();
         const controlsSideValue = state.controlsSide ?? controlsSide(view);
         const controls = view.controls;
@@ -388,9 +388,10 @@ export class Stylist {
                 const outerButton = controlsSideValue === 'start'
                     ? buttons[0] : buttons[buttons.length - 1];
                 if (outerButton) {
-                    const controlStyle = styles?.[outerButton._control] ?? null;
+                    const controlStyle =
+                        styles?.[outerButton.controlName] ?? null;
                     const sideStyle = controlStyle?.sides?.[
-                        outerButton._decorationSide] ?? controlStyle;
+                        view.getDecorationSide(outerButton)] ?? controlStyle;
                     const button = sideStyle?.normal?.normal?.button;
                     buttonMargin = pxLength(controlsOuter === 'left'
                         ? button?.marginLeft : button?.marginRight);
@@ -533,7 +534,7 @@ export class Stylist {
      * its own CSS shadow instead of the headerbar shade.
      */
     applyTitlebar(view, themeStyle, sampledColors, state) {
-        if (!view || view._destroyed || !view.titlebar)
+        if (!view || view.destroyed || !view.titlebar)
             return;
         // High contrast owns the titlebar palette; a user gtk.css must not
         // override the accessible colours.
@@ -712,7 +713,7 @@ export class Stylist {
     }
 
     applyFrame(view, themeStyle, sampledColors, state) {
-        if (!view || view._destroyed)
+        if (!view || view.destroyed)
             return;
         // The CSD mode frame draws no border and no shadow: the app's own
         // chrome is rounded by the CSD shader, and only the hover capsule is
@@ -881,7 +882,7 @@ export class Stylist {
      * Returns the effective handle opacity for the focus log.
      */
     applyFocus(view, themeStyle, sampledColors, state) {
-        if (!view || view._destroyed)
+        if (!view || view.destroyed)
             return 255;
         const focused = Boolean(state.focused);
         const titlebar = view.titlebar;

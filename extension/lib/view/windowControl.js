@@ -256,6 +256,37 @@ export const WindowControl = GObject.registerClass({
         this._apply();
     }
 
+    /** Stable control identity for layout and style caches. */
+    get controlName() {
+        return this._control;
+    }
+
+    /** Which decoration-layout side currently owns this control. */
+    get decorationSide() {
+        return this._decorationSide ?? null;
+    }
+
+    set decorationSide(side) {
+        this._decorationSide = side ?? null;
+    }
+
+    /** Current pointer/keyboard style state, exposed read-only for caches. */
+    get hoverState() {
+        return Boolean(this._hover);
+    }
+
+    get pressedState() {
+        return Boolean(this._active);
+    }
+
+    get backdropState() {
+        return Boolean(this._backdrop);
+    }
+
+    get maximizedState() {
+        return Boolean(this._maximized);
+    }
+
     /** The control map from userStyle.js, or null for the CSS fallback. */
     setThemeStyle(controlStyle) {
         const next = controlStyle ?? null;

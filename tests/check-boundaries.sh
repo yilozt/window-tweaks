@@ -12,7 +12,8 @@
 #   - Frame collaborators use its public facade instead of private fields;
 #   - features use TrackerContext queries/services, not raw maps or slots;
 #   - the shared decoration surface stays below frame and feature layers so
-#     it cannot introduce an import cycle.
+#     it cannot introduce an import cycle;
+#   - view helpers expose stable accessors instead of leaking private fields.
 #
 # Usage: tests/check-boundaries.sh
 # Exit status: 0 all checks pass, 1 one or more checks failed, 2 bad usage.
@@ -236,6 +237,17 @@ if surface.exists():
         if target in forbidden or \
                 (root / 'extension/lib/features') in target.parents:
             fail(f'{rel(surface)} imports upper layer {rel(target)}')
+
+# 10. View/widget internals stay behind public accessors.
+view_private_re = re.compile(
+    r'\b(?:view|button|child|icon)\._'
+    r'(?:destroyed|control|decorationSide|hover|active|backdrop|maximized)\b')
+for path in sorted((root / 'extension/lib').rglob('*.js')):
+    if path.resolve() == (root / 'extension/lib/view/windowControl.js').resolve():
+        continue
+    for lineno, line in enumerate(read(path).splitlines(), 1):
+        if view_private_re.search(line):
+            fail(f'{rel(path)}:{lineno} accesses view/widget private state')
 
 if failures:
     for message in failures:

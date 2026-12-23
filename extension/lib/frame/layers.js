@@ -6,6 +6,7 @@
 // clone source the overview uses for its window previews.
 
 import {CloneSourceGroup} from '../chrome/cloneSource.js';
+import {chromeLayers} from '../chrome/decorationSurface.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 export class DecorationLayers {
@@ -51,9 +52,7 @@ export class DecorationLayers {
             layers.push({actor: view.actor, kind: 'frame',
                 above: this._frame.isFrameAboveClient()});
         }
-        if (view?.chrome?.actor && view.chrome.active)
-            layers.push({actor: view.chrome.actor, kind: 'chrome',
-                above: true});
+        layers.push(...chromeLayers(view?.chrome));
         return layers;
     }
 

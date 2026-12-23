@@ -18,7 +18,7 @@ export class OverviewMirrorFeature extends Feature {
     enable(ctx) {
         super.enable(ctx);
         this._mirror = new OverviewMirror(
-            actor => ctx.frameForClientActor?.(actor) ?? null);
+            actor => ctx.frameForClientActor(actor));
         this._mirror.enable();
     }
 

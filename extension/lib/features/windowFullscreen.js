@@ -24,10 +24,12 @@ const ITEM_POSITION = 3;
 
 export class WindowFullscreenFeature extends Feature {
     static id = 'windowFullscreen';
+    static requires = ['windowMenu'];
 
     /**
      * Optional callbacks keep the old direct-construction API working; when
-     * registered through TrackerContext they default to the context helpers.
+     * registered through TrackerContext they default to the context queries.
+     * The menu contribution requires the `windowMenu` service.
      * @param {(win: Meta.Window) => object|null} [frameForWindow] - creates
      *   the dormant CSD mode frame when the menu is built.
      * @param {(win: Meta.Window) => object|null} [lookupFrame] - pure lookup,
@@ -39,23 +41,30 @@ export class WindowFullscreenFeature extends Feature {
         this._lookupFrame = lookupFrame;
         this._layout = null;
         this._updateActorVisibility = null;
+        this._menu = null;
         this._menuHandler = null;
     }
 
     enable(ctx = this.ctx) {
         super.enable(ctx);
-        this._frameForWindow ??= ctx?.frameForWindow ?? null;
-        this._lookupFrame ??= ctx?.lookupFrame ?? this._frameForWindow;
+        this._frameForWindow ??= ctx
+            ? win => ctx.frameForWindow(win)
+            : null;
+        this._lookupFrame ??= ctx
+            ? win => ctx.lookupFrame(win)
+            : this._frameForWindow;
+        this._menu = ctx ? ctx.require('windowMenu') : null;
         this._menuHandler = (menu, window) => this._addItem(menu, window);
-        ctx?.windowMenu?.add(this._menuHandler);
+        this._menu?.add(this._menuHandler);
         this._patchPanelVisibility();
     }
 
     disable() {
         if (this._menuHandler) {
-            this.ctx?.windowMenu?.remove(this._menuHandler);
+            this._menu?.remove(this._menuHandler);
             this._menuHandler = null;
         }
+        this._menu = null;
         if (this._layout && this._updateActorVisibility) {
             try {
                 delete this._layout._updateActorVisibility;
@@ -66,7 +75,6 @@ export class WindowFullscreenFeature extends Feature {
         }
         this._layout = null;
         this._updateActorVisibility = null;
-        this._menuHandler = null;
         super.disable();
     }
 

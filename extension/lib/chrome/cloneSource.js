@@ -15,6 +15,8 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {stateKey} from '../core/stateKey.js';
+
 export class CloneSourceGroup {
     constructor(clientActor, options = {}) {
         this.clientActor = clientActor;
@@ -24,7 +26,7 @@ export class CloneSourceGroup {
         this._nextId = 1;
         this._clones = new Map();
         this._watches = [];
-        this._orderKey = '';
+        this._orderKey = stateKey([]);
         this.group = new Clutter.Actor({
             name: options.name ?? 'ssd-frame-clone-source',
             reactive: false,
@@ -135,9 +137,9 @@ export class CloneSourceGroup {
         const debug = this.group._debug;
         debug.frameClone = frameClone;
         debug.chromeClone = chromeClone;
-        const key = active.map(({layer}) =>
-            `${this._idOf(layer.actor)}:${layer.kind}:` +
-            `${layer.above ? 1 : 0}`).join('|');
+        const key = stateKey(active.map(({layer}) => [
+            this._idOf(layer.actor), layer.kind, layer.above ? 1 : 0,
+        ]));
         if (key !== this._orderKey) {
             this._orderKey = key;
             const below = active.filter(item => !item.layer.above);

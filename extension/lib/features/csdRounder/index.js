@@ -9,22 +9,27 @@ import {CsdRounder} from './rounder.js';
 
 export class CsdRounderFeature extends Feature {
     static id = 'csdRounder';
+    static requires = ['theme'];
+    static provides = ['csdRounder'];
 
     constructor() {
         super();
         this._rounder = null;
+        this._theme = null;
     }
 
     enable(ctx) {
         super.enable(ctx);
+        const theme = ctx.require('theme');
+        this._theme = theme;
         const rounder = new CsdRounder(ctx.settings);
-        rounder.setModeLookup(win => ctx.lookupFrame?.(win) ?? null);
-        rounder.setTagLookup(win => ctx.tagForWindow?.(win) ?? null);
-        rounder.setStyle(ctx.userStyle, ctx.systemStyle);
+        rounder.setModeLookup(win => ctx.lookupFrame(win));
+        rounder.setTagLookup(win => ctx.tagForWindow(win));
+        rounder.setStyle(theme.userStyle, theme.systemStyle);
         this._rounder = rounder;
         this._syncSettings();
         rounder.enable();
-        ctx.csdRounder = rounder;
+        ctx.provide('csdRounder', rounder);
     }
 
     /**
@@ -59,7 +64,9 @@ export class CsdRounderFeature extends Feature {
     }
 
     onThemeReloaded(_style) {
-        this._rounder?.setStyle(this.ctx.userStyle, this.ctx.systemStyle);
+        const theme = this._theme;
+        this._rounder?.setStyle(theme?.userStyle ?? null,
+            theme?.systemStyle ?? null);
         this._syncSettings();
     }
 
@@ -76,10 +83,12 @@ export class CsdRounderFeature extends Feature {
     }
 
     disable() {
-        this._rounder?.destroy();
+        const rounder = this._rounder;
+        rounder?.destroy();
         this._rounder = null;
-        if (this.ctx)
-            this.ctx.csdRounder = null;
+        if (this.ctx && rounder)
+            this.ctx.revoke('csdRounder', rounder);
+        this._theme = null;
         super.disable();
     }
 }

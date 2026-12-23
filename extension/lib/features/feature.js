@@ -6,13 +6,28 @@
 // features/ and receive everything they need through TrackerContext, so a
 // feature never imports tracker.js or frame.js.
 //
-// Features are registered in order and disabled in reverse order.
+// Features are registered in order and disabled in reverse order. A feature
+// declares the services it needs and owns through `static requires` and
+// `static provides`; TrackerContext validates those declarations during
+// enable() instead of relying on nullable shared fields.
+//
+// Cross-feature state is exposed through explicit contracts:
+// - services (`theme`, `windowMenu`, `disableIntent`, `csdRounder`),
+// - read-only window/frame/tag query helpers,
+// - lifecycle events.
+//
+// Features never receive the tracker's raw window/frame maps.
 
 import {DEFAULT_CORNER_RADIUS} from '../core/defaults.js';
 import {readNativeWindowTag} from '../compat/tags.js';
+import {FeatureServices} from './contracts.js';
 
 export class Feature {
     static id = '';
+    /** Service names that must be registered before this feature enables. */
+    static requires = [];
+    /** Service names registered in enable() and revoked on disable(). */
+    static provides = [];
 
     constructor() {
         this.ctx = null;
@@ -73,55 +88,146 @@ export class TrackerContext {
         csdFrames = new Map(),
         watched = new Set(),
         config = {},
+        layout = '',
         frameForWindow = null,
         lookupFrame = null,
         frameForClientActor = null,
         tagForWindow = null,
+        services = null,
     } = {}) {
         this.settings = settings;
         this.extensionPath = extensionPath;
         this.uuid = uuid;
         this.defaultHeight = defaultHeight;
-        this.frames = frames;
-        this.csdFrames = csdFrames;
-        this.watched = watched;
-        this.config = config;
-        this.layout = '';
+        this._frames = frames ?? new Map();
+        this._csdFrames = csdFrames ?? new Map();
+        this._watched = watched ?? new Set();
+        this._config = config ?? {};
+        this._layout = layout ?? '';
         // Frame services supplied by the tracker.
-        this.frameForWindow = frameForWindow;
-        this.lookupFrame = lookupFrame;
-        this.frameForClientActor = frameForClientActor;
-        this.tagForWindow = tagForWindow ??
+        this._frameForWindow = frameForWindow;
+        this._lookupFrame = lookupFrame;
+        this._frameForClientActor = frameForClientActor;
+        this._tagForWindow = tagForWindow ??
             (win => readNativeWindowTag(win));
-        // A disable confirmation action handed from DisableGuardFeature to
-        // ProxySessionFeature: {stopProxy, relaunch} or null.
-        this.pendingDisable = null;
-        // Shared theme state, owned by StyleWatcherFeature.
-        this.systemStyle = null;
-        this.userStyle = null;
-        this.accent = '';
-        // Shared CSD decorator service, owned by CsdRounderFeature.
-        this.csdRounder = null;
-        // Window menu hook service, owned by WindowMenuFeature.
-        this.windowMenu = null;
+        this._services = new FeatureServices(services);
         this._features = [];
     }
 
+    get config() {
+        return this._config;
+    }
+
+    get layout() {
+        return this._layout;
+    }
+
     get features() {
-        return this._features;
+        return [...this._features];
+    }
+
+    /** Composition-root update of the read-only settings snapshot. */
+    setConfig(config) {
+        this._config = config ?? {};
+    }
+
+    /** Composition-root update of the user's titlebar button layout. */
+    setLayout(layout) {
+        this._layout = layout ?? '';
+    }
+
+    // -- Feature services ---------------------------------------------------
+
+    provide(name, service) {
+        return this._services.provide(name, service);
+    }
+
+    require(name) {
+        return this._services.require(name);
+    }
+
+    /** Optional read for services that may not be present yet. */
+    getService(name) {
+        return this._services.get(name);
+    }
+
+    hasService(name) {
+        return this._services.has(name);
+    }
+
+    revoke(name, service) {
+        return this._services.revoke(name, service);
+    }
+
+    // -- Read-only window/frame/tag queries --------------------------------
+
+    /** Snapshot of the watched windows; changes do not touch the tracker. */
+    watchedWindows() {
+        return [...this._watched];
+    }
+
+    isWatched(win) {
+        return this._watched.has(win);
+    }
+
+    /** Snapshot of the SSD windows that own a Frame. */
+    allFrames() {
+        return [...this._frames.values()];
+    }
+
+    /** Snapshot of the dormant/hover CSD frames created on demand. */
+    allCsdFrames() {
+        return [...this._csdFrames.values()];
+    }
+
+    /** Whether a window currently has a decorated SSD Frame. */
+    isDecorated(win) {
+        return this._frames.has(win);
+    }
+
+    /** Find or create the dormant CSD mode frame for a window. */
+    frameForWindow(win) {
+        return this._frameForWindow?.(win) ?? null;
+    }
+
+    /** Find an existing frame without creating one. */
+    lookupFrame(win) {
+        return this._lookupFrame?.(win) ?? null;
+    }
+
+    /** The frame/decorator that owns a client actor, if any. */
+    frameForClientActor(actor) {
+        return this._frameForClientActor?.(actor) ?? null;
+    }
+
+    /** The current decoration tag for a window. */
+    tagForWindow(win) {
+        return this._tagForWindow?.(win) ?? null;
     }
 
     register(feature) {
         if (!feature)
             throw new TypeError('register requires a feature');
+        if (this._features.includes(feature))
+            throw new Error(`feature "${feature.id}" is already registered`);
         feature.ctx = this;
         this._features.push(feature);
         return feature;
     }
 
     enable() {
-        for (const feature of this._features)
+        for (const feature of this._features) {
+            for (const name of feature.constructor.requires ?? [])
+                this._services.require(name, `feature "${feature.id}"`);
             feature.enable(this);
+            for (const name of feature.constructor.provides ?? []) {
+                if (!this._services.has(name)) {
+                    throw new Error(
+                        `feature "${feature.id}" declares service ` +
+                        `"${name}" but did not provide it`);
+                }
+            }
+        }
     }
 
     disable() {
@@ -191,7 +297,8 @@ export class TrackerContext {
         if (!this.settings ||
             this.settings.get_user_value('titlebar-height') !== null)
             return setting;
-        return this.userStyle?.metrics?.titlebarHeight ?? setting;
+        const userStyle = this.getService('theme')?.userStyle ?? null;
+        return userStyle?.metrics?.titlebarHeight ?? setting;
     }
 
     /** Whether the user set an explicit window corner-radius override. */
@@ -206,7 +313,8 @@ export class TrackerContext {
         // An explicit user value wins; otherwise follow the theme.
         if (this.hasRadiusOverride())
             return this.settings.get_int('corner-radius');
-        return this.userStyle?.radius ?? this.systemStyle?.radius ??
+        const theme = this.getService('theme');
+        return theme?.userStyle?.radius ?? theme?.systemStyle?.radius ??
             this.settings.get_int('corner-radius');
     }
 }

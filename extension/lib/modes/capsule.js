@@ -10,6 +10,7 @@
 import {debugLog} from '../infra/log.js';
 import {ChromeMode} from '../core/mode.js';
 import {borderWidthOf, frameBoxGeometry} from '../core/modeGeometry.js';
+import {snapshotEquals} from '../core/stateKey.js';
 
 export const CAPSULE_GAP = 6;
 export const CAPSULE_SIDE_MARGIN = 10;
@@ -210,7 +211,7 @@ export class CapsuleMode extends ChromeMode {
             Math.round(CAPSULE_SIDE_MARGIN * scale));
         const key = this._capsuleInputKey(ctx, view);
         const cacheHit = Boolean(this._capsuleMetrics) &&
-            this._sameCapsuleKey(key, this._capsuleMetricsKey);
+            snapshotEquals(key, this._capsuleMetricsKey);
         if (!cacheHit)
             ctx.applyTitlebarStyle?.();
         const metrics = this._capsuleWidths(ctx, view, key);
@@ -268,13 +269,16 @@ export class CapsuleMode extends ChromeMode {
         const iconSize = icon?.icon_size ?? icon?.get_icon_size?.() ?? 0;
         const buttons = [];
         for (const [name, button] of view?.buttons ?? []) {
-            buttons.push(`${name}:${button?.visible ? 1 : 0}:` +
-                `${button?._control ?? ''}:` +
-                `${button?._decorationSide ?? ''}:` +
-                `${button?._hover ? 1 : 0}:` +
-                `${button?._active ? 1 : 0}:` +
-                `${button?._backdrop ? 1 : 0}:` +
-                `${button?._maximized ? 1 : 0}`);
+            buttons.push([
+                name,
+                button?.visible ? 1 : 0,
+                button?._control ?? '',
+                button?._decorationSide ?? '',
+                button?._hover ? 1 : 0,
+                button?._active ? 1 : 0,
+                button?._backdrop ? 1 : 0,
+                button?._maximized ? 1 : 0,
+            ]);
         }
         return [
             style.themeStyle ?? null,
@@ -317,20 +321,10 @@ export class CapsuleMode extends ChromeMode {
             view?.appLabel?.visible ? 1 : 0,
             icon?.visible ? 1 : 0,
             iconSize,
-            Array.isArray(ctx?.radii) ? ctx.radii.join(',') : '',
+            Array.isArray(ctx?.radii) ? [...ctx.radii] : [],
             ctx?.rtl ? 1 : 0,
-            buttons.join(','),
+            buttons,
         ];
-    }
-
-    _sameCapsuleKey(a, b) {
-        if (!a || !b || a.length !== b.length)
-            return false;
-        for (let i = 0; i < a.length; i++) {
-            if (!Object.is(a[i], b[i]))
-                return false;
-        }
-        return true;
     }
 
     /**
@@ -343,7 +337,7 @@ export class CapsuleMode extends ChromeMode {
     _capsuleWidths(ctx, view, key = null) {
         const inputKey = key ?? this._capsuleInputKey(ctx, view);
         if (this._capsuleMetrics &&
-            this._sameCapsuleKey(inputKey, this._capsuleMetricsKey))
+            snapshotEquals(inputKey, this._capsuleMetricsKey))
             return this._capsuleMetrics;
         const padH = CAPSULE_PAD_X * 2;
         const padV = CAPSULE_PAD_Y * 2;

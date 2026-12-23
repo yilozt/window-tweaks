@@ -120,14 +120,14 @@ export class WindowListFeature extends Feature {
         if (!path)
             return false;
         const windows = [];
-        for (const win of this.ctx.watched) {
+        for (const win of this.ctx.watchedWindows()) {
             try {
                 windows.push({
                     title: win.get_title() || '',
                     app_id: windowAppId(win),
                     wm_class: win.get_wm_class?.() || '',
                     wm_class_instance: win.get_wm_class_instance?.() || '',
-                    decorated: this.ctx.frames.has(win),
+                    decorated: this.ctx.isDecorated(win),
                 });
             } catch (_e) {
                 // a closing window is not worth publishing
@@ -219,7 +219,7 @@ export class WindowListFeature extends Feature {
     }
 
     onWindowRemoved(win, _frame) {
-        if (!this.ctx.watched.has(win))
+        if (!this.ctx.isWatched(win))
             this._disconnectWindow(win);
         this._scheduleWindowsWrite();
     }

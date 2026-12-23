@@ -23,7 +23,7 @@ Shell extension
   │                               feature dispatch and stacking
   ├─ Frame + modes/               per-window orchestration and chrome geometry
   ├─ FrameView + Stylist          St actors, titlebar/controls and styles
-  ├─ WindowChrome + effects       analytic shadow/outline and rounded content
+  ├─ DecorationSurface + chrome   analytic shadow/outline, rounded content, masks
   ├─ behavior/                    hover, drag, resize and colour sampling
   └─ features/                    style, session, fullscreen, mirrors, launch
 ```
@@ -75,7 +75,8 @@ disable. The rest of the extension is split into explicit layers:
 - `lib/core/` is pure logic shared across the extension without Shell or GI
   dependencies: geometry decisions, the `ChromeMode` contract and policy
   flags, shared mode box geometry, decoration tags, default sizes,
-  decoration-layout parsing and toolkit detection.
+  decoration-layout parsing, toolkit detection and deterministic cache-key /
+  snapshot comparison helpers (`stateKey.js`).
 - `lib/modes/` contains one strategy per chrome mode. `registry.js` is the
   single source of mode ids, registration and normalization; it lives beside
   the implementations so core stays independent from concrete modes.
@@ -90,14 +91,22 @@ disable. The rest of the extension is split into explicit layers:
   and user `gtk.css` reading/merging.
 - `lib/color/` owns the sampling analysis pipeline (CPU and GPU strip
   analysis and window colour readback).
-- `lib/chrome/` holds the analytic shadow/outline chrome and the rounded
-  content effects and clone sources.
+- `lib/chrome/` holds the analytic shadow/outline chrome, the rounded content
+  effects, the paint-volume mask and clone sources. `decorationSurface.js`
+  owns the shared per-window rendering stack used by both `Frame` and the CSD
+  rounder: `RoundedContentEffect` attachment and geometry, the `RoundedMaskMap`
+  paint-volume clip, `WindowChrome` state/layout/visibility and restacking,
+  overview buffer hold/trim and chrome clone-layer description. Frame keeps
+  its chrome-mode, reserved-strip and fullscreen policy; the CSD rounder keeps
+  its toolkit, Rounded Window Corners deferral, radius and shadow-look policy.
 - `lib/features/` holds non-mode responsibilities. Self-contained features are
   single files; features with their own implementation live in a directory
   with the feature lifecycle in `index.js` (CSD rounding, disable guard,
   overview and workspace mirrors) or as a shared domain (`features/proxy/`).
   `windowMenu.js` owns the single Shell window-menu patch; features contribute
-  entries through it instead of patching the menu themselves.
+  entries through its `windowMenu` service instead of patching the menu
+  themselves. `features/contracts.js` holds the pure service registry, theme
+  state and disable-handoff contracts.
 - `lib/prefs/` contains the preferences application: window construction,
   previews, rule editor, CSS and shared constants. It is only imported by
   `prefs.js` and prefs tests, never by the Shell extension runtime.
@@ -128,9 +137,29 @@ declared policy flags.
 fall back to `always`.
 
 Features implement the lifecycle in `features/feature.js` and receive
-everything through `TrackerContext`: settings, theme, windows, layout, poll,
-sync and restack events. They never import the tracker or frame modules
-directly. Features are enabled in order and disabled in reverse.
+everything through `TrackerContext`: settings, read-only window/frame/tag
+queries (`watchedWindows()`, `isWatched()`, `isDecorated()`, `allFrames()`,
+`allCsdFrames()`, `frameForWindow()`, `lookupFrame()`, `frameForClientActor()`,
+`tagForWindow()`), services, poll, sync and restack events. They never import
+the tracker or frame modules directly and never traverse the tracker's raw
+window/frame maps. Features are enabled in order and disabled in reverse.
+
+Cross-feature services are declared with `static requires` and `static
+provides` on the feature class. The context validates requirements before each
+feature enables and verifies that providers registered what they declared;
+providers revoke their service on disable, after their consumers are disabled.
+Current services are `theme` (StyleWatcher), `windowMenu` (WindowMenu),
+`csdRounder` (CsdRounder) and `disableIntent` (DisableGuard). Consumers resolve
+them with `ctx.require(name)`; the tracker uses `ctx.getService(name)` only for
+optional runtime lookups.
+
+The disable handoff is an explicit contract: DisableGuard owns a
+`DisableHandoff` service and records `{stopProxy, relaunch}` when a disable is
+confirmed (or no managed apps are open). Because DisableGuard is registered
+before ProxySession and ProxySession requires `disableIntent`, reverse disable
+order lets ProxySession read `stopProxy` to stop or detach the proxy first;
+DisableGuard then reads `relaunch`, clears the handoff and schedules relaunches
+after teardown.
 
 ## Failure behaviour
 

@@ -110,6 +110,8 @@ run_gjs() {
 run_fast() {
     local script rc
     run_step "pure geometry tests" run_gjs "$HERE/test-geometry.gjs"
+    run_step "pure feature contract tests" run_gjs "$HERE/test-contracts.gjs"
+    run_step "pure state key tests" run_gjs "$HERE/test-state-key.gjs"
     run_step "pure mode tests" run_gjs "$HERE/test-modes.gjs"
     run_step "pure compatibility tests" run_gjs "$HERE/test-compat.gjs"
     run_step "compat dependency boundaries" "$HERE/check-boundaries.sh"
@@ -233,6 +235,8 @@ case "$MODE" in
     list)
         echo "Fast checks:"
         echo "  test-geometry.gjs"
+        echo "  test-contracts.gjs"
+        echo "  test-state-key.gjs"
         echo "  test-modes.gjs"
         echo "  test-compat.gjs"
         echo "  check-boundaries.sh"

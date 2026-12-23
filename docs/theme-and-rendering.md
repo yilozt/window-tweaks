@@ -130,7 +130,10 @@ round all four corners.
 
 Fullscreen, maximized and natively tiled windows drop the content effect and
 stay square. Maximized, natively tiled and fullscreen states use the theme's
-square state rules.
+square state rules. SSD frames and the CSD rounder drive the rounded content
+effect, paint-volume mask, chrome actor and overview buffer retention through
+the shared `chrome/decorationSurface.js` surface; geometry, chrome mode,
+toolkit and theme-look policy stay at the callers.
 
 ## Lazy actor construction
 

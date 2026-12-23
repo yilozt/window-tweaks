@@ -9,7 +9,10 @@
 #   - pure-logic test import chains never reach runtime.js, Shell config or GI;
 #   - every compat module annotates whether it depends on runtime.js;
 #   - core logic and pure style grammar modules stay free of GI imports;
-#   - Frame collaborators use its public facade instead of private fields.
+#   - Frame collaborators use its public facade instead of private fields;
+#   - features use TrackerContext queries/services, not raw maps or slots;
+#   - the shared decoration surface stays below frame and feature layers so
+#     it cannot introduce an import cycle.
 #
 # Usage: tests/check-boundaries.sh
 # Exit status: 0 all checks pass, 1 one or more checks failed, 2 bad usage.
@@ -142,8 +145,10 @@ for spec in sorted(prefs_external):
 # 4. Pure logic tests do not touch GI, Shell config or compat/runtime.js.
 pure_tests = [
     root / 'tests/test-compat.gjs',
+    root / 'tests/test-contracts.gjs',
     root / 'tests/test-geometry.gjs',
     root / 'tests/test-modes.gjs',
+    root / 'tests/test-state-key.gjs',
 ]
 pure_forbidden = (
     'compat/runtime.js',
@@ -204,6 +209,33 @@ for path in sorted((root / 'extension').rglob('*.js')):
 for path in sorted((root / 'extension/lib/compat').glob('*.js')):
     if 'Runtime:' not in read(path):
         fail(f'{rel(path)} does not annotate its runtime.js dependency')
+
+# 8. Features use context queries and declared services, not raw maps or
+#    ad hoc cross-feature service slots.
+legacy_context_re = re.compile(
+    r'\b(?:ctx|context|_context)\.'
+    r'(?:frames|csdFrames|watched|pendingDisable|windowMenu|csdRounder|'
+    r'systemStyle|userStyle|accent)\b')
+for path in sorted((root / 'extension/lib').rglob('*.js')):
+    for lineno, line in enumerate(read(path).splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith('//') or stripped.startswith('*'):
+            continue
+        if legacy_context_re.search(line):
+            fail(f'{rel(path)}:{lineno} bypasses TrackerContext queries/services')
+
+# 9. The shared decoration surface is a chrome-layer module: it must not
+#    import the frame or feature layers that consume it.
+surface = root / 'extension/lib/chrome/decorationSurface.js'
+if surface.exists():
+    forbidden = (
+        root / 'extension/lib/frame.js',
+        root / 'extension/lib/tracker.js',
+    )
+    for target in local_imports(surface):
+        if target in forbidden or \
+                (root / 'extension/lib/features') in target.parents:
+            fail(f'{rel(surface)} imports upper layer {rel(target)}')
 
 if failures:
     for message in failures:

@@ -15,14 +15,17 @@ import {SessionProxy, stopSessionProxy} from './process.js';
 
 export class ProxySessionFeature extends Feature {
     static id = 'proxySession';
+    static requires = ['disableIntent'];
 
     constructor() {
         super();
         this._sessionProxy = null;
+        this._handoff = null;
     }
 
     enable(ctx) {
         super.enable(ctx);
+        this._handoff = ctx.require('disableIntent');
         const upstreamDisplay = GLib.getenv('WAYLAND_DISPLAY');
         // The session proxy stays alive across an unconfirmed disable: open
         // SSD clients are connected to it and would exit if it stopped.
@@ -32,8 +35,7 @@ export class ProxySessionFeature extends Feature {
     }
 
     disable() {
-        const pending = this.ctx?.pendingDisable ?? null;
-        if (pending?.stopProxy) {
+        if (this._handoff?.stopProxy) {
             // The confirmed disable stops the proxy, closing every SSD
             // client connected to it, so the lifecycle stays clean.
             stopSessionProxy();
@@ -44,6 +46,7 @@ export class ProxySessionFeature extends Feature {
             this._sessionProxy?.destroy();
         }
         this._sessionProxy = null;
+        this._handoff = null;
         super.disable();
     }
 }

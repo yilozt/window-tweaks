@@ -1,0 +1,240 @@
+// Shared decoration rendering surface for one window.
+//
+// Frame and CsdRounder both draw the same stack over a client actor: an
+// optional rounded-content effect and paint-volume mask, one analytic
+// WindowChrome for the theme shadow/outline, overview buffer retention and
+// clone layer description. This module owns that rendering lifecycle; callers
+// keep their own geometry, chrome-mode, toolkit, RWC and theme-look policy.
+
+import {RoundedMaskMap} from './decorationEffect.js';
+import {RoundedContentEffect} from './sharpContentEffect.js';
+import {WindowChrome} from './windowChrome.js';
+
+/**
+ * The decoration layer a chrome actor contributes to a window clone.
+ *
+ * @param {?object} chrome - A WindowChrome wrapper.
+ * @returns {Array<{actor: object, kind: string, above: boolean}>}
+ */
+export function chromeLayers(chrome) {
+    if (!chrome?.actor || chrome.actor.is_destroyed?.() || !chrome.active)
+        return [];
+    return [{actor: chrome.actor, kind: 'chrome', above: true}];
+}
+
+export class DecorationSurface {
+    constructor(actor, options = {}) {
+        this._actor = actor;
+        this._chrome = options.chrome ?? null;
+        this._chromeRole = options.chromeRole ?? 'frame';
+        this._ownsChrome = Boolean(options.ownsChrome);
+        this._exposeChromeOnClient = Boolean(options.exposeChromeOnClient);
+        this._chromeParent = options.chromeParent ?? null;
+        this._mask = null;
+        this._effect = options.createEffect === false
+            ? null
+            : new RoundedContentEffect();
+        this._effectAttached = false;
+    }
+
+    get actor() {
+        return this._actor;
+    }
+
+    get effect() {
+        return this._effect;
+    }
+
+    get chrome() {
+        return this._chrome;
+    }
+
+    get hasEffect() {
+        return Boolean(this._effect);
+    }
+
+    get effectAttached() {
+        return this._effectAttached;
+    }
+
+    get hasChrome() {
+        return Boolean(this._chrome);
+    }
+
+    get chromeVisible() {
+        return Boolean(this._chrome?.actor?.visible);
+    }
+
+    /**
+     * Lazily create the effects a caller needs. Frame creates its content
+     * effect upfront; the CSD rounder creates both the paint-volume mask and
+     * the content effect on the first sync that needs them.
+     *
+     * @param {{mask?: boolean}} options
+     * @returns {boolean} whether a new content effect was created
+     */
+    ensureContent({mask = false} = {}) {
+        if (!this._actor)
+            return false;
+        if (mask && !this._mask) {
+            this._mask = new RoundedMaskMap();
+            this._actor.add_effect(this._mask);
+        }
+        if (!this._effect) {
+            this._effect = new RoundedContentEffect();
+            this._actor.add_effect(this._effect);
+            this._effectAttached = true;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Update the rounded-content effect and optional mask clip. When attached
+     * is false the effect stays off the actor (fullscreen/square scanout);
+     * enabled is the shader's own no-radius switch.
+     *
+     * @param {object} options
+     * @returns {boolean} whether the actor attachment state changed
+     */
+    updateContent({attached = true, enabled = true, actorWidth, actorHeight,
+        offsetX, offsetY, width, height, radii, texelScale,
+        clip = null} = {}) {
+        if (!this._effect)
+            return false;
+        if (attached) {
+            this._effect.updateWindow(actorWidth, actorHeight, offsetX,
+                offsetY, width, height, radii, texelScale);
+        }
+        this._effect.enabled = Boolean(enabled);
+        let attachChanged = false;
+        if (this._effectAttached !== Boolean(attached)) {
+            attachChanged = true;
+            try {
+                if (attached)
+                    this._actor.add_effect(this._effect);
+                else
+                    this._actor.remove_effect(this._effect);
+                this._effectAttached = Boolean(attached);
+            } catch (_e) {
+                // the actor is closing
+            }
+        }
+        if (this._mask && clip) {
+            if (this._mask.setClip(clip)) {
+                try {
+                    this._actor.invalidate_paint_volume();
+                } catch (_e) {
+                    // actor is closing
+                }
+            }
+        }
+        return attachChanged;
+    }
+
+    /** Create and parent the chrome actor on the first sync that needs it. */
+    ensureChrome() {
+        if (this._chrome)
+            return this._chrome;
+        if (!this._actor)
+            return null;
+        const chrome = new WindowChrome(this._chromeRole);
+        this._chrome = chrome;
+        const parent = this._chromeParent ?? global.window_group;
+        parent.add_child(chrome.actor);
+        if (this._exposeChromeOnClient) {
+            if (!this._actor._debug)
+                this._actor._debug = {};
+            this._actor._debug.windowChrome = chrome;
+        }
+        return chrome;
+    }
+
+    /** Update the chrome look and layout together when both change. */
+    updateChrome(state, rect, options = {}) {
+        const chrome = this._chrome;
+        if (!chrome)
+            return false;
+        if (state !== null && state !== undefined)
+            chrome.setState(state);
+        if (rect !== null && rect !== undefined)
+            chrome.layout(rect, options);
+        return true;
+    }
+
+    layoutChrome(rect, options = {}) {
+        if (this._chrome)
+            this._chrome.layout(rect, options);
+    }
+
+    setChromeVisible(visible) {
+        this._chrome?.setVisible(visible);
+    }
+
+    restackChrome(anchor) {
+        this._chrome?.restackAbove(anchor);
+    }
+
+    /** Keep extra content buffers during overview; trim them when idle. */
+    syncBuffers({overviewActive = false, overviewClosed = false,
+        visible = true, minimized = false} = {}) {
+        if (!this._effect)
+            return;
+        this._effect.setBufferHold(overviewActive);
+        if (!overviewActive && (overviewClosed || !visible || minimized))
+            this._effect.trimBuffers();
+    }
+
+    /** Recreate cached offscreen buffers after a lock-screen round trip. */
+    reset() {
+        this._effect?.reset();
+        this._chrome?.effect?.queueRepaint?.();
+    }
+
+    /** Clone layers contributed by the chrome actor. */
+    layers() {
+        return chromeLayers(this._chrome);
+    }
+
+    /** Remove rendered effects/chrome while keeping the surface reusable. */
+    clear() {
+        this._removeContent();
+        this._clearChrome();
+    }
+
+    destroy() {
+        this.clear();
+        this._actor = null;
+    }
+
+    _removeContent() {
+        const actor = this._actor;
+        if (this._mask || this._effect) {
+            try {
+                if (this._mask)
+                    actor?.remove_effect(this._mask);
+                if (this._effect && this._effectAttached)
+                    actor?.remove_effect(this._effect);
+            } catch (_e) {
+                // the actor is gone
+            }
+        }
+        this._mask = null;
+        this._effect = null;
+        this._effectAttached = false;
+    }
+
+    _clearChrome() {
+        const chrome = this._chrome;
+        if (!chrome)
+            return;
+        if (this._ownsChrome) {
+            if (this._exposeChromeOnClient &&
+                this._actor?._debug?.windowChrome === chrome) {
+                delete this._actor._debug.windowChrome;
+            }
+            chrome.destroy();
+        }
+        this._chrome = null;
+    }
+}

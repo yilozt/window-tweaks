@@ -51,6 +51,7 @@ export function openExtensionPrefs(uuid) {
 
 export class WindowSettingsFeature extends Feature {
     static id = 'windowSettings';
+    static requires = ['windowMenu'];
 
     /**
      * @param {((uuid: string) => void)|null} [openPrefs] - test or alternate
@@ -59,18 +60,21 @@ export class WindowSettingsFeature extends Feature {
     constructor(openPrefs = null) {
         super();
         this._openPrefs = openPrefs;
+        this._menu = null;
         this._menuHandler = null;
     }
 
     enable(ctx = this.ctx) {
         super.enable(ctx);
         this._openPrefs ??= openExtensionPrefs;
+        this._menu = ctx ? ctx.require('windowMenu') : null;
         this._menuHandler = menu => this._addItem(menu);
-        ctx?.windowMenu?.add(this._menuHandler);
+        this._menu?.add(this._menuHandler);
     }
 
     disable() {
-        this.ctx?.windowMenu?.remove(this._menuHandler);
+        this._menu?.remove(this._menuHandler);
+        this._menu = null;
         this._menuHandler = null;
         this._openPrefs = null;
         super.disable();

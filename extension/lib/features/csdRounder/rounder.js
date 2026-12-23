@@ -17,15 +17,15 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {isQuarterTiledRect} from '../../core/geometry.js';
+import {stateKey} from '../../core/stateKey.js';
 import {readNativeWindowTag} from '../../compat/tags.js';
 import {isWindowMaximized} from '../../compat/window.js';
 import {CloneSourceGroup} from '../../chrome/cloneSource.js';
-import {RoundedMaskMap} from '../../chrome/decorationEffect.js';
-import {RoundedContentEffect} from '../../chrome/sharpContentEffect.js';
+import {DecorationSurface} from '../../chrome/decorationSurface.js';
 import {TAG_SSD} from '../../core/tags.js';
 import {SELF_ROUNDING} from '../../core/toolkit.js';
 import {probeToolkit} from './toolkitProbe.js';
-import {WindowChrome, parseShadowColor, parseShadowText} from '../../chrome/windowChrome.js';
+import {parseShadowColor, parseShadowText} from '../../chrome/windowChrome.js';
 
 const RWC_UUID = 'rounded-window-corners@ztrahmet.github.io';
 const ROUNDABLE_TYPES = new Set([
@@ -275,7 +275,9 @@ export class CsdRounder {
                 (dark ? 'rgba(255, 255, 255, 0.07)'
                     : 'rgba(0, 0, 0, 0.10)'));
         return {
-            key: `${focused}:${highContrast}:${dark}:${text}:${outline}`,
+            key: stateKey([
+                Boolean(focused), highContrast, dark, text, outline,
+            ]),
             text,
             outline,
         };
@@ -310,9 +312,20 @@ export class CsdRounder {
         const actor = win.get_compositor_private();
         if (!actor)
             return;
-        const record = {win, actor, effect: null, map: null, chrome: null,
-            toolkit: null, probing: true, syncSignature: null,
-            overviewActive: false};
+        const record = {
+            win,
+            actor,
+            surface: new DecorationSurface(actor, {
+                chromeRole: 'csd',
+                ownsChrome: true,
+                exposeChromeOnClient: true,
+                createEffect: false,
+            }),
+            toolkit: null,
+            probing: true,
+            syncSignature: null,
+            overviewActive: false,
+        };
         this._windows.set(win, record);
         win.connectObject(
             'notify::tag', () => this._sync(record),
@@ -343,6 +356,8 @@ export class CsdRounder {
         record.decorator?.destroy();
         record.decorator = null;
         this._removeEffect(record);
+        record.surface?.destroy();
+        record.surface = null;
         try {
             win.disconnectObject(this);
             record.actor?.disconnectObject(this);
@@ -396,11 +411,10 @@ export class CsdRounder {
         if (this._destroyed)
             return;
         for (const record of this._windows.values()) {
-            if (!record.effect)
+            if (!record.surface?.hasEffect)
                 continue;
-            record.effect.reset();
+            record.surface.reset();
             record.syncSignature = null;
-            record.chrome?.effect?.queueRepaint();
             this._sync(record);
         }
     }
@@ -417,8 +431,8 @@ export class CsdRounder {
 
     restackAll() {
         for (const record of this._windows.values()) {
-            if (record.chrome?.actor.visible)
-                record.chrome.restackAbove(record.actor);
+            if (record.surface?.chromeVisible)
+                record.surface.restackChrome(record.actor);
         }
     }
 
@@ -519,10 +533,10 @@ export class CsdRounder {
         record.overviewActive = overviewActive;
         // Skip every style parse, effect update and chrome state/geometry
         // rebuild while the window, actor, style and visibility are steady.
-        const signature = [
+        const signature = stateKey([
             actorWidth, actorHeight, actor.x, actor.y,
             frame.x, frame.y, frame.width, frame.height,
-            offsetX, offsetY, radii.join(','), texelScale,
+            offsetX, offsetY, radii, texelScale,
             focused ? 1 : 0, lookInput.key,
             minimized ? 1 : 0, maximized ? 1 : 0,
             maximizedHorizontally ? 1 : 0, maximizedVertically ? 1 : 0,
@@ -532,68 +546,60 @@ export class CsdRounder {
             record.probing ? 1 : 0,
             this._drawShadow ? 1 : 0, visible ? 1 : 0,
             overviewActive ? 1 : 0,
-            record.effect ? 1 : 0, record.chrome ? 1 : 0,
+            record.surface?.hasEffect ? 1 : 0,
+            record.surface?.hasChrome ? 1 : 0,
             record.toolkit ?? '',
-        ].join('|');
+        ]);
         if (record.syncSignature === signature)
             return;
 
-        if (!record.map) {
-            record.map = new RoundedMaskMap();
-            actor.add_effect(record.map);
-        }
-        if (!record.effect) {
-            record.effect = new RoundedContentEffect();
-            actor.add_effect(record.effect);
+        const surface = record.surface;
+        if (!surface)
+            return;
+        const effectCreated = surface.ensureContent({mask: true});
+        if (effectCreated) {
             debugLog(`[window-tweaks] csd round ${win.get_id()} ` +
                 `toolkit=${record.toolkit ?? 'unknown'} ` +
                 `radius=${Math.round(radii[0])}`);
         }
         // A zero radius still masks the frame as a square through the shader,
-        // clipping the application's own square shadow margin.
-        record.effect.updateWindow(actorWidth, actorHeight, offsetX,
-            offsetY, frame.width, frame.height, radii, texelScale);
-        // Clip the offscreen mask to the visible frame rect so a CSD client's
-        // square shadow margin is neither rendered nor buffered.
+        // clipping the application's own square shadow margin. Clip the
+        // offscreen mask to the visible frame rect so a CSD client's square
+        // shadow margin is neither rendered nor buffered.
         const clip = [offsetX, offsetY, offsetX + frame.width,
             offsetY + frame.height];
-        if (record.map.setClip(clip)) {
-            try {
-                actor.invalidate_paint_volume();
-            } catch (_e) {
-                // actor is closing
-            }
-        }
+        surface.updateContent({
+            attached: true,
+            enabled: true,
+            actorWidth,
+            actorHeight,
+            offsetX,
+            offsetY,
+            width: frame.width,
+            height: frame.height,
+            radii,
+            texelScale,
+            clip,
+        });
 
         // One chrome actor above the window carries the theme shadow and
         // outline for every CSD window, replacing the app's square shadow.
         const look = this._shadowLook(focused);
-        if (!record.chrome) {
-            record.chrome = new WindowChrome('csd');
-            global.window_group.add_child(record.chrome.actor);
-            if (!actor._debug)
-                actor._debug = {};
-            actor._debug.windowChrome = record.chrome;
-        }
-        record.chrome.setState({
+        surface.ensureChrome();
+        surface.updateChrome({
             active: true,
             radii,
             outlineColor: look.outlineColor,
             outlineCss: look.outlineCss,
             outlineWidth: look.outlineWidth,
             layers: this._drawShadow ? look.layers : [],
-        });
-        record.chrome.layout({x: frame.x, y: frame.y, width: frame.width,
-            height: frame.height}, {texelScale});
-        record.chrome.setVisible(visible);
+        }, {x: frame.x, y: frame.y, width: frame.width, height: frame.height},
+        {texelScale});
+        surface.setChromeVisible(visible);
         if (visible)
-            record.chrome.restackAbove(actor);
-        if (record.effect) {
-            record.effect.setBufferHold(overviewActive);
-            if (!overviewActive &&
-                (overviewClosed || !visible || minimized))
-                record.effect.trimBuffers();
-        }
+            surface.restackChrome(actor);
+        surface.syncBuffers({overviewActive, overviewClosed, visible,
+            minimized});
         record.syncSignature = signature;
     }
 
@@ -601,10 +607,7 @@ export class CsdRounder {
     layersForRecord(record) {
         if (this._destroyed || !record)
             return [];
-        const chrome = record.chrome;
-        if (!chrome?.actor || chrome.actor.is_destroyed?.() || !chrome.active)
-            return [];
-        return [{actor: chrome.actor, kind: 'chrome', above: true}];
+        return record.surface?.layers() ?? [];
     }
 
     /**
@@ -625,25 +628,7 @@ export class CsdRounder {
     }
 
     _removeEffect(record) {
-        const actor = record.actor;
-        if (record.effect || record.map) {
-            try {
-                if (record.map)
-                    actor?.remove_effect(record.map);
-                if (record.effect)
-                    actor?.remove_effect(record.effect);
-            } catch (_e) {
-                // the actor is gone
-            }
-        }
-        if (record.chrome) {
-            if (actor?._debug?.windowChrome === record.chrome)
-                delete actor._debug.windowChrome;
-            record.chrome.destroy();
-        }
-        record.effect = null;
-        record.map = null;
-        record.chrome = null;
+        record.surface?.clear();
         record.syncSignature = null;
     }
 

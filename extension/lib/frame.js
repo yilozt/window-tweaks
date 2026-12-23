@@ -29,8 +29,9 @@ import {createFullscreenController, WINDOW_FULLSCREEN_MIN_HEIGHT,
     WINDOW_FULLSCREEN_MIN_WIDTH} from './frame/fullscreen.js';
 import {computeFrameDecision, tileResizeEdges}
     from './core/geometry.js';
+import {stateKey} from './core/stateKey.js';
 import {getMode, normalizeChromeMode} from './modes/registry.js';
-import {RoundedContentEffect} from './chrome/sharpContentEffect.js';
+import {DecorationSurface} from './chrome/decorationSurface.js';
 import {TAG_SSD} from './core/tags.js';
 import {parseDecorationLayout} from './core/decorations.js';
 import {mergeChromeStyles} from './style/userStyle.js';
@@ -162,7 +163,7 @@ export class Frame {
             win,
             clientActor: actor,
             active: this._autoColors,
-            suspendEffects: () => [this._effect],
+            suspendEffects: () => [this._surface?.effect ?? null],
             isVisible: () => Boolean(this._view?.actor?.visible),
             isClosing: () => this._closing,
             onPalette: (palette, changed) => {
@@ -286,10 +287,10 @@ export class Frame {
 
         // A CSD window keeps its own rounding shader; its mode frame only
         // provides the hover capsule, the drag and the resize strips.
-        this._effect = null;
-        this._effectAttached = false;
-        if (!this._chromeOnly)
-            this._effect = new RoundedContentEffect();
+        this._surface = new DecorationSurface(actor, {
+            chrome: this._view.chrome,
+            createEffect: !this._chromeOnly,
+        });
 
         this._titlebarWidth = 0;
         if (!this._dormantView) {
@@ -822,13 +823,11 @@ export class Frame {
     refreshEffects() {
         if (this._destroyed || this._closing)
             return;
-        if (this._effect) {
-            this._effect.reset();
+        if (this._surface.hasEffect) {
             this._layoutSignature = null;
             this._lastLayout = null;
         }
-        if (this._view?.chrome?.effect)
-            this._view.chrome.effect.queueRepaint();
+        this._surface.reset();
         if (!this._dormantView)
             this._layout();
     }
@@ -1029,6 +1028,14 @@ export class Frame {
                 frameRadii: this._frameRadii(),
                 borderWidth: this._borderWidth(),
                 overlay: this._overlay,
+                updateChrome: chromeState => {
+                    if (!this._destroyed && this._surface)
+                        this._surface.updateChrome(chromeState, null);
+                },
+                setChromeVisible: visible => {
+                    if (!this._destroyed && this._surface)
+                        this._surface.setChromeVisible(visible);
+                },
                 syncChromeFollow: () => this._syncChromeFollow(),
             }));
     }
@@ -1116,6 +1123,29 @@ export class Frame {
         return true;
     }
 
+    /** Store the show-icon/show-title switches; returns whether they changed. */
+    _updateBarContentSettings({showIcon, showTitle} = {}) {
+        let changed = false;
+        if (showIcon !== undefined && showIcon !== this._showIcon) {
+            this._showIcon = showIcon;
+            changed = true;
+        }
+        if (showTitle !== undefined && showTitle !== this._showTitle) {
+            this._showTitle = showTitle;
+            changed = true;
+        }
+        return changed;
+    }
+
+    /** Refresh the visible bar after a show-icon/show-title change. */
+    _syncBarContentChange(changed) {
+        if (!changed)
+            return false;
+        this._syncBarContent();
+        this._lastLayout = null;
+        return true;
+    }
+
     /**
      * Apply a stylesheet reload (base/user style, system shadow palette and
      * radius/height) in one pass. Storing every input first avoids the
@@ -1151,20 +1181,10 @@ export class Frame {
             this._radiusOverride = Boolean(radiusOverride);
             styleDirty = true;
         }
-        let barContentChanged = false;
-        if (showIcon !== undefined && showIcon !== this._showIcon) {
-            this._showIcon = showIcon;
-            barContentChanged = true;
-        }
-        if (showTitle !== undefined && showTitle !== this._showTitle) {
-            this._showTitle = showTitle;
-            barContentChanged = true;
-        }
+        const barContentChanged =
+            this._updateBarContentSettings({showIcon, showTitle});
         const heightChanged = this._applyHeightChange(height);
-        if (barContentChanged) {
-            this._syncBarContent();
-            this._lastLayout = null;
-        }
+        this._syncBarContentChange(barContentChanged);
         if (styleDirty)
             this._applyUserStyleNow();
         else if (barContentChanged || heightChanged)
@@ -1612,20 +1632,10 @@ export class Frame {
             this._radiusOverride = nextOverride;
             this.applyUserStyle(this._userStyle);
         }
-        let barContentChanged = false;
-        if (showIcon !== undefined && showIcon !== this._showIcon) {
-            this._showIcon = showIcon;
-            barContentChanged = true;
-        }
-        if (showTitle !== undefined && showTitle !== this._showTitle) {
-            this._showTitle = showTitle;
-            barContentChanged = true;
-        }
-        if (barContentChanged) {
-            this._syncBarContent();
-            this._lastLayout = null;
+        const barContentChanged =
+            this._updateBarContentSettings({showIcon, showTitle});
+        if (this._syncBarContentChange(barContentChanged))
             this._layout();
-        }
         if (this._applyHeightChange(height))
             this._layout();
     }
@@ -1781,7 +1791,7 @@ export class Frame {
         // and the client, and below any higher window in the stack.
         if (view.chrome) {
             const anchor = above ? frameActor : actor;
-            view.chrome.restackAbove(anchor);
+            this._surface.restackChrome(anchor);
         }
     }
 
@@ -1837,16 +1847,8 @@ export class Frame {
         this._hoverController = null;
         this._resizeController = null;
         this._view?.destroyResizeLayer();
-        if (this._effect) {
-            try {
-                if (this._effectAttached)
-                    this.clientActor.remove_effect(this._effect);
-            } catch (_e) {
-                // the actor is already gone
-            }
-            this._effectAttached = false;
-            this._effect = null;
-        }
+        this._surface?.destroy();
+        this._surface = null;
         this._stylist?.destroy();
         this._stylist = null;
         this._view?.destroy();
@@ -2109,18 +2111,17 @@ export class Frame {
     _layoutInputSignature({rect, width, height, buffer, decision}) {
         const area = this._workArea();
         const transition = this._mode?.transitionState?.() ?? null;
-        const transitionKey = transition
+        const transitionState = transition
             ? Object.keys(transition).sort()
-                .map(name => `${name}:${transition[name] ? 1 : 0}`)
-                .join(',')
-            : '';
-        return [
+                .map(name => [name, transition[name] ? 1 : 0])
+            : [];
+        return stateKey([
             this._chromeMode,
             this._mode?.id ?? '',
             rect.x, rect.y, width, height,
             buffer.x, buffer.y, buffer.width, buffer.height,
             this._scale,
-            area ? `${area.x},${area.y},${area.width},${area.height}` : '-',
+            area ? [area.x, area.y, area.width, area.height] : null,
             this._monitor(),
             this._themeScale(),
             this.clientActor?.get_resource_scale?.() || 1,
@@ -2147,13 +2148,13 @@ export class Frame {
             this._square ? 1 : 0,
             this._borderWidth(),
             this._titlebarOverlap(),
-            transitionKey,
+            transitionState,
             this._styleVersion,
             this._themeVersion,
             this._colorVersion,
-            this._effect ? 1 : 0,
-            this._effectAttached ? 1 : 0,
-        ].join('|');
+            this._surface.hasEffect ? 1 : 0,
+            this._surface.effectAttached ? 1 : 0,
+        ]);
     }
 
     _layoutOnce() {
@@ -2274,7 +2275,7 @@ export class Frame {
         this._followActor(view.actor, frameX - buffer.x, frameY - buffer.y);
         if (view.chrome) {
             const texelScale = this.clientActor.get_resource_scale() || 1;
-            view.chrome.layout(chromeRect, {texelScale});
+            this._surface.layoutChrome(chromeRect, {texelScale});
             this._syncChromeFollow();
         }
         const modeLaysOutTitlebar =
@@ -2302,7 +2303,7 @@ export class Frame {
             view.ensureResizeLayer?.();
         this._resizeController.layout();
 
-        if (this._effect) {
+        if (this._surface.hasEffect) {
             // Radii are actor pixels, like the frame and buffer rectangles; the
             // theme radius is logical, so it is not multiplied by the monitor
             // scale. The shader antialiases at the actor's resource scale.
@@ -2320,32 +2321,23 @@ export class Frame {
             const effectEnabled = !this._square &&
                 radii.some(radius => radius > 0);
             const effectAttached = !this._square;
-            if (effectAttached) {
-                // The window actor can be larger than its frame when the client
-                // still paints a CSD shadow; mask the visible frame, not the
-                // shadow margins. The buffer rectangle is where the actor
-                // paints, so the offset does not depend on a queued allocation.
-                const actorWidth = Math.max(1, buffer.width);
-                const actorHeight = Math.max(1, buffer.height);
-                const offsetX = Math.round(r.x - buffer.x);
-                const offsetY = Math.round(r.y - buffer.y);
-                this._effect.updateWindow(actorWidth, actorHeight, offsetX,
-                    offsetY, width, height, radii, texelScale);
-            }
-            this._effect.enabled = effectEnabled;
-            if (this._effectAttached !== effectAttached) {
-                // Fullscreen and square states keep the actor effect-free, so
-                // Mutter has a clean client buffer for direct scanout; a
-                // disabled effect that stays attached still costs the check.
-                try {
-                    if (effectAttached)
-                        this.clientActor.add_effect(this._effect);
-                    else
-                        this.clientActor.remove_effect(this._effect);
-                    this._effectAttached = effectAttached;
-                } catch (_e) {
-                    // the actor is closing
-                }
+            // The window actor can be larger than its frame when the client
+            // still paints a CSD shadow; mask the visible frame, not the
+            // shadow margins. The buffer rectangle is where the actor
+            // paints, so the offset does not depend on a queued allocation.
+            const attachChanged = this._surface.updateContent({
+                attached: effectAttached,
+                enabled: effectEnabled,
+                actorWidth: Math.max(1, buffer.width),
+                actorHeight: Math.max(1, buffer.height),
+                offsetX: Math.round(r.x - buffer.x),
+                offsetY: Math.round(r.y - buffer.y),
+                width,
+                height,
+                radii,
+                texelScale,
+            });
+            if (attachChanged) {
                 debugLog(`[window-tweaks] effect ${this.win.get_id()} ` +
                     `${effectAttached ? 'on' : 'off'}`);
             }
@@ -2435,7 +2427,7 @@ export class Frame {
             (!win.is_fullscreen() || this._fullscreen.enabled) &&
             !Main.overview.visible && onScreen;
         const focusWindow = win === global.display.focus_window;
-        return [
+        return stateKey([
             this._layoutInputSignature({rect: r, width, height, buffer,
                 decision}),
             this._chromeOnly ? 1 : 0,
@@ -2466,7 +2458,7 @@ export class Frame {
             this._showTitle ? 1 : 0,
             this._baseHeight,
             this._settingsRadius,
-            this._radii?.join(',') ?? '',
+            this._radii ?? [],
             this._decorationLayout,
             this._mode?.id ?? '',
             decision.square ? 1 : 0,
@@ -2474,7 +2466,7 @@ export class Frame {
             decision.titlebarOverlayActive ? 1 : 0,
             decision.titlebarHidden ? 1 : 0,
             decision.halfAnchor ?? '',
-        ].join('|');
+        ]);
     }
 
     sync() {
@@ -2486,7 +2478,7 @@ export class Frame {
         if (this._dormantView) {
             if (view.actor)
                 view.actor.visible = false;
-            view.chrome?.setVisible(false);
+            this._surface.setChromeVisible(false);
             if (view.resizeLayer)
                 view.resizeLayer.visible = false;
             this._visible = false;
@@ -2509,7 +2501,7 @@ export class Frame {
         if (this._chromeOnly && !this._chromeActive) {
             if (view.actor)
                 view.actor.visible = false;
-            view.chrome?.setVisible(false);
+            this._surface.setChromeVisible(false);
             if (view.resizeLayer)
                 view.resizeLayer.visible = false;
             this._visible = false;
@@ -2551,12 +2543,12 @@ export class Frame {
         // Hidden, minimized and workspace-offscreen windows, and the stale
         // overview buffers once the overview closes, keep only the buffer
         // still needed for display.
-        if (this._effect) {
-            this._effect.setBufferHold(overviewActive);
-            if (!overviewActive &&
-                (overviewClosed || !visible || win.minimized))
-                this._effect.trimBuffers();
-        }
+        this._surface.syncBuffers({
+            overviewActive,
+            overviewClosed,
+            visible,
+            minimized: win.minimized,
+        });
         if (!visible) {
             this._hoverController.closeModeImmediate();
             this._hoverController.closeOverlayBar(true);
@@ -2569,7 +2561,7 @@ export class Frame {
                 `min=${win.minimized}`);
         }
         view.actor.visible = visible;
-        view.chrome?.setVisible(visible && view.chrome.active);
+        this._surface.setChromeVisible(visible && Boolean(view.chrome?.active));
         const visibilityChanged = visible !== this._visible;
         this._visible = visible;
         if (visibilityChanged && !Main.overview.visible)

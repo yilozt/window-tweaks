@@ -48,10 +48,11 @@ tests/smoke-test.sh --case chrome-modes --name my-debug-shell
 tests/smoke-test.sh --devkit --case theme   # nested/devkit Shell on the current display
 ```
 
-`--fast` runs `test-geometry.gjs`, `test-modes.gjs`, `test-compat.gjs`,
-`check-boundaries.sh`, `check-colors.gjs`, `check-install.sh`, `bash -n` on all
-shell scripts, `shellcheck -x -S warning` (when installed) and
-`python3 -m compileall tests`.
+`--fast` runs `test-geometry.gjs`, `test-contracts.gjs`,
+`test-state-key.gjs`, `test-modes.gjs`, `test-compat.gjs`,
+`check-boundaries.sh`, `check-colors.gjs`,
+`check-install.sh`, `bash -n` on all shell scripts, `shellcheck -x -S warning`
+(when installed) and `python3 -m compileall tests`.
 It needs no GNOME Shell or display.
 
 `--integration` runs `smoke-test.sh` (all cases), `smoke-monitors.sh`,

@@ -13,6 +13,7 @@ import {Feature} from './feature.js';
 
 export class WindowMenuFeature extends Feature {
     static id = 'windowMenu';
+    static provides = ['windowMenu'];
 
     constructor() {
         super();
@@ -25,7 +26,7 @@ export class WindowMenuFeature extends Feature {
         this._handlers = [];
         this._install();
         if (ctx)
-            ctx.windowMenu = this;
+            ctx.provide('windowMenu', this);
     }
 
     /** Add a menu contribution called with (menu, window) after the base items. */
@@ -68,7 +69,7 @@ export class WindowMenuFeature extends Feature {
         this._original = null;
         this._handlers = [];
         if (this.ctx)
-            this.ctx.windowMenu = null;
+            this.ctx.revoke('windowMenu', this);
         super.disable();
     }
 }

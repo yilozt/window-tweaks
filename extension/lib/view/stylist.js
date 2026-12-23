@@ -11,6 +11,7 @@ import St from 'gi://St';
 
 import {borderShift, chromeContrast, parseCssColor,
     shiftColor} from '../style/contentColors.js';
+import {stateKey} from '../core/stateKey.js';
 import {parseShadowText} from '../chrome/windowChrome.js';
 import {WindowControl} from './windowControl.js';
 
@@ -261,21 +262,24 @@ export class Stylist {
                 : parent === view.endBox ? 'e'
                     : parent === view.controlsPill ? 'p'
                         : parent === view.controls ? 'c' : 'o';
-            buttons.push(`${name}:${button._decorationSide ?? ''}:${place}`);
+            buttons.push([
+                name, button._decorationSide ?? '', place,
+            ]);
         }
         const controlsChildren = [];
         for (const child of view.controls?.get_children?.() ?? []) {
             if (child instanceof WindowControl) {
-                controlsChildren.push(
-                    `${child._control}:${child._decorationSide ?? ''}`);
+                controlsChildren.push([
+                    child._control, child._decorationSide ?? '',
+                ]);
             }
         }
         const iconParent = view.icon?.get_parent?.();
         const iconPlace = iconParent === view.titlePill ? 'p'
             : iconParent === view.dragBox ? 'd'
                 : iconParent === view.capsuleText ? 'c' : 'o';
-        return [
-            state.themeMode,
+        return stateKey([
+            state.themeMode ?? '',
             state.focused ? 1 : 0,
             state.maximized ? 1 : 0,
             state.scale ?? '',
@@ -293,9 +297,9 @@ export class Stylist {
                     : view.controls === view.controlsPill ? 'p' : 'o',
             view.icon?._decorationSide ?? '',
             iconPlace,
-            buttons.join(','),
-            controlsChildren.join(','),
-        ].join('|');
+            buttons,
+            controlsChildren,
+        ]);
     }
 
     applyControlStyles(view, themeStyle, sampledColors, state) {
@@ -718,7 +722,10 @@ export class Stylist {
                 this._frameStyle = '';
                 view.actor.set_style('');
             }
-            view.chrome?.setVisible(false);
+            if (state.setChromeVisible)
+                state.setChromeVisible(false);
+            else
+                view.chrome?.setVisible(false);
             return;
         }
         const focused = Boolean(state.focused);
@@ -846,10 +853,16 @@ export class Stylist {
             view.actor.set_style(style);
         }
         if (view.chrome) {
-            view.chrome.setState(chromeState);
+            if (state.updateChrome)
+                state.updateChrome(chromeState);
+            else
+                view.chrome.setState(chromeState);
             state.syncChromeFollow?.();
-            view.chrome.setVisible(Boolean(view.actor.visible) &&
-                view.chrome.active);
+            const visible = Boolean(view.actor.visible) && view.chrome.active;
+            if (state.setChromeVisible)
+                state.setChromeVisible(visible);
+            else
+                view.chrome.setVisible(visible);
         }
         const source = state.compactMode
             ? 'border'

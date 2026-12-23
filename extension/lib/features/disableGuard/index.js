@@ -11,6 +11,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import {Feature} from '../feature.js';
+import {DisableHandoff} from '../contracts.js';
 import {TAG_CSD, TAG_NONE, TAG_SSD} from '../../core/tags.js';
 import {DisableGuard, captureRelaunch, scheduleRelaunch}
     from './guard.js';
@@ -18,21 +19,24 @@ import {windowAppId} from '../windowList.js';
 
 export class DisableGuardFeature extends Feature {
     static id = 'disableGuard';
+    static provides = ['disableIntent'];
 
     constructor() {
         super();
         this._guard = null;
+        this._handoff = new DisableHandoff();
     }
 
     enable(ctx) {
         super.enable(ctx);
-        ctx.pendingDisable = null;
+        this._handoff.clear();
+        ctx.provide('disableIntent', this._handoff);
         // Intercept a manual disable and list the managed apps before the
         // proxy (and every client connected to it) is stopped.
         this._guard = new DisableGuard(
             () => this._managedApps(),
             action => {
-                ctx.pendingDisable = action;
+                this._handoff.request(action);
             });
         this._guard.enable();
     }
@@ -45,10 +49,10 @@ export class DisableGuardFeature extends Feature {
      */
     _managedApps() {
         const groups = new Map();
-        for (const win of this.ctx.watched) {
+        for (const win of this.ctx.watchedWindows()) {
             let tag;
             try {
-                tag = this.ctx.tagForWindow?.(win) ?? null;
+                tag = this.ctx.tagForWindow(win) ?? null;
             } catch (_e) {
                 continue;
             }
@@ -138,13 +142,15 @@ export class DisableGuardFeature extends Feature {
     }
 
     disable() {
-        const pending = this.ctx?.pendingDisable ?? null;
+        const handoff = this._handoff;
+        const relaunch = handoff?.relaunch ?? null;
         this._guard?.destroy();
         this._guard = null;
+        handoff?.clear();
         if (this.ctx)
-            this.ctx.pendingDisable = null;
-        if (pending?.relaunch?.length)
-            scheduleRelaunch(pending.relaunch);
+            this.ctx.revoke('disableIntent', handoff);
+        if (relaunch?.length)
+            scheduleRelaunch(relaunch);
         super.disable();
     }
 }

@@ -36,9 +36,11 @@ Test output, screenshots, Shell logs and proxy logs stay under
 | `tests/check-prefs.gjs` | preferences window and previews |
 | `tests/check-shot.gjs` | stage screenshot pixel checks |
 | `tests/test-geometry.gjs` | pure geometry decisions |
+| `tests/test-contracts.gjs` | pure feature service, theme state and disable-handoff contracts |
+| `tests/test-state-key.gjs` | pure cache-key and snapshot comparison helpers |
 | `tests/test-modes.gjs` | mode contract and registry |
 | `tests/test-compat.gjs` | GNOME Shell 46–51 compatibility helpers, capability boundaries, shader declarations, tag-channel cache and matching |
-| `tests/check-boundaries.sh` | compat layer dependency boundaries (no barrel, no runtime in prefs/pure tests, symbol placement) |
+| `tests/check-boundaries.sh` | layer and contract boundaries (compat, prefs and pure tests, Frame facade, feature queries/services, decoration surface placement) |
 | `tests/latency-check.sh` | native vs proxy presentation latency |
 | `tests/perf-check.sh` | A/B extension overhead (cascade, CPU/wakeups, GPU/VRAM, drag/overview frames, scanout eligibility) |
 | `tests/check-install.sh` | user and system installer layouts |

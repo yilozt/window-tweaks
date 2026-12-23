@@ -8,6 +8,7 @@
 import {debugLog} from '../infra/log.js';
 import GLib from 'gi://GLib';
 
+import {stateKey} from '../core/stateKey.js';
 import {deriveChromeColors, toHex} from '../style/contentColors.js';
 import {decideSample} from '../color/colourSample.js';
 import {DAMAGE_SAMPLE_DELAY_MS, damageSampleDelay,
@@ -358,12 +359,13 @@ export class ColorSampler {
         } : null;
         const dark = derived.dark;
         const partitionKey = partition
-            ? partition.segments.map(segment =>
-                `${segment.role}:${segment.start.toFixed(4)}:` +
-                `${segment.end.toFixed(4)}:` +
-                `${segment.color.r},${segment.color.g},${segment.color.b}`)
-                .join('|')
-            : '';
+            ? partition.segments.map(segment => [
+                segment.role,
+                segment.start.toFixed(4),
+                segment.end.toFixed(4),
+                [segment.color.r, segment.color.g, segment.color.b],
+            ])
+            : [];
         const partitionLog = partition
             ? ` partition=${partition.sidebarOnLeft ? 'left' : 'right'} ` +
               `sidebar=${toHex(partition.sidebar.color)} ` +
@@ -374,7 +376,7 @@ export class ColorSampler {
                   `${segment.start.toFixed(4)}-${segment.end.toFixed(4)}`)
                   .join('/')}`
             : '';
-        const key = `${titlebarBg}:${titlebarFg}:${dark}:${partitionKey}`;
+        const key = stateKey([titlebarBg, titlebarFg, dark, partitionKey]);
         const changed = resample || key !== this._sampleKey;
         if (changed) {
             this._sampleKey = key;

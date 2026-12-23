@@ -11,6 +11,7 @@ import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import {Feature} from './feature.js';
+import {ThemeState} from './contracts.js';
 import {readLibadwaitaStyle} from '../style/libadwaitaProbe.js';
 import {computeChromeStyle} from '../style/chromeStyle.js';
 import {readUserCss} from '../style/userStyle.js';
@@ -38,9 +39,11 @@ function pickBorderScheme(style) {
 
 export class StyleWatcherFeature extends Feature {
     static id = 'styleWatcher';
+    static provides = ['theme'];
 
     constructor() {
         super();
+        this._theme = new ThemeState();
         this._userCss = null;
         this._styleMonitors = null;
         this._systemStyleMonitors = null;
@@ -51,14 +54,17 @@ export class StyleWatcherFeature extends Feature {
     enable(ctx) {
         super.enable(ctx);
         this._destroyed = false;
+        this._theme = new ThemeState();
+        ctx.provide('theme', this._theme);
         this._styleMonitors = new Map();
         this._systemStyleMonitors = new Map();
         this._systemStyleReloadId = 0;
 
-        ctx.systemStyle = readLibadwaitaStyle(ctx.extensionPath);
+        const systemStyle = readLibadwaitaStyle(ctx.extensionPath);
+        this._theme.setSystemStyle(systemStyle);
         debugLog(`[window-tweaks] libadwaita ` +
-            `radius=${ctx.systemStyle?.radius ?? 'unknown'} ` +
-            `shadow=${ctx.systemStyle?.layers ?? 0} layers`);
+            `radius=${systemStyle?.radius ?? 'unknown'} ` +
+            `shadow=${systemStyle?.layers ?? 0} layers`);
         this._watchSystemStyle();
         this._readStyle();
         this._watchStyleFiles();
@@ -86,9 +92,8 @@ export class StyleWatcherFeature extends Feature {
      * borders on one window; all border shadow rings are kept as authored.
      */
     _readStyle() {
-        const ctx = this.ctx;
         const scheme = this._scheme();
-        const baseCss = ctx.systemStyle?.css ?? null;
+        const baseCss = this._theme.systemStyle?.css ?? null;
         this._userCss = readUserCss({scheme});
         const style = computeChromeStyle({
             baseCss,
@@ -116,8 +121,7 @@ export class StyleWatcherFeature extends Feature {
                 style.files = [...files];
             style.borders = borders;
         }
-        ctx.userStyle = style;
-        ctx.accent = style?.accent ?? systemAccent();
+        this._theme.setUserStyle(style, style?.accent ?? systemAccent());
     }
 
     /**
@@ -130,7 +134,7 @@ export class StyleWatcherFeature extends Feature {
             return;
         if (!this._styleMonitors)
             this._styleMonitors = new Map();
-        const files = this.ctx.userStyle?.files ?? [GLib.build_filenamev([
+        const files = this._theme.userStyle?.files ?? [GLib.build_filenamev([
             GLib.get_user_config_dir(), 'gtk-4.0', 'gtk.css',
         ])];
         for (const path of files) {
@@ -156,7 +160,7 @@ export class StyleWatcherFeature extends Feature {
     _watchSystemStyle() {
         if (this._destroyed)
             return;
-        const library = this.ctx.systemStyle?.library;
+        const library = this._theme.systemStyle?.library;
         if (!library)
             return;
         if (!this._systemStyleMonitors)
@@ -212,16 +216,14 @@ export class StyleWatcherFeature extends Feature {
     _reloadSystemStyle() {
         if (this._destroyed)
             return;
-        const ctx = this.ctx;
-        const style = readLibadwaitaStyle(ctx.extensionPath);
+        const style = readLibadwaitaStyle(this.ctx.extensionPath);
         if (!style) {
             debugLog('[window-tweaks] libadwaita sheet unavailable; ' +
                 'keeping the cached one');
             return;
         }
-        ctx.systemStyle = style;
+        this._theme.setSystemStyle(style);
         this._watchSystemStyle();
-        ctx.config.radius = ctx.effectiveRadius();
         debugLog(`[window-tweaks] libadwaita reloaded ` +
             `radius=${style.radius ?? 'unknown'} shadow=${style.layers} layers`);
         this._applyStyle();
@@ -233,15 +235,16 @@ export class StyleWatcherFeature extends Feature {
      */
     _logStyle() {
         const ctx = this.ctx;
-        const style = ctx.userStyle;
+        const theme = this._theme;
+        const style = theme.userStyle;
         debugLog(`[window-tweaks] style radius=${style?.radius ?? 'default'} ` +
             `radii=${style?.radii?.join(',') ?? 'uniform'} ` +
             `headerbar=${style?.headerbarBg ?? 'theme'} ` +
-            `accent=${ctx.accent} ` +
-            `shadow=${style?.shadow ? 'user' : (ctx.systemStyle?.shadow ? 'libadwaita' : 'css')} ` +
-            `backdrop-shadow=${style?.backdropShadow ? 'user' : (ctx.systemStyle?.backdropShadow ? 'libadwaita' : 'none')} ` +
-            `contrast-shadow=${ctx.systemStyle?.contrastShadow ? 'yes' : 'no'} ` +
-            `dialog-shadow=${ctx.systemStyle?.dialogShadow ? 'yes' : 'no'}`);
+            `accent=${theme.accent} ` +
+            `shadow=${style?.shadow ? 'user' : (theme.systemStyle?.shadow ? 'libadwaita' : 'css')} ` +
+            `backdrop-shadow=${style?.backdropShadow ? 'user' : (theme.systemStyle?.backdropShadow ? 'libadwaita' : 'none')} ` +
+            `contrast-shadow=${theme.systemStyle?.contrastShadow ? 'yes' : 'no'} ` +
+            `dialog-shadow=${theme.systemStyle?.dialogShadow ? 'yes' : 'no'}`);
         debugLog(`[window-tweaks] controls ` +
             `layout="${ctx.layout}" ` +
             `spacing=${style?.controlsSpacing ?? 'default'} ` +
@@ -262,11 +265,12 @@ export class StyleWatcherFeature extends Feature {
             radius: ctx.effectiveRadius(),
             radiusOverride: ctx.hasRadiusOverride(),
         };
-        for (const frame of ctx.frames.values()) {
+        const theme = this._theme;
+        for (const frame of ctx.allFrames()) {
             frame.applyStyleUpdate({
-                systemStyle: ctx.systemStyle,
+                systemStyle: theme.systemStyle,
                 baseStyle: null,
-                userStyle: ctx.userStyle,
+                userStyle: theme.userStyle,
                 settings,
             });
         }
@@ -275,15 +279,15 @@ export class StyleWatcherFeature extends Feature {
             showIcon: ctx.config.showIcon,
             showTitle: ctx.config.showTitle,
         };
-        for (const frame of ctx.csdFrames?.values() ?? []) {
+        for (const frame of ctx.allCsdFrames()) {
             frame.applyStyleUpdate({
-                systemStyle: ctx.systemStyle,
-                userStyle: ctx.userStyle,
+                systemStyle: theme.systemStyle,
+                userStyle: theme.userStyle,
                 settings: csdSettings,
             });
         }
         this._logStyle();
-        ctx.themeReloaded(ctx.userStyle);
+        ctx.themeReloaded(theme.userStyle);
     }
 
     _syncTheme() {
@@ -292,9 +296,9 @@ export class StyleWatcherFeature extends Feature {
         const ctx = this.ctx;
         // Update the frame theme classes before the one style pass selects
         // the new palette; the style reload then applies everything once.
-        for (const frame of ctx.frames.values())
+        for (const frame of ctx.allFrames())
             frame.syncThemeMode();
-        for (const frame of ctx.csdFrames?.values() ?? [])
+        for (const frame of ctx.allCsdFrames())
             frame.syncThemeMode();
         // The user stylesheet can carry its own light and dark palettes, so a
         // scheme switch has to read it again, not only reapply its classes.
@@ -327,6 +331,8 @@ export class StyleWatcherFeature extends Feature {
         }
         this._systemStyleMonitors?.clear();
         this._systemStyleMonitors = null;
+        if (this.ctx)
+            this.ctx.revoke('theme', this._theme);
         super.disable();
     }
 }

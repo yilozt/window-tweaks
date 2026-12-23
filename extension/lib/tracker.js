@@ -114,7 +114,8 @@ export class FrameTracker {
                 frame.chromeActive)
                 return frame;
         }
-        return this._context?.csdRounder?.decoratorForActor?.(actor) ?? null;
+        const rounder = this._context?.getService('csdRounder') ?? null;
+        return rounder?.decoratorForActor?.(actor) ?? null;
     }
 
     /**
@@ -141,19 +142,22 @@ export class FrameTracker {
         const actor = win.get_compositor_private();
         if (!actor)
             return null;
+        const theme = this._context.getService('theme');
         const frame = new Frame(win, actor, {
             ...this._config,
             height: this._context.effectiveHeight(),
+            radius: this._context.effectiveRadius(),
+            radiusOverride: this._context.hasRadiusOverride(),
             chromeMode: 'hover-transparent',
             csdChrome: true,
             autoColors: false,
-            systemStyle: this._context.systemStyle,
+            systemStyle: theme?.systemStyle ?? null,
             baseStyle: null,
             layout: this._layout,
             keyboard: this._keyboard,
             onModeChanged: () => this._context.frameModeChanged(null),
         });
-        frame.applyUserStyle(this._context.userStyle);
+        frame.applyUserStyle(theme?.userStyle ?? null);
         this._csdFrames.set(win, frame);
         this._context.windowAdded(win, frame);
         debugLog(`[window-tweaks] csd frame ${win.get_id()} ` +
@@ -194,7 +198,7 @@ export class FrameTracker {
             rules,
         };
         if (this._context)
-            this._context.config = this._config;
+            this._context.setConfig(this._config);
     }
 
     _ruleFor(win) {
@@ -298,23 +302,23 @@ export class FrameTracker {
             csdFrames: this._csdFrames,
             watched: this._watched,
             config: this._config,
+            layout: this._layout,
             frameForWindow: win => this.frameForWindow(win),
             lookupFrame: win => this.lookupFrame(win),
             frameForClientActor: actor => this._frameForClientActor(actor),
             tagForWindow: win => this._tag(win),
         });
-        this._context.layout = this._layout;
         this._loadSettings();
         this._colorToken = this._settings?.get_int('resample-colors') ?? 0;
 
-        // Register and enable the non-mode features. The tracker forwards
-        // settings/theme/window changes through the context.
+        // Register and enable the non-mode features in dependency order. The
+        // context validates each feature's required/provided services.
         for (const FeatureClass of FEATURE_CLASSES)
             this._context.register(new FeatureClass());
         this._context.enable();
         this._config.radius = this._context.effectiveRadius();
         this._config.radiusOverride = this._context.hasRadiusOverride();
-        this._context.config = this._config;
+        this._context.setConfig(this._config);
 
         const monitorManager = global.backend.get_monitor_manager();
         this._signals = [
@@ -362,7 +366,7 @@ export class FrameTracker {
             this._layoutId = this._layoutSettings.connect(
                 'changed::button-layout', () => {
                     this._layout = this._readLayout();
-                    this._context.layout = this._layout;
+                    this._context.setLayout(this._layout);
                     for (const frame of this._frames?.values() ?? [])
                         frame.setLayout(this._layout);
                     debugLog(`[window-tweaks] button-layout ` +
@@ -561,17 +565,20 @@ export class FrameTracker {
         if (rect.width < 120 || rect.height < 80)
             return;
 
+        const theme = this._context.getService('theme');
         const frame = new Frame(win, actor, {
             ...this._config,
             height: this._context.effectiveHeight(),
+            radius: this._context.effectiveRadius(),
+            radiusOverride: this._context.hasRadiusOverride(),
             chromeMode: this._chromeModeFor(win),
             autoColors: this._config.autoColors && rule?.colors !== false,
-            systemStyle: this._context.systemStyle,
+            systemStyle: theme?.systemStyle ?? null,
             baseStyle: null,
             layout: this._layout,
             keyboard: this._keyboard,
         });
-        frame.applyUserStyle(this._context.userStyle);
+        frame.applyUserStyle(theme?.userStyle ?? null);
         this._frames.set(win, frame);
         frame.restack();
         this._context.windowAdded(win, frame);
@@ -663,7 +670,7 @@ export class FrameTracker {
             frame.refreshEffects();
         for (const frame of this._csdFrames?.values() ?? [])
             frame.refreshEffects();
-        this._context.csdRounder?.refreshEffects?.();
+        this._context.getService('csdRounder')?.refreshEffects?.();
     }
 
     _restackAll() {

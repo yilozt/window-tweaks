@@ -268,7 +268,6 @@ export class StyleWatcherFeature extends Feature {
                 baseStyle: null,
                 userStyle: ctx.userStyle,
                 settings,
-                accent: ctx.accent,
             });
         }
         const csdSettings = {
@@ -281,7 +280,6 @@ export class StyleWatcherFeature extends Feature {
                 systemStyle: ctx.systemStyle,
                 userStyle: ctx.userStyle,
                 settings: csdSettings,
-                accent: ctx.accent,
             });
         }
         this._logStyle();

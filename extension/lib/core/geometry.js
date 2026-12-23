@@ -36,10 +36,10 @@ function windowFlags(state) {
 
 /**
  * A quarter-tiled window fills half the work area in each direction and is
- * anchored to one of its corners. Mutter only reports half tiling through the
- * maximize flags, so a quarter snap (our own or another tiler's) has to be
- * recognized from the rectangle. A small tolerance covers rounding on odd
- * work-area dimensions and fractional monitor scales.
+ * anchored to one of its corners. Mutter does not report quarter tiling, so
+ * another tiler's quarter snap (and the CSD rounder) has to recognize it from
+ * the rectangle. A small tolerance covers rounding on odd work-area dimensions
+ * and fractional monitor scales.
  */
 export function isQuarterTiledRect(rect, workArea, tolerance = 2) {
     if (!rect || !workArea)
@@ -60,6 +60,65 @@ export function isQuarterTiledRect(rect, workArea, tolerance = 2) {
     const bottom = Math.abs(rect.y + height -
         (workArea.y + areaHeight)) <= tolerance;
     return (left || right) && (top || bottom);
+}
+
+/**
+ * A left/right half tile fills the work area height and half of its width,
+ * anchored to the matching vertical edge. Mutter has no top/bottom tile mode,
+ * so a top-edge drop is a maximize rather than a half.
+ */
+export function isHalfTiledRect(rect, workArea, tolerance = 2) {
+    if (!rect || !workArea)
+        return false;
+    const {x, width, height} = rect;
+    const aw = Number(workArea.width);
+    const ah = Number(workArea.height);
+    if (!(width > 0 && height > 0 && aw > 0 && ah > 0))
+        return false;
+    const near = (a, b) => Math.abs(a - b) <= tolerance;
+    const left = near(x, workArea.x);
+    const right = near(x + width, workArea.x + aw);
+    const fullHeight = near(height, ah);
+    const halfWidth = near(width, aw / 2);
+    return fullHeight && halfWidth && (left || right);
+}
+
+/**
+ * The work-area side a native half tile is anchored to, or null. Mutter's
+ * private tile mode only has left and right halves (a top-edge drop is a
+ * maximize, not a half), and it reports a half tile through the vertical
+ * maximize flag. The rectangle names which half it fills. Callers only ask
+ * for a window that carries a tile flag, so a plain window resized to the
+ * same rectangle keeps its normal chrome.
+ */
+export function halfTileAnchor(rect, workArea, tolerance = 2) {
+    if (!isHalfTiledRect(rect, workArea, tolerance))
+        return null;
+    const {x, width} = rect;
+    const aw = Number(workArea.width);
+    const near = (a, b) => Math.abs(a - b) <= tolerance;
+    if (near(x, workArea.x))
+        return 'left';
+    if (near(x + width, workArea.x + aw))
+        return 'right';
+    return null;
+}
+
+/**
+ * Edges a half tile may resize. A left/right half is pinned to the work-area
+ * edges on three sides, so only the free side keeps a handle: a left half
+ * resizes from the right edge only and a right half from the left edge only.
+ * Anything else keeps every handle.
+ */
+export function tileResizeEdges(anchor) {
+    switch (anchor) {
+    case 'left':
+        return {left: false, right: true, top: false, bottom: false};
+    case 'right':
+        return {left: true, right: false, top: false, bottom: false};
+    default:
+        return null;
+    }
 }
 
 /**
@@ -96,30 +155,27 @@ export function computeFrameDecision(state = {}) {
     const compactMode = sliding || capsuleMode;
     const hoverPollMode = compactMode || titlebarOverlayActive;
 
-    const quarterTiled = !windowFullActive &&
-        isQuarterTiledRect(state.rect, state.workArea);
+    // Mutter owns maximize and edge tiling. A left/right tile sets the
+    // vertical maximize flag and the rectangle names which half it fills; a
+    // plain window resized to half the work area has no tile flag and keeps
+    // its normal chrome.
+    const nativeTile = !windowFullActive &&
+        (flags.maximizedHorizontally || flags.maximizedVertically);
+    const halfAnchor = nativeTile
+        ? halfTileAnchor(state.rect, state.workArea) : null;
+    const halfTiled = Boolean(halfAnchor);
+    const sideTiled = halfAnchor === 'left' || halfAnchor === 'right';
+    const tiled = !windowFullActive &&
+        (flags.maximized || flags.maximizedHorizontally ||
+            flags.maximizedVertically || halfTiled);
     const square = !windowFullActive &&
-        (flags.maximized || flags.fullscreen ||
-            flags.maximizedHorizontally || flags.maximizedVertically ||
-            quarterTiled);
-    const sideTiled = flags.maximizedHorizontally &&
-        !flags.maximizedVertically;
+        (tiled || flags.fullscreen);
 
-    let titlebarHidden = false;
-    if (!windowFullActive) {
-        if (sideTiled || flags.maximized ||
-            flags.maximizedHorizontally || flags.maximizedVertically) {
-            titlebarHidden = true;
-        } else if (!sliding && overlay) {
-            titlebarHidden = true;
-        } else if (state.workArea && state.rect) {
-            titlebarHidden = state.rect.y <= state.workArea.y;
-        }
-        // A quarter tile keeps an overlay titlebar so the window can be
-        // dragged back out of the tiled state.
-        if (quarterTiled)
-            titlebarHidden = false;
-    }
+    // A tiled or maximized window hides its titlebar and draws square,
+    // unclipped content. Touching the work-area top never hides a normal
+    // window's titlebar: each chrome mode keeps its own bar there, and only
+    // max/tile hides it.
+    const titlebarHidden = tiled;
 
     const flushBottom = Boolean(state.workArea && state.rect &&
         state.rect.y + state.rect.height >=
@@ -131,8 +187,7 @@ export function computeFrameDecision(state = {}) {
             !flags.minimized;
     } else {
         barAbove = !compactMode && !overlay && !titlebarOverlayActive &&
-            !flags.maximized && !flags.fullscreen && !flags.minimized &&
-            !quarterTiled;
+            !flags.fullscreen && !flags.minimized && !tiled;
     }
 
     const cachedSquare = state.square === undefined
@@ -146,17 +201,12 @@ export function computeFrameDecision(state = {}) {
             overlayMode = Boolean(state.slidingOpen || state.slideClosing);
         } else if (capsuleMode) {
             overlayMode = false;
-        } else if (flags.maximized) {
+        } else if (tiled) {
             overlayMode = true;
-        } else if (flags.maximizedHorizontally ||
-            flags.maximizedVertically) {
-            overlayMode = true;
-        } else if (quarterTiled) {
-            overlayMode = true;
-        } else if (state.workArea && state.rect) {
-            const height = Number.isFinite(state.height) ? state.height : 0;
-            overlayMode = state.rect.y - height < state.workArea.y;
         }
+        // A normal window keeps its mode geometry at the work-area top; only
+        // the always mode reserves the strip by moving the client down, which
+        // the frame does while decorating.
     }
 
     const frameAboveClient = !compactMode || overlay ||
@@ -175,7 +225,8 @@ export function computeFrameDecision(state = {}) {
         titlebarOverlayActive,
         square,
         sideTiled,
-        quarterTiled,
+        halfTiled,
+        halfAnchor,
         titlebarHidden,
         flushBottom,
         barAbove,
@@ -223,10 +274,6 @@ export function isSquareState(state) {
 
 export function isSideTiled(state) {
     return computeFrameDecision(state).sideTiled;
-}
-
-export function isQuarterTiled(state) {
-    return computeFrameDecision(state).quarterTiled;
 }
 
 export function isTitlebarHidden(state) {

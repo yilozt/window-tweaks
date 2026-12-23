@@ -47,7 +47,9 @@ import {WorkspaceAnimationFeature} from './features/workspaceAnimation/index.js'
 const POLL_MS = 1000;
 const FALLBACK_SYNC_TICKS = 5;
 const TAG_TIMEOUT_US = 5_000_000;
-const RULE_CHROME_MODES = new Set(['always', 'border', 'sliding', 'capsule']);
+const RULE_CHROME_MODES = new Set([
+    'always', 'border', 'sliding', 'capsule', 'hover-transparent',
+]);
 // Fullscreen to Window is only registered when the runtime exposes a usable
 // Meta.ExternalConstraint rectangle setter; unsupported Shells skip both its
 // menu entry and its panel-visibility hook.
@@ -148,7 +150,6 @@ export class FrameTracker {
             systemStyle: this._context.systemStyle,
             baseStyle: null,
             layout: this._layout,
-            accent: this._context.accent,
             onModeChanged: () => this._context.frameModeChanged(null),
         });
         frame.applyUserStyle(this._context.userStyle);
@@ -566,7 +567,6 @@ export class FrameTracker {
             systemStyle: this._context.systemStyle,
             baseStyle: null,
             layout: this._layout,
-            accent: this._context.accent,
         });
         frame.applyUserStyle(this._context.userStyle);
         this._frames.set(win, frame);

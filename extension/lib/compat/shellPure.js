@@ -31,8 +31,9 @@ export function buildGrabOpArgs({
     device = null,
     timestamp = 0,
     sprite = null,
+    posHint = null,
 }) {
     if (modernGrab)
-        return [op, sprite ?? null, timestamp ?? 0, null];
-    return [op, device ?? null, null, timestamp ?? 0, null];
+        return [op, sprite ?? null, timestamp ?? 0, posHint ?? null];
+    return [op, device ?? null, null, timestamp ?? 0, posHint ?? null];
 }

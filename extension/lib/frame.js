@@ -18,18 +18,18 @@ import {ColorSampler} from './behavior/colorSampler.js';
 import {readNativeWindowTag} from './compat/tags.js';
 import {isWindowMaximized, supportsExternalConstraint}
     from './compat/window.js';
+import {warpPointer} from './compat/shell.js';
 import {DragController} from './behavior/dragController.js';
 import {HoverController} from './behavior/hoverController.js';
 import {ResizeController} from './behavior/resizeController.js';
-import {CloneSourceGroup} from './chrome/cloneSource.js';
 import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
     from './core/defaults.js';
 import {DecorationLayers} from './frame/layers.js';
 import {createModeContext} from './frame/modeContext.js';
 import {createFullscreenController, WINDOW_FULLSCREEN_MIN_HEIGHT,
     WINDOW_FULLSCREEN_MIN_WIDTH} from './frame/fullscreen.js';
-import {computeFrameDecision, isQuarterTiledRect, normalizeChromeMode}
-    from './core/geometry.js';
+import {computeFrameDecision, normalizeChromeMode,
+    tileResizeEdges} from './core/geometry.js';
 import {getMode} from './core/modeRegistry.js';
 import {RoundedContentEffect} from './chrome/sharpContentEffect.js';
 import {TAG_SSD} from './core/tags.js';
@@ -46,6 +46,13 @@ const TITLEBAR_OVERLAP = 1;
 
 const CORNER_RADIUS = DEFAULT_CORNER_RADIUS;
 const BORDER_WIDTH = 1;
+
+/** Mutter grab ops that move the client instead of resizing it. */
+function isMoveGrabOp(op) {
+    return op === Meta.GrabOp.MOVING ||
+        op === Meta.GrabOp.MOVING_UNCONSTRAINED ||
+        op === Meta.GrabOp.KEYBOARD_MOVING;
+}
 
 /**
  * A frame is created only once a window carries the SSD tag. It owns:
@@ -76,6 +83,7 @@ export class Frame {
         // state pass. Pointer ticks read these instead of recomputing the
         // decision or asking Mutter for the rect on every 50 ms poll.
         this._cachedDecision = null;
+        this._flushBottomState = null;
         this._layoutRect = null;
         this._layoutSignature = null;
         this._syncSignature = null;
@@ -122,13 +130,22 @@ export class Frame {
         // "Fullscreen to Window" controller owns the mode flag, pinned rect,
         // remembered normal rect, grab handlers and external constraint. The
         // capability is resolved once here: unsupported Shells get a no-op
-        // controller that still tracks the geometry for drag restore.
+        // controller that still tracks the geometry for fullscreen-to-window
+        // restore.
         this._fullscreen = createFullscreenController(this);
         this._overlayTitlebar = false;
         this._clientVisibleId = 0;
         this._damagedId = 0;
+        // A Mutter move grab owns the window position; the reserved strip
+        // must not clamp it back while the grab is dragging, or the frame
+        // would fight Mutter's edge tiling.
+        this._mutterMove = false;
+        this._grabBeginId = 0;
+        this._grabEndId = 0;
+        // Re-entrancy guard while the frame itself moves the client for the
+        // reserved strip: move_frame emits position-changed synchronously.
+        this._reservedMove = false;
         this._square = this._squareState();
-        this._accent = options.accent ?? '#3584e4';
         this._autoColors = !this._chromeOnly &&
             (options.autoColors ?? false);
         this._contentColors = null;
@@ -194,19 +211,15 @@ export class Frame {
             isCompactMode: () => this._compactMode(),
             isOverlay: () => this._overlay,
             isTitlebarOverlayActive: () => this._titlebarOverlayActive(),
-            isQuarterTiled: () => this._decision(true).quarterTiled,
-            getRestoreRect: () => this._fullscreen.constrainWindowRect(),
             getHeight: () => this.height,
             monitorAt: (x, y) => this._monitorAt(x, y),
             monitor: () => this._monitor(),
             workArea: monitor => this._workArea(monitor),
             moveFrame: (x, y) => this._moveFrame(x, y),
-            resizeFrame: (x, y, width, height) =>
-                this._resizeFrame(x, y, width, height),
             markReserved: () => {
                 this.reserved = true;
             },
-            applyPreviewAccent: () => this._applyAccent(),
+            warpPointer: (x, y) => warpPointer(x, y),
         });
         this._resizeController = new ResizeController({
             win,
@@ -222,6 +235,7 @@ export class Frame {
             getBorderWidth: () => this._borderWidth(),
             resizeFrame: (x, y, width, height) =>
                 this._resizeFrame(x, y, width, height),
+            resizeEdges: () => this._resizeEdges(),
             workAreaForRect: rect => this._workAreaForRect(rect),
             getMinSize: () => ({
                 width: WINDOW_FULLSCREEN_MIN_WIDTH,
@@ -274,7 +288,13 @@ export class Frame {
         }
 
         win.connectObject(
-            'position-changed', () => this._layout(),
+            'position-changed', () => {
+                this._layout();
+                // An external move (a tiling round trip, a transient
+                // placement) can put a reserved strip above the work area.
+                // Clamp it after the layout sees the new rect.
+                this._syncReserved({allowReserve: false});
+            },
             'size-changed', () => this._layout(),
             'notify::title', () => {
                 this._view.title.set_text(this._title());
@@ -308,6 +328,23 @@ export class Frame {
             if (!this._destroyed && !this._closing)
                 this.sync();
         });
+        // A titlebar drag hands the window to Mutter's move grab. While that
+        // grab runs, Mutter owns the position: skip the reserved-strip clamp
+        // so it cannot fight edge tiling, and enforce the strip again once the
+        // grab ends on a non-tiled drop.
+        this._grabBeginId = global.display.connect('grab-op-begin',
+            (_display, win, op) => {
+                if (win === this.win && isMoveGrabOp(op))
+                    this._mutterMove = true;
+            });
+        this._grabEndId = global.display.connect('grab-op-end',
+            (_display, win) => {
+                if (win !== this.win || !this._mutterMove)
+                    return;
+                this._mutterMove = false;
+                if (!this._destroyed && !this._closing)
+                    this.sync();
+            });
         // The actor reports surface damage without a region; a coalesced
         // sample after damage keeps the titlebar colour in step with the top
         // edge when a headerbar or tab changes.
@@ -720,13 +757,6 @@ export class Frame {
             this._contentColors, this._styleState());
     }
 
-    _applyAccent() {
-        const preview = this._dragController?.preview;
-        if (!preview || this._destroyed)
-            return;
-        this._stylist.applyAccent(preview, this._accent);
-    }
-
     /**
      * Colours, radius, shadow and controls from libadwaita's stylesheet and
      * the user's gtk.css. The user layer wins; sampled colours, when enabled,
@@ -795,13 +825,12 @@ export class Frame {
     }
 
     /**
-     * Apply a stylesheet reload (base/user style, system shadow palette,
-     * radius/height and accent) in one pass. Storing every input first avoids
-     * the repeated style parse, stylist pass and layout that separate setter
-     * calls would run on each open frame.
+     * Apply a stylesheet reload (base/user style, system shadow palette and
+     * radius/height) in one pass. Storing every input first avoids the
+     * repeated style parse, stylist pass and layout that separate setter calls
+     * would run on each open frame.
      */
-    applyStyleUpdate({systemStyle, baseStyle, userStyle, settings = {},
-        accent} = {}) {
+    applyStyleUpdate({systemStyle, baseStyle, userStyle, settings = {}} = {}) {
         if (this._destroyed)
             return;
         let styleDirty = this._themeStyleDirty;
@@ -867,10 +896,6 @@ export class Frame {
             this._applyUserStyleNow();
         else if (barContentChanged || heightChanged)
             this._layout();
-        if (accent !== undefined) {
-            this._accent = accent || '#3584e4';
-            this._applyAccent();
-        }
     }
 
     /** The actor tree construction and stable handles of this frame. */
@@ -885,6 +910,7 @@ export class Frame {
      */
     debugState({partition = false} = {}) {
         const view = this._view;
+        const decision = this._currentDecision();
         const state = {
             window: this.win,
             frame: this,
@@ -900,6 +926,8 @@ export class Frame {
             titlebarOverlayActive: this._titlebarOverlayActive(),
             overlay: this._overlay,
             titlebarOverlap: this._titlebarOverlap(),
+            titlebarHidden: decision.titlebarHidden,
+            halfAnchor: decision.halfAnchor,
         };
         if (partition && view?.partitionBg) {
             state.partition = {
@@ -1105,21 +1133,24 @@ export class Frame {
     }
 
     /**
-     * A window tiled to the left or right half. Mutter reports the split
-     * through the horizontal maximize flag alone; the tile fills the
-     * work-area height next to its neighbour, so the frame draws no titlebar
-     * over it. A top/bottom split keeps the vertical flag and its bar.
+     * Edges the focused frame may resize. A native half tile is anchored to
+     * three work-area edges, so only its free side keeps a handle.
      */
-    _sideTiled() {
-        return this._decision().sideTiled;
+    _resizeEdges() {
+        return tileResizeEdges(this._decision(true).halfAnchor);
     }
 
     /**
-     * Maximized, native tiled and edge-snapped windows own their rect and
-     * draw no titlebar: the content fills the work area, so the bar must not
-     * cover the app's own header or top rows. The work-area top test also
-     * catches our own snap, which sizes the client directly instead of
-     * setting Mutter's tile flags.
+     * A window tiled to the left or right half. Mutter owns edge tiling: the
+     * half-maximized flag is set and the rectangle names the anchored side.
+     */
+    _sideTiled() {
+        return this._decision(true).sideTiled;
+    }
+
+    /**
+     * Maximized and natively tiled windows hide their titlebar and draw no
+     * rounded clipping.
      */
     _titlebarHidden() {
         return this._decision(true).titlebarHidden;
@@ -1127,8 +1158,8 @@ export class Frame {
 
     /**
      * A window flush with the work-area bottom sits on the screen edge like a
-     * tiled one, so its bottom corners are square even when the frame snapped
-     * it there with move_resize_frame instead of Mutter's tile state.
+     * tiled one, so its bottom corners are square even when it is a normal
+     * window that Mutter placed there.
      */
     _flushBottom() {
         return this._decision(true).flushBottom;
@@ -1503,6 +1534,17 @@ export class Frame {
             }
             this._damagedId = 0;
         }
+        for (const id of [this._grabBeginId, this._grabEndId]) {
+            if (!id)
+                continue;
+            try {
+                global.display.disconnect(id);
+            } catch (_e) {
+                // the display is already gone
+            }
+        }
+        this._grabBeginId = 0;
+        this._grabEndId = 0;
         this._dragController?.destroy();
         this._dragController = null;
         this._mode?.destroy(this._modeCtx);
@@ -1540,6 +1582,7 @@ export class Frame {
         // only a client we moved down ourselves may be moved back up.
         if (this.reserved && !this._overlay && !this._squareState() &&
             !this.win.minimized && !this.win.is_fullscreen()) {
+            this._reservedMove = true;
             const r = this._frameRect();
             this._moveFrame(r.x, r.y - this.height);
             debugLog(`[window-tweaks] release ${this.win.get_id()} ` +
@@ -1562,10 +1605,70 @@ export class Frame {
         if (this._overlayMode())
             return;
         const r = this._frameRect();
-        this._moveFrame(r.x, r.y + this.height);
-        this.reserved = true;
+        // Mark the strip reserved before moving: the move emits
+        // position-changed synchronously, and the nested reserve check must
+        // not move the client a second time.
+        const nested = this._reservedMove;
+        this._reservedMove = true;
+        try {
+            this.reserved = true;
+            this._moveFrame(r.x, r.y + this.height);
+        } finally {
+            this._reservedMove = nested;
+        }
         debugLog(`[window-tweaks] reserve ${this.win.get_id()} ` +
             `y ${r.y} -> ${r.y + this.height}`);
+    }
+
+    /**
+     * Give a normal window in a reserved mode its strip back, or clamp a
+     * reserved window that an external move put above the work area. A window
+     * that just left a tiled state is skipped for this pass because Mutter
+     * clears the maximize flags before it restores the normal rectangle.
+     */
+    _syncReserved({leavingTile = false, allowReserve = true} = {}) {
+        if (this._destroyed || this._closing || this._reservedMove ||
+            this._mutterMove || !this._mode?.reserveStrip ||
+            this._square || this.win.minimized ||
+            this._titlebarOverlayActive() || this._overlay ||
+            this._windowFullActive())
+            return;
+        this._reservedMove = true;
+        try {
+            if (!this.reserved) {
+                if (!allowReserve)
+                    return;
+                const before = this._frameRect();
+                this._reserve();
+                // A reserve during a drag moves the window; keep the grab
+                // baseline on the moved frame so the next motion does not undo
+                // it.
+                if (this._dragController?.dragging) {
+                    const after = this._frameRect();
+                    this._dragController.adjustWinY(after.y - before.y);
+                }
+                return;
+            }
+            if (leavingTile || this._dragController?.dragging)
+                return;
+            // An external move (transient placement, a tiling round trip) can
+            // put the reserved strip above the work area. Clamp the client
+            // back down so the full titlebar and shadow stay visible; the
+            // reserved modes promise that for every normal window, wherever
+            // Mutter moved it.
+            const area = this._workArea();
+            if (!area)
+                return;
+            const r = this._frameRect();
+            const minY = area.y + this.height;
+            if (r.y >= minY)
+                return;
+            this._moveFrame(r.x, minY);
+            if (this._dragController?.dragging)
+                this._dragController.adjustWinY(minY - r.y);
+        } finally {
+            this._reservedMove = false;
+        }
     }
 
     // A window keeps its old monitor number for a moment when a monitor is
@@ -1741,7 +1844,8 @@ export class Frame {
             decision.transparentHoverMode, decision.floatingBar,
             decision.compactMode, decision.hoverPollMode,
             decision.windowFullActive, decision.titlebarOverlayActive,
-            decision.square, decision.sideTiled, decision.titlebarHidden,
+            decision.square, decision.sideTiled, decision.halfTiled,
+            decision.halfAnchor ?? '', decision.titlebarHidden,
             decision.flushBottom, decision.barAbove, decision.flatTitlebar,
             decision.overlayMode, decision.frameAboveClient,
             this._overlay,
@@ -1822,10 +1926,10 @@ export class Frame {
         }
 
         decision = this._decision();
-        // A geometry-only tiling state (quarter snap) changes through
-        // position/size signals, which only re-run layout. Keep the cached
-        // square state and its styles in step in the same pass instead of
-        // waiting for the next full sync.
+        // A tile state Mutter owns changes through position/size signals,
+        // which only re-run layout. Keep the cached square state and its
+        // styles in step in the same pass instead of waiting for the next
+        // full sync.
         if (Boolean(decision.square) !== this._square) {
             this._square = Boolean(decision.square);
             this._invalidateDecision();
@@ -1836,6 +1940,12 @@ export class Frame {
             this._applyFrameStyle();
             if (!Main.overview.visible)
                 this.restack();
+        }
+        const flushBottom = Boolean(decision.flushBottom);
+        if (flushBottom !== this._flushBottomState) {
+            this._flushBottomState = flushBottom;
+            this._stylist.invalidateShadow();
+            this._applyFrameStyle();
         }
         const titlebarHidden = decision.titlebarHidden;
         const titlebarOverlap = this._titlebarOverlap();
@@ -2061,8 +2171,9 @@ export class Frame {
             focusWindow ? 1 : 0,
             this._overlayTitlebar ? 1 : 0,
             this._square ? 1 : 0,
-            this._reserved ? 1 : 0,
+            this.reserved ? 1 : 0,
             this._overlay ? 1 : 0,
+            this._mutterMove ? 1 : 0,
             view.actor?.visible ? 1 : 0,
             view.chrome?.active ? 1 : 0,
             view.resizeLayer?.visible ? 1 : 0,
@@ -2078,6 +2189,7 @@ export class Frame {
             decision.overlayMode ? 1 : 0,
             decision.titlebarOverlayActive ? 1 : 0,
             decision.titlebarHidden ? 1 : 0,
+            decision.halfAnchor ?? '',
         ].join('|');
     }
 
@@ -2182,6 +2294,7 @@ export class Frame {
         }
         // Maximized, fullscreen and natively tiled windows are square, like
         // libadwaita's maximized window. The frame style follows the change.
+        const wasSquare = this._square;
         const square = this._squareState();
         const squareChanged = square !== this._square;
         this._square = square;
@@ -2192,22 +2305,9 @@ export class Frame {
             this._hoverController.closeOverlayBar(true);
         }
         this._layout();
-        // A window created maximized or in an overlay/no-strip mode has no
-        // strip; once it leaves that state it must get one, or the
-        // reserved titlebar would sit above Mutter's frame rect. A window
-        // fullscreened into its own rect keeps the strip it already had.
-        if (!this._square && !win.minimized && !this.reserved &&
-            !this._titlebarOverlayActive() && !this._compactMode() &&
-            !this._overlay && !this._windowFullActive()) {
-            const before = this._frameRect();
-            this._reserve();
-            // A reserve during a drag moves the window; keep the grab
-            // baseline on the moved frame so the next motion does not undo it.
-            if (this._dragController.dragging) {
-                const after = this._frameRect();
-                this._dragController.adjustWinY(after.y - before.y);
-            }
-        }
+        // The maximize flags can clear a signal before Mutter restores the
+        // normal rect, so do not clamp a window that just left a tiled state.
+        this._syncReserved({leavingTile: wasSquare && !square});
         if (squareChanged) {
             if (!Main.overview.visible)
                 this.restack();
@@ -2219,7 +2319,9 @@ export class Frame {
         if (view.resizeLayer) {
             // A fullscreen window normally has no chrome to resize; in
             // window-fullscreen mode the frame is a normal window again and
-            // its edge strips must stay usable.
+            // its edge strips must stay usable. Mutter reports a side tile
+            // through the vertical flag only, so it is not maximized here and
+            // keeps its free-edge handle.
             const resizeVisible = visible &&
                 win === global.display.focus_window &&
                 (this._windowFullActive() ||
@@ -2233,11 +2335,6 @@ export class Frame {
             this._hoverController.start();
         else
             this._hoverController.stop();
-    }
-
-    setAccent(accent) {
-        this._accent = accent || '#3584e4';
-        this._applyAccent();
     }
 
     _monitorAt(x, y) {

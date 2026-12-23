@@ -1,23 +1,32 @@
-// Titlebar drag, snapping, double-click and the window menu for one frame.
+// Titlebar drag, double-click and the window menu for one frame.
 //
-// The controller owns the press/drag grab state machine, the snap preview
-// and the Shell's window menu request. Frame supplies the live window state,
-// layout callbacks and work-area helpers; the controller never touches the
-// frame's layout or actor tree directly.
+// The controller owns the press/drag grab state machine and the Shell's
+// window menu request. Frame supplies the live window state, layout callbacks
+// and work-area helpers; the controller never touches the frame's layout or
+// actor tree directly.
 
 import {debugLog} from '../infra/log.js';
-import {beginGrabOp} from '../compat/shell.js';
+import {
+    beginGrabOp,
+    beginPreparedGrabOp,
+    prepareGrabOp,
+} from '../compat/shell.js';
 import {isWindowMaximized, maximizeWindow, unmaximizeWindow}
     from '../compat/window.js';
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
 
-import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-
 const CLICK_DISTANCE = 12;
 const DOUBLE_CLICK_MS = 300;
-const SNAP_THRESHOLD = 16;
+// Once the pointer leaves this radius the titlebar drag is handed to Mutter's
+// move grab, which owns edge tiling, the tile preview and maximize-on-drop.
+const HANDOFF_DISTANCE = 4;
+// How often a reserved-strip handoff checks that the asynchronous pointer
+// warp has landed before giving Mutter the move grab.
+const HANDOFF_POLL_MS = 2;
+const HANDOFF_TIMEOUT_MS = 100;
 
 export class DragController {
     /**
@@ -29,18 +38,13 @@ export class DragController {
      * @param {() => boolean} options.isCompactMode compact strip mode
      * @param {() => boolean} options.isOverlay overlay geometry flag
      * @param {() => boolean} options.isTitlebarOverlayActive overlay titlebar
-     * @param {() => boolean} options.isQuarterTiled quarter-tiled state
-     * @param {() => ?object} options.getRestoreRect normal rect to restore
-     * @param {() => number} options.getScale monitor scale getter
      * @param {() => number} options.getHeight titlebar height getter
      * @param {(x: number, y: number) => number} options.monitorAt monitor at
      * @param {() => number} options.monitor clamped window monitor
      * @param {(monitor: number) => ?object} options.workArea work area
      * @param {(x: number, y: number) => void} options.moveFrame move hook
-     * @param {(x: number, y: number, w: number, h: number) => void}
-     *   options.resizeFrame resize hook
      * @param {() => void} options.markReserved mark the strip reserved
-     * @param {() => void} options.applyPreviewAccent style the preview
+     * @param {(x: number, y: number) => void} options.warpPointer pointer warp
      */
     constructor(options = {}) {
         this._win = options.win;
@@ -52,34 +56,26 @@ export class DragController {
         this._isOverlay = options.isOverlay ?? (() => false);
         this._isTitlebarOverlayActive =
             options.isTitlebarOverlayActive ?? (() => false);
-        this._isQuarterTiled = options.isQuarterTiled ?? (() => false);
-        this._getRestoreRect = options.getRestoreRect ?? (() => null);
-        this._getScale = options.getScale ?? (() => 1);
         this._getHeight = options.getHeight ?? (() => 0);
         this._monitorAt = options.monitorAt ?? (() => null);
         this._monitor = options.monitor ?? (() => -1);
         this._workArea = options.workArea ?? (() => null);
         this._moveFrame = options.moveFrame ?? (() => {});
-        this._resizeFrame = options.resizeFrame ?? (() => {});
         this._markReserved = options.markReserved ?? (() => {});
-        this._applyPreviewAccent = options.applyPreviewAccent ?? (() => {});
+        this._warpPointer = options.warpPointer ?? (() => {});
         this._lastPress = null;
         this._drag = null;
-        this._snap = null;
-        this._preview = null;
+        this._dragActor = null;
         this._grab = null;
         this._motionId = 0;
         this._releaseId = 0;
+        this._handoff = null;
+        this._handoffTimer = 0;
     }
 
     /** Whether the titlebar grab is moving the window. */
     get dragging() {
         return Boolean(this._drag);
-    }
-
-    /** The snap preview actor, once a drag has started. */
-    get preview() {
-        return this._preview;
     }
 
     /**
@@ -104,8 +100,9 @@ export class DragController {
         const source = event.get_source?.();
         const [x, y] = event.get_coords();
         const view = this._getView();
+        const titlebarVisible = Boolean(view?.titlebar?.visible);
         for (const button of view?.buttons?.values() ?? []) {
-            if (!button.visible)
+            if (!titlebarVisible || !button.visible)
                 continue;
             if (source && (button === source || button.contains(source)))
                 return Clutter.EVENT_PROPAGATE;
@@ -174,54 +171,211 @@ export class DragController {
     }
 
     // A Mutter move grab anchors the pointer inside the client's frame, and
-    // the titlebar is outside that rectangle; the first motion would pull the
-    // content top to the pointer. Move the window ourselves instead, keeping
-    // the pointer where it was grabbed.
+    // the titlebar is outside that rectangle; starting the grab from the bar
+    // directly would pull the content top to the pointer. The drag starts
+    // with our own grab and, once the pointer really moves, hands the window
+    // to Mutter's move grab so its edge tiling and tile preview take over.
     _startDrag(event) {
         const [x, y] = event.get_coords();
-        const rect = this._win.get_frame_rect();
         const view = this._getView();
-        const dragBox = view?.dragBox;
-        const compact = this._isCompactMode();
-        const immersive = this._isTitlebarOverlayActive();
-        const overlay = this._isOverlay();
-        const barTop = overlay || compact || immersive
-            ? rect.y : rect.y - this._getHeight();
-        this._drag = {x, y, winX: rect.x, winY: rect.y, winW: rect.width,
-            overlay,
-            immersive,
-            compact,
-            quarterTiled: this._isQuarterTiled(),
-            barLocalY: y - barTop};
-        if (!this._preview && view) {
-            this._preview = view.createSnapPreview();
-            Main.uiGroup.add_child(this._preview);
-            this._applyPreviewAccent();
-        }
+        const dragActor = view?.dragBox;
+        let grab = null;
         try {
-            this._grab = dragBox ? global.stage.grab(dragBox) : null;
+            grab = dragActor ? global.stage.grab(dragActor) : null;
         } catch (_e) {
-            this._grab = null;
+            grab = null;
         }
-        if (!this._grab) {
-            // Last resort: let Mutter move the window, accepting the offset.
-            beginGrabOp(this._win, Meta.GrabOp.MOVING, event);
+        if (!grab) {
+            debugLog(`[window-tweaks] drag grab failed ` +
+                `${this._win.get_id()}`);
             return;
         }
-        this._motionId = dragBox.connect('motion-event',
+        const rect = this._win.get_frame_rect();
+        this._grab = grab;
+        this._drag = {x, y, winX: rect.x, winY: rect.y, winW: rect.width,
+            overlay: this._isOverlay(),
+            immersive: this._isTitlebarOverlayActive()};
+        this._dragActor = dragActor;
+        this._motionId = dragActor.connect('motion-event',
             (_actor, motion) => this._onMotion(motion));
-        this._releaseId = dragBox.connect('button-release-event',
+        this._releaseId = dragActor.connect('button-release-event',
             () => this.endDrag());
+    }
+
+    /**
+     * Hand a real titlebar drag to Mutter's own move grab. Once the pointer
+     * has left the click radius the window is moved by the drag delta and
+     * Mutter takes over; its `MetaWindowDrag` then decides left/right tiling,
+     * top-edge maximize and draws the tile preview. A reserved titlebar sits
+     * above the client rect, where Mutter clamps the anchor to the client top,
+     * so the pointer is warped onto that top and passed as the grab hint.
+     */
+    _tryNativeMove(event, x, y, dx, dy) {
+        const drag = this._drag;
+        if (!drag || this._isWindowFullActive())
+            return false;
+        if (Math.abs(dx) < HANDOFF_DISTANCE && Math.abs(dy) < HANDOFF_DISTANCE)
+            return false;
+        const reserved = !this._isCompactMode() && !this._isOverlay() &&
+            !this._isTitlebarOverlayActive();
+        if (reserved) {
+            if (this._handoff)
+                return this._updatePendingHandoff(x, y, dx, dy);
+            const prepared = prepareGrabOp(event);
+            if (!prepared) {
+                debugLog(`[window-tweaks] native move refused ` +
+                    `${this._win.get_id()}`);
+                return false;
+            }
+            this._moveFrame(Math.round(drag.winX + dx),
+                Math.round(drag.winY + dy));
+            const moved = this._win.get_frame_rect();
+            this._beginPendingHandoff(x, y, moved, prepared);
+            return true;
+        }
+        // The titlebar is inside the client rect here, so the pointer keeps
+        // its relative anchor and no warp is needed.
+        this._moveFrame(Math.round(drag.winX + dx),
+            Math.round(drag.winY + dy));
+        const moved = this._win.get_frame_rect();
+        const target = {x, y};
+        // Drop our own grab before Mutter starts its move grab: dismissing it
+        // afterwards can replay the initiating motion with the old pointer
+        // coordinates on older Mutter releases.
+        this.endDrag();
+        let started = false;
+        try {
+            started = beginGrabOp(this._win, Meta.GrabOp.MOVING, event, target);
+        } catch (e) {
+            debugLog(`[window-tweaks] native move failed: ${e}`);
+        }
+        if (started) {
+            debugLog(`[window-tweaks] handoff ${this._win.get_id()} ` +
+                `${moved.x},${moved.y}`);
+        } else {
+            debugLog(`[window-tweaks] native move refused ` +
+                `${this._win.get_id()}`);
+        }
+        return true;
+    }
+
+    /**
+     * A reserved bar is above the client rect, where Mutter clamps the anchor
+     * to the first client pixel. Warp the pointer there and give Mutter a
+     * hint one pixel higher: the negative relative anchor clamps to zero, so
+     * the grab tracks the pointer exactly, and the one-pixel difference makes
+     * the release pass through Mutter's tile check even when the drag had a
+     * single motion.
+     *
+     * The warp runs on the input thread, while a release already queued
+     * behind the same motion event carries the pre-warp pointer position.
+     * Give the warp time to land before handing over; if the button was
+     * released first, the controller keeps the drag and ends it itself.
+     */
+    _beginPendingHandoff(x, y, moved, prepared) {
+        const targetY = Math.round(moved.y);
+        this._handoff = {
+            targetX: Math.round(x),
+            targetY,
+            hint: {x: Math.round(x), y: targetY - 1},
+            pointer: {x, y},
+            prepared,
+            start: Date.now(),
+        };
+        this._warpPointer(this._handoff.targetX, targetY);
+        this._handoffTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            HANDOFF_POLL_MS, () => this._pollHandoff());
+    }
+
+    _updatePendingHandoff(x, y, dx, dy) {
+        const drag = this._drag;
+        const handoff = this._handoff;
+        const tx = Math.round(x);
+        const ty = Math.round(y);
+        if (tx === handoff.targetX && ty === handoff.targetY) {
+            this._finishHandoff();
+            return true;
+        }
+        // The warp has not settled yet and the user kept moving: track the
+        // newer pointer position and warp again.
+        this._moveFrame(Math.round(drag.winX + dx),
+            Math.round(drag.winY + dy));
+        const moved = this._win.get_frame_rect();
+        handoff.targetX = tx;
+        handoff.targetY = Math.round(moved.y);
+        handoff.hint = {x: tx, y: handoff.targetY - 1};
+        handoff.pointer = {x, y};
+        this._warpPointer(handoff.targetX, handoff.targetY);
+        return true;
+    }
+
+    _pollHandoff() {
+        const handoff = this._handoff;
+        if (!handoff || !this._drag) {
+            this._handoffTimer = 0;
+            return GLib.SOURCE_REMOVE;
+        }
+        const [px, py, mods] = global.get_pointer();
+        const atTarget = Math.round(px) === handoff.targetX &&
+            Math.round(py) === handoff.targetY;
+        const pressed = Boolean(mods & Clutter.ModifierType.BUTTON1_MASK);
+        if (atTarget && pressed) {
+            this._handoffTimer = 0;
+            this._finishHandoff();
+            return GLib.SOURCE_REMOVE;
+        }
+        if (!pressed) {
+            // The release is queued behind the warp with the old pointer
+            // position; let our own grab consume it and keep the frame where
+            // the drag put it.
+            this._handoff = null;
+            this._handoffTimer = 0;
+            return GLib.SOURCE_REMOVE;
+        }
+        if (Date.now() - handoff.start >= HANDOFF_TIMEOUT_MS) {
+            // The warp did not land; stay on our own drag and retry on the
+            // next motion.
+            this._handoff = null;
+            this._handoffTimer = 0;
+            return GLib.SOURCE_REMOVE;
+        }
+        return GLib.SOURCE_CONTINUE;
+    }
+
+    _finishHandoff() {
+        const handoff = this._handoff;
+        if (!handoff)
+            return;
+        const winId = this._win.get_id();
+        const moved = this._win.get_frame_rect();
+        this._handoff = null;
+        this.endDrag();
+        let started = false;
+        try {
+            started = beginPreparedGrabOp(this._win, Meta.GrabOp.MOVING,
+                handoff.prepared, handoff.hint);
+        } catch (e) {
+            debugLog(`[window-tweaks] native move failed: ${e}`);
+        }
+        if (started) {
+            debugLog(`[window-tweaks] handoff ${winId} ` +
+                `${moved.x},${moved.y}`);
+        } else {
+            debugLog(`[window-tweaks] native move refused ${winId}`);
+            this._warpPointer(handoff.pointer.x, handoff.pointer.y);
+        }
     }
 
     _onMotion(event) {
         if (!this._drag || this._isDestroyed())
             return Clutter.EVENT_PROPAGATE;
         const [x, y] = event.get_coords();
-        if (this._drag.quarterTiled && !this._restoreQuarterDrag(x, y))
+        const dx = x - this._drag.x;
+        const dy = y - this._drag.y;
+        if (this._tryNativeMove(event, x, y, dx, dy))
             return Clutter.EVENT_STOP;
-        let winX = Math.round(this._drag.winX + x - this._drag.x);
-        let winY = Math.round(this._drag.winY + y - this._drag.y);
+        let winX = Math.round(this._drag.winX + dx);
+        let winY = Math.round(this._drag.winY + dy);
 
         // Keep the grab area reachable: at least 120 px of the window and its
         // top strip stay on the monitor under the pointer.
@@ -258,121 +412,29 @@ export class DragController {
                 `y ${oldY} -> ${winY} drag`);
         }
         this._moveFrame(winX, winY);
-
-        // Snapping a window that is fullscreen into its own rect would fight
-        // the window rect every pointer motion, so it stays a plain move.
-        this._snap = this._isWindowFullActive() ? null
-            : this._snapTarget(x, y);
-        if (this._snap) {
-            this._preview.set_position(this._snap.rect.x, this._snap.rect.y);
-            this._preview.set_size(this._snap.rect.width,
-                this._snap.rect.height);
-            this._preview.visible = true;
-        } else {
-            this._preview.visible = false;
-        }
         return Clutter.EVENT_STOP;
     }
 
-    /**
-     * A quarter-tiled window has no Mutter tile flag to clear, so dragging its
-     * titlebar restores the last normal size and keeps the pointer on the bar.
-     * The restored window is moved under the pointer on the first motion.
-     */
-    _restoreQuarterDrag(x, y) {
-        const drag = this._drag;
-        const target = this._getRestoreRect();
-        if (!target)
-            return false;
-        const area = this._workArea(this._monitorAt(x, y) ?? this._monitor());
-        const height = this._getHeight();
-        const width = Math.max(1, Math.round(target.width));
-        const winHeight = Math.max(1, Math.round(target.height));
-        const oldWidth = Math.max(1, drag.winW);
-        const ratio = Math.min(Math.max((drag.x - drag.winX) / oldWidth, 0), 1);
-        let winX = Math.round(x - ratio * width);
-        const barTop = Math.round(y - drag.barLocalY);
-        const noStrip = drag.compact || drag.immersive;
-        let winY = noStrip ? barTop : barTop + height;
-        if (area) {
-            const keepVisible = Math.min(120, width);
-            winX = Math.min(Math.max(winX, area.x - width + keepVisible),
-                area.x + area.width - keepVisible);
-            const minY = area.y + (noStrip ? 0 : height);
-            winY = Math.min(Math.max(winY, minY),
-                area.y + area.height - height * 2);
-        }
-        drag.quarterTiled = false;
-        drag.x = x;
-        drag.y = y;
-        drag.winX = winX;
-        drag.winY = winY;
-        drag.winW = width;
-        drag.overlay = false;
-        if (!noStrip)
-            this._markReserved();
-        this._resizeFrame(winX, winY, width, winHeight);
-        return true;
-    }
-
-    _snapTarget(x, y) {
-        const monitor = this._monitorAt(x, y);
-        if (monitor === null)
-            return null;
-        const area = this._workArea(monitor);
-        if (!area)
-            return null;
-        const threshold = Math.round(SNAP_THRESHOLD * this._getScale());
-        const nearLeft = x <= area.x + threshold;
-        const nearRight = x >= area.x + area.width - threshold;
-        const nearTop = y <= area.y + threshold;
-        if (!nearLeft && !nearRight && !nearTop)
-            return null;
-
-        const halfWidth = Math.round(area.width / 2);
-        const halfHeight = Math.round(area.height / 2);
-        if (nearTop && !nearLeft && !nearRight)
-            return {kind: 'maximize', rect: area};
-        if (nearTop && nearLeft)
-            return {kind: 'top-left', rect: {x: area.x, y: area.y,
-                width: halfWidth, height: halfHeight}};
-        if (nearTop && nearRight)
-            return {kind: 'top-right', rect: {x: area.x + halfWidth, y: area.y,
-                width: halfWidth, height: halfHeight}};
-        if (nearLeft)
-            return {kind: 'left', rect: {x: area.x, y: area.y,
-                width: halfWidth, height: area.height}};
-        return {kind: 'right', rect: {x: area.x + halfWidth, y: area.y,
-            width: halfWidth, height: area.height}};
-    }
-
-    /** Finish the current drag, applying a pending snap and releasing input. */
+    /** Finish the current drag and release input. */
     endDrag() {
-        if (this._snap) {
-            const {kind, rect} = this._snap;
-            if (kind === 'maximize') {
-                maximizeWindow(this._win);
-            } else {
-                this._resizeFrame(rect.x, rect.y, rect.width, rect.height);
-            }
-            debugLog(`[window-tweaks] snap ${kind} ` +
-                `${rect.x},${rect.y} ${rect.width}x${rect.height}`);
-            this._snap = null;
+        if (this._handoffTimer) {
+            GLib.source_remove(this._handoffTimer);
+            this._handoffTimer = 0;
         }
-        if (this._preview)
-            this._preview.visible = false;
-        const dragBox = this._getView()?.dragBox;
+        this._handoff = null;
+        const dragActor = this._dragActor;
         if (this._motionId) {
-            dragBox?.disconnect(this._motionId);
+            dragActor?.disconnect(this._motionId);
             this._motionId = 0;
         }
         if (this._releaseId) {
-            dragBox?.disconnect(this._releaseId);
+            dragActor?.disconnect(this._releaseId);
             this._releaseId = 0;
         }
         this._grab?.dismiss();
         this._grab = null;
         this._drag = null;
+        this._dragActor = null;
     }
 
     toggleMaximize() {
@@ -386,14 +448,9 @@ export class DragController {
             maximizeWindow(this._win);
     }
 
-    /** Release input and destroy the snap preview actor. */
+    /** Release input and forget the double-click state. */
     destroy() {
         this.endDrag();
-        if (this._preview) {
-            this._preview.destroy();
-            this._preview = null;
-        }
-        this._snap = null;
         this._lastPress = null;
     }
 }

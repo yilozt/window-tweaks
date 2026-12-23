@@ -338,7 +338,8 @@ export class ColorSampler {
                 `transitions=${sample.transitions ?? '?'} ` +
                 `motion=${verdict.motion.toFixed(2)} ` +
                 `alpha=${Number(sample.alpha ?? 1).toFixed(2)} ` +
-                `strip=${strip}${partitionLog}`);
+                `strip=${strip}` +
+                `${fromDamage ? ' source=damage' : ''}${partitionLog}`);
         }
         this._onPalette(contentColors, changed);
         this._scheduleNextSample(this._nextSampleDelay());

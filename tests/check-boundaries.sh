@@ -14,7 +14,8 @@
 #   - the shared decoration surface stays below frame and feature layers so
 #     it cannot introduce an import cycle;
 #   - view helpers expose stable accessors instead of leaking private fields;
-#   - compat modules stay below business layers and never import behavior/.
+#   - compat modules stay below business layers and never import behavior/;
+#   - frame/ support modules never import frame.js, tracker or features.
 #
 # Usage: tests/check-boundaries.sh
 # Exit status: 0 all checks pass, 1 one or more checks failed, 2 bad usage.
@@ -233,8 +234,22 @@ for path in sorted((root / 'extension/lib').rglob('*.js')):
         if legacy_context_re.search(line):
             fail(f'{rel(path)}:{lineno} bypasses TrackerContext queries/services')
 
-# 9. The shared decoration surface is a chrome-layer module: it must not
-#    import the frame or feature layers that consume it.
+# 9. Frame support modules stay below Frame and features so they cannot
+#    introduce import cycles or a second orchestration layer.
+frame_dir = (root / 'extension/lib/frame').resolve()
+frame_upper = (
+    (root / 'extension/lib/frame.js').resolve(),
+    (root / 'extension/lib/tracker.js').resolve(),
+)
+for path in sorted(frame_dir.glob('*.js')):
+    for target in local_imports(path):
+        resolved = target.resolve()
+        if resolved in frame_upper or \
+                (root / 'extension/lib/features') in resolved.parents:
+            fail(f'{rel(path)} frame helper imports upper layer {rel(target)}')
+
+# 10. The shared decoration surface is a chrome-layer module: it must not
+#     import the frame or feature layers that consume it.
 surface = root / 'extension/lib/chrome/decorationSurface.js'
 if surface.exists():
     forbidden = (
@@ -246,7 +261,7 @@ if surface.exists():
                 (root / 'extension/lib/features') in target.parents:
             fail(f'{rel(surface)} imports upper layer {rel(target)}')
 
-# 10. View/widget internals stay behind public accessors.
+# 11. View/widget internals stay behind public accessors.
 view_private_re = re.compile(
     r'\b(?:view|button|child|icon)\._'
     r'(?:destroyed|control|decorationSide|hover|active|backdrop|maximized)\b')

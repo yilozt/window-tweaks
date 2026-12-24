@@ -1,0 +1,238 @@
+// Window/frame state synchronization for one Frame.
+//
+// FrameSyncPass owns the steady-state sync signature, visibility cache and
+// overlay-titlebar state. It reads window, overview and geometry state, then
+// applies visibility, square/tile style, resize handles and hover polling to
+// the frame's actors through the public Frame facade.
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import {debugLog} from '../infra/log.js';
+import {isWindowMaximized} from '../compat/window.js';
+import {stateKey} from '../core/stateKey.js';
+
+export class FrameSyncPass {
+    constructor(frame) {
+        this._frame = frame;
+        this._syncSignature = null;
+        this._overlayTitlebar = false;
+        this._visible = false;
+        this._overviewActive = false;
+    }
+
+    reset() {
+        this._syncSignature = null;
+    }
+
+    sync() {
+        const frame = this._frame;
+        if (frame.destroyed || frame.closing)
+            return;
+        const view = frame.view;
+        if (!view)
+            return;
+        if (frame.dormant) {
+            if (view.actor)
+                view.actor.visible = false;
+            frame.surface.setChromeVisible(false);
+            if (view.resizeLayer)
+                view.resizeLayer.visible = false;
+            this._visible = false;
+            return;
+        }
+        frame.geometry.withCache(() => {
+            const signature = this._inputSignature(view);
+            if (signature === this._syncSignature &&
+                frame.layoutPass.hasLayout) {
+                return;
+            }
+            this._syncState(view);
+            this._syncSignature = this._inputSignature(view);
+        });
+    }
+
+    /**
+     * Every input _syncState() and the layout it may run depend on. A steady
+     * frame keeps the same signature, so sync() skips the whole pass instead
+     * of re-reading window state, rebuilding styles or re-running a layout.
+     */
+    _inputSignature(view) {
+        const frame = this._frame;
+        const win = frame.win;
+        const geometry = frame.geometry;
+        const r = geometry.frameRect();
+        const width = Math.max(1, r.width);
+        const height = Math.max(1, r.height);
+        const buffer = geometry.bufferRect();
+        const decision = geometry.decision();
+        const onScreen = Boolean(frame.clientActor?.visible);
+        const visible = !win.minimized &&
+            (!win.is_fullscreen() || frame.fullscreen.enabled) &&
+            !Main.overview.visible && onScreen;
+        const focusWindow = win === global.display.focus_window;
+        return stateKey([
+            frame.layoutPass.inputSignature({rect: r, width, height, buffer,
+                decision}),
+            frame.chromeOnly ? 1 : 0,
+            frame.chromeActive ? 1 : 0,
+            this._visible ? 1 : 0,
+            visible ? 1 : 0,
+            onScreen ? 1 : 0,
+            Main.overview.visible ? 1 : 0,
+            Main.overview.closing ? 1 : 0,
+            win.minimized ? 1 : 0,
+            isWindowMaximized(win) ? 1 : 0,
+            win.is_fullscreen() ? 1 : 0,
+            win.maximized_horizontally ? 1 : 0,
+            win.maximized_vertically ? 1 : 0,
+            frame.fullscreen.enabled ? 1 : 0,
+            win.appears_focused ? 1 : 0,
+            focusWindow ? 1 : 0,
+            this._overlayTitlebar ? 1 : 0,
+            frame.square ? 1 : 0,
+            frame.reserved ? 1 : 0,
+            frame.overlay ? 1 : 0,
+            frame.mutterMove ? 1 : 0,
+            view.actor?.visible ? 1 : 0,
+            view.chrome?.active ? 1 : 0,
+            view.resizeLayer?.visible ? 1 : 0,
+            frame.autoColors ? 1 : 0,
+            frame.showIcon ? 1 : 0,
+            frame.showTitle ? 1 : 0,
+            frame.baseHeight,
+            frame.appearance.settingsRadius,
+            frame.appearance.radii,
+            frame.decorationLayout,
+            frame.mode?.id ?? '',
+            decision.square ? 1 : 0,
+            decision.overlayMode ? 1 : 0,
+            decision.titlebarOverlayActive ? 1 : 0,
+            decision.titlebarHidden ? 1 : 0,
+            decision.halfAnchor ?? '',
+        ]);
+    }
+
+    _syncState(view) {
+        const frame = this._frame;
+        const geometry = frame.geometry;
+        const appearance = frame.appearance;
+        const hover = frame.hoverController;
+        // A CSD mode frame is dormant until its menu entry turns the mode
+        // on: no actor, no effects, no geometry.
+        if (frame.chromeOnly && !frame.chromeActive) {
+            if (view.actor)
+                view.actor.visible = false;
+            frame.surface.setChromeVisible(false);
+            if (view.resizeLayer)
+                view.resizeLayer.visible = false;
+            this._visible = false;
+            hover.closeModeImmediate();
+            hover.closeOverlayBar(true);
+            return;
+        }
+        frame.syncTileRestore();
+        const overlayTitlebar = geometry.titlebarOverlayActive();
+        if (overlayTitlebar !== this._overlayTitlebar) {
+            this._overlayTitlebar = overlayTitlebar;
+            hover.closeOverlayBar(true);
+            hover.closeModeImmediate();
+            appearance.invalidateTitlebar();
+            appearance.invalidateShadow();
+            appearance.applyTitlebar();
+            appearance.applyFrame();
+            frame.restack();
+        }
+        const win = frame.win;
+        // Do not call showing_on_its_workspace(): Mutter asserts when the
+        // window is being unmanaged and its workspace list is already gone.
+        // The client actor is hidden for windows on other workspaces, which
+        // is the same signal without touching that state.
+        const onScreen = frame.clientActor && frame.clientActor.visible;
+        const overviewVisible = Boolean(Main.overview.visible);
+        const overviewActive = overviewVisible ||
+            Boolean(Main.overview.closing);
+        const overviewClosed = this._overviewActive && !overviewActive;
+        this._overviewActive = overviewActive;
+        // A maximized window keeps an overlay strip; the titlebar is never
+        // moved into the top panel.
+        const visible = !win.minimized &&
+            (!win.is_fullscreen() || frame.fullscreen.enabled) &&
+            !overviewVisible && onScreen;
+        // Hidden, minimized and workspace-offscreen windows, and the stale
+        // overview buffers once the overview closes, keep only the buffer
+        // still needed for display.
+        frame.surface.syncBuffers({
+            overviewActive,
+            overviewClosed,
+            visible,
+            minimized: win.minimized,
+        });
+        if (!visible) {
+            hover.closeModeImmediate();
+            hover.closeOverlayBar(true);
+        }
+        if (view.actor.visible !== visible) {
+            debugLog(`[window-tweaks] state ${frame.win.get_id()} ` +
+                `visible=${visible} overview=${Main.overview.visible} ` +
+                `actor=${onScreen} ` +
+                `max=${isWindowMaximized(win)} full=${win.is_fullscreen()} ` +
+                `min=${win.minimized}`);
+        }
+        view.actor.visible = visible;
+        frame.surface.setChromeVisible(visible &&
+            Boolean(view.chrome?.active));
+        const visibilityChanged = visible !== this._visible;
+        this._visible = visible;
+        if (visibilityChanged && !Main.overview.visible)
+            frame.restack();
+        if (view.maximizeButton) {
+            view.maximizeButton.setFallbackIcon(frame.maximizeIcon);
+            view.maximizeButton.setMaximized(isWindowMaximized(win));
+            view.maximizeButton.accessible_name =
+                isWindowMaximized(win) ? 'Restore' : 'Maximize';
+        }
+        // Maximized, fullscreen and natively tiled windows are square, like
+        // libadwaita's maximized window. The frame style follows the change.
+        const wasSquare = frame.square;
+        const square = geometry.squareState();
+        const squareChanged = square !== frame.square;
+        frame.setSquare(square);
+        if (squareChanged)
+            geometry.invalidateDecision();
+        if (geometry.titlebarHidden()) {
+            hover.closeModeImmediate();
+            hover.closeOverlayBar(true);
+        }
+        frame.requestLayout();
+        // The maximize flags can clear a signal before Mutter restores the
+        // normal rect, so do not clamp a window that just left a tiled state.
+        frame.syncReserved({leavingTile: wasSquare && !square});
+        if (squareChanged) {
+            if (!Main.overview.visible)
+                frame.restack();
+            appearance.invalidateTitlebar();
+            appearance.applyTitlebar();
+            appearance.invalidateShadow();
+            appearance.applyFrame();
+        }
+        if (view.resizeLayer) {
+            // A fullscreen window normally has no chrome to resize; in
+            // window-fullscreen mode the frame is a normal window again and
+            // its edge strips must stay usable. Mutter reports a side tile
+            // through the vertical flag only, so it is not maximized here and
+            // keeps its free-edge handle.
+            const resizeVisible = visible &&
+                win === global.display.focus_window &&
+                (frame.windowFullActive() ||
+                    (!isWindowMaximized(win) && !win.is_fullscreen())) &&
+                !Main.overview.visible;
+            view.resizeLayer.visible = resizeVisible;
+        }
+        if (visible)
+            frame.sampler.ensureSample();
+        if (geometry.hoverPollMode() && view.actor.visible)
+            hover.start();
+        else
+            hover.stop();
+    }
+}

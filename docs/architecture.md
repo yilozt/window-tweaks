@@ -67,12 +67,16 @@ disable. The rest of the extension is split into explicit layers:
 - `lib/tracker.js` is the composition root. It owns the window table, tag
   subscription/matching, layout and stacking, settings and per-app rules, and
   registers features.
-- `lib/frame.js` owns one window's frame and coordinates the active
-  `ChromeMode`, `FrameView`, controllers, geometry and window signal handlers.
-  `lib/frame/` holds its supporting pieces: the geometry cache, monitor/work
-  area queries and decision projections (`layout.js`), theme/style state and
-  Stylist application (`appearance.js`), the mode host context
-  (`modeContext.js`), the fullscreen-to-window controller and constraint
+- `lib/frame.js` is the per-window coordinator and public host facade; it
+  composes collaborators, exposes a narrow facade for frame support modules,
+  and owns frame lifecycle. `lib/frame/` holds its focused collaborators:
+  geometry cache and monitor/work-area decisions (`layout.js`), the full
+  layout pass and layout cache (`layoutPass.js`), frame visibility/state sync
+  (`syncPass.js`), theme/style state and Stylist application (`appearance.js`),
+  mode/settings/style-update transitions (`configuration.js`), titlebar
+  content and control arrangement (`titlebar.js`), reserved-strip movement
+  (`reservation.js`), actor-follow constraints (`follow.js`), signal wiring
+  (`bindings.js`), the mode host context (`modeContext.js`), fullscreen
   (`fullscreen.js`) and the overview/workspace clone layers (`layers.js`).
 - `lib/core/` is pure logic shared across the extension without Shell or GI
   dependencies: geometry decisions, the `ChromeMode` contract and policy

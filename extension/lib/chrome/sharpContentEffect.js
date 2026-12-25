@@ -620,6 +620,10 @@ class RoundedContentEffect extends Clutter.Effect {
         this._upload(scratch.pipeline, 'fboMap', map);
         this._upload(scratch.pipeline, 'texelScale', [place.texelScale]);
         buffer.stripIds.clear();
+        // The layer node copies the pipeline, so fill it with opaque content
+        // and apply the actor opacity once when drawing the scratch texture.
+        this._color.init_from_4f(1, 1, 1, 1);
+        scratch.pipeline.set_color(this._color);
         const fill = Clutter.LayerNode.new_to_framebuffer(
             scratch.framebuffer, scratch.pipeline);
         node.add_child(fill);

@@ -9,6 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {debugLog} from '../infra/log.js';
 import {isWindowMaximized} from '../compat/window.js';
+import {damageActor} from '../chrome/redraw.js';
 import {stateKey} from '../core/stateKey.js';
 
 export class FrameSyncPass {
@@ -32,8 +33,10 @@ export class FrameSyncPass {
         if (!view)
             return;
         if (frame.dormant) {
-            if (view.actor)
+            if (view.actor) {
+                damageActor(view.actor);
                 view.actor.visible = false;
+            }
             frame.surface.setChromeVisible(false);
             if (view.resizeLayer)
                 view.resizeLayer.visible = false;
@@ -120,8 +123,10 @@ export class FrameSyncPass {
         // A CSD mode frame is dormant until its menu entry turns the mode
         // on: no actor, no effects, no geometry.
         if (frame.chromeOnly && !frame.chromeActive) {
-            if (view.actor)
+            if (view.actor) {
+                damageActor(view.actor);
                 view.actor.visible = false;
+            }
             frame.surface.setChromeVisible(false);
             if (view.resizeLayer)
                 view.resizeLayer.visible = false;
@@ -171,6 +176,8 @@ export class FrameSyncPass {
             hover.closeModeImmediate();
             hover.closeOverlayBar(true);
         }
+        if (view.actor.visible && !visible)
+            damageActor(view.actor);
         if (view.actor.visible !== visible) {
             debugLog(`[window-tweaks] state ${frame.win.get_id()} ` +
                 `visible=${visible} overview=${Main.overview.visible} ` +

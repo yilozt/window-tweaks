@@ -23,6 +23,7 @@ import {shadowLayers} from '../style/adwaitaSyntax.js';
 
 import {buildChromeStrips} from './chromeStrips.js';
 import {redrawClip} from './paintClip.js';
+import {damageActor} from './redraw.js';
 import {MAX_SHADOW_LAYERS, WINDOW_CHROME_SHADERS}
     from './windowChromeShader.js';
 
@@ -560,6 +561,7 @@ export class WindowChrome {
         const rect = this.frameRect;
         const state = this.state;
         if (!rect || !state) {
+            damageActor(this.actor);
             this.actor.visible = false;
             this.effect.enabled = false;
             return false;
@@ -612,6 +614,8 @@ export class WindowChrome {
     _applyVisibility() {
         const visible = this._visible && Boolean(this.state?.active) &&
             this.effect._strips.length > 0;
+        if (this.actor.visible && !visible)
+            damageActor(this.actor);
         this.actor.visible = visible;
         this.effect.enabled = visible;
     }
@@ -668,6 +672,7 @@ export class WindowChrome {
         if (this.effect)
             this.effect._invalidatePipeline();
         if (this.actor) {
+            damageActor(this.actor);
             if (this.actor._debug?.windowChrome === this)
                 delete this.actor._debug.windowChrome;
             this.actor.destroy();

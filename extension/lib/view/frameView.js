@@ -18,6 +18,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {setActorCursor} from '../behavior/cursor.js';
 import {boxLayout} from '../compat/layout.js';
+import {damageActor} from '../chrome/redraw.js';
 import {WindowChrome} from '../chrome/windowChrome.js';
 import {WindowControl} from './windowControl.js';
 
@@ -504,6 +505,7 @@ export class FrameView {
         this.chrome?.destroy();
         this.chrome = null;
         if (this.actor) {
+            damageActor(this.actor);
             this.actor._debug = null;
             this.actor.destroy();
         }

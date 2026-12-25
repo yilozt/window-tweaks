@@ -68,10 +68,11 @@ disable. The rest of the extension is split into explicit layers:
   subscription/matching, layout and stacking, settings and per-app rules, and
   registers features.
 - `lib/frame.js` is the per-window coordinator and public host facade; it
-  composes collaborators, exposes a narrow facade for frame support modules,
-  and owns frame lifecycle. `lib/frame/` holds its focused collaborators:
-  geometry cache and monitor/work-area decisions (`layout.js`), the full
-  layout pass and layout cache (`layoutPass.js`), frame visibility/state sync
+  composes collaborators, exposes the facade used by frame support modules
+  and features, and owns frame lifecycle. `lib/frame/` holds its focused
+  collaborators: geometry cache and monitor/work-area decisions
+  (`layout.js`), the full layout pass and layout cache (`layoutPass.js`),
+  frame visibility/state sync
   (`syncPass.js`), theme/style state and Stylist application (`appearance.js`),
   mode/settings/style-update transitions (`configuration.js`), titlebar
   content and control arrangement (`titlebar.js`), reserved-strip movement

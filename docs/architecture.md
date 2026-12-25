@@ -100,9 +100,9 @@ disable. The rest of the extension is split into explicit layers:
   `prefs.js` and prefs tests, never by the Shell extension runtime.
 - `lib/compat/` holds only the Shell version/capability table, thin API
   adapters and pure mapping helpers (`version.js`/`runtime.js`, `shell.js`,
-  `window.js`, `layout.js`, `cursor.js`, `theme.js`, native `tags.js`,
-  `render.js` and prefs-only `prefs.js`). Stateful or I/O-heavy fallbacks live
-  outside it: `behavior/legacyCursor.js` (46–49 cursors),
+  `keyboard.js`, `window.js`, `layout.js`, `cursor.js`, `theme.js`, native
+  `tags.js`, `render.js` and prefs-only `prefs.js`). Stateful or I/O-heavy
+  fallbacks live outside it: `behavior/legacyCursor.js` (46–49 cursors),
   `features/proxyTags/` (tag source assembly, native/proxy implementations and
   channel) and `core/tagMatcher.js` (pure frame parser/cache/matcher).
   `tests/check-boundaries.sh` enforces that prefs and pure tests stay off the

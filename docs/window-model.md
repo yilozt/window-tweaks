@@ -52,24 +52,42 @@ Maximized and tiled states deliberately draw no titlebar, so the extension owns
 no drag target there: the frame only reads Mutter's flags and rectangle and
 paints the square, unclipped frame. Restoring or re-tiling is Mutter's own
 saved-rectangle and keybinding path; there is no extension-side tile state or
-invisible strip to hand back.
+invisible strip to hand back. The frame snapshots the normal window size when
+a titlebar press starts a drag, before movement can tile it. Mutter's keyboard
+tile path can leave the saved rectangle unset, so unmaximize sends a 0x0
+configure and clients such as Chromium keep the tiled size; after the
+maximize/tile flags clear, the frame restores the snapshotted size when the
+client is still constrained. Dragging a tiled window out of its slot clears
+the flags under Mutter's move grab, so the repair runs during the grab and the
+normal size is back before the drop.
 
 ## Dragging
 
 A titlebar press starts the frame's own stage grab, which keeps the grabbed
-point on the bar and handles clicks and double-clicks. Once the pointer leaves
-a small radius the window is moved by the drag delta and handed to Mutter's
-move grab: `MetaWindowDrag` then owns the pointer, shows the native tile
-preview, and applies left/right tiling or a top-edge maximize on release. The
-extension keeps no tile state of its own.
+point on the bar and handles clicks and double-clicks. The pointer never
+leaves the titlebar during a reserved-mode drag: the frame moves the window by
+the pointer delta and shows the snap preview itself. On release, a top-edge
+drop maximizes the window, a left/right edge drop replays Mutter's
+`toggle-tiled-left`/`toggle-tiled-right` keybinding through a synthetic
+Clutter virtual-keyboard event, and a plain drop keeps the moved position.
+Mutter's keybinding handler owns the resulting tile mode, constraints and
+saved rectangle; a corner drop lands in the top-edge zone and maximizes. A
+rebound tile shortcut keeps working because the current accelerator is read
+from Meta preferences; when that shortcut is unbound the frame neither
+previews that half nor tiles the drop, leaving the window where it was
+dragged.
 
-A reserved titlebar sits above the client rectangle, where Mutter clamps the
-drag anchor to the first client pixel. For those modes the pointer is warped
-onto the client's top edge and the grab is hinted one pixel above it, so the
-clamped anchor tracks the pointer instead of jumping the window; the bar stays
-attached at that edge for the rest of the drag. A window dragged to the
-work-area top without triggering the maximize zone is clamped back down after
-the grab, so the reserved bar and shadow stay inside the work area.
+Floating titlebars (`sliding`, `capsule`, `hover-transparent` and
+fullscreen-to-window) draw over the client rectangle, so their drags are
+handed to Mutter's move grab once the pointer leaves a small radius:
+`MetaWindowDrag` then owns the pointer, shows the native tile preview, and
+applies left/right tiling or a top-edge maximize on release. Reserved titlebars
+(`always`, `border`) sit above the client rectangle, where Mutter clamps the
+drag anchor to the first client pixel and cannot represent the grabbed titlebar
+point without moving the pointer into the content; those modes stay on the
+frame's own grab. A window dragged to the work-area top without triggering the
+maximize zone is clamped back down, so the reserved bar and shadow stay inside
+the work area.
 
 Double-clicking the titlebar maximizes or restores the window. The compact
 `border` strip and floating hover bars use the same drag and double-click

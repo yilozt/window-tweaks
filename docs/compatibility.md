@@ -15,12 +15,13 @@ otherwise use Shell APIs without version branches.
   numeric segments and builds the frozen capability table. `runtime.js` is the
   only module that reads `resource:///org/gnome/shell/misc/config.js`
   (`PACKAGE_VERSION`).
-- **Thin API adapters**: `shell.js`, `window.js`, `layout.js`, `cursor.js`,
-  `theme.js`, `tags.js`, `render.js` and `prefs.js`. Each selects the API
-  shape for the running Shell; pure mapping/parsing lives in the matching
-  `*Pure.js` modules (`shellPure.js`, `layoutPure.js`, `cursorPure.js`,
-  `renderPure.js`). `prefs.js` has no `runtime.js` or Shell GI import so the
-  preferences process never loads Shell config.
+- **Thin API adapters**: `shell.js`, `keyboard.js`, `window.js`, `layout.js`,
+  `cursor.js`, `theme.js`, `tags.js`, `render.js` and `prefs.js`. Each selects
+  the API shape for the running Shell; pure mapping/parsing lives in the
+  matching `*Pure.js` modules (`shellPure.js`, `keyboardPure.js`,
+  `layoutPure.js`, `cursorPure.js`, `renderPure.js`). `prefs.js` has no
+  `runtime.js` or Shell GI import so the preferences process never loads Shell
+  config.
 - **Moved out of compat**: stateful or I/O-heavy implementations live with
   their owner instead of growing a second business layer in `compat/`:
   - legacy cursor simulation (owner, display cursor, cleanup handlers) is
@@ -77,6 +78,8 @@ feature graph.
 
 - `shell.js` resolves the Clutter backend and Cogl context, the grab pointer
   sprite, and `Meta.Window.begin_grab_op()` argument lists.
+- `keyboard.js` replays a named Mutter keybinding through a Clutter virtual
+  keyboard; `keyboardPure.js` parses its accelerator label into keysym names.
 - `window.js` provides `isWindowMaximized()`, the external-constraint
   capability probe and the optional `Meta.ExternalConstraint` class.
 - `tags.js` exposes whether native tags exist (`supportsNativeWindowTags`) and

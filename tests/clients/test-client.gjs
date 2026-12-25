@@ -39,6 +39,12 @@
 //   SSD_DECORATION_TEST_RECOLOR_FILE=<path>
 //                                  when <path> appears, change window A's
 //                                  background so the client emits damage
+//   SSD_DECORATION_TEST_PARTIAL=1       draw two small colour patches in
+//                                  window A (centre and bottom strip) whose
+//                                  redraws emit partial-window damage
+//   SSD_DECORATION_TEST_PARTIAL_FILE=<path>
+//                                  file text 1 changes the centre patch and 2
+//                                  changes the bottom-strip patch as well
 //   SSD_DECORATION_TEST_DIALOG=1        open a modal transient dialog
 //   SSD_DECORATION_TEST_MENU=1          add a menu button with a popover
 //   SSD_DECORATION_TEST_MENU_OPEN=1     open that popover after 800 ms
@@ -71,7 +77,13 @@ window.c { background: #2b3a2b; }
 `;
 
 const env = name => GLib.getenv(`SSD_DECORATION_TEST_${name}`);
-const live = {windowA: null, dialog: null, menuButton: null, windows: []};
+const live = {
+    windowA: null,
+    dialog: null,
+    menuButton: null,
+    partial: null,
+    windows: [],
+};
 
 function track(win) {
     live.windows.push(win);
@@ -142,6 +154,82 @@ function makeBody(title, hint) {
     return box;
 }
 
+function addPartialPatches(content) {
+    const overlay = new Gtk.Overlay();
+    overlay.set_child(content);
+    const state = {middle: 0, bottom: 0};
+    const middle = new Gtk.DrawingArea();
+    middle.set_content_width(32);
+    middle.set_content_height(32);
+    middle.set_halign(Gtk.Align.CENTER);
+    middle.set_valign(Gtk.Align.CENTER);
+    middle.set_can_target(false);
+    middle.set_draw_func((_area, cr, width, height) => {
+        if (state.middle)
+            cr.setSourceRGB(1, 0, 204 / 255);
+        else
+            cr.setSourceRGB(0, 200 / 255, 1);
+        cr.rectangle(0, 0, width, height);
+        cr.fill();
+    });
+    const bottom = new Gtk.DrawingArea();
+    bottom.set_content_width(32);
+    bottom.set_content_height(12);
+    bottom.set_halign(Gtk.Align.CENTER);
+    bottom.set_valign(Gtk.Align.END);
+    bottom.set_margin_bottom(4);
+    bottom.set_can_target(false);
+    bottom.set_draw_func((_area, cr, width, height) => {
+        if (state.bottom)
+            cr.setSourceRGB(0, 1, 128 / 255);
+        else
+            cr.setSourceRGB(1, 200 / 255, 0);
+        cr.rectangle(0, 0, width, height);
+        cr.fill();
+    });
+    overlay.add_overlay(middle);
+    overlay.add_overlay(bottom);
+    const partial = {middle, bottom, state};
+    const triggerPath = env('PARTIAL_FILE');
+    if (triggerPath) {
+        let lastPhase = -1;
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 50, () => {
+            if (live.partial !== partial)
+                return GLib.SOURCE_REMOVE;
+            let phase = 0;
+            if (GLib.file_test(triggerPath, GLib.FileTest.EXISTS)) {
+                try {
+                    const [ok, bytes] = GLib.file_get_contents(triggerPath);
+                    if (ok) {
+                        const parsed = Number.parseInt(
+                            new TextDecoder().decode(bytes).trim(), 10);
+                        if (Number.isFinite(parsed))
+                            phase = parsed;
+                    }
+                } catch (_e) {
+                    // the file may be being rewritten; keep the last state
+                }
+            }
+            if (phase !== lastPhase) {
+                lastPhase = phase;
+                const middleOn = phase >= 1 ? 1 : 0;
+                if (state.middle !== middleOn) {
+                    state.middle = middleOn;
+                    middle.queue_draw();
+                }
+                const bottomOn = phase >= 2 ? 1 : 0;
+                if (state.bottom !== bottomOn) {
+                    state.bottom = bottomOn;
+                    bottom.queue_draw();
+                }
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+    live.partial = partial;
+    return overlay;
+}
+
 function newWindow(app, title, cssClass, body, hint) {
     let windowTitle = title;
     const name = env('NAME');
@@ -160,7 +248,10 @@ function newWindow(app, title, cssClass, body, hint) {
     const sidebar = env('SIDEBAR');
     if (sidebar && cssClass === 'a')
         win.add_css_class(sidebar === 'rtl' ? 'sidebar-rtl' : 'sidebar');
-    win.set_child(makeBody(body, hint));
+    let content = makeBody(body, hint);
+    if (env('PARTIAL') && cssClass === 'a')
+        content = addPartialPatches(content);
+    win.set_child(content);
     return win;
 }
 

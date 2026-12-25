@@ -79,13 +79,22 @@ the theme defines one. A sampled bar draws no separator.
 Each window gets one non-reactive `WindowChrome` actor behind its chrome. A
 single analytic shader pass evaluates every libadwaita `box-shadow` layer and
 paints the inner theme outline in the same pass. The actor covers the decorated
-rect plus the shadow reach and emits only four non-overlapping ring strips, so
-the window interior is never shaded.
+rect plus the shadow reach and emits only non-overlapping ring strips, so the
+window interior is never shaded. Rounded top and bottom bands are split into
+corner blocks plus a thin straight-edge strip; the corner block keeps the deep
+radius square while the straight span between corners stays only as deep as
+the outline band. Square windows keep four strips.
 
 There are no per-layer shadow actors, shadow textures or offscreen buffers.
-Transparent layers are dropped, and the shader supports the theme's shadow
-layer count through uniform slots. Tiled and edge-aligned windows use flat
-edges where appropriate.
+A shared 9-slice shadow texture would need density-specific offscreen buffers
+and resampling at fractional scales, so the analytic path stays in one pass for
+every Shell version. Transparent layers are dropped, and the shader supports
+the theme's shadow layer count through uniform slots. Fully interior fragments
+skip shadow evaluation, each layer is skipped outside its blur support box,
+square corners skip the corner integration, and the per-layer blur scale is
+computed once instead of dividing per corner. Strips outside Clutter's redraw
+clip (in Stage coordinates) are not submitted. Tiled
+and edge-aligned windows use flat edges where appropriate.
 
 State and geometry updates compare fields directly instead of serializing
 temporary keys. The effect reuses one preallocated `Clutter.ActorBox` per ring
@@ -96,9 +105,25 @@ well.
 ## Rounded content
 
 A `Clutter.Effect` on the client actor clips the content to the per-corner
-rounded rectangle. It renders through its own buffer at the density the window
-is shown at, so fractional scales do not resample the content at
-`ceil(resource scale)`. Corners are antialiased at that density. The top
+rounded rectangle. Every paint partitions the actor on the paint target's
+pixel grid: cached top/bottom corner strips carry the antialiased mask, and
+the straight middle is painted directly from the client through a ClipNode.
+Pixel-aligned windows need only those two strips; fractional, subpixel and
+transformed paints add left/right edge strips so vertical edges stay
+antialiased without falling back to a full-window buffer. That edge-strip
+partition applies only when the mask has a fully opaque interior; windows
+with no fully opaque interior (very small or short rounded windows, such as
+an 8x8 window with radius 4) still use a single full-actor offscreen strip.
+The strip ring is cached in one offscreen place buffer per density, with
+per-strip validity. Only strips touched by the redraw clip, in Stage
+coordinates, are refreshed: a clipped pass renders the actor once into the
+buffer for just those strips, then all strips are drawn as texture
+sub-rectangles from that buffer. A full redraw renders the actor once into
+the buffer. A redraw clip wholly inside the mask's fully opaque interior is
+painted directly from the client at any scale, so local damage skips the
+offscreen buffer and edge work without touching a rounded edge.
+Corners are antialiased at the paint density; a density increase allocates its
+buffer on the same paint instead of asking for an extra repaint. The top
 corners stay square while a reserved titlebar sits above them; compact modes
 round all four corners.
 

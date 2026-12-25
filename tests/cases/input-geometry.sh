@@ -28,6 +28,12 @@ export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 
 fixture_init ssd-input
 fixture_prepare_theme_shell
+# Two small client patches whose redraws damage only their own bounds: the
+# centre one exercises the direct middle path, the bottom one the cached
+# rounded-corner strip.
+export SSD_DECORATION_TEST_PARTIAL=1
+export SSD_DECORATION_TEST_PARTIAL_FILE=$STATE/partial-phase
+rm -f "$STATE/partial-phase"
 fixture_launch_main_probe
 fixture_wait_main_ready
 THEME_BAR=$(field 'next((f.get("titlebar_height") for f in d.get("frames", []) if f.get("title") == "probe-default"), 0)')
@@ -224,7 +230,85 @@ check 'the frame stays visible after restore' \
 
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+RESTORED_W=$(field 'd["windows"][0]["frame_rect"]["width"]')
+RESTORED_H=$(field 'd["windows"][0]["frame_rect"]["height"]')
 call "$HOOK.CaptureStage" "$STATE/p0-restored.png"
+
+# After a maximize/restore enable transition the effect rebuilds its buffers;
+# the tiled path must keep masking the rounded corners instead of drawing the
+# square actor clipped only to the window rectangle.
+check 'the restored content fills inside the bottom-left radius' \
+    "$(shot_check pixel "$STATE/p0-restored.png" \
+        $((X + 40)) $((Y + RESTORED_H - 6)) 36 52 71 6 &&
+        echo 1 || echo 0)" \
+    "pixel=$((X + 40)),$((Y + RESTORED_H - 6))"
+check 'the restored content fills inside the bottom-right radius' \
+    "$(shot_check pixel "$STATE/p0-restored.png" \
+        $((X + RESTORED_W - 40)) $((Y + RESTORED_H - 6)) 36 52 71 6 &&
+        echo 1 || echo 0)" \
+    "pixel=$((X + RESTORED_W - 40)),$((Y + RESTORED_H - 6))"
+for POINT in "$((X + 1)) $((Y + RESTORED_H - 1))" \
+    "$((X + 3)) $((Y + RESTORED_H - 3))" \
+    "$((X + RESTORED_W - 1)) $((Y + RESTORED_H - 1))" \
+    "$((X + RESTORED_W - 3)) $((Y + RESTORED_H - 3))"; do
+    set -- $POINT
+    check "the restored bottom corner $1,$2 keeps no content" \
+        "$(shot_check avoid "$STATE/p0-restored.png" "$1" "$2" 36 52 71 24 &&
+            echo 1 || echo 0)" "pixel=$1,$2"
+done
+
+echo "== partial damage =="
+PARTIAL_MID_X=$((X + RESTORED_W / 2))
+PARTIAL_MID_Y=$((Y + RESTORED_H / 2))
+PARTIAL_BOT_X=$PARTIAL_MID_X
+PARTIAL_BOT_Y=$((Y + RESTORED_H - 10))
+check 'the centre partial patch starts cyan' \
+    "$(shot_check pixel "$STATE/p0-restored.png" "$PARTIAL_MID_X" "$PARTIAL_MID_Y" \
+        0 200 255 10 && echo 1 || echo 0)" \
+    "pixel=$PARTIAL_MID_X,$PARTIAL_MID_Y"
+check 'the bottom-strip partial patch starts amber' \
+    "$(shot_check pixel "$STATE/p0-restored.png" "$PARTIAL_BOT_X" "$PARTIAL_BOT_Y" \
+        255 200 0 10 && echo 1 || echo 0)" \
+    "pixel=$PARTIAL_BOT_X,$PARTIAL_BOT_Y"
+
+# Damage only the centre patch: the direct middle repaints while the cached
+# bottom corner strip stays as it was.
+printf '1\n' > "$STATE/partial-phase"
+sleep 0.5
+call "$HOOK.CaptureStage" "$STATE/partial-middle.png"
+check 'partial middle damage repaints the centre patch' \
+    "$(shot_check pixel "$STATE/partial-middle.png" \
+        "$PARTIAL_MID_X" "$PARTIAL_MID_Y" 255 0 204 10 &&
+        echo 1 || echo 0)" "pixel=$PARTIAL_MID_X,$PARTIAL_MID_Y"
+check 'partial middle damage keeps the cached bottom strip' \
+    "$(shot_check pixel "$STATE/partial-middle.png" \
+        "$PARTIAL_BOT_X" "$PARTIAL_BOT_Y" 255 200 0 10 &&
+        echo 1 || echo 0)" "pixel=$PARTIAL_BOT_X,$PARTIAL_BOT_Y"
+check 'partial middle damage keeps the corner masked' \
+    "$(shot_check avoid "$STATE/partial-middle.png" \
+        $((X + RESTORED_W - 1)) $((Y + RESTORED_H - 1)) 36 52 71 24 &&
+        echo 1 || echo 0)" \
+    "pixel=$((X + RESTORED_W - 1)),$((Y + RESTORED_H - 1))"
+
+# Damage only the bottom strip patch: the strip tile is refreshed while the
+# middle patch and the rounded corner mask stay intact.
+printf '2\n' > "$STATE/partial-phase"
+sleep 0.5
+call "$HOOK.CaptureStage" "$STATE/partial-bottom.png"
+check 'partial bottom damage repaints the strip patch' \
+    "$(shot_check pixel "$STATE/partial-bottom.png" \
+        "$PARTIAL_BOT_X" "$PARTIAL_BOT_Y" 0 255 128 10 &&
+        echo 1 || echo 0)" "pixel=$PARTIAL_BOT_X,$PARTIAL_BOT_Y"
+check 'partial bottom damage keeps the centre patch' \
+    "$(shot_check pixel "$STATE/partial-bottom.png" \
+        "$PARTIAL_MID_X" "$PARTIAL_MID_Y" 255 0 204 10 &&
+        echo 1 || echo 0)" "pixel=$PARTIAL_MID_X,$PARTIAL_MID_Y"
+check 'partial bottom damage keeps the corner masked' \
+    "$(shot_check avoid "$STATE/partial-bottom.png" \
+        $((X + RESTORED_W - 1)) $((Y + RESTORED_H - 1)) 36 52 71 24 &&
+        echo 1 || echo 0)" \
+    "pixel=$((X + RESTORED_W - 1)),$((Y + RESTORED_H - 1))"
+unset SSD_DECORATION_TEST_PARTIAL SSD_DECORATION_TEST_PARTIAL_FILE
 
 echo "== half-maximized (one axis) window =="
 MARK=$(wc -l < "$LOG")
@@ -796,7 +880,10 @@ check 'the CSD content stays inside its radius' \
 # of the frame edge, and its square shadow would leave a dark block there.
 for POINT in "$((CSD_X + CSD_W - 1)) $((CSD_Y + CSD_H - 1))" \
     "$((CSD_X + CSD_W - 1)) $((CSD_Y + CSD_H - 3))" \
-    "$((CSD_X + CSD_W - 3)) $((CSD_Y + CSD_H - 1))"; do
+    "$((CSD_X + CSD_W - 3)) $((CSD_Y + CSD_H - 1))" \
+    "$((CSD_X)) $((CSD_Y + CSD_H - 1))" \
+    "$((CSD_X)) $((CSD_Y + CSD_H - 3))" \
+    "$((CSD_X + 2)) $((CSD_Y + CSD_H - 1))"; do
     set -- $POINT
     check "the CSD corner $1,$2 keeps no content" \
         "$(shot_check avoid "$STATE/csd-square.png" "$1" "$2" 58 43 69 24 &&
@@ -808,11 +895,15 @@ done
 # The corner square outside the rounded curve must be covered by the chrome
 # shadow, not left as bare background (the ring strips used to stop at the
 # outline band, leaving a rectangular cutout there).
-CORNER_X=$((CSD_X + 3))
 CORNER_Y=$((CSD_Y + CSD_H - 3))
-check 'the CSD shadow fills the rounded corner square' \
-    "$(shot_check avoid "$STATE/csd-square.png" "$CORNER_X" "$CORNER_Y" \
-        255 255 255 6 && echo 1 || echo 0)" "pixel=$CORNER_X,$CORNER_Y"
+CORNER_LEFT_X=$((CSD_X + 3))
+check 'the CSD shadow fills the bottom-left rounded corner square' \
+    "$(shot_check avoid "$STATE/csd-square.png" "$CORNER_LEFT_X" "$CORNER_Y" \
+        255 255 255 6 && echo 1 || echo 0)" "pixel=$CORNER_LEFT_X,$CORNER_Y"
+CORNER_RIGHT_X=$((CSD_X + CSD_W - 3))
+check 'the CSD shadow fills the bottom-right rounded corner square' \
+    "$(shot_check avoid "$STATE/csd-square.png" "$CORNER_RIGHT_X" "$CORNER_Y" \
+        255 255 255 6 && echo 1 || echo 0)" "pixel=$CORNER_RIGHT_X,$CORNER_Y"
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SwitchWorkspace" 1 true
 sleep 0.9

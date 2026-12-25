@@ -29,6 +29,14 @@ import {
     normalizeCursorKey,
 } from '../extension/lib/compat/cursorPure.js';
 import {mapBoxLayoutProps} from '../extension/lib/compat/layoutPure.js';
+import {buildChromeStrips}
+    from '../extension/lib/chrome/chromeStrips.js';
+import {
+    contentInterior,
+    contentOutsideRects,
+    contentStripLayout,
+    stripRefreshPlan,
+} from '../extension/lib/chrome/contentInterior.js';
 import {parseAccelerator} from '../extension/lib/compat/keyboardPure.js';
 import {DECORATION_SHADER} from '../extension/lib/chrome/decorationShader.js';
 import {
@@ -329,6 +337,474 @@ float helper(vec2 p) {
         checkShaderSource(`window chrome shader[${count}]`,
             WINDOW_CHROME_SHADERS[count], expected);
     }
+}
+
+// Window chrome ring strips: split top/bottom bands still cover every
+// shadow/outline fragment exactly once and skip the straight-edge interior.
+{
+    const rectArea = r => (r[2] - r[0]) * (r[3] - r[1]);
+    const overlaps = (a, b) => Math.min(a[2], b[2]) > Math.max(a[0], b[0]) &&
+        Math.min(a[3], b[3]) > Math.max(a[1], b[1]);
+    const covered = (rects, x, y) => rects.some(r =>
+        x >= r[0] && x < r[2] && y >= r[1] && y < r[3]);
+    const clampRadii = (width, height, pads, radii) => {
+        const limit = Math.max(0, Math.min(width - pads.left - pads.right,
+            height - pads.top - pads.bottom)) / 2;
+        return radii.map(value => Math.min(Math.max(value ?? 0, 0), limit));
+    };
+    const oldStrips = (width, height, pads, radii, outlineWidth) => {
+        const outline = Math.ceil(outlineWidth) + 1;
+        const clamped = clampRadii(width, height, pads, radii);
+        const topInside = Math.max(outline, clamped[0], clamped[1]);
+        const bottomInside = Math.max(outline, clamped[2], clamped[3]);
+        const topH = Math.min(height, pads.top + topInside);
+        const bottomH = Math.min(height - topH,
+            pads.bottom + bottomInside);
+        const middleTop = topH;
+        const middleBottom = height - bottomH;
+        const middleHeight = middleBottom - middleTop;
+        const leftW = Math.min(width, pads.left + outline);
+        const rightW = Math.min(width - leftW, pads.right + outline);
+        const rects = [];
+        if (topH > 0)
+            rects.push([0, 0, width, topH]);
+        if (bottomH > 0)
+            rects.push([0, height - bottomH, width, height]);
+        if (middleHeight > 0 && leftW > 0)
+            rects.push([0, middleTop, leftW, middleBottom]);
+        if (middleHeight > 0 && rightW > 0)
+            rects.push([width - rightW, middleTop, width, middleBottom]);
+        return {rects, topH, bottomH, outline};
+    };
+    const validate = (label, width, height, pads, radii, outlineWidth,
+        {grid = false, mergeSquare = false} = {}) => {
+        const rects = buildChromeStrips(width, height, pads, radii,
+            outlineWidth);
+        const old = oldStrips(width, height, pads, radii, outlineWidth);
+        assert(rects.length > 0, `${label} has strips`);
+        for (const rect of rects) {
+            assert(rect.length === 4 &&
+                rect.every(Number.isFinite), `${label} finite rect`);
+            assert(rect[0] >= 0 && rect[1] >= 0 &&
+                rect[2] <= width && rect[3] <= height &&
+                rect[2] > rect[0] && rect[3] > rect[1],
+            `${label} rect inside actor`);
+        }
+        for (let i = 0; i < rects.length; i++) {
+            for (let j = i + 1; j < rects.length; j++) {
+                assert(!overlaps(rects[i], rects[j]),
+                    `${label} strips do not overlap`);
+            }
+        }
+        const newArea = rects.reduce((sum, r) => sum + rectArea(r), 0);
+        const oldArea = old.rects.reduce((sum, r) => sum + rectArea(r), 0);
+        assert(newArea <= oldArea, `${label} does not add area`);
+        if (mergeSquare)
+            check(rects.length, 4, `${label} square keeps four strips`);
+        const outline = Math.ceil(outlineWidth) + 1;
+        const winW = width - pads.left - pads.right;
+        const winH = height - pads.top - pads.bottom;
+        const clamped = clampRadii(width, height, pads, radii);
+        if (grid) {
+            if (width >= 120 && !mergeSquare)
+                assert(newArea < oldArea,
+                    `${label} trims straight interior`);
+            for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
+                    let count = 0;
+                    for (const r of rects) {
+                        if (x >= r[0] && x < r[2] &&
+                            y >= r[1] && y < r[3])
+                            count++;
+                    }
+                    assert(count <= 1, `${label} single coverage`);
+                    const was = covered(old.rects, x, y);
+                    if (count === 1 && !was)
+                        assert(false, `${label} strip outside old ring`);
+                    if (was && count === 0) {
+                        const localX = x + 0.5 - pads.left;
+                        const localY = y + 0.5 - pads.top;
+                        const topBand = y + 0.5 < old.topH;
+                        const bottomBand =
+                            y + 0.5 > height - old.bottomH;
+                        if (topBand) {
+                            assert(localY > outline &&
+                                localX >= Math.max(outline, clamped[0]) &&
+                                localX <= winW -
+                                    Math.max(outline, clamped[1]),
+                            `${label} top trim only interior`);
+                        } else if (bottomBand) {
+                            assert(localY < winH - outline &&
+                                localX >= Math.max(outline, clamped[3]) &&
+                                localX <= winW -
+                                    Math.max(outline, clamped[2]),
+                            `${label} bottom trim only interior`);
+                        } else {
+                            assert(false,
+                                `${label} side strip lost a fragment`);
+                        }
+                    }
+                }
+            }
+        }
+        return {rects, old, newArea, oldArea};
+    };
+
+    const pads = {left: 25, right: 25, top: 25, bottom: 25};
+    const rounded = validate('rounded chrome', 800, 600, pads,
+        [16, 16, 16, 16], 2);
+    check(rounded.rects.length, 8, 'rounded chrome splits top and bottom');
+    assert(rounded.newArea < rounded.oldArea * 0.85,
+        'rounded chrome trims a measurable share of fragments');
+    assert(covered(rounded.rects, 1, 1), 'top-left outer shadow kept');
+    assert(covered(rounded.rects, 798, 598),
+        'bottom-right outer shadow kept');
+    assert(covered(rounded.rects, 26, 26),
+        'top-left rounded corner square kept');
+    assert(covered(rounded.rects, 26, 300),
+        'left outline band kept');
+    assert(covered(rounded.rects, 400, 26),
+        'top outline band kept');
+    assert(covered(rounded.rects, 400, 574),
+        'bottom outline band kept');
+    assert(!covered(rounded.rects, 400, 32),
+        'straight top interior beyond outline is skipped');
+    assert(!covered(rounded.rects, 400, 567),
+        'straight bottom interior beyond outline is skipped');
+
+    validate('large corner radii', 160, 120,
+        {left: 20, right: 18, top: 24, bottom: 22}, [26, 20, 18, 26], 3,
+        {grid: true});
+    validate('asymmetric radii', 120, 90,
+        {left: 12, right: 16, top: 10, bottom: 14}, [4, 18, 0, 14], 2,
+        {grid: true});
+    validate('small clamped window', 40, 30,
+        {left: 10, right: 10, top: 10, bottom: 10}, [16, 16, 16, 16], 2,
+        {grid: true});
+    validate('outline wider than radius', 120, 90,
+        {left: 8, right: 8, top: 8, bottom: 8}, [2, 2, 2, 2], 4,
+        {grid: true, mergeSquare: true});
+    validate('square chrome', 120, 90,
+        {left: 8, right: 8, top: 8, bottom: 8}, [0, 0, 0, 0], 2,
+        {mergeSquare: true});
+    const noOutline = buildChromeStrips(40, 30,
+        {left: 0, right: 0, top: 0, bottom: 0}, [0, 0, 0, 0], 0);
+    assert(noOutline.length > 0, 'outline band still emits strips');
+
+    // Short windows clamp the corner radii to half the window extent, so the
+    // top corner square cannot consume the bottom outline band.
+    const shortWidth = 80;
+    const shortHeight = 13;
+    const shortOutlineWidth = 2;
+    const shortPads = {left: 0, right: 0, top: 0, bottom: 0};
+    const shortRects = buildChromeStrips(shortWidth, shortHeight, shortPads,
+        [12, 12, 12, 12], shortOutlineWidth);
+    assert(shortRects.length > 0, 'short window has chrome strips');
+    const shortOutline = Math.ceil(shortOutlineWidth) + 1;
+    for (const rect of shortRects) {
+        assert(rect.length === 4 && rect.every(Number.isFinite) &&
+            rect[0] >= 0 && rect[1] >= 0 &&
+            rect[2] <= shortWidth && rect[3] <= shortHeight &&
+            rect[2] > rect[0] && rect[3] > rect[1],
+        'short window strip inside actor');
+    }
+    for (let i = 0; i < shortRects.length; i++) {
+        for (let j = i + 1; j < shortRects.length; j++) {
+            assert(!overlaps(shortRects[i], shortRects[j]),
+                'short window strips do not overlap');
+        }
+    }
+    for (let y = 0; y < shortHeight; y++) {
+        for (let x = 0; x < shortWidth; x++) {
+            const onOutline = x < shortOutline ||
+                x >= shortWidth - shortOutline ||
+                y < shortOutline ||
+                y >= shortHeight - shortOutline;
+            if (onOutline)
+                assert(covered(shortRects, x, y),
+                    `short window outline covered at ${x},${y}`);
+        }
+    }
+    const shortLimit = shortHeight / 2;
+    assert(shortRects.some(rect => rect[1] === 0),
+        'short window keeps the top band');
+    assert(shortRects.some(rect => rect[3] === shortHeight),
+        'short window keeps the bottom band');
+    for (const rect of shortRects) {
+        if (rect[1] === 0)
+            assert(rect[3] <= shortLimit,
+                'short window top band cannot consume the actor height');
+        if (rect[3] === shortHeight)
+            assert(rect[1] >= shortLimit,
+                'short window bottom band cannot consume the actor height');
+    }
+    assert(!covered(shortRects, 40, 6),
+        'short window leaves its straight interior unshaded');
+}
+
+// Rounded content interior: local damage inside the fully opaque rectangle
+// bypasses the mask, while the exterior cover rejects clips that touch a
+// rounded edge or corner at integer and fractional scales.
+{
+    const interior = contentInterior(0, 0, 640, 400, [0, 0, 12, 12], 1);
+    checkArray([interior.x1, interior.y1, interior.x2, interior.y2],
+        [14, 2, 626, 386], 'content interior trims radius and antialias');
+    const fractional = contentInterior(0, 0, 640, 400, [0, 0, 12, 12],
+        0.95);
+    checkArray([fractional.x1, fractional.y1, fractional.x2,
+        fractional.y2], [14, 2, 626, 386],
+    'content interior uses ceil(0.5/scale) margin');
+    const coarse = contentInterior(0, 0, 640, 400, [0, 0, 12, 12], 0.1);
+    check(coarse.x1, 18, 'low texel scale widens the interior margin');
+    const asym = contentInterior(5, 7, 200, 120, [4, 18, 0, 14], 1);
+    checkArray([asym.x1, asym.y1, asym.x2, asym.y2],
+        [21, 27, 185, 111], 'asymmetric interior uses each side max radius');
+    check(contentInterior(0, 0, 8, 8, [4, 4, 4, 4], 1), null,
+        'tiny rounded window has no interior');
+    check(contentOutsideRects(0, 0, 0, 1, 100, 100,
+        {x1: 0, y1: 0, x2: 1, y2: 1}).length, 0,
+    'invalid scale has no outside cover');
+
+    const rectArea = r => (r[2] - r[0]) * (r[3] - r[1]);
+    const overlaps = (a, b) => Math.min(a[2], b[2]) > Math.max(a[0], b[0]) &&
+        Math.min(a[3], b[3]) > Math.max(a[1], b[1]);
+    const validate = (label, ox, oy, sx, sy, width, height, radii,
+        texelScale) => {
+        const inner = contentInterior(0, 0, width, height, radii,
+            texelScale);
+        assert(inner, `${label} has interior`);
+        const rects = contentOutsideRects(ox, oy, sx, sy, width, height,
+            inner);
+        assert(rects.length > 0, `${label} has outside cover`);
+        for (let i = 0; i < rects.length; i++) {
+            assert(rects[i].length === 4 &&
+                rects[i].every(Number.isInteger),
+            `${label} outside rect is integral`);
+            for (let j = i + 1; j < rects.length; j++)
+                assert(!overlaps(rects[i], rects[j]),
+                    `${label} outside rects do not overlap`);
+        }
+        const inside = (r, x, y) => x >= r[0] && x < r[2] &&
+            y >= r[1] && y < r[3];
+        const actorLeft = Math.floor(ox);
+        const actorTop = Math.floor(oy);
+        const actorRight = Math.ceil(ox + sx * width);
+        const actorBottom = Math.ceil(oy + sy * height);
+        const innerLeft = Math.ceil(ox + sx * inner.x1);
+        const innerTop = Math.ceil(oy + sy * inner.y1);
+        const innerRight = Math.floor(ox + sx * inner.x2);
+        const innerBottom = Math.floor(oy + sy * inner.y2);
+        assert(innerLeft >= actorLeft && innerTop >= actorTop &&
+            innerRight <= actorRight && innerBottom <= actorBottom,
+        `${label} interior stays inside actor`);
+        for (let y = actorTop; y < actorBottom; y += 3) {
+            for (let x = actorLeft; x < actorRight; x += 3) {
+                const inInterior = x >= innerLeft && x < innerRight &&
+                    y >= innerTop && y < innerBottom;
+                const outside = rects.filter(r => inside(r, x, y)).length;
+                if (inInterior)
+                    assert(outside === 0,
+                        `${label} interior point is not outside`);
+                else
+                    assert(outside === 1,
+                        `${label} outside pixel covered once`);
+            }
+        }
+        const actorArea = (actorRight - actorLeft) *
+            (actorBottom - actorTop);
+        const innerArea = (innerRight - innerLeft) *
+            (innerBottom - innerTop);
+        const total = rects.reduce((sum, r) => sum + rectArea(r), 0);
+        assert(total > 0 && total === actorArea - innerArea,
+            `${label} outside cover matches exterior area`);
+    };
+    validate('integer content clip', 0, 0, 1, 1, 640, 400,
+        [0, 0, 12, 12], 1);
+    validate('fractional content clip', 335, 224.4, 0.95, 0.95, 640, 400,
+        [0, 0, 12, 12], 0.95);
+    validate('rounded content clip', 40.25, 30.75, 1.25, 1.25, 320, 200,
+        [16, 18, 12, 20], 1.25);
+
+    // Edge-strip partition: fractional scales and transformed/subpixel
+    // paints still split into cached edge strips plus a direct interior.
+    const validateLayout = (label, opts) => {
+        const layout = contentStripLayout(opts);
+        assert(layout, `${label} has a strip layout`);
+        assert(layout.strips.length > 0, `${label} has strips`);
+        if (layout.middle)
+            assert(layout.strips.length >= 2 ||
+                layout.strips.some(strip => strip.id === 'all'),
+            `${label} has partition strips`);
+        for (const strip of layout.strips) {
+            assert(strip.widthPx > 0 && strip.heightPx > 0 &&
+                Number.isInteger(strip.widthPx) &&
+                Number.isInteger(strip.heightPx),
+            `${label} strip is on the pixel grid`);
+            assert(strip.x2 > strip.x1 && strip.y2 > strip.y1,
+                `${label} strip has actor bounds`);
+        }
+        for (let i = 0; i < layout.strips.length; i++) {
+            for (let j = i + 1; j < layout.strips.length; j++) {
+                const a = layout.strips[i];
+                const b = layout.strips[j];
+                const overlap = Math.min(a.x2, b.x2) > Math.max(a.x1, b.x1) &&
+                    Math.min(a.y2, b.y2) > Math.max(a.y1, b.y1);
+                assert(!overlap, `${label} strips do not overlap`);
+            }
+        }
+        if (layout.middle) {
+            const byId = new Map(layout.strips.map(strip =>
+                [strip.id, strip]));
+            const top = byId.get('top');
+            const bottom = byId.get('bottom');
+            const left = byId.get('left');
+            const right = byId.get('right');
+            if (top)
+                assert(layout.middle.y1 === top.y2,
+                    `${label} top strip meets middle`);
+            if (bottom)
+                assert(layout.middle.y2 === bottom.y1,
+                    `${label} bottom strip meets middle`);
+            if (left)
+                assert(layout.middle.x1 === left.x2,
+                    `${label} left strip meets middle`);
+            if (right)
+                assert(layout.middle.x2 === right.x1,
+                    `${label} right strip meets middle`);
+        }
+        return layout;
+    };
+    const stripBase = (dx, dy, left = 0, top = 0, pixelAligned = false) => ({
+        offsetX: 0, offsetY: 0, width: 640, height: 400,
+        radii: [16, 16, 16, 16], texelScale: Math.min(dx, dy),
+        densityX: dx, densityY: dy, baseLeft: left, baseTop: top,
+        pixelAligned,
+    });
+    const integerLayout = validateLayout('integer strip layout',
+        stripBase(1, 1, 0, 0, true));
+    check(integerLayout.strips.map(strip => strip.id).join(','),
+        'top,bottom', 'integer layout uses two top/bottom strips');
+    assert(integerLayout.middle, 'integer layout keeps a direct interior');
+    const fractionalLayout = validateLayout('fractional strip layout',
+        stripBase(1.25, 1.25));
+    check(fractionalLayout.strips.length, 4,
+        'fractional layout uses four edge strips');
+    assert(fractionalLayout.middle, 'fractional layout keeps a direct interior');
+    const subpixelLayout = validateLayout('subpixel strip layout',
+        stripBase(0.95, 0.95, 13.7, 21.3));
+    check(subpixelLayout.strips.length, 4,
+        'subpixel layout adds left/right edge strips');
+    assert(subpixelLayout.middle, 'subpixel layout keeps a direct interior');
+    const transformedLayout = validateLayout('transformed strip layout',
+        stripBase(1, 1, 0.25, 0.75));
+    check(transformedLayout.strips.length, 4,
+        'transformed layout adds left/right edge strips');
+    assert(transformedLayout.middle, 'transformed layout keeps interior');
+    const tinyLayout = validateLayout('tiny strip layout', {
+        offsetX: 0, offsetY: 0, width: 8, height: 8,
+        radii: [4, 4, 4, 4], texelScale: 1,
+        densityX: 1, densityY: 1, baseLeft: 0, baseTop: 0,
+    });
+    check(tinyLayout.middle, null, 'tiny layout has no direct interior');
+    check(tinyLayout.strips.length, 1, 'tiny layout falls back to one strip');
+
+    // A short pixel-aligned window clamps both corner bands to half the
+    // height; the shared split keeps the strips disjoint and covers every
+    // row exactly once instead of double-compositing the overlap.
+    const shortLayout = validateLayout('short pixel-aligned layout', {
+        offsetX: 0, offsetY: 0, width: 100, height: 30,
+        radii: [16, 16, 16, 16], texelScale: 1,
+        densityX: 1, densityY: 1, baseLeft: 0, baseTop: 0,
+        pixelAligned: true,
+    });
+    check(shortLayout.strips.length, 2,
+        'short pixel-aligned layout has two bands');
+    const shortTop = shortLayout.strips.find(strip => strip.id === 'top');
+    const shortBottom = shortLayout.strips.find(strip =>
+        strip.id === 'bottom');
+    assert(shortTop && shortBottom,
+        'short pixel-aligned layout keeps top and bottom strips');
+    assert(shortTop.y2 <= shortBottom.y1,
+        'short pixel-aligned strips are disjoint');
+    check(shortLayout.middle, null,
+        'short pixel-aligned layout has no middle');
+    for (let y = -1; y < 31; y++) {
+        const row = y + 0.5;
+        const hits = shortLayout.strips.filter(strip =>
+            strip.y1 <= row && row < strip.y2).length;
+        assert(hits === 1,
+            `short pixel-aligned row ${y} composited exactly once`);
+    }
+
+    // A damaged clip only refreshes the strips it intersects; missing valid
+    // strips are refreshed even for a clean paint, and a full redraw selects
+    // every strip for the single-pass full-refresh path.
+    const allIds = new Set(fractionalLayout.strips.map(strip => strip.id));
+    const hitClip = clip => strip =>
+        clip !== null && strip.x1 < clip.x2 && strip.x2 > clip.x1 &&
+        strip.y1 < clip.y2 && strip.y2 > clip.y1;
+    const centreClip = {
+        x1: fractionalLayout.middle.x1 + 10,
+        y1: fractionalLayout.middle.y1 + 10,
+        x2: fractionalLayout.middle.x1 + 40,
+        y2: fractionalLayout.middle.y1 + 40,
+    };
+    const centre = stripRefreshPlan(fractionalLayout.strips, allIds,
+        hitClip(centreClip));
+    assert(centre.ids.length === 0 && !centre.all,
+        'a centre clip refreshes no strip');
+    const bottomStrip = fractionalLayout.strips.find(strip =>
+        strip.id === 'bottom');
+    const bottomClip = {
+        x1: bottomStrip.x1 + 100,
+        y1: bottomStrip.y1 + 1,
+        x2: bottomStrip.x1 + 140,
+        y2: bottomStrip.y2 - 1,
+    };
+    const bottomOnly = stripRefreshPlan(fractionalLayout.strips, allIds,
+        hitClip(bottomClip));
+    assert(bottomOnly.ids.length === 1 && bottomOnly.ids[0] === 'bottom' &&
+        !bottomOnly.all,
+    'a bottom strip clip refreshes only the bottom strip');
+    const full = stripRefreshPlan(fractionalLayout.strips, allIds,
+        () => true);
+    assert(full.all && full.ids.length === fractionalLayout.strips.length,
+        'a full redraw selects every strip');
+    const partialValid = new Set(['top']);
+    const missing = stripRefreshPlan(fractionalLayout.strips, partialValid,
+        hitClip(centreClip));
+    assert(missing.ids.length === fractionalLayout.strips.length - 1 &&
+        !missing.ids.includes('top') && !missing.all,
+    'missing valid strips refresh on a clean paint');
+    const none = stripRefreshPlan([], allIds, () => true);
+    assert(none.ids.length === 0 && !none.all,
+        'empty strip layout refreshes nothing');
+}
+
+// Shader early-outs: interior fragments skip the analytic shadow and each
+// layer pre-scales by 1/sigma once instead of dividing per corner.
+for (let count = 0; count <= MAX_SHADOW_LAYERS; count++) {
+    const source = WINDOW_CHROME_SHADERS[count];
+    const code = source.code.replace(/\/\/.*$/gm, '');
+    const declarations = source.declarations.replace(/\/\/.*$/gm, '');
+    if (count === 0) {
+        assert(!/\bshadow\s*\(/.test(code),
+            'no-shadow shader has no shadow pass');
+        continue;
+    }
+    assert(/inside\s*<\s*1\.0/.test(code),
+        `window chrome shader[${count}] skips interior shadow`);
+    assert(/float\s+invSigma\s*=\s*1\.0\s*\/\s*sigma\s*;/.test(declarations),
+        `window chrome shader[${count}] pre-scales by sigma`);
+    assert(!/\/\s*sigma\b/.test(declarations
+        .replace(/float\s+invSigma\s*=\s*1\.0\s*\/\s*sigma\s*;/, '')),
+    `window chrome shader[${count}] has no per-corner division`);
+    for (const corner of ['x', 'y', 'z', 'w'])
+        assert(new RegExp(`if\\s*\\(\\s*corners\\.${corner}\\s*>\\s*0\\.0\\s*\\)`)
+            .test(declarations),
+        `window chrome shader[${count}] skips square corner ${corner}`);
+    assert(/INV_SQRT_2PI/.test(declarations),
+        `window chrome shader[${count}] folds constants`);
 }
 
 // Multi-instance shadow uniforms keep distinct names per layer.

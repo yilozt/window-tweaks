@@ -356,17 +356,9 @@ export class Frame {
                 if (!this._destroyed && !this._closing)
                     this.sync();
             });
-        // The actor reports surface damage without a region; a coalesced
-        // sample after damage keeps the titlebar colour in step with the top
-        // edge when a headerbar or tab changes.
-        try {
-            this._damagedId = actor.connect('damaged', () => {
-                if (!this._destroyed && !this._closing)
-                    this._sampler?.onWindowDamaged();
-            });
-        } catch (_e) {
-            this._damagedId = 0;
-        }
+        // Surface damage only matters while colour sampling is on; keeping the
+        // handler disconnected otherwise avoids a JS callback on every frame.
+        this._syncSamplerDamage();
         global.window_group.add_child(this._view.actor);
         if (this._view.chrome)
             global.window_group.add_child(this._view.chrome.actor);
@@ -1463,10 +1455,36 @@ export class Frame {
         }
     }
 
+    /** Attach or drop the per-frame damage notification for colour sampling. */
+    _syncSamplerDamage() {
+        if (this._destroyed)
+            return;
+        if (this._autoColors && !this._damagedId) {
+            try {
+                this._damagedId = this.clientActor.connect('damaged', () => {
+                    if (!this._destroyed && !this._closing)
+                        this._sampler?.onWindowDamaged();
+                });
+            } catch (_e) {
+                this._damagedId = 0;
+            }
+            return;
+        }
+        if (!this._autoColors && this._damagedId) {
+            try {
+                this.clientActor?.disconnect(this._damagedId);
+            } catch (_e) {
+                // the actor is already gone
+            }
+            this._damagedId = 0;
+        }
+    }
+
     _setAutoColors(enabled) {
         if (this._destroyed || enabled === this._autoColors)
             return;
         this._autoColors = enabled;
+        this._syncSamplerDamage();
         debugLog(`[window-tweaks] sampling ${this.win.get_id()} ` +
             `${enabled ? 'on' : 'off'}`);
         if (enabled) {

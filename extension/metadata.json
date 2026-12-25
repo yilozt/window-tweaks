@@ -6,7 +6,7 @@
   "settings-schema": "org.gnome.shell.extensions.window-tweaks",
   "gettext-domain": "window-tweaks",
   "url": "https://github.com/yilozt/window-tweaks",
-  "version": 4,
-  "version-name": "4",
+  "version": 5,
+  "version-name": "5",
   "session-modes": ["user", "unlock-dialog"]
 }

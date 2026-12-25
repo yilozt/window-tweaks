@@ -1,5 +1,15 @@
 # Changelog
 
+## Version 5
+
+- Restores edge snapping for reserved titlebars: dragging to the top maximizes,
+  and dragging to a side edge shows a preview and replays Mutter's current tile
+  shortcut on release.
+- Keeps floating titlebar drags on Mutter's native move grab.
+- Restores the normal window size when a tiled or maximized window is dragged
+  out of its slot, including clients such as Chromium that keep the tiled size.
+- Fixes repeated rustup target installs when the target is already present.
+
 ## Version 4
 
 - Adds GNOME Shell 46–51 support.

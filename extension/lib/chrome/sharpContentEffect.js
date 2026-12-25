@@ -448,8 +448,9 @@ class RoundedContentEffect extends Clutter.Effect {
         } else {
             if (refresh.ids.length > 0)
                 this._fillStrips(node, buffer, layout, refresh);
-            if (layout.strips.length > 0)
-                this._paintStrips(node, buffer, layout);
+            // Paint the clipped actor before the cached strips: a client's
+            // compositor background blur samples the target framebuffer, so
+            // strips drawn first would bleed into the blur near the seam.
             if (layout.middle) {
                 const clipNode = Clutter.ClipNode.new();
                 const box = new Clutter.ActorBox();
@@ -459,6 +460,8 @@ class RoundedContentEffect extends Clutter.Effect {
                 clipNode.add_child(Clutter.ActorNode.new(actor, -1));
                 node.add_child(clipNode);
             }
+            if (layout.strips.length > 0)
+                this._paintStrips(node, buffer, layout);
         }
         const now = GLib.get_monotonic_time();
         buffer.drawn = now;

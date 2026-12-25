@@ -12,9 +12,16 @@ import {
     analyzeStripSummary,
     analyzeTopStrip,
     confirmSampleKind,
+    decideSample,
     stripMotion,
     stripVerdict,
 } from '../extension/lib/color/colourSample.js';
+import {
+    DAMAGE_SAMPLE_MIN_MS,
+    FALLBACK_SAMPLE_MS,
+    damageSampleDelay,
+    periodicFallbackDelay,
+} from '../extension/lib/color/sampleCadence.js';
 import {
     borderShift,
     chromeContrast,
@@ -568,6 +575,64 @@ check('a second solid sample reserves the strip again',
 const steady = confirmSampleKind('uniform', 1, true);
 check('the accepted look resets the vote count',
     steady.accept === true && steady.votes === 0);
+
+// A cadence-forced sample during continuous damage must still pass motion
+// detection and two-sample confirmation; only a settled damage burst may
+// fast-accept a uniform strip in one readback.
+const forcedMoving = decideSample('uniform', 0, nextFrame, videoFrame.cells,
+    true, false);
+check('a forced cadence moving uniform frame is held, not fast-accepted',
+    forcedMoving.verdict.stable === 'pattern' &&
+    forcedMoving.confirmed.accept === false &&
+    forcedMoving.confirmed.kind === 'uniform' &&
+    forcedMoving.confirmed.votes === 1);
+const thirdFrame = analyzeTopStrip(strip(0x48, 0x34, 0x20));
+const forcedFlip = decideSample(forcedMoving.confirmed.kind,
+    forcedMoving.confirmed.votes, thirdFrame, videoFrame.cells, true, false);
+check('a second forced cadence different flat frame flips to pattern',
+    forcedFlip.verdict.stable === 'pattern' &&
+    forcedFlip.confirmed.accept === true &&
+    forcedFlip.confirmed.kind === 'pattern');
+const settledUniform = decideSample('uniform', 0, nextFrame,
+    videoFrame.cells, true, true);
+check('a settled damage uniform frame fast-accepts in one readback',
+    settledUniform.confirmed.accept === true &&
+    settledUniform.confirmed.kind === 'uniform' &&
+    settledUniform.confirmed.votes === 0);
+
+// Damage cadence: a settled titlebar/tab burst reads once, continuous video
+// is coalesced but forced onto the regular cadence, and close samples keep a
+// small gap so a rapid stream cannot thrash the strip readback.
+check('a first burst is not sampled before its quiet window ends',
+    damageSampleDelay(1050, 1020, 0, 800, 1000) === 20);
+check('continuous damage from the first burst waits for the cadence',
+    damageSampleDelay(1790, 1780, 0, 800, 1000) === 10);
+check('continuous damage from the first burst is forced at the cadence',
+    damageSampleDelay(1800, 1790, 0, 800, 1000) === 0);
+check('a fresh burst after an idle gap still waits to settle',
+    damageSampleDelay(5050, 5020, 1000, 800, 5000) === 20);
+check('a settled damage burst is ready after the quiet delay',
+    damageSampleDelay(1000, 900, 0, 800) === 0);
+check('a burst still arriving waits for its quiet window',
+    damageSampleDelay(1000, 980, 900, 800) === 30);
+check('continuous damage is forced at the regular cadence',
+    damageSampleDelay(1800, 1790, 1000, 800) === 0);
+check('a steady state burst waits on the latest sample cadence bound',
+    damageSampleDelay(2000, 1990, 1800, 800, 1000) === 40);
+check('a steady state burst is forced at the latest sample cadence bound',
+    damageSampleDelay(2600, 2590, 1800, 800, 1000) === 0);
+check('the cadence bound clamps a wait shorter than the quiet window',
+    damageSampleDelay(1000, 990, 1000, 20) === 20);
+check('settled damage keeps the minimum spacing between samples',
+    damageSampleDelay(1000, 900, 900, 800) ===
+        DAMAGE_SAMPLE_MIN_MS - 100);
+check('damage after the spacing gap is sampled immediately',
+    damageSampleDelay(1000 + DAMAGE_SAMPLE_MIN_MS, 900,
+        1000, 800) === 0);
+same('periodic fallback keeps its cadence before damage is seen',
+    periodicFallbackDelay(800, false), 800);
+same('periodic fallback stretches once damage covers changes',
+    periodicFallbackDelay(800, true), FALLBACK_SAMPLE_MS);
 
 if (failures > 0) {
     print(`failures: ${failures}`);

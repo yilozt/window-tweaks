@@ -7,6 +7,8 @@ and runs the same workloads against both:
 - the libadwaita stylesheet cascade (`tests/perf-components.gjs`);
 - a private headless Shell with no windows, then 4 SSD and 4 CSD managed
   windows in `always` and `capsule` chrome modes;
+- a video-like SSD client that repaints its surface every frame, exercising
+  the damage-driven colour sampler and content repaint path;
 - real-pointer titlebar drag, overview show/hide transitions and a fullscreen
   scanout-eligibility check (`tests/perf-shell-probe.py` + test-hook probes).
 
@@ -38,6 +40,9 @@ Keep result snapshots in CI artifacts or the review that requested the change.
 - `always` / `capsule`: 8 managed windows (4 SSD + 4 CSD) at steady state;
   main-thread and process CPU, voluntary context switches, per-process GPU
   engine time, VRAM/GTT and RSS.
+- `video`: an additional SSD client continuously repaints a moving pattern
+  (60 fps surface damage) with colour sampling enabled for the scenario;
+  main-thread and process CPU, GPU engine time, VRAM/GTT and RSS.
 - `drag`: a synthetic real-pointer titlebar drag; frame intervals, >20 ms
   frames, CPU and GPU engine time.
 - `overview`: open and close transitions; frame intervals, VRAM while open and

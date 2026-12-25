@@ -10,6 +10,9 @@
 #     chrome mode, measured by main-thread CPU, process CPU, context switches
 #     and RSS over a fixed idle window
 #   * the same 8 windows in "capsule" mode (all frames poll the pointer)
+#   * a continuously repainting, video-like SSD client (surface damage every
+#     frame), measured by main-thread CPU, process CPU, GPU engine time, VRAM
+#     and RSS
 #
 #   * real-pointer titlebar drag and overview transition frame intervals
 #   * per-Shell GPU engine time, VRAM and GTT from DRM fdinfo
@@ -28,8 +31,9 @@
 # SSD_DECORATION_BIN points at an existing proxy binary.
 # Environment:
 #   SSD_FRAME_PERF_BASE, SSD_FRAME_PERF_HEAD, SSD_FRAME_PERF_SECONDS,
-#   SSD_FRAME_PERF_EMPTY_SECONDS, SSD_FRAME_PERF_SSD_CLIENTS,
-#   SSD_FRAME_PERF_CSD_CLIENTS, SSD_DECORATION_BIN, CARGO, TMPDIR.
+#   SSD_FRAME_PERF_EMPTY_SECONDS, SSD_FRAME_PERF_VIDEO_SECONDS,
+#   SSD_FRAME_PERF_SSD_CLIENTS, SSD_FRAME_PERF_CSD_CLIENTS,
+#   SSD_DECORATION_BIN, CARGO, TMPDIR.
 # Artifacts: <state>/perf-results.json and per-scenario logs; temporary git
 # worktrees are removed unless --keep is passed.
 # Exit status: 0 checks within budget, 1 regression, 2 setup/bad usage.
@@ -50,6 +54,7 @@ BASE_REF=${SSD_FRAME_PERF_BASE:-ca0fbc3}
 HEAD_REF=${SSD_FRAME_PERF_HEAD:-HEAD}
 SECONDS_PER_SCENARIO=${SSD_FRAME_PERF_SECONDS:-12}
 EMPTY_SECONDS=${SSD_FRAME_PERF_EMPTY_SECONDS:-6}
+VIDEO_SECONDS=${SSD_FRAME_PERF_VIDEO_SECONDS:-8}
 SSD_CLIENTS=${SSD_FRAME_PERF_SSD_CLIENTS:-4}
 CSD_CLIENTS=${SSD_FRAME_PERF_CSD_CLIENTS:-4}
 STATE=
@@ -68,6 +73,7 @@ Options:
   --head REF        optimized git ref (default: HEAD or SSD_FRAME_PERF_HEAD)
   --seconds N       measurement window for always/capsule (default: 12)
   --empty-seconds N measurement window with no windows (default: 6)
+  --video-seconds N measurement window for the video-damage client (default: 8)
   --state DIR       state directory (default: ${TMPDIR:-/tmp}/ssd-frame-perf-<uid>-<pid>)
   --keep            keep the temporary worktrees (state/logs are always kept)
   -h, --help        show this help
@@ -115,6 +121,15 @@ while [ $# -gt 0 ]; do
             ;;
         --empty-seconds=*)
             EMPTY_SECONDS=${1#*=}
+            shift
+            ;;
+        --video-seconds)
+            [ "$#" -ge 2 ] || die "--video-seconds needs a value"
+            VIDEO_SECONDS=$2
+            shift 2
+            ;;
+        --video-seconds=*)
+            VIDEO_SECONDS=${1#*=}
             shift
             ;;
         --state)
@@ -348,7 +363,45 @@ run_variant() {
         sample_shell always "$SHELL_PID" "$SECONDS_PER_SCENARIO" "$metrics" "$label"
         run_action drag "$SHELL_PID" "$label" "$metrics"
 
+        # Scenario: a video-like client damages its surface every frame while
+        # colour sampling and rounded content painting run continuously.
         local schema_dir="$run_state/data/gnome-shell/extensions/$EXT_UUID/schemas"
+        gsettings --schemadir "$schema_dir" set \
+            org.gnome.shell.extensions.window-tweaks auto-colors true \
+            >/dev/null 2>&1 || echo "!! could not enable colour sampling for $label" >&2
+        sleep 2
+        local video_before video_count
+        video_before=$(grep -acF '[window-tweaks] decorate' "$log" || true)
+        setsid env WAYLAND_DISPLAY="$proxy_display" \
+            SSD_DECORATION_TEST_SINGLE=1 \
+            SSD_DECORATION_TEST_STAY=1 \
+            SSD_DECORATION_TEST_VIDEO=1 \
+            "$CLIENT" >"$run_state/video.log" 2>&1 &
+        local video_pid=$!
+        CLIENT_PIDS+=("$video_pid")
+        for _ in $(seq 1 150); do
+            video_count=$(grep -acF '[window-tweaks] decorate' "$log" || true)
+            [ "$video_count" -gt "$video_before" ] && break
+            sleep 0.1
+        done
+        sleep 1
+        video_count=$(grep -acF '[window-tweaks] decorate' "$log" || true)
+        if [ "$video_count" -le "$video_before" ]; then
+            echo "!! $label: video client did not decorate" >&2
+        fi
+        sample_shell video "$SHELL_PID" "$VIDEO_SECONDS" "$metrics" "$label"
+        kill -- "-$video_pid" 2>/dev/null || kill "$video_pid" 2>/dev/null || true
+        wait "$video_pid" 2>/dev/null || true
+        local kept=() pid
+        for pid in "${CLIENT_PIDS[@]:-}"; do
+            [ -n "$pid" ] && [ "$pid" != "$video_pid" ] && kept+=("$pid")
+        done
+        CLIENT_PIDS=("${kept[@]:-}")
+        gsettings --schemadir "$schema_dir" set \
+            org.gnome.shell.extensions.window-tweaks auto-colors false \
+            >/dev/null 2>&1 || echo "!! could not disable colour sampling for $label" >&2
+        sleep 1
+
         gsettings --schemadir "$schema_dir" set \
             org.gnome.shell.extensions.window-tweaks chrome-mode capsule \
             >/dev/null 2>&1 || echo "!! could not switch to capsule mode for $label" >&2
@@ -424,7 +477,8 @@ for key, title, _ in component_rows:
 
 print("\n== headless Shell: CPU / switches / GPU engine / VRAM ==")
 print(f"{'scenario':10s} {'metric':36s} {'base':>10s} {'head':>10s} {'delta':>9s}")
-scenarios = ("empty", "always", "capsule", "drag", "overview", "fullscreen")
+scenarios = ("empty", "always", "capsule", "video", "drag", "overview",
+             "fullscreen")
 for scenario in scenarios:
     b = base_m.get(scenario)
     h = head_m.get(scenario)

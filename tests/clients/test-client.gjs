@@ -45,6 +45,8 @@
 //   SSD_DECORATION_TEST_PARTIAL_FILE=<path>
 //                                  file text 1 changes the centre patch and 2
 //                                  changes the bottom-strip patch as well
+//   SSD_DECORATION_TEST_VIDEO=1         continuously repaint window A with
+//                                  moving stripes, like a playing video
 //   SSD_DECORATION_TEST_DIALOG=1        open a modal transient dialog
 //   SSD_DECORATION_TEST_MENU=1          add a menu button with a popover
 //   SSD_DECORATION_TEST_MENU_OPEN=1     open that popover after 800 ms
@@ -82,6 +84,8 @@ const live = {
     dialog: null,
     menuButton: null,
     partial: null,
+    video: null,
+    videoPhase: 0,
     windows: [],
 };
 
@@ -230,6 +234,39 @@ function addPartialPatches(content) {
     return overlay;
 }
 
+function addVideoDamage(content) {
+    const overlay = new Gtk.Overlay();
+    const stage = new Gtk.DrawingArea();
+    stage.set_hexpand(true);
+    stage.set_vexpand(true);
+    stage.set_can_target(false);
+    stage.set_draw_func((_area, cr, width, height) => {
+        cr.setSourceRGB(0.09, 0.11, 0.14);
+        cr.rectangle(0, 0, width, height);
+        cr.fill();
+        const span = Math.max(32, width / 3);
+        for (let i = 0; i < 3; i++) {
+            const x = ((i * span + live.videoPhase * 6) % (width + span)) -
+                span;
+            cr.setSourceRGB(0.15 + 0.15 * i, 0.35 + 0.1 * i,
+                0.55 - 0.12 * i);
+            cr.rectangle(x, 0, span / 2, height);
+            cr.fill();
+        }
+    });
+    overlay.set_child(stage);
+    overlay.add_overlay(content);
+    live.video = stage;
+    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
+        if (live.video !== stage)
+            return GLib.SOURCE_REMOVE;
+        live.videoPhase = (live.videoPhase + 1) % 360;
+        stage.queue_draw();
+        return GLib.SOURCE_CONTINUE;
+    });
+    return overlay;
+}
+
 function newWindow(app, title, cssClass, body, hint) {
     let windowTitle = title;
     const name = env('NAME');
@@ -251,6 +288,8 @@ function newWindow(app, title, cssClass, body, hint) {
     let content = makeBody(body, hint);
     if (env('PARTIAL') && cssClass === 'a')
         content = addPartialPatches(content);
+    if (env('VIDEO') && cssClass === 'a')
+        content = addVideoDamage(content);
     win.set_child(content);
     return win;
 }

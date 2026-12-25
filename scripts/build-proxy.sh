@@ -28,7 +28,7 @@ if ! command -v "$CC_CMD" >/dev/null 2>&1; then
 fi
 
 if command -v rustup >/dev/null 2>&1; then
-    if ! rustup target list --installed | grep -qxF "$TARGET"; then
+    if ! grep -qxF -- "$TARGET" <<<"$(rustup target list --installed)"; then
         echo "installing Rust target $TARGET"
         rustup target add "$TARGET"
     fi

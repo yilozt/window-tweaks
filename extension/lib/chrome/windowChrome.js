@@ -14,12 +14,15 @@ import {debugLog} from '../infra/log.js';
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
+import Mtk from 'gi://Mtk';
 import St from 'gi://St';
 
 import {createSnippet} from '../compat/render.js';
 import {getCoglContext} from '../compat/shell.js';
 import {shadowLayers} from '../style/adwaitaStyle.js';
 
+import {buildChromeStrips} from './chromeStrips.js';
+import {redrawClip} from './paintClip.js';
 import {MAX_SHADOW_LAYERS, WINDOW_CHROME_SHADERS}
     from './windowChromeShader.js';
 
@@ -299,6 +302,28 @@ class ChromeEffect extends Clutter.Effect {
         this._snippet.setUniform(pipeline, name, values);
     }
 
+    _stripOutsideClip(box, clip) {
+        try {
+            const [x1, y1, x2, y2] = box;
+            const left = clip.ox + clip.sx * x1;
+            const top = clip.oy + clip.sy * y1;
+            const right = clip.ox + clip.sx * x2;
+            const bottom = clip.oy + clip.sy * y2;
+            if (![left, top, right, bottom].every(Number.isFinite) ||
+                right <= left || bottom <= top)
+                return false;
+            const x = Math.floor(left);
+            const y = Math.floor(top);
+            const rect = Mtk.Rectangle.new(x, y,
+                Math.max(1, Math.ceil(right) - x),
+                Math.max(1, Math.ceil(bottom) - y));
+            return clip.region.contains_rectangle(rect) ===
+                Mtk.RegionOverlap.OUT;
+        } catch (_e) {
+            return false;
+        }
+    }
+
     vfunc_paint(node, paintContext, flags) {
         const actor = this.get_actor();
         if (!actor || !this._strips.length)
@@ -319,10 +344,18 @@ class ChromeEffect extends Clutter.Effect {
             this._lastOpacity = opacity;
             this._upload(this._pipeline, 'paintOpacity', [opacity]);
         }
-        const pipelineNode = Clutter.PipelineNode.new(this._pipeline);
-        node.add_child(pipelineNode);
+        // Chrome actors are only translated, never rotated or scaled; clone
+        // paints are declined by redrawClip itself.
+        const clip = redrawClip(paintContext, actor);
+        let pipelineNode = null;
         for (let i = 0; i < this._strips.length; i++) {
             const strip = this._strips[i];
+            if (clip && this._stripOutsideClip(strip.box, clip))
+                continue;
+            if (!pipelineNode) {
+                pipelineNode = Clutter.PipelineNode.new(this._pipeline);
+                node.add_child(pipelineNode);
+            }
             const box = strip._box ?? this._boxes[i];
             pipelineNode.add_texture_rectangle(box, ...strip.uv);
         }
@@ -567,7 +600,7 @@ export class WindowChrome {
             this._stripStateVersion = this._stateVersion;
             this._stripWidth = width;
             this._stripHeight = height;
-            effect.setStrips(this._buildStrips(width, height, rect, state));
+            effect.setStrips(this._buildStrips(width, height, state));
         }
         this._applyVisibility();
         if (this.actor.visible)
@@ -580,36 +613,12 @@ export class WindowChrome {
             this.effect._strips.length > 0;
     }
 
-    _buildStrips(width, height, rect, state) {
+    _buildStrips(width, height, state) {
         if (!state.active || (state.layers.length === 0 &&
             !state.hasOutline))
             return [];
-        const pads = this.pads;
-        const outline = Math.ceil(state.outlineWidth) + 1;
-        // A rounded corner's cutout lies inside the window's corner square,
-        // up to the corner radius deep on both sides. The top/bottom strips
-        // span the full width, so they must reach that deep inside or the
-        // corner square outside the curve gets no shadow or outline at all.
-        const radii = state.radii ?? [];
-        const topInside = Math.max(outline, radii[0] ?? 0, radii[1] ?? 0);
-        const bottomInside = Math.max(outline, radii[2] ?? 0,
-            radii[3] ?? 0);
-        let topH = Math.min(height, pads.top + topInside);
-        const bottomH = Math.min(height - topH, pads.bottom + bottomInside);
-        const middleTop = topH;
-        const middleBottom = height - bottomH;
-        const middleHeight = middleBottom - middleTop;
-        const leftW = Math.min(width, pads.left + outline);
-        const rightW = Math.min(width - leftW, pads.right + outline);
-        const rects = [];
-        if (topH > 0)
-            rects.push([0, 0, width, topH]);
-        if (bottomH > 0)
-            rects.push([0, height - bottomH, width, height]);
-        if (middleHeight > 0 && leftW > 0)
-            rects.push([0, middleTop, leftW, middleBottom]);
-        if (middleHeight > 0 && rightW > 0)
-            rects.push([width - rightW, middleTop, width, middleBottom]);
+        const rects = buildChromeStrips(width, height, this.pads,
+            state.radii, state.outlineWidth);
         return rects.map(([x1, y1, x2, y2]) => ({
             box: [x1, y1, x2, y2],
             uv: [x1 / width, y1 / height, x2 / width, y2 / height],

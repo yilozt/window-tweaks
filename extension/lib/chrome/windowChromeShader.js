@@ -17,28 +17,31 @@ vec2 erfApprox(vec2 x) {
     return s - s / (x * x);
 }
 
-float erfRange(vec2 x, float sigma) {
-    vec2 fromTo = 0.5 - 0.5 * erfApprox(x / (sigma * sqrt(2.0)));
+// x is pre-scaled by 1 / (sigma * sqrt(2)).
+float erfRange(vec2 x) {
+    vec2 fromTo = 0.5 - 0.5 * erfApprox(x);
     return fromTo.y - fromTo.x;
 }
 
-// p measured inward from the corner.
-float blurCorner(vec2 p, float r, float sigma) {
-    if (r <= 0.0)
-        return 0.0;
-    p /= sigma;
-    r /= sigma;
-    if (min(p.x, p.y) <= -2.95 || max(p.x, p.y) - r >= 2.95)
-        return 0.0;
+const float INV_SQRT_2 = 0.7071067811865476;
+const float INV_SQRT_2PI = 0.3989422804014327;
 
-    float start = max(p.y - 3.0, 0.0);
-    float step = (min(p.y + 3.0, r) - start) / 7.0;
+// q is p measured inward from the corner, pre-scaled by 1 / sigma; qr is the
+// corner radius in the same units. Pre-scaling once per layer avoids four
+// vector and radius divisions per fragment.
+float blurCornerInBounds(vec2 q, float qr) {
+    if (qr <= 0.0)
+        return 0.0;
+    if (min(q.x, q.y) <= -2.95 || max(q.x, q.y) - qr >= 2.95)
+        return 0.0;
+    float start = max(q.y - 3.0, 0.0);
+    float step = (min(q.y + 3.0, qr) - start) / 7.0;
     float result = 0.0;
     for (int i = 0; i < 8; i++) {
         float y = start + float(i) * step;
-        float t = (r - y) / r;
-        float x = r - r * sqrt(max(1.0 - t * t, 0.0));
-        result -= exp(-0.5 * (p.y - y) * (p.y - y)) / sqrt(2.0 * PI) * erfRange(vec2(-p.x, x - p.x), 1.0);
+        float t = (qr - y) / qr;
+        float x = qr - qr * sqrt(max(1.0 - t * t, 0.0));
+        result -= exp(-0.5 * (q.y - y) * (q.y - y)) * INV_SQRT_2PI * erfRange(vec2(-q.x, x - q.x) * INV_SQRT_2);
     }
     return step * result;
 }
@@ -50,11 +53,35 @@ float shadowLayer(vec2 p, vec2 halfSize, float spread, float sigma) {
     if (sigma == 0.0)
         return coverage(sdRoundRect(p, h, min(cornerRadius(corners, p), min(h.x, h.y))));
 
-    float shadow = erfRange(vec2(-h.x - p.x, h.x - p.x), sigma) * erfRange(vec2(-h.y - p.y, h.y - p.y), sigma);
-    shadow -= blurCorner(p + h, corners.x, sigma);
-    shadow -= blurCorner(vec2(h.x - p.x, p.y + h.y), corners.y, sigma);
-    shadow -= blurCorner(h - p, corners.z, sigma);
-    shadow -= blurCorner(vec2(p.x + h.x, h.y - p.y), corners.w, sigma);
+    // The blur support ends a few sigmas outside the spread rectangle. Most
+    // ring-strip fragments are beyond this for several of the theme's shadow
+    // layers, so skip the erf and corner integrations entirely.
+    float reach = 4.0 * sigma;
+    if (p.x < -h.x - reach || p.x > h.x + reach ||
+        p.y < -h.y - reach || p.y > h.y + reach)
+        return 0.0;
+
+    float invSigma = 1.0 / sigma;
+    float invScale = invSigma * INV_SQRT_2;
+    float shadow = erfRange(vec2(-h.x - p.x, h.x - p.x) * invScale) *
+        erfRange(vec2(-h.y - p.y, h.y - p.y) * invScale);
+    vec2 qBase = p * invSigma;
+    vec2 qHalf = h * invSigma;
+    // Square corners have qr == 0 and need no integration at all.
+    if (corners.x > 0.0)
+        shadow -= blurCornerInBounds(qBase + qHalf, corners.x * invSigma);
+    if (corners.y > 0.0) {
+        shadow -= blurCornerInBounds(
+            vec2(qHalf.x - qBase.x, qBase.y + qHalf.y),
+            corners.y * invSigma);
+    }
+    if (corners.z > 0.0)
+        shadow -= blurCornerInBounds(qHalf - qBase, corners.z * invSigma);
+    if (corners.w > 0.0) {
+        shadow -= blurCornerInBounds(
+            vec2(qBase.x + qHalf.x, qHalf.y - qBase.y),
+            corners.w * invSigma);
+    }
     return shadow;
 }
 `;
@@ -115,8 +142,9 @@ float sdRoundRect(vec2 p, vec2 halfSize, float r) {
 }
 ${layerCount > 0 ? SHADOW_HELPERS + buildShadowFunction(layerCount) : ''}`;
 
-    const shadowPass = layerCount > 0 ? `if (shadowOpacity > 0.0) {
-    // Shadow only outside the rounded window; the interior stays untouched.
+    const shadowPass = layerCount > 0 ? `if (shadowOpacity > 0.0 && inside < 1.0) {
+    // Shadow only outside the rounded window; fully interior fragments skip
+    // the analytic pass entirely.
     result = shadow(p, halfSize) * shadowOpacity * (1.0 - inside);
 }
 ` : '';

@@ -90,7 +90,17 @@ finish_checks() {
 
 shot_check() {
     # shot_check MODE PNG X Y R G B TOLERANCE - 'pixel' matches, 'avoid' must not.
-    gjs -m "$HERE/check-shot.gjs" "$@" >/dev/null 2>&1
+    # A screenshot can still be flushing on slower hosts right after
+    # CaptureStage returns; check-shot exits 2 for a read error, so retry only
+    # that transient case, never a colour mismatch (exit 1).
+    local rc
+    for _ in 1 2 3 4 5 6 7 8; do
+        gjs -m "$HERE/check-shot.gjs" "$@" >/dev/null 2>&1
+        rc=$?
+        [ "$rc" -ne 2 ] && return "$rc"
+        sleep 0.05
+    done
+    return 2
 }
 
 _now_ms() {

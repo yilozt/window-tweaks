@@ -563,9 +563,10 @@ export class TestHook {
                         return null;
                     return {
                         enabled: Boolean(effect.enabled),
-                        buffers: effect._buffers?.length ?? -1,
-                        misses: effect._misses?.length ?? -1,
-                        has_last: Boolean(effect._last),
+                        buffers: effect._buffers?.length ?? 0,
+                        strips: (effect._buffers ?? []).reduce(
+                            (count, buffer) =>
+                                count + (buffer.stripIds?.size ?? 0), 0),
                         window_set: Boolean(effect._windowSet),
                         bypass: Boolean(effect._bypass),
                     };

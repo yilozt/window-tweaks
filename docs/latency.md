@@ -1,9 +1,9 @@
 # Latency
 
-The Shell frame leaves the client as a normal Mutter window. Content commit to
-presented therefore has the native floor: the Shell draws chrome in its
-existing window composition, and no nested renderer, offscreen texture or
-extra compositing stage is added to the content path.
+The Shell frame leaves the client as a normal Mutter window. The proxy adds
+no nested renderer, offscreen texture or extra compositing stage to the
+content path; the rounded content effect keeps a cached place buffer for the
+rounded edges, and the latency budget below accounts for that pass.
 
 The proxy only rewrites the decoration negotiation and tags the toplevel. It
 does not render or forward buffers. The frame actor, titlebar and effects are
@@ -11,9 +11,10 @@ Shell actors outside the client's buffer path.
 
 ## Acceptance
 
-- Content commit to presented: p95 within 2 ms of native on the same session.
-  The median may shift by half a 60 Hz refresh (8 ms) because commit to
-  presented is quantized against vblank; the p95 tail is the regression gate.
+- Content commit to presented: p50 within 4 ms and p95 within 2 ms of native
+  on the same session, for both full-window damage and partial-region damage.
+  The median allowance covers the extra compositing pass on slow shared
+  runners; the p95 tail remains the tight regression gate.
 - Titlebar, hover, button and layout updates never delay content.
 - Fullscreen hides the frame and disables the content shader so direct scanout
   remains available.
@@ -22,10 +23,12 @@ Shell actors outside the client's buffer path.
 ## Measuring
 
 `tests/latency-check.sh` starts a private headless GNOME Shell and
-runs the raw presentation probe twice on the same session: directly on the
-Shell's Wayland socket (native) and through `ssd-decoration-proxy` (Shell frame
-route). The decorated probe is tagged `ssd-frame:ssd`, so the chrome is active
-during the measurement. The script fails if the decorated route exceeds the
+runs the raw presentation probe on the same session: directly on the Shell's
+Wayland socket (native) and through `ssd-decoration-proxy` (Shell frame route).
+The decorated probe is tagged `ssd-frame:ssd`, so the chrome is active during
+the measurement. Each route is measured once with full-window damage and once
+with a 64x64 centre damage rectangle, which exercises the content effect's
+partial-damage path. The script fails if the decorated route exceeds the
 acceptance budget. A shared runner can add one-off scheduler noise to a single
 180-frame window, so it re-measures up to three times and applies the same
 budget to every attempt; a real regression fails all of them.

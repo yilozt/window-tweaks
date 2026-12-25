@@ -561,6 +561,7 @@ export class WindowChrome {
         const state = this.state;
         if (!rect || !state) {
             this.actor.visible = false;
+            this.effect.enabled = false;
             return false;
         }
         const pads = this.pads;
@@ -609,8 +610,10 @@ export class WindowChrome {
     }
 
     _applyVisibility() {
-        this.actor.visible = this._visible && Boolean(this.state?.active) &&
+        const visible = this._visible && Boolean(this.state?.active) &&
             this.effect._strips.length > 0;
+        this.actor.visible = visible;
+        this.effect.enabled = visible;
     }
 
     _buildStrips(width, height, state) {

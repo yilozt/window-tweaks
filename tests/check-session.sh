@@ -90,7 +90,14 @@ check "GNOME Shell 46-51 (found ${VERSION:-unknown})" \
 
 if command -v gnome-extensions >/dev/null 2>&1; then
     # Keep the tool's own labels untranslated; GNOME 51 reports State: ACTIVE.
-    INFO=$(LC_ALL=C gnome-extensions info "$UUID" 2>&1)
+    # A freshly started Shell can briefly miss the state in its reply; retry
+    # before falling back to the installed-but-not-loaded diagnosis.
+    INFO=
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        INFO=$(LC_ALL=C gnome-extensions info "$UUID" 2>&1)
+        printf '%s\n' "$INFO" | grep -Eq 'State: (ACTIVE|ENABLED)' && break
+        [ "$attempt" -lt 10 ] && sleep 0.2
+    done
     if printf '%s\n' "$INFO" | grep -Eq 'State: (ACTIVE|ENABLED)'; then
         check "the $UUID extension is enabled" 1
     elif printf '%s\n' "$INFO" | grep -q 'State:'; then

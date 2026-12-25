@@ -33,6 +33,9 @@
  *   SSD_FRAME_PROBE_LATENCY=N                commit N animated frames and log
  *                                            commit->presented latency as JSONL
  *                                            ("latency" events, microseconds)
+ *   SSD_FRAME_PROBE_PARTIAL_DAMAGE=1         after the first frames, only
+ *                                            damage a 64x64 centre rectangle
+ *                                            instead of the whole buffer
  *   SSD_FRAME_PROBE_XDG_OUTPUT=1             bind xdg-output and log events
  *   SSD_FRAME_PROBE_MARKER_GLOBAL=NAME       log whether the named global was
  *                                            present in the first registry
@@ -305,6 +308,7 @@ struct probe {
     unsigned int max_frames;
     /* commit -> presented latency samples (SSD_FRAME_PROBE_LATENCY=N). */
     unsigned int latency_max;
+    bool partial_damage;
     unsigned int latency_done;
     unsigned long latency_commit_us;
     bool latency_pending;
@@ -998,8 +1002,18 @@ static void commit_surface(struct probe *probe)
 
     if (probe->current_buffer && probe->decoration_configured) {
         wl_surface_attach(probe->surface, probe->current_buffer->wl, 0, 0);
-        wl_surface_damage(probe->surface, 0, 0, probe->current_buffer->width,
-                          probe->current_buffer->height);
+        int damage_x = 0, damage_y = 0;
+        int damage_w = probe->current_buffer->width;
+        int damage_h = probe->current_buffer->height;
+        if (probe->partial_damage && probe->frames > 2 &&
+            probe->buffer_attached) {
+            damage_w = damage_w < 64 ? damage_w : 64;
+            damage_h = damage_h < 64 ? damage_h : 64;
+            damage_x = (probe->current_buffer->width - damage_w) / 2;
+            damage_y = (probe->current_buffer->height - damage_h) / 2;
+        }
+        wl_surface_damage(probe->surface, damage_x, damage_y, damage_w,
+                          damage_h);
         probe->buffer_attached = true;
     }
 
@@ -3987,6 +4001,7 @@ int main(void)
         probe.max_frames = (unsigned int)parsed;
 
     probe.latency_max = (unsigned int)env_nonnegative("SSD_FRAME_PROBE_LATENCY", 0);
+    probe.partial_damage = env_flag("SSD_FRAME_PROBE_PARTIAL_DAMAGE", false);
 
     probe.marker_global = getenv("SSD_FRAME_PROBE_MARKER_GLOBAL");
     if (probe.marker_global && !*probe.marker_global)

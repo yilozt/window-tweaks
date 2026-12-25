@@ -199,7 +199,7 @@ export class FrameConfiguration {
         if (frame.destroyed || enabled === frame.autoColors)
             return;
         frame.autoColors = enabled;
-        frame.bindings?.syncSamplerDamage();
+        frame.syncSamplerDamage();
         debugLog(`[window-tweaks] sampling ${frame.win.get_id()} ` +
             `${enabled ? 'on' : 'off'}`);
         if (enabled) {

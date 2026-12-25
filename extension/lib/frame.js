@@ -107,7 +107,7 @@ export class Frame {
         this._isDialog = win.get_window_type() !== Meta.WindowType.NORMAL ||
             Boolean(win.get_transient_for?.());
 
-        this._createControllers();
+        this._createControllers(options);
         this._createView(options);
         this._layoutPass = new FrameLayoutPass(this);
         this._syncPass = new FrameSyncPass(this);
@@ -438,6 +438,11 @@ export class Frame {
 
     invalidateHover() {
         this._hoverController?.invalidate();
+    }
+
+    /** Attach or drop the surface damage handler with colour sampling. */
+    syncSamplerDamage() {
+        this._bindings?.syncSamplerDamage();
     }
 
     refreshTitlebarStyle() {
@@ -846,7 +851,7 @@ export class Frame {
 
     // -- Private implementation --------------------------------------------
 
-    _createControllers() {
+    _createControllers(options) {
         const win = this.win;
         this._sampler = new ColorSampler({
             win,
@@ -1158,7 +1163,7 @@ export class Frame {
     // records it; the pre-tile repair must not pick up a constrained size.
     _rememberNormalSize() {
         if (this._destroyed || this._closing ||
-            this._isMaximizedOrTiledState() || this._windowFullActive() ||
+            this._isMaximizedOrTiledState() || this.windowFullActive ||
             this.win.is_fullscreen() || this.win.minimized)
             return;
         const r = this._geometry.frameRect();
@@ -1183,7 +1188,7 @@ export class Frame {
                 this._restoreSizeId = 0;
                 if (this._destroyed || this._closing ||
                     this._isMaximizedOrTiledState() ||
-                    this.win.is_fullscreen() || this._windowFullActive())
+                    this.win.is_fullscreen() || this.windowFullActive)
                     return GLib.SOURCE_REMOVE;
                 this._applySizeRestore(target);
                 return GLib.SOURCE_REMOVE;

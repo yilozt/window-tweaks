@@ -18,7 +18,7 @@ export function createModeContext(frame) {
             return frame.win;
         },
         get config() {
-            return frame.getConfigSnapshot();
+            return frame.configSnapshot;
         },
         get window() {
             const win = frame.win;
@@ -31,7 +31,7 @@ export function createModeContext(frame) {
             };
         },
         get style() {
-            return frame.getStyleSnapshot();
+            return frame.styleSnapshot;
         },
         get scale() {
             return frame.scale;
@@ -40,13 +40,13 @@ export function createModeContext(frame) {
             return frame.height;
         },
         get state() {
-            return frame.getGeometryState();
+            return frame.geometryState();
         },
         get decision() {
-            return frame.getDecision();
+            return frame.decision;
         },
         get frameRect() {
-            return frame.getCachedFrameRect();
+            return frame.cachedFrameRect;
         },
         get styleVersion() {
             return frame.styleVersion;
@@ -64,19 +64,19 @@ export function createModeContext(frame) {
             return frame.closing;
         },
         get dragging() {
-            return frame.isDragging();
+            return frame.dragging;
         },
         get titlebarHidden() {
-            return frame.isTitlebarHidden();
+            return frame.titlebarHidden;
         },
         get squareState() {
-            return frame.isSquareState();
+            return frame.geometry.squareState();
         },
         get radii() {
             return frame.radii;
         },
         get animationsEnabled() {
-            return frame.areAnimationsEnabled();
+            return frame.animationsEnabled;
         },
         get animationMode() {
             return Clutter.AnimationMode;
@@ -85,13 +85,13 @@ export function createModeContext(frame) {
             return Clutter.ActorAlign;
         },
         get rtl() {
-            return frame.isRtl();
+            return frame.rtl;
         },
         get borderWidth() {
-            return frame.getBorderWidth();
+            return frame.borderWidth;
         },
         get themeScale() {
-            return frame.getThemeScale();
+            return frame.themeScale;
         },
         createRoundedEffect() {
             return new RoundedContentEffect();

@@ -89,7 +89,7 @@ export class FrameLayoutPass {
             frame.scale,
             area ? [area.x, area.y, area.width, area.height] : null,
             frame.geometry.monitor(),
-            frame.getThemeScale(),
+            frame.themeScale,
             frame.clientActor?.get_resource_scale?.() || 1,
             decision.borderMode, decision.sliding, decision.capsuleMode,
             decision.transparentHoverMode, decision.floatingBar,
@@ -159,7 +159,6 @@ export class FrameLayoutPass {
 
         if (overlay !== frame.overlay) {
             frame.setOverlay(overlay);
-            geometry.invalidateDecision();
             // A tiled/top-edge bar is flush with the monitor edge; modes with
             // a floating bar can override the class.
             view.setOverlayClass(frame.mode.overlayClass(overlay));
@@ -178,7 +177,6 @@ export class FrameLayoutPass {
         // full sync.
         if (Boolean(decision.square) !== frame.square) {
             frame.setSquare(Boolean(decision.square));
-            geometry.invalidateDecision();
             decision = geometry.decision();
             appearance.invalidateTitlebar();
             appearance.invalidateShadow();
@@ -199,7 +197,7 @@ export class FrameLayoutPass {
         const border = appearance.borderWidth();
         const overlayTitlebar = decision.titlebarOverlayActive;
         const modeGeometry = frame.mode.geometry({
-            ...frame.getGeometryState(),
+            ...frame.geometryState(),
             rect: {x: r.x, y: r.y, width, height},
             height: frame.height,
             overlay,

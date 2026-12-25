@@ -195,10 +195,7 @@ export class FrameSyncPass {
         // libadwaita's maximized window. The frame style follows the change.
         const wasSquare = frame.square;
         const square = geometry.squareState();
-        const squareChanged = square !== frame.square;
-        frame.setSquare(square);
-        if (squareChanged)
-            geometry.invalidateDecision();
+        const squareChanged = frame.setSquare(square);
         if (geometry.titlebarHidden()) {
             hover.closeModeImmediate();
             hover.closeOverlayBar(true);
@@ -223,7 +220,7 @@ export class FrameSyncPass {
             // keeps its free-edge handle.
             const resizeVisible = visible &&
                 win === global.display.focus_window &&
-                (frame.windowFullActive() ||
+                (frame.windowFullActive ||
                     (!isWindowMaximized(win) && !win.is_fullscreen())) &&
                 !Main.overview.visible;
             view.resizeLayer.visible = resizeVisible;

@@ -18,7 +18,7 @@ export class FrameReservation {
         if (frame.reserved || (frame.mode && !frame.mode.reserveStrip) ||
             frame.geometry.compactMode() ||
             frame.geometry.titlebarOverlayActive() ||
-            frame.windowFullActive())
+            frame.windowFullActive)
             return;
         // A maximized, fullscreen or half-tiled window owns the rect Mutter
         // gave it; its chrome must not move it out of that rect.
@@ -56,7 +56,7 @@ export class FrameReservation {
             frame.mutterMove || !frame.mode?.reserveStrip ||
             frame.square || frame.win.minimized ||
             frame.geometry.titlebarOverlayActive() || frame.overlay ||
-            frame.windowFullActive())
+            frame.windowFullActive)
             return;
         this._moving = true;
         try {

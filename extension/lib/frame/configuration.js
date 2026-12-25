@@ -137,7 +137,6 @@ export class FrameConfiguration {
             frame.mode.destroy(frame.modeContext);
         }
         frame.setModeState(next, getMode(next).create(frame.modeContext));
-        frame.geometry.invalidateDecision();
         const view = frame.view;
         const viewTitlebar = view?.titlebar;
         if (view)
@@ -155,7 +154,7 @@ export class FrameConfiguration {
                 viewTitlebar.visible = false;
             if (frame.reserved && !frame.overlay &&
                 !frame.geometry.squareState() &&
-                !frame.windowFullActive() && !frame.win.minimized) {
+                !frame.windowFullActive && !frame.win.minimized) {
                 const r = frame.geometry.frameRect();
                 frame.moveFrame(r.x, r.y - oldHeight);
             }

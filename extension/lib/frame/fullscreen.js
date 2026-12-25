@@ -65,7 +65,7 @@ function constrainWindow(controller, info) {
     }
     if (!controller.topResizeActive)
         return true;
-    const area = frame.getWorkArea();
+    const area = frame.workArea;
     const rect = info.new_rect;
     if (!area || !rect) {
         if (!controller.topResizeClamped) {
@@ -75,7 +75,7 @@ function constrainWindow(controller, info) {
         }
         return true;
     }
-    const bar = frame.isCompactMode() ? 0 : frame.height;
+    const bar = frame.compactMode ? 0 : frame.height;
     const minY = area.y + bar;
     if (rect.y >= minY)
         return true;
@@ -151,7 +151,7 @@ class FullscreenControllerBase {
     /** A fallback window rect for a window that never had a normal one. */
     defaultWindowRect() {
         const frame = this.frame;
-        const area = frame.getWorkArea();
+        const area = frame.workArea;
         if (!area)
             return {x: 0, y: 0, width: 800, height: 600};
         const width = Math.max(
@@ -173,7 +173,7 @@ class FullscreenControllerBase {
         const frame = this.frame;
         const source = this.windowRect ?? this.normalRect ??
             this.defaultWindowRect();
-        const area = frame.getWorkAreaForRect(source);
+        const area = frame.workAreaForRect(source);
         const minWidth = Math.round(WINDOW_FULLSCREEN_MIN_WIDTH * frame.scale);
         const minHeight =
             Math.round(WINDOW_FULLSCREEN_MIN_HEIGHT * frame.scale);
@@ -186,7 +186,7 @@ class FullscreenControllerBase {
         // The reserved titlebar lies above the client and has to stay on the
         // work area too; a compact or transparent-overlay chrome floats over
         // the client and needs no room above it.
-        const bar = frame.isCompactMode() || frame.isTitlebarOverlayActive()
+        const bar = frame.compactMode || frame.titlebarOverlayActive
             ? 0 : frame.height;
         width = Math.min(width, area.width);
         height = Math.min(height, Math.max(minHeight, area.height - bar));
@@ -322,8 +322,8 @@ class ConstraintFullscreenController extends FullscreenControllerBase {
     onGrabOpBegin(op) {
         const frame = this.frame;
         if (!frame.reserved ||
-            frame.isOverlay() || frame.isCompactMode() ||
-            frame.isTitlebarOverlayActive() || frame.isSquareState())
+            frame.overlay || frame.compactMode ||
+            frame.titlebarOverlayActive || frame.geometry.squareState())
             return;
         if (op !== Meta.GrabOp.RESIZING_N &&
             op !== Meta.GrabOp.RESIZING_NW &&

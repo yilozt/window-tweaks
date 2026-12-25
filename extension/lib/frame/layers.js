@@ -50,7 +50,7 @@ export class DecorationLayers {
         const view = this._frame.view;
         if (view?.actor) {
             layers.push({actor: view.actor, kind: 'frame',
-                above: this._frame.isFrameAboveClient()});
+                above: this._frame.frameAboveClient});
         }
         layers.push(...chromeLayers(view?.chrome));
         return layers;

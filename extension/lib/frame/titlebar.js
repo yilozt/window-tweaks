@@ -190,7 +190,7 @@ export class FrameTitlebar {
     /** Which window controls the frame offers (dialogs close-only). */
     controlOptions() {
         const frame = this._frame;
-        const dialog = Boolean(frame.isDialog);
+        const dialog = Boolean(frame.dialog);
         return {
             minimize: !dialog && frame.win.can_minimize?.() !== false,
             maximize: !dialog && frame.win.can_maximize?.() !== false,

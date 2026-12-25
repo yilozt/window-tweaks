@@ -253,6 +253,13 @@
     box-shadow: none;
 }
 
+/* Snap target while dragging a reserved titlebar to a monitor edge. */
+.ssd-snap-preview {
+    background-color: rgba(53, 132, 228, 0.25);
+    border: 2px solid rgba(53, 132, 228, 0.85);
+    border-radius: 10px;
+}
+
 /* Invisible edge strips for native resize grabs. */
 .ssd-resize-handle {
     background-color: transparent;

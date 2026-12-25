@@ -421,6 +421,15 @@ export class FrameView {
         return layer;
     }
 
+    /** A snap-target preview rectangle shown during a titlebar drag. */
+    createSnapPreview() {
+        return new St.Widget({
+            style_class: 'ssd-snap-preview',
+            reactive: false,
+            visible: false,
+        });
+    }
+
     /** Stable alias for the active window-controls container. */
     get controlsBox() {
         return this.controls;

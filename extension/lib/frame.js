@@ -18,7 +18,6 @@ import {ColorSampler} from './behavior/colorSampler.js';
 import {readNativeWindowTag} from './compat/tags.js';
 import {isWindowMaximized, supportsExternalConstraint}
     from './compat/window.js';
-import {warpPointer} from './compat/shell.js';
 import {DragController} from './behavior/dragController.js';
 import {HoverController} from './behavior/hoverController.js';
 import {ResizeController} from './behavior/resizeController.js';
@@ -46,6 +45,11 @@ const TITLEBAR_OVERLAP = 1;
 
 const CORNER_RADIUS = DEFAULT_CORNER_RADIUS;
 const BORDER_WIDTH = 1;
+// Mutter's Wayland tile path can leave `saved_rect` unset when a window
+// tiles without a pending configure, so a later unmaximize sends a 0x0
+// configure and clients such as Chromium keep the tiled size. Check the
+// restored size after the configure round trip and put the pre-tile size back.
+const RESTORE_SIZE_DELAY_MS = 80;
 
 /** Mutter grab ops that move the client instead of resizing it. */
 function isMoveGrabOp(op) {
@@ -133,6 +137,11 @@ export class Frame {
         // controller that still tracks the geometry for fullscreen-to-window
         // restore.
         this._fullscreen = createFullscreenController(this);
+        // The pre-tile/maximize size and its return transition, used to
+        // repair a restore that left the client at the constrained size.
+        this._normalSize = null;
+        this._wasMaximizedOrTiled = this._isMaximizedOrTiledState();
+        this._restoreSizeId = 0;
         this._overlayTitlebar = false;
         this._clientVisibleId = 0;
         this._damagedId = 0;
@@ -211,6 +220,7 @@ export class Frame {
             isCompactMode: () => this._compactMode(),
             isOverlay: () => this._overlay,
             isTitlebarOverlayActive: () => this._titlebarOverlayActive(),
+            getScale: () => this._scale,
             getHeight: () => this.height,
             monitorAt: (x, y) => this._monitorAt(x, y),
             monitor: () => this._monitor(),
@@ -219,7 +229,8 @@ export class Frame {
             markReserved: () => {
                 this.reserved = true;
             },
-            warpPointer: (x, y) => warpPointer(x, y),
+            rememberNormalSize: () => this._rememberNormalSize(),
+            keyboard: options.keyboard ?? null,
         });
         this._resizeController = new ResizeController({
             win,
@@ -528,6 +539,83 @@ export class Frame {
         this._invalidateGeometryCache();
         this.win.move_resize_frame(true, x, y, width, height);
         this._invalidateGeometryCache();
+    }
+
+    _isMaximizedOrTiledState() {
+        return Boolean(this.win?.maximized_horizontally ||
+            this.win?.maximized_vertically);
+    }
+
+    // Capture the normal size when a titlebar press starts a drag, before any
+    // motion can tile the window. Only a window sitting in a normal state
+    // records it; the pre-tile repair must not pick up a constrained size.
+    _rememberNormalSize() {
+        if (this._destroyed || this._closing ||
+            this._isMaximizedOrTiledState() || this._windowFullActive() ||
+            this.win.is_fullscreen() || this.win.minimized)
+            return;
+        const r = this._frameRect();
+        this._normalSize = {width: Math.max(1, r.width),
+            height: Math.max(1, r.height)};
+    }
+
+    _scheduleSizeRestore() {
+        this._cancelSizeRestore();
+        if (!this._normalSize)
+            return;
+        const target = {...this._normalSize};
+        if (this._mutterMove) {
+            // Dragging a tiled window out of its slot clears the tile flags
+            // under Mutter's move grab; resize right away so the window gets
+            // its normal size during the drag, not on release.
+            this._applySizeRestore(target);
+            return;
+        }
+        this._restoreSizeId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            RESTORE_SIZE_DELAY_MS, () => {
+                this._restoreSizeId = 0;
+                if (this._destroyed || this._closing ||
+                    this._isMaximizedOrTiledState() ||
+                    this.win.is_fullscreen() || this._windowFullActive())
+                    return GLib.SOURCE_REMOVE;
+                this._applySizeRestore(target);
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    _applySizeRestore(target) {
+        const r = this.win.get_frame_rect();
+        if (r.width === target.width && r.height === target.height)
+            return;
+        let x = r.x;
+        let y = r.y;
+        // A move grab keeps the pointer anchored to the resized window;
+        // clamping the position here would pull it away from the pointer.
+        if (!this._mutterMove) {
+            const area = this._workAreaForRect({x, y,
+                width: target.width, height: target.height});
+            if (area) {
+                const bar = this._barAbove() ? this.height : 0;
+                const minY = area.y + bar;
+                const maxX = area.x + area.width - target.width;
+                const maxY = area.y + area.height - target.height;
+                x = Math.min(Math.max(x, area.x),
+                    Math.max(area.x, maxX));
+                y = Math.min(Math.max(y, minY),
+                    Math.max(minY, maxY));
+            }
+        }
+        debugLog(`[window-tweaks] restore-size ` +
+            `${this.win.get_id()} ${r.width}x${r.height} -> ` +
+            `${target.width}x${target.height}`);
+        this._resizeFrame(x, y, target.width, target.height);
+    }
+
+    _cancelSizeRestore() {
+        if (!this._restoreSizeId)
+            return;
+        GLib.source_remove(this._restoreSizeId);
+        this._restoreSizeId = 0;
     }
 
     /**
@@ -928,6 +1016,8 @@ export class Frame {
             titlebarOverlap: this._titlebarOverlap(),
             titlebarHidden: decision.titlebarHidden,
             halfAnchor: decision.halfAnchor,
+            snapPreviewVisible:
+                Boolean(this._dragController?.preview?.visible),
         };
         if (partition && view?.partitionBg) {
             state.partition = {
@@ -1545,6 +1635,7 @@ export class Frame {
         }
         this._grabBeginId = 0;
         this._grabEndId = 0;
+        this._cancelSizeRestore();
         this._dragController?.destroy();
         this._dragController = null;
         this._mode?.destroy(this._modeCtx);
@@ -2233,6 +2324,10 @@ export class Frame {
             this._hoverController.closeOverlayBar(true);
             return;
         }
+        const maximizedOrTiled = this._isMaximizedOrTiledState();
+        if (this._wasMaximizedOrTiled && !maximizedOrTiled)
+            this._scheduleSizeRestore();
+        this._wasMaximizedOrTiled = maximizedOrTiled;
         const overlayTitlebar = this._titlebarOverlayActive();
         if (overlayTitlebar !== this._overlayTitlebar) {
             this._overlayTitlebar = overlayTitlebar;

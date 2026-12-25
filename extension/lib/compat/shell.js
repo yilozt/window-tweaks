@@ -48,15 +48,13 @@ export function getGrabSprite(event) {
 }
 
 /**
- * Snapshot what a grab call needs from a live event. A deferred handoff
- * starts its grab after the pointer warp has landed, when the original event
- * is gone; the device and sprite objects outlive it.
+ * Snapshot what a grab call needs from a live event. The device and sprite
+ * objects outlive the event for the duration of the grab.
  */
 export function prepareGrabOp(event) {
     if (CAPS.modernGrab) {
         // The modern signature takes a sprite, not a device. Mutter asserts
-        // on a null sprite, so refuse the grab and let the caller abort the
-        // handoff.
+        // on a null sprite, so refuse the grab and let the caller abort it.
         const sprite = getGrabSprite(event);
         if (!sprite)
             return null;
@@ -69,10 +67,8 @@ export function prepareGrabOp(event) {
 /**
  * Start a window grab with the signature matching the running Shell:
  * 46-48 take (op, device, sequence, timestamp, pos_hint), while 49+ take
- * (op, sprite, timestamp, pos_hint). A pos_hint lets a drag start from a
- * point other than the current pointer, which the reserved titlebar needs:
- * Mutter's drag anchors a pointer above the client rect at the top edge, so
- * the caller passes the client top it wants the grab to track.
+ * (op, sprite, timestamp, pos_hint). A pos_hint lets a grab use a point other
+ * than the current pointer as its anchor.
  */
 export function beginPreparedGrabOp(win, op, prepared, point = null) {
     const posHint = point
@@ -102,16 +98,4 @@ export function beginGrabOp(win, op, event, point = null) {
     if (!prepared)
         return false;
     return beginPreparedGrabOp(win, op, prepared, point);
-}
-
-/**
- * Warp the pointer to a stage position. The reserved titlebar sits above the
- * client rect, where Mutter's move grab clamps the anchor to the first client
- * pixel; moving the pointer onto that pixel lets the grab track the cursor
- * without a jump. Clutter.Seat.warp_pointer exists on Shell 46-51.
- */
-export function warpPointer(x, y) {
-    const backend = getClutterBackend();
-    const seat = backend?.get_default_seat?.();
-    seat?.warp_pointer?.(Math.round(x), Math.round(y));
 }

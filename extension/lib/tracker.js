@@ -22,6 +22,7 @@ import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
 import {TAG_SSD} from './core/tags.js';
 import {connectThemeSignals, disconnectThemeSignals}
     from './compat/theme.js';
+import {VirtualKeyboard} from './compat/keyboard.js';
 import {supportsExternalConstraint} from './compat/window.js';
 import {createWindowTagSource} from './features/proxyTags/index.js';
 import {Frame} from './frame.js';
@@ -81,6 +82,7 @@ export class FrameTracker {
         this._extensionPath = extensionPath;
         this._uuid = uuid;
         this._context = null;
+        this._keyboard = null;
         this._layout = '';
         this._colorToken = 0;
         this._destroyed = false;
@@ -150,6 +152,7 @@ export class FrameTracker {
             systemStyle: this._context.systemStyle,
             baseStyle: null,
             layout: this._layout,
+            keyboard: this._keyboard,
             onModeChanged: () => this._context.frameModeChanged(null),
         });
         frame.applyUserStyle(this._context.userStyle);
@@ -277,6 +280,7 @@ export class FrameTracker {
     enable() {
         this._frames = new Map();
         this._csdFrames = new Map();
+        this._keyboard = new VirtualKeyboard();
         this._watched = new Set();
         this._seenAt = new Map();
         this._skipped = new Set();
@@ -457,6 +461,8 @@ export class FrameTracker {
         this._seenAt.clear();
         this._skipped.clear();
         this._dirty.clear();
+        this._keyboard?.destroy();
+        this._keyboard = null;
         debugLog('[window-tweaks] disabled');
         setDebugLogging(false);
     }
@@ -567,6 +573,7 @@ export class FrameTracker {
             systemStyle: this._context.systemStyle,
             baseStyle: null,
             layout: this._layout,
+            keyboard: this._keyboard,
         });
         frame.applyUserStyle(this._context.userStyle);
         this._frames.set(win, frame);

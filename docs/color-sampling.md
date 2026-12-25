@@ -71,15 +71,20 @@ A sampled titlebar draws no headerbar separator.
 
 Sampling runs while the window is visible:
 
-- a periodic sample while the window is focused or idle;
 - a coalesced sample shortly after surface damage settles, so a tab or
   headerbar recolour appears in real time;
+- a bounded sample at the regular cadence while damage keeps arriving (a
+  playing video), instead of reading back after every frame;
 - an immediate resample when the `resample-colors` token increases, for
   example from the preferences Refresh button;
 - a fresh sample on focus and when the setting is turned on.
 
-A continuously repainting window keeps the periodic cadence instead of being
-read back after every frame.
+Once a window has delivered surface damage, periodic readback drops to a slow
+safety fallback and any damage cancels it, so active changes do not pay for a
+full-window top-edge sample on a timer. Before damage has been observed the
+regular focused/idle cadence remains in place. Close damage samples keep a
+short spacing gap, and two-sample confirmation and colour changes keep their
+existing cadence and verdicts.
 
 ## Opting out
 

@@ -825,3 +825,25 @@ export function confirmSampleKind(accepted, votes, uniform, stable = null) {
         return {kind: verdict, votes: 0, accept: true};
     return {kind: accepted, votes: next, accept: false};
 }
+
+/**
+ * Decide the accepted look for one sample by combining the motion-aware
+ * strip verdict, the two-sample confirmation and the settled damage fast
+ * path.
+ *
+ * A damage-driven sample whose burst has settled is a headerbar or tab
+ * colour refresh: a different uniform strip follows the bar in one readback.
+ * A cadence-forced sample during continuous damage, a periodic sample and a
+ * manual resample keep the normal stripVerdict and confirmSampleKind rules,
+ * so a moving picture that happens to be flat in one frame is held and then
+ * flips the bar to the pattern look.
+ */
+export function decideSample(accepted, votes, sample, previousCells,
+    fromDamage = false, settled = false) {
+    const verdict = stripVerdict(sample, previousCells);
+    let confirmed = confirmSampleKind(accepted, votes, sample.uniform,
+        verdict.stable);
+    if (fromDamage && settled && sample.uniform && accepted === 'uniform')
+        confirmed = {kind: 'uniform', votes: 0, accept: true};
+    return {verdict, confirmed};
+}

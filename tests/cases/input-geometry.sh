@@ -96,6 +96,40 @@ check 'the chrome is allocated with the client in every dragged frame' \
         echo 1 || echo 0)" \
     "samples=$ALIGN_SAMPLES worst=$ALIGN_WORST"
 
+echo "== upward titlebar drag =="
+# Dragging a reserved titlebar up must move the window up by the pointer delta
+# and leave the pointer on the bar: the pointer must not be warped into the
+# client area, which used to turn a small upward drag into a large downward
+# jump and make the cursor disappear into the content.
+UP_START_X=$((NEW_X + W / 2))
+UP_START_Y=$((NEW_Y - 19))
+UP_DELTA=30
+call "$HOOK.PointerMove" "$UP_START_X" "$UP_START_Y"
+sleep 0.1
+call "$HOOK.PointerButton" 1 true
+sleep 0.15
+for step in 10 20 30; do
+    call "$HOOK.PointerMove" "$UP_START_X" "$((UP_START_Y - step))"
+    sleep 0.05
+done
+sleep 0.1
+UP_POINTER=$(field '"%d %d" % (d["pointer"]["x"], d["pointer"]["y"])')
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+UP_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+UP_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+UP_DY=$((UP_Y - NEW_Y))
+UP_EXPECT_POINTER="$UP_START_X $((UP_START_Y - UP_DELTA))"
+check 'an upward titlebar drag moves the window up by the pointer delta' \
+    "$([ "$UP_DY" -le $((-UP_DELTA + 8)) ] &&
+        [ "$UP_DY" -ge $((-UP_DELTA - 8)) ] && echo 1 || echo 0)" \
+    "dy=$UP_DY expected=$((-UP_DELTA))"
+check 'an upward titlebar drag keeps the pointer on the titlebar' \
+    "$([ "$UP_POINTER" = "$UP_EXPECT_POINTER" ] && echo 1 || echo 0)" \
+    "pointer=$UP_POINTER expected=$UP_EXPECT_POINTER"
+NEW_X=$UP_X
+NEW_Y=$UP_Y
+
 echo "== the window menu =="
 X=$NEW_X
 Y=$NEW_Y

@@ -7,16 +7,21 @@
 # Mutter tile the window itself, so the checks prove the frame follows Mutter's
 # flags and rectangle instead of the extension maintaining a tile state.
 #
-# The frame's own titlebar is dragged to the left edge as well: the frame must
-# hand the grab to Mutter (the handoff debug line) and produce the same tile.
+# The frame's own titlebar is dragged to the left edge as well: floating bars
+# hand the grab to Mutter (the handoff debug line), while reserved bars keep
+# the pointer on their own grab and replay Mutter's tile keybinding on release.
 #
 # For every chrome mode the case checks
-#   * the extension titlebar drag hands off and tiles the left half
+#   * the extension titlebar drag tiles the left half
 #   * a native left tile: half rect, hidden titlebar, square unclipped frame,
 #     only the free right resize handle, left anchor
 #   * the anchored left edge does not resize, the free right edge does
 #   * a native right tile: only the free left resize handle, right anchor
 #   * maximize and restore keep the same chrome rules
+#
+# It also checks that unbound tile shortcuts offer no half preview and leave
+# the drop untiled, and that dragging a reserved tile out under a move grab
+# restores its normal size while the grab is still active.
 #
 # Preconditions: gjs with GTK4 GI bindings, ssd-decoration-proxy build, private
 # GNOME Shell with the extension under test.
@@ -51,6 +56,7 @@ GSETTINGS=(gsettings --schemadir "$SCHEMA_DIR")
 TITLE=probe-topstrip
 WARMED=0
 PROBE_SEQ=0
+SUPER_L=65515
 # Whether the mode keeps its strip above the client (always, border) instead
 # of floating the bar over the client's top edge. Set per mode in the loop.
 STRIP_ABOVE=1
@@ -73,6 +79,10 @@ bar_hidden() {
 
 anchor() {
     field 'next((f.get("half_anchor") for f in d.get("frames", []) if f.get("title") == "probe-topstrip"), None)'
+}
+
+snap_preview_visible() {
+    field 'next((bool(f.get("snap_preview_visible", False)) for f in d.get("frames", []) if f.get("title") == "probe-topstrip"), False)'
 }
 
 handles() {
@@ -191,9 +201,9 @@ start_titlebar_drag() {
     sleep 0.2
 }
 
-# Drag the extension titlebar to the left edge and release; the frame hands the
-# grab to Mutter, which draws the preview and tiles the left half.
-drag_titlebar_to_left() {
+# Drag the extension titlebar to the left edge and hold the button there;
+# PREVIEW_VISIBLE records whether the frame drew its own half preview.
+drag_titlebar_to_left_hold() {
     local x y w ax aw mid target step
     read -r x y w _ <<<"$(rect)"
     read -r ax _ aw _ <<<"$(work_area)"
@@ -206,8 +216,20 @@ drag_titlebar_to_left() {
     done
     move_pointer "$target" $((y + 20))
     sleep 0.4
+    PREVIEW_VISIBLE=$(snap_preview_visible)
+}
+
+release_titlebar_drag() {
     call "$HOOK.PointerButton" 1 false
     sleep 1.1
+}
+
+# Drag the extension titlebar to the left edge and release; floating bars hand
+# the grab to Mutter and reserved bars replay Mutter's tile keybinding on
+# release, both tiling the left half.
+drag_titlebar_to_left() {
+    drag_titlebar_to_left_hold
+    release_titlebar_drag
 }
 
 check_square() {
@@ -245,6 +267,35 @@ check_tile() {
         "$([ "$(resize_layer_visible)" = True ] && echo 1 || echo 0)" \
         "resize_layer_visible=$(resize_layer_visible)"
 }
+
+# With the tile shortcuts unbound the reserved drag offers no half preview
+# and leaves the window untiled on release.
+gsettings set org.gnome.mutter.keybindings toggle-tiled-left "[]"
+gsettings set org.gnome.mutter.keybindings toggle-tiled-right "[]"
+sleep 0.5
+
+echo "== unbound tile shortcuts offer no half preview =="
+start_probe
+drag_titlebar_to_left_hold
+check "an unbound tile shortcut draws no half preview" \
+    "$([ "$PREVIEW_VISIBLE" = False ] && echo 1 || echo 0)" \
+    "snap_preview_visible=${PREVIEW_VISIBLE:-unknown}"
+release_titlebar_drag
+call "$HOOK.Focus" "$TITLE"
+sleep 0.3
+check "an unbound tile shortcut leaves the drop untiled" \
+    "$(tile_flags | grep -q '^False False ' &&
+        [ "$(bar_hidden)" = False ] && echo 1 || echo 0)" \
+    "flags=$(tile_flags) titlebar_hidden=$(bar_hidden)"
+stop_probe
+
+# Rebind the tile shortcuts away from their defaults so the case proves the
+# frame replays the user's current accelerator instead of hardcoding one.
+gsettings set org.gnome.mutter.keybindings toggle-tiled-left \
+    "['<Super><Control>Left']"
+gsettings set org.gnome.mutter.keybindings toggle-tiled-right \
+    "['<Super><Control>Right']"
+sleep 0.5
 
 for mode in always border sliding capsule hover-transparent; do
     echo "== chrome mode $mode =="
@@ -296,16 +347,24 @@ for mode in always border sliding capsule hover-transparent; do
     call "$HOOK.WindowMove" "$TITLE" 100 200
     sleep 0.5
 
-    # The frame's own titlebar must hand the drag to Mutter as well; the
-    # handoff log proves the frame started it, not the client's top strip.
+    # Floating bars hand the drag to Mutter; the handoff log proves the frame
+    # started it, not the client's top strip. Reserved bars stay in the frame's
+    # own grab and replay Mutter's tile shortcut on release.
     read -r _ _ PRE_W PRE_H <<<"$(rect)"
     MARK=$(wc -l < "$LOG")
     drag_titlebar_to_left
     call "$HOOK.Focus" "$TITLE"
     sleep 0.3
-    check "a $mode titlebar drag hands the window to Mutter" \
-        "$(tail -n +$((MARK + 1)) "$LOG" |
-            grep -q '\[window-tweaks\] handoff' && echo 1 || echo 0)"
+    if [ "$STRIP_ABOVE" = 1 ]; then
+        check "a $mode titlebar drag previews the left half" \
+            "$([ "$PREVIEW_VISIBLE" = True ] && echo 1 || echo 0)" \
+            "snap_preview_visible=${PREVIEW_VISIBLE:-unknown}"
+    fi
+    if [ "$STRIP_ABOVE" = 0 ]; then
+        check "a $mode titlebar drag hands the window to Mutter" \
+            "$(tail -n +$((MARK + 1)) "$LOG" |
+                grep -q '\[window-tweaks\] handoff' && echo 1 || echo 0)"
+    fi
     check "a $mode titlebar drag tiles the left half" \
         "$([ "$(rect)" = "$AX $AY $LEFT_HALF $AH" ] && echo 1 || echo 0)" \
         "rect=$(rect) expected=$AX,$AY ${LEFT_HALF}x$AH"
@@ -432,8 +491,61 @@ for mode in always border sliding capsule hover-transparent; do
     stop_probe
 done
 
+# Dragging a tiled window out of its slot with the move modifier clears the
+# tile flags under Mutter's move grab. The reserved modes tiled through the
+# replayed shortcut have no saved rectangle, so the frame must restore the
+# pre-tile size during the grab, before the button is released.
+for mode in always border; do
+    echo "== move-grab restore in $mode =="
+    "${GSETTINGS[@]}" set \
+        org.gnome.shell.extensions.window-tweaks chrome-mode "$mode"
+    sleep 0.6
+    start_probe
+    read -r _ _ PRE_W PRE_H <<<"$(rect)"
+    drag_titlebar_to_left
+    call "$HOOK.Focus" "$TITLE"
+    sleep 0.3
+    check "a $mode titlebar drag tiles the left half before the move grab" \
+        "$(tile_flags | grep -qE '^(True True|True False|False True) ' &&
+            echo 1 || echo 0)" "flags=$(tile_flags)"
+    read -r TX TY TW TH <<<"$(rect)"
+    SX=$((TX + TW / 2))
+    SY=$((TY + TH / 2))
+    call "$HOOK.KeyDown" "$SUPER_L"
+    sleep 0.2
+    move_pointer "$SX" "$SY"
+    sleep 0.2
+    call "$HOOK.PointerButton" 1 true
+    sleep 0.3
+    move_pointer $((SX + 100)) $((SY + 30))
+    sleep 0.08
+    move_pointer $((SX + 200)) $((SY + 55))
+    sleep 0.08
+    move_pointer $((SX + 300)) $((SY + 80))
+    sleep 0.4
+    read -r MX MY MW MH <<<"$(rect)"
+    check "a $mode tile dragged out under a move grab resizes before release" \
+        "$([ "$MW" = "$PRE_W" ] && [ "$MH" = "$PRE_H" ] && echo 1 || echo 0)" \
+        "rect=$MX,$MY ${MW}x$MH expected=${PRE_W}x$PRE_H"
+    call "$HOOK.PointerButton" 1 false
+    sleep 0.1
+    call "$HOOK.KeyUp" "$SUPER_L"
+    sleep 1.2
+    read -r NX NY NW NH <<<"$(rect)"
+    check "a $mode tile dragged out under a move grab restores its normal size" \
+        "$([ "$NW" = "$PRE_W" ] && [ "$NH" = "$PRE_H" ] && echo 1 || echo 0)" \
+        "rect=$NX,$NY ${NW}x$NH expected=${PRE_W}x$PRE_H"
+    check "a $mode tile dragged out under a move grab clears the tile" \
+        "$(tile_flags | grep -q '^False False ' &&
+            [ "$(bar_hidden)" = False ] && echo 1 || echo 0)" \
+        "flags=$(tile_flags) titlebar_hidden=$(bar_hidden)"
+    stop_probe
+done
+
 "${GSETTINGS[@]}" reset \
     org.gnome.shell.extensions.window-tweaks chrome-mode
+gsettings reset org.gnome.mutter.keybindings toggle-tiled-left
+gsettings reset org.gnome.mutter.keybindings toggle-tiled-right
 
 echo
 status=0

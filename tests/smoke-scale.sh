@@ -266,10 +266,10 @@ POINTER_Y=$(field 'd["pointer"]["y"]')
 DRAG_MONITOR=$(field 'd["windows"][0]["monitor"]')
 POINTER_MONITOR=$(field 'next((i for i, m in enumerate(d["monitors"]) if m["x"] <= d["pointer"]["x"] < m["x"] + m["width"] and m["y"] <= d["pointer"]["y"] < m["y"] + m["height"]), -1)')
 # Compare against the actual Clutter pointer coordinate; Mutter can transform
-# injected pointer coordinates on a fractionally scaled monitor. The drag
-# handoff warps the pointer onto the client top, so the client's top edge
-# tracks the pointer rather than the original titlebar offset.
-EXPECTED_DRAG_Y=$POINTER_Y
+# injected pointer coordinates on a fractionally scaled monitor. A reserved
+# titlebar drag keeps the grabbed point on the bar, so the client top keeps
+# the original titlebar offset from the pointer instead of warping it down.
+EXPECTED_DRAG_Y=$((POINTER_Y - (START_POINTER_Y - START_WINDOW_Y)))
 check 'the drag begins on the titlebar' \
     "$([ "$START_POINTER_X" -ge "$START_WINDOW_X" ] &&
        [ "$START_POINTER_X" -lt $((START_WINDOW_X + DW)) ] &&

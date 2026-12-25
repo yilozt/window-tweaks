@@ -29,6 +29,7 @@ import {
     normalizeCursorKey,
 } from '../extension/lib/compat/cursorPure.js';
 import {mapBoxLayoutProps} from '../extension/lib/compat/layoutPure.js';
+import {parseAccelerator} from '../extension/lib/compat/keyboardPure.js';
 import {DECORATION_SHADER} from '../extension/lib/chrome/decorationShader.js';
 import {
     MAX_SHADOW_LAYERS,
@@ -708,6 +709,36 @@ uniform vec2 actorSize;`;
         'snapshot with cached normalized app id matches');
     check(snapshotMatch.has('s1'), false,
         'renamed snapshot no longer matches old title');
+}
+
+// Accelerator labels resolved by Meta.prefs_get_keybinding_label() split into
+// keysym names for virtual-keyboard replay.
+{
+    const left = parseAccelerator('<Super>Left');
+    checkArray(left.modifiers, ['Super_L'], 'Super modifier keysym');
+    check(left.key, 'Left', 'Left key name');
+    const combo = parseAccelerator('<Super><Shift>Right');
+    checkArray(combo.modifiers, ['Super_L', 'Shift_L'],
+        'combined modifiers keep label order');
+    check(combo.key, 'Right', 'Right key name');
+    const aliases = parseAccelerator('<Ctrl><Alt>space');
+    checkArray(aliases.modifiers, ['Control_L', 'Alt_L'],
+        'modifier aliases map to left keysyms');
+    check(aliases.key, 'space', 'space key name');
+    const plain = parseAccelerator('F10');
+    checkArray(plain.modifiers, [], 'plain key has no modifiers');
+    check(plain.key, 'F10', 'function key name');
+    check(parseAccelerator('<Super><Super>Left').modifiers.length, 1,
+        'duplicate modifier collapsed');
+    check(parseAccelerator(null), null, 'null accelerator');
+    check(parseAccelerator(''), null, 'empty accelerator');
+    check(parseAccelerator('disabled'), null, 'disabled accelerator');
+    check(parseAccelerator('<Super>'), null, 'modifier without a key');
+    check(parseAccelerator('<Super'), null, 'unterminated modifier');
+    check(parseAccelerator('<Super><Unknown>Left'), null,
+        'unknown modifier rejected');
+    check(parseAccelerator('<Super>Left>'), null,
+        'stray angle bracket rejected');
 }
 
 console.log(`compat: ${checks} checks passed`);

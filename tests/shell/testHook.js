@@ -89,6 +89,14 @@ const IFACE_XML = `<node>
       <arg type="u" direction="in"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="KeyDown">
+      <arg type="u" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
+    <method name="KeyUp">
+      <arg type="u" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
     <method name="SwitchWorkspace">
       <arg type="u" direction="in"/>
       <arg type="b" direction="in"/>
@@ -855,6 +863,8 @@ export class TestHook {
                 window_fullscreen: Boolean(state?.windowFullscreen),
                 titlebar_hidden: Boolean(state?.titlebarHidden),
                 half_anchor: state?.halfAnchor ?? null,
+                snap_preview_visible:
+                    Boolean(state?.snapPreviewVisible),
                 style: top.get_style() ?? '',
                 x: Math.round(top.x),
                 y: Math.round(top.y),
@@ -2090,6 +2100,25 @@ export class TestHook {
         }
         this._keyval(keysym >>> 0, true);
         this._keyval(keysym >>> 0, false);
+        return true;
+    }
+
+    KeyDown(keysym) {
+        return this._setKeysym(keysym, true);
+    }
+
+    KeyUp(keysym) {
+        return this._setKeysym(keysym, false);
+    }
+
+    _setKeysym(keysym, pressed) {
+        if (!this._enabled || !this._ensureDevices())
+            return false;
+        if (!Number.isInteger(keysym) || keysym <= 0) {
+            console.log(`[ssd-frame] test hook: invalid keysym ${keysym}`);
+            return false;
+        }
+        this._keyval(keysym >>> 0, pressed);
         return true;
     }
 

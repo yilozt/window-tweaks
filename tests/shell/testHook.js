@@ -862,6 +862,7 @@ export class TestHook {
                 app: null,
                 visible: Boolean(top.visible),
                 window_fullscreen: Boolean(state?.windowFullscreen),
+                sampler: state?.sampler ?? null,
                 titlebar_hidden: Boolean(state?.titlebarHidden),
                 half_anchor: state?.halfAnchor ?? null,
                 snap_preview_visible:

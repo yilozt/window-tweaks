@@ -95,14 +95,16 @@ export class FrameBindings {
 
     /**
      * Attach or drop the surface damage notification for colour sampling.
-     * Keeping the handler disconnected while sampling is off avoids a JS
-     * callback on every frame.
+     * Keeping the handler disconnected while sampling is off or the frame is
+     * hidden avoids a JS callback on every frame.
      */
     syncSamplerDamage() {
         const frame = this._frame;
         if (frame.destroyed)
             return;
-        if (frame.autoColors && !this._damagedId) {
+        const active = frame.autoColors &&
+            Boolean(frame.view?.actor?.visible);
+        if (active && !this._damagedId) {
             try {
                 this._damagedId = frame.clientActor.connect('damaged', () => {
                     if (!frame.destroyed && !frame.closing)
@@ -113,7 +115,7 @@ export class FrameBindings {
             }
             return;
         }
-        if (!frame.autoColors && this._damagedId) {
+        if (!active && this._damagedId) {
             try {
                 frame.clientActor?.disconnect(this._damagedId);
             } catch (_e) {

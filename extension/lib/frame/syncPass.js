@@ -198,6 +198,9 @@ export class FrameSyncPass {
                 `min=${win.minimized}`);
         }
         view.actor.visible = visible;
+        frame.syncSamplerDamage();
+        if (!visible)
+            frame.sampler.suspend();
         frame.surface.setChromeVisible(visible &&
             Boolean(view.chrome?.active));
         const visibilityChanged = visible !== this._visible;

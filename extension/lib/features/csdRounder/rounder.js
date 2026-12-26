@@ -486,17 +486,18 @@ export class CsdRounder {
         if (!ROUNDABLE_TYPES.has(win.get_window_type()) ||
             win.is_override_redirect() || win.is_skip_taskbar())
             return false;
+        const fullscreen = Boolean(win.is_fullscreen());
+        if (fullscreen && !this._modeLookup?.(win)?.windowFullscreen)
+            return false;
         if (win.minimized || isWindowMaximized(win) ||
             win.maximized_horizontally || win.maximized_vertically)
             return false;
         if (isQuarterTiledRect(frame ?? win.get_frame_rect(),
             this._workAreaForWindow(win)))
             return false;
-        if (win.is_fullscreen() && !this._modeLookup?.(win)?.windowFullscreen)
-            return false;
         // A fullscreen CSD window drops its client shadow margin, so the
         // shadow test would reject it; the mode already proved it is CSD.
-        if (win.is_fullscreen())
+        if (fullscreen)
             return !win.decorated;
         // A CSD window has a client shadow margin; a bare undecorated
         // surface (a game, a video) has none and stays square.

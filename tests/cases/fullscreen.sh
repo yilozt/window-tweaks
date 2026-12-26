@@ -449,4 +449,41 @@ else
     echo "   skip CSD fullscreen to window: needs Meta.ExternalConstraintInfo.set_rect (GNOME 51+)"
 fi
 
+echo "== fullscreen colour sampling =="
+SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
+GSETTINGS=(gsettings --schemadir "$SCHEMA_DIR")
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
+wait_log_since "$LOG" "$MARK" 'colours [0-9]+ ' 4 || true
+SAMPLER_PENDING=
+wait_field SAMPLER_PENDING 3 \
+    'next(f.get("sampler", {}).get("pending") for f in d["frames"] if f.get("title") == "probe-default")' \
+    True || true
+check 'sampling schedules a sample while the window is visible' \
+    "$([ "$SAMPLER_PENDING" = True ] && echo 1 || echo 0)" \
+    "pending=${SAMPLER_PENDING:-unknown}"
+call "$HOOK.SetFullscreen" probe-default true
+SAMPLER_PENDING=
+wait_field SAMPLER_PENDING 3 \
+    'next(f.get("sampler", {}).get("pending") for f in d["frames"] if f.get("title") == "probe-default")' \
+    False || true
+check 'fullscreen cancels colour sampling timers' \
+    "$([ "$SAMPLER_PENDING" = False ] && echo 1 || echo 0)" \
+    "pending=${SAMPLER_PENDING:-unknown}"
+SAMPLER_DAMAGED=$(field 'next(f.get("sampler", {}).get("damaged") for f in d["frames"] if f.get("title") == "probe-default")')
+check 'fullscreen drops the sampler damage handler' \
+    "$([ "$SAMPLER_DAMAGED" = False ] && echo 1 || echo 0)" \
+    "damaged=${SAMPLER_DAMAGED:-unknown}"
+call "$HOOK.SetFullscreen" probe-default false
+SAMPLER_PENDING=
+wait_field SAMPLER_PENDING 3 \
+    'next(f.get("sampler", {}).get("pending") for f in d["frames"] if f.get("title") == "probe-default")' \
+    True || true
+SAMPLER_DAMAGED=$(field 'next(f.get("sampler", {}).get("damaged") for f in d["frames"] if f.get("title") == "probe-default")')
+check 'leaving fullscreen resumes colour sampling' \
+    "$([ "$SAMPLER_PENDING" = True ] && [ "$SAMPLER_DAMAGED" = True ] &&
+        echo 1 || echo 0)" \
+    "pending=${SAMPLER_PENDING:-unknown} damaged=${SAMPLER_DAMAGED:-unknown}"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
+
 finish_checks "$STATE"

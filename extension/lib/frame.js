@@ -415,6 +415,10 @@ export class Frame {
             halfAnchor: decision.halfAnchor,
             snapPreviewVisible:
                 Boolean(this._dragController?.preview?.visible),
+            sampler: {
+                pending: Boolean(this._sampler?.pending),
+                damaged: Boolean(this._bindings?._damagedId),
+            },
         };
         if (partition && view?.partitionBg) {
             state.partition = {
@@ -691,7 +695,7 @@ export class Frame {
     restack() {
         const view = this._view;
         const frameActor = view?.actor;
-        if (this._destroyed || !frameActor)
+        if (this._destroyed || !frameActor || !frameActor.visible)
             return;
         const parent = frameActor.get_parent();
         if (parent !== global.window_group)

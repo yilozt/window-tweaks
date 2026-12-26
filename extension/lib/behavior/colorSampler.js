@@ -84,6 +84,12 @@ export class ColorSampler {
         this._burstStartAt = 0;
     }
 
+    /** Whether a sample timer or readback is currently pending. */
+    get pending() {
+        return Boolean(this._sampleId || this._dirtySampleId ||
+            this._sampling);
+    }
+
     /** Enable sampling after an explicit switch-on, resetting confirmation. */
     enable(delay = 0) {
         if (this._destroyed)
@@ -104,6 +110,14 @@ export class ColorSampler {
         this._sampleKey = null;
     }
 
+    /** Cancel timers while the frame is hidden; ensureSample() resumes. */
+    suspend() {
+        if (this._destroyed)
+            return;
+        this._cancelSample();
+        this._resamplePending = false;
+    }
+
     _resetConfirmation() {
         this._sampleKind = 'uniform';
         this._sampleVotes = 0;
@@ -121,7 +135,7 @@ export class ColorSampler {
      * lands while a sample is in flight is folded into one more run.
      */
     resample() {
-        if (this._destroyed || !this._active)
+        if (this._destroyed || !this._active || !this._isVisible())
             return;
         this._sampleKey = null;
         // A refresh starts a new motion baseline; the content may have
@@ -253,7 +267,7 @@ export class ColorSampler {
     /** Keep exactly one sample timer alive while sampling is on. */
     scheduleSample(delay = SAMPLE_DELAY_MS, retried = false,
         fromDamage = false, settled = false) {
-        if (this._destroyed || !this._active)
+        if (this._destroyed || !this._active || !this._isVisible())
             return;
         if (this._sampleId || this._sampling)
             return;
@@ -299,10 +313,8 @@ export class ColorSampler {
         settled = false) {
         if (this._destroyed || !this._active || this._sampling)
             return;
-        if (!this._isVisible()) {
-            this.scheduleSample(TOP_SAMPLE_MS * 2);
+        if (!this._isVisible())
             return;
-        }
         this._sampling = true;
         let sample = null;
         // The content texture is allocated at the actor's resource scale (the
@@ -319,6 +331,10 @@ export class ColorSampler {
         this._lastSampleAt = nowMs();
         if (this._destroyed || !this._active)
             return;
+        if (!this._isVisible()) {
+            this._resamplePending = false;
+            return;
+        }
         // A refresh request that arrived during the sample is not lost.
         const resample = this._resamplePending;
         this._resamplePending = false;

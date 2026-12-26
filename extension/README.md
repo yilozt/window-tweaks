@@ -1,6 +1,6 @@
 # Window Tweaks extension
 
-The `window-tweaks@yilozt` GNOME Shell extension adds server-side decorations and rounded corners to windows, adapting automatically to the system theme. It supports GNOME Shell 46–51; Fullscreen to Window requires the `Meta.ExternalConstraintInfo.set_rect` API in GNOME Shell 51+, and the other features remain available on 46–50 through the compatibility layer.
+The `window-tweaks@yilozt` GNOME Shell extension adds server-side decorations and rounded corners to windows, adapting automatically to the system theme. It supports GNOME Shell 46–51; Fullscreen to Window requires the `Meta.ExternalConstraintInfo.set_rect` API in GNOME Shell 51+, and the other features remain available on 46–50 through the compatibility layer. On GNOME Shell 49–51 it also takes over X11/XWayland decorations through the X11 helper, controlled by the `x11-decorations` setting.
 
 The compatibility layer in `extension/lib/compat/` owns only the version/capability table, thin Shell API adapters and pure mapping helpers. Stateful or I/O-heavy fallbacks live in their owning layer: cursor selection and legacy simulation in `lib/behavior/cursor.js` / `lib/behavior/legacyCursor.js`, the GNOME 46–48 proxy tag channel in `lib/features/proxyTags/` with pure parsing/matching in `lib/core/tagMatcher.js`. Capability decisions are resolved once at assembly: the tracker and frame choose the constraint or no-op fullscreen implementation, `ResizeController` receives `constraintSupported`, and the tag source factory selects native `Meta.Window.get_tag()` (49+) or proxy matching (46–48). See [`../docs/compatibility.md`](../docs/compatibility.md) for the module boundaries and capability policy.
 
@@ -21,6 +21,7 @@ The schema is `org.gnome.shell.extensions.window-tweaks`:
 | `csd-theme-shadow` | `true` | Draw the theme shadow around rounded CSD windows |
 | `csd-corner-radius` | `15` | CSD corner radius override; follows `corner-radius` until changed |
 | `route-launches` | `true` | Route new Shell launches through the session proxy |
+| `x11-decorations` | `true` | Take over X11/XWayland decorations on GNOME Shell 49–51 |
 | `debug-logging` | `false` | Write detailed extension and proxy diagnostics to the journal |
 | `app-rules` | `[]` | Per-app rules |
 

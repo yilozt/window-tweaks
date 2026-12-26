@@ -54,6 +54,7 @@ export function buildCapabilities(version) {
         modernGrab: atLeast(49),
         modernMaximized: atLeast(49),
         nativeWindowTags: atLeast(49),
+        x11Decorations: atLeast(46) && !atLeast(52),
         coglUniformArrays,
         externalConstraint: atLeast(50),
         nativeCursor: atLeast(50),

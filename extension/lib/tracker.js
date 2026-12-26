@@ -24,7 +24,7 @@ import {hasMode, normalizeChromeMode} from './modes/registry.js';
 import {connectThemeSignals, disconnectThemeSignals}
     from './compat/theme.js';
 import {VirtualKeyboard} from './compat/keyboard.js';
-import {supportsNativeWindowTags} from './compat/tags.js';
+import {supportsX11Decorations} from './compat/tags.js';
 import {supportsExternalConstraint, isX11Window}
     from './compat/window.js';
 import {createWindowTagSource} from './features/proxyTags/index.js';
@@ -39,6 +39,9 @@ import {WindowSettingsFeature} from './features/windowSettings.js';
 import {DisableGuardFeature} from './features/disableGuard/index.js';
 import {ProxySessionFeature} from './features/proxy/sessionFeature.js';
 import {X11DecorationsFeature} from './features/x11Decorations/index.js';
+import {x11DialogWatchAllowed} from './features/x11Decorations/gating.js';
+import {x11DecorationsActive, x11HelperAlive}
+    from './features/x11Decorations/process.js';
 import {CsdRounderFeature} from './features/csdRounder/index.js';
 import {OverviewMirrorFeature} from './features/overviewMirror/index.js';
 import {WorkspaceAnimationFeature} from './features/workspaceAnimation/index.js';
@@ -54,8 +57,8 @@ const FALLBACK_SYNC_TICKS = 5;
 const TAG_TIMEOUT_US = 5_000_000;
 // Fullscreen to Window is only registered when the runtime exposes a usable
 // Meta.ExternalConstraint rectangle setter; unsupported Shells skip both its
-// menu entry and its panel-visibility hook. X11 decorations need the native
-// window tag property added in GNOME Shell 49.
+// menu entry and its panel-visibility hook. The X11 helper runs on every
+// supported Shell (46-51): 46-48 deliver its tags over the tag channel.
 const FEATURE_CLASSES = [
     StyleWatcherFeature,
     WindowListFeature,
@@ -65,7 +68,7 @@ const FEATURE_CLASSES = [
     WindowSettingsFeature,
     DisableGuardFeature,
     ProxySessionFeature,
-    ...(supportsNativeWindowTags ? [X11DecorationsFeature] : []),
+    ...(supportsX11Decorations ? [X11DecorationsFeature] : []),
     CsdRounderFeature,
     WorkspaceAnimationFeature,
     OverviewMirrorFeature,
@@ -481,10 +484,12 @@ export class FrameTracker {
             type !== Meta.WindowType.MODAL_DIALOG)
             return;
         // Mutter marks transient X11 dialogs skip-taskbar; keep them watched
-        // so the helper's tag can give them the Shell frame.
+        // only while X11 takeover is actually available so setting off or an
+        // unsupported Shell keeps Mutter's normal skip-taskbar behavior.
         const x11Dialog = isX11Window(win) &&
             (type === Meta.WindowType.DIALOG ||
-                type === Meta.WindowType.MODAL_DIALOG);
+                type === Meta.WindowType.MODAL_DIALOG) &&
+            this._x11DialogWatchAllowed();
         if (win.is_override_redirect() ||
             (!x11Dialog && win.is_skip_taskbar()))
             return;
@@ -513,6 +518,14 @@ export class FrameTracker {
             this._context.windowAdded(win, null);
     }
 
+    _x11DialogWatchAllowed() {
+        return x11DialogWatchAllowed({
+            enabled: this._settings?.get_boolean('x11-decorations') === true,
+            supported: supportsX11Decorations,
+            available: x11DecorationsActive(),
+        });
+    }
+
     _dropFrame(win, reason) {
         const frame = this._frames.get(win);
         if (!frame)
@@ -521,6 +534,12 @@ export class FrameTracker {
         this._context.windowRemoved(win, frame);
         frame.release();
         debugLog(`[window-tweaks] drop ${win.get_id()} ${reason}`);
+        // Losing the SSD frame does not end the window's watch: a CSD window
+        // or a runtime tag removal still needs the rounder after features
+        // treated windowRemoved as a frame loss. Re-announce the watched
+        // window so support features re-evaluate it.
+        if (this._watched.has(win) && !this._destroyed)
+            this._context.windowAdded(win, null);
     }
 
     _onTag(win) {
@@ -542,9 +561,11 @@ export class FrameTracker {
         if (!isX11Window(win))
             return;
         // A client rewriting its motif hints can briefly raise decorated while
-        // the helper re-forces it; keep the frame while the SSD tag remains
-        // and only gate new frames in _maybeDecorate.
-        if (this._tag(win) !== TAG_SSD)
+        // the live helper re-forces them; keep the frame while the SSD tag
+        // remains so the titlebar does not flicker. Once the helper is
+        // stopping or dead the tag may be stale: drop the Shell frame instead
+        // of stacking a second titlebar over Mutter's decoration.
+        if (this._tag(win) !== TAG_SSD || !x11HelperAlive())
             this._dropFrame(win, 'decorated');
         this._maybeDecorate(win);
     }

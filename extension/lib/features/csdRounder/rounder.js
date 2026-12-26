@@ -326,8 +326,15 @@ export class CsdRounder {
 
     /** Begin tracking one window reported by the tracker lifecycle. */
     watchWindow(win) {
-        if (this._destroyed || this._windows.has(win))
+        if (this._destroyed)
             return;
+        const existing = this._windows.get(win);
+        if (existing) {
+            // A frame drop can re-announce a watched window so a runtime
+            // SSD-to-CSD change is re-evaluated by the rounder.
+            this._sync(existing);
+            return;
+        }
         if (!ROUNDABLE_TYPES.has(win.get_window_type()) ||
             win.is_override_redirect() || win.is_skip_taskbar())
             return;

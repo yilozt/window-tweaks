@@ -5,8 +5,10 @@
 // proxy, which writes newline-delimited JSON frames with the live tag entries.
 // The extension keeps a per-proxy cache from those frames and matches entries
 // to Meta.Window objects by the proxy PID (what Mutter sees as the Wayland
-// client), app_id/title and (as a tie-breaker) window geometry. No GI imports
-// here so plain gjs can test the frame parser, cache and matcher.
+// client), app_id/title and (as a tie-breaker) window geometry. The X11 helper
+// uses the same channel but matches by the X11 client PID because Mutter sees
+// an X11 window as its own client process. No GI imports here so plain gjs can
+// test the frame parser, cache and matcher.
 
 export const TAG_VALUES = Object.freeze([
     'ssd-frame:ssd',
@@ -34,7 +36,7 @@ export function normalizeAppId(value) {
     return String(value ?? '').toLowerCase();
 }
 
-function parseTagEntry(raw, documentPid) {
+function parseTagEntry(raw, documentPid, matchBy = 'proxy') {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw))
         return null;
     const tag = typeof raw.tag === 'string' ? raw.tag : '';
@@ -51,7 +53,7 @@ function parseTagEntry(raw, documentPid) {
         geometry = raw.geometry.map(value => Math.trunc(Number(value)));
     }
     const appId = typeof raw.app_id === 'string' ? raw.app_id : '';
-    return {
+    const entry = {
         key: `${documentPid}:${client}:${win}`,
         proxyPid: documentPid,
         client,
@@ -63,6 +65,12 @@ function parseTagEntry(raw, documentPid) {
         geometry,
         tag,
     };
+    // A Wayland proxy frame matches by the proxy's PID (Mutter reports every
+    // proxied surface under it). An X11 helper frame matches each entry by the
+    // X11 client PID; keep the legacy entry shape untouched for the default.
+    if (matchBy === 'client')
+        entry.matchPid = pid;
+    return entry;
 }
 
 /**
@@ -73,11 +81,12 @@ function parseTagEntry(raw, documentPid) {
  * delta with `entries` and `removed`.
  *
  * @param {string} text
- * @param {{proxyPid?: number}} [options]
+ * @param {{proxyPid?: number, matchBy?: string}} [options]
  * @returns {?{version: number, proxyPid: number, full: boolean,
  *   entries: object[], removed: {client: number, win: number}[]}}
  */
-export function parseProxyTagFrame(text, {proxyPid = 0} = {}) {
+export function parseProxyTagFrame(text,
+    {proxyPid = 0, matchBy = 'proxy'} = {}) {
     let parsed;
     try {
         parsed = JSON.parse(String(text ?? ''));
@@ -96,7 +105,7 @@ export function parseProxyTagFrame(text, {proxyPid = 0} = {}) {
     const rawEntries = Array.isArray(parsed.entries) ? parsed.entries : [];
     const entries = [];
     for (const raw of rawEntries) {
-        const entry = parseTagEntry(raw, documentPid);
+        const entry = parseTagEntry(raw, documentPid, matchBy);
         if (entry)
             entries.push(entry);
     }
@@ -135,11 +144,12 @@ export function parseProxyTagFrame(text, {proxyPid = 0} = {}) {
  * only need the snapshot shape.
  *
  * @param {string} text
- * @param {{proxyPid?: number}} [options]
+ * @param {{proxyPid?: number, matchBy?: string}} [options]
  * @returns {{proxyPid: number, entries: object[]}}
  */
-export function parseProxyTagDocument(text, {proxyPid = 0} = {}) {
-    const frame = parseProxyTagFrame(text, {proxyPid});
+export function parseProxyTagDocument(text,
+    {proxyPid = 0, matchBy = 'proxy'} = {}) {
+    const frame = parseProxyTagFrame(text, {proxyPid, matchBy});
     if (!frame)
         return {proxyPid, entries: []};
     return {proxyPid: frame.proxyPid, entries: frame.entries};
@@ -153,7 +163,8 @@ function sameEntry(a, b) {
     if (!a || !b)
         return false;
     if (a.client !== b.client || a.win !== b.win || a.pid !== b.pid ||
-        a.appId !== b.appId || a.title !== b.title || a.tag !== b.tag)
+        a.matchPid !== b.matchPid || a.appId !== b.appId ||
+        a.title !== b.title || a.tag !== b.tag)
         return false;
     const ag = a.geometry;
     const bg = b.geometry;
@@ -352,10 +363,11 @@ export function matchProxyTags(entries, windows) {
         const tag = typeof entry.tag === 'string' ? entry.tag : '';
         if (!KNOWN_TAGS.has(tag))
             continue;
-        // Mutter sees every proxied surface as belonging to the proxy process.
-        // Parse frames carry proxy_pid; manual callers may only supply the
-        // client pid, so fall back to it when proxyPid is absent.
-        const ownerPid = positiveInteger(entry.proxyPid) ||
+        // Wayland proxy entries match by the proxy PID (what Mutter reports);
+        // X11 helper entries carry their client PID in matchPid. Manual callers
+        // may only supply the client pid, so fall back to it last.
+        const ownerPid = positiveInteger(entry.matchPid) ||
+            positiveInteger(entry.proxyPid) ||
             positiveInteger(entry.pid);
         if (!ownerPid)
             continue;

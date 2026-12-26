@@ -1,12 +1,13 @@
 // Proxy window tag source for GNOME Shell 46-48.
 //
 // GNOME Shell 46-48 has no native tag protocol. The extension passes a tag
-// channel descriptor to the decoration proxy and receives full/incremental
-// frames with the live entries. This source matches entries to watched
-// windows by the proxy PID (what Mutter reports for proxied surfaces),
-// app_id/title and geometry. Matching is push-driven: proxy frames update the
-// affected proxy only, and window changes trigger a match for that window's
-// proxy PID.
+// channel descriptor to the decoration proxy and to the X11 helper on 46-48,
+// and receives full/incremental frames from both. Wayland entries match by
+// proxy PID (what Mutter reports for proxied surfaces); X11 helper entries
+// match by their X11 client PID (`win.get_pid()`, from X-Resource).
+// app_id/title and geometry break ties. Matching is push-driven: a channel
+// update replaces only that owner's entries, and window changes trigger a
+// match for that window's PID.
 
 import {matchProxyTags, normalizeAppId} from '../../core/tagMatcher.js';
 import {
@@ -54,6 +55,21 @@ function snapshotWindow(win, order) {
     };
 }
 
+function positivePid(value) {
+    const pid = Number(value);
+    return Number.isInteger(pid) && pid > 0 ? pid : 0;
+}
+
+function entryOwnerPid(entry) {
+    return positivePid(entry?.proxyPid) || positivePid(entry?.pid);
+}
+
+function entryMatchPid(entry) {
+    return positivePid(entry?.matchPid) ||
+        positivePid(entry?.proxyPid) ||
+        positivePid(entry?.pid);
+}
+
 function refreshGeometry(snapshot) {
     try {
         const frame = snapshot.key.get_frame_rect?.();
@@ -78,7 +94,8 @@ export class ProxyTagSource {
         this._tags = new Map();
         this._snapshots = new Map();
         this._byPid = new Map();
-        this._entriesByPid = new Map();
+        this._entriesByOwner = new Map();
+        this._entriesByMatchPid = new Map();
         this._unsubscribe = null;
     }
 
@@ -103,22 +120,67 @@ export class ProxyTagSource {
         this._tags.clear();
         this._snapshots.clear();
         this._byPid.clear();
-        this._entriesByPid.clear();
+        this._entriesByOwner.clear();
+        this._entriesByMatchPid.clear();
+    }
+
+    _rebuildEntryIndex() {
+        this._entriesByMatchPid.clear();
+        for (const entries of this._entriesByOwner.values()) {
+            for (const entry of entries) {
+                const pid = entryMatchPid(entry);
+                if (!pid)
+                    continue;
+                let list = this._entriesByMatchPid.get(pid);
+                if (!list) {
+                    list = [];
+                    this._entriesByMatchPid.set(pid, list);
+                }
+                list.push(entry);
+            }
+        }
     }
 
     _loadEntries(entries) {
-        this._entriesByPid.clear();
+        this._entriesByOwner.clear();
         for (const entry of entries) {
-            const ownerPid = Number(entry?.proxyPid || entry?.pid) || 0;
+            const ownerPid = entryOwnerPid(entry);
             if (!ownerPid)
                 continue;
-            let list = this._entriesByPid.get(ownerPid);
+            let list = this._entriesByOwner.get(ownerPid);
             if (!list) {
                 list = [];
-                this._entriesByPid.set(ownerPid, list);
+                this._entriesByOwner.set(ownerPid, list);
             }
             list.push(entry);
         }
+        this._rebuildEntryIndex();
+    }
+
+    /**
+     * Replace one channel owner's cached entries and return every match PID
+     * affected by either the old or the new entries.
+     */
+    _replaceOwnerEntries(ownerPid, entries) {
+        const affected = new Set();
+        const previous = this._entriesByOwner.get(ownerPid) ?? [];
+        for (const entry of previous) {
+            const pid = entryMatchPid(entry);
+            if (pid)
+                affected.add(pid);
+        }
+        if (entries.length > 0) {
+            this._entriesByOwner.set(ownerPid, entries);
+            for (const entry of entries) {
+                const pid = entryMatchPid(entry);
+                if (pid)
+                    affected.add(pid);
+            }
+        } else {
+            this._entriesByOwner.delete(ownerPid);
+        }
+        this._rebuildEntryIndex();
+        return [...affected];
     }
 
     tagFor(win) {
@@ -201,23 +263,32 @@ export class ProxyTagSource {
     _onProxyChanged(proxyPid) {
         if (!this._enabled)
             return;
-        const pid = Number(proxyPid) || 0;
-        if (!pid)
+        const ownerPid = positivePid(proxyPid);
+        if (!ownerPid)
             return;
-        const entries = tagChannelEntriesFor(pid);
-        if (entries.length)
-            this._entriesByPid.set(pid, entries);
-        else
-            this._entriesByPid.delete(pid);
-        this._refreshGeometryForProxy(pid);
-        this._rematchProxy(pid);
+        const entries = tagChannelEntriesFor(ownerPid);
+        const affected = this._replaceOwnerEntries(ownerPid, entries);
+        for (const pid of affected)
+            this._refreshGeometryForProxy(pid);
+        const changed = [];
+        const seen = new Set();
+        for (const pid of affected) {
+            for (const win of this._rematchProxy(pid, false)) {
+                if (seen.has(win))
+                    continue;
+                seen.add(win);
+                changed.push(win);
+            }
+        }
+        if (changed.length)
+            this._onChange?.(changed);
     }
 
-    _rematchProxy(proxyPid) {
+    _rematchProxy(proxyPid, notify = true) {
         const set = this._byPid.get(proxyPid);
         if (!set || set.size === 0)
             return [];
-        const entries = this._entriesByPid.get(proxyPid) ?? [];
+        const entries = this._entriesByMatchPid.get(proxyPid) ?? [];
         const windows = Array.from(set);
         const matched = entries.length
             ? matchProxyTags(entries, windows)
@@ -235,7 +306,7 @@ export class ProxyTagSource {
                 this._tags.set(win, next);
             changed.push(win);
         }
-        if (changed.length)
+        if (changed.length && notify)
             this._onChange?.(changed);
         return changed;
     }

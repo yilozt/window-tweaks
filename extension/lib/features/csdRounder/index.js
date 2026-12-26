@@ -60,7 +60,10 @@ export class CsdRounderFeature extends Feature {
     }
 
     onWindowRemoved(win, _frame) {
-        this._rounder?.forgetWindow(win);
+        // A dropped SSD frame or runtime tag removal keeps the window
+        // watched: only forget it when the tracker stops tracking the window.
+        if (!this.ctx?.isWatched(win))
+            this._rounder?.forgetWindow(win);
     }
 
     onSettingsChanged(_config) {

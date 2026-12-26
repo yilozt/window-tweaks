@@ -159,13 +159,18 @@ An X11 window is eligible when it has a normal, dialog or modal type, is at
 least 120×80, and `_MOTIF_WM_HINTS` does not request `decorations=0`.
 Transient dialogs (`_NET_WM_WINDOW_TYPE_DIALOG` or modal with a resolving
 `WM_TRANSIENT_FOR` parent) qualify even when Mutter classifies them as
-skip-taskbar. Normal windows and non-transient dialogs with explicit
-`_NET_WM_STATE_SKIP_TASKBAR`, override-redirect windows and other window types
-stay untouched. A cyclic or broken `WM_TRANSIENT_FOR` chain is treated as
-unresolved. The Shell watches transient X11 dialogs for takeover only while
-`x11-decorations` is enabled and a live helper is available; when the helper
-starts or restarts, the Shell rescans open windows so a dialog opened while
-the setting was off or the helper was unavailable is still picked up.
+skip-taskbar. A parent resolves when the direct `WM_TRANSIENT_FOR` target is a
+managed client and walking that chain neither loops back to the window,
+revisits a window nor exceeds the depth limit. A missing `WM_TRANSIENT_FOR`
+property, or a 0 or root parent, ends an intermediate chain as valid; a
+missing or malformed direct target, a target outside the managed clients, a
+cycle or an over-depth chain is unresolved. Normal windows and non-transient
+dialogs with explicit `_NET_WM_STATE_SKIP_TASKBAR`, override-redirect windows
+and other window types stay untouched. The Shell watches transient X11
+dialogs for takeover only while `x11-decorations` is enabled and a live
+helper is available; when the helper starts or restarts, the Shell rescans
+open windows so a dialog opened while the setting was off or the helper was
+unavailable is still picked up.
 `_MOTIF_WM_HINTS` is read only with the `_MOTIF_WM_HINTS` property type,
 32-bit format and exactly five words. A property with another type, format
 or length is treated as absent intent rather than an error: the window can

@@ -179,9 +179,10 @@ feature graph.
   `ClutterBackend.get_sprite()` is available.
   `xdg_toplevel_tag_manager_v1`, `Meta.Window.get_tag()` and X11
   `_NET_WM_WINDOW_TAG` are available, so both Wayland and X11/XWayland tags
-  are delivered natively and no tag channel data is created or read. The X11
-  decoration helper runs on 46–51; on these versions its property tag is read
-  natively.
+  are read natively and no tag channel data is created or read. The X11
+  decoration helper runs on 46–51; on 49–51 Mutter reads its
+  `_NET_WM_WINDOW_TAG` property natively, while 46–48 match the helper's
+  XID-only entries from its tag channel.
 - **50–51**: `Meta.ExternalConstraint` and native actor cursors are available
   (`createExternalConstraintClass()` still requires the runtime `set_rect`
   probe, so the feature registers on 51+).

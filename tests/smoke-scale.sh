@@ -286,7 +286,7 @@ check 'the dragged window follows the pointer across the scale change' \
     "y=$DRAG_Y pointer=$POINTER_Y expected=$EXPECTED_DRAG_Y"
 
 echo "== overlapping SSD windows on the fractional monitor =="
-# The back window keeps its own cached edge strips and direct middle while
+# The back window keeps its own cached rim strips and direct spans while
 # another SSD window covers part of it. A full-window scratch buffer shared
 # between effects let the front window's paint replace the back content.
 call "$HOOK.WindowMove" probe-default 1400 120

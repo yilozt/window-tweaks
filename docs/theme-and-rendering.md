@@ -107,26 +107,44 @@ well.
 
 A `Clutter.Effect` on the client actor clips the content to the per-corner
 rounded rectangle. Every paint partitions the actor on the paint target's
-pixel grid: cached top/bottom corner strips carry the antialiased mask, and
-the straight middle is painted directly from the client through a ClipNode.
-Pixel-aligned windows need only those two strips; fractional, subpixel and
-transformed paints add left/right edge strips so vertical edges stay
-antialiased without falling back to a full-window buffer. That edge-strip
-partition applies only when the mask has a fully opaque interior; windows
-with no fully opaque interior (very small or short rounded windows, such as
-an 8x8 window with radius 4) still use a single full-actor offscreen strip.
-The strip ring is cached in one offscreen place buffer per density, with
+pixel grid: cached strips carry the antialiased mask, and the straight spans
+are painted directly from the client through a ClipNode. Pixel-aligned
+windows at one texel per actor pixel cache only four corner tiles; fractional,
+subpixel, magnified and transformed paints cache the four corner tiles plus
+thin edge strips along the four straight edges, so edges stay antialiased
+without falling back to a full-window buffer. That rim partition applies only
+when the mask has a fully opaque interior; very small windows with no fully
+opaque interior (such as an 8x8 window with radius 4) still use a single
+full-actor offscreen strip, and short pixel-aligned windows where the corner
+tiles meet keep the two-band fallback.
+The cached rim is stored in per-strip offscreen buffers per density, with
 per-strip validity. Only strips touched by the redraw clip, in Stage
-coordinates, are refreshed: a clipped pass renders the actor once into the
-buffer for just those strips, then all strips are drawn as texture
-sub-rectangles from that buffer. A full redraw renders the actor once into
-the buffer. A redraw clip wholly inside the mask's fully opaque interior is
+coordinates, are refreshed: each touched strip renders the actor once into
+its buffer, then all strips are drawn as texture sub-rectangles. A full
+redraw renders the actor into each strip buffer. Strip buffers allocate at
+their exact size on first use and keep growth headroom only while a resize is
+active; an oversized strip shrinks back when it next refreshes after the
+resize settles. The direct spans are painted before the cached strips so a
+client's background blur samples the frame's backdrop rather than the strip
+textures. A redraw clip wholly inside the mask's fully opaque interior is
 painted directly from the client at any scale, so local damage skips the
-offscreen buffer and edge work without touching a rounded edge.
-Corners are antialiased at the paint density; a density increase allocates its
-buffer on the same paint instead of asking for an extra repaint. The top
-corners stay square while a reserved titlebar sits above them; compact modes
-round all four corners.
+offscreen buffers and edge work without touching a rounded edge.
+When a multi-strip layout receives repeated high-damage paints, geometry has
+settled and the paint is not a clone, the effect renders the client once into
+one full-window buffer and draws the masked result in one rectangle instead of
+re-entering the client per span and strip. The full-window route needs
+consecutive high-damage paints within 100 ms, so an isolated full repaint stays
+on the rim path; a single-strip layout also stays there because it already
+renders the client once. The full-window buffer is released once high-damage
+painting pauses, and strip
+validity is cleared so the next partial paint refills the strips. A full-window
+high-damage repaint is the one path where a client's background blur samples
+the offscreen buffer instead of the frame's backdrop.
+Corners are antialiased at the paint density. A new target density reuses the
+sharper cached strips and queues a follow-up paint that allocates its buffer
+once the place settles, so scale animations do not churn buffers and a static
+window still sharpens its cached strips. The top corners stay square while a
+reserved titlebar sits above them; compact modes round all four corners.
 
 Fullscreen, maximized and natively tiled windows drop the content effect and
 stay square. Maximized, natively tiled and fullscreen states use the theme's

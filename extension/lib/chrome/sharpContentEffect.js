@@ -41,6 +41,12 @@ const KEEP_USEC = IDLE_PRUNE_MS * 1000;
 const RESIZE_USEC = 500 * 1000;
 // A window being resized that outgrows its buffer gets one this much larger than it needs, so it outgrows few.
 const GROWTH = 1.25;
+// Share of the visible window area damaged on a paint needed to route that
+// paint through one full-window buffer instead of the rim cache.
+const FULL_DAMAGE_RATIO = 0.5;
+// Consecutive high-damage paints at least this close together count as an
+// animation; an isolated window-wide repaint stays on the strip path.
+const FULL_PRESSURE_USEC = 100 * 1000;
 // How far from a whole pixel a projected value still counts as whole.
 const EPSILON = 1e-3;
 
@@ -77,7 +83,7 @@ class RoundedContentEffect extends Clutter.Effect {
         this._radii = null;
         this._scale = 1;
         this._template = null;
-        // Most recently drawn first; one cached place buffer per density key.
+        // Most recently drawn first; one cached place entry per density key.
         this._buffers = [];
         // Recent target place keys, to allocate a new density only when it settles.
         this._recentKeys = [];
@@ -89,6 +95,13 @@ class RoundedContentEffect extends Clutter.Effect {
         this._bypass = false;
         this._pruneId = 0;
         this._bufferHold = false;
+        // One optional full-window buffer for high-damage paints, released
+        // once damage pauses.
+        this._full = null;
+        this._fullPruneId = 0;
+        this._highDamageAt = 0;
+        // Geometry updates suppress the full-window route until a resize settles.
+        this._geometryChanged = 0;
     }
 
     /**
@@ -117,6 +130,7 @@ class RoundedContentEffect extends Clutter.Effect {
                 GLib.source_remove(this._pruneId);
                 this._pruneId = 0;
             }
+            this._disposeFull();
         } else {
             this._scheduleIdlePrune();
         }
@@ -144,6 +158,7 @@ class RoundedContentEffect extends Clutter.Effect {
             GLib.source_remove(this._pruneId);
             this._pruneId = 0;
         }
+        this._disposeFull();
         if (this._buffers.length <= 1)
             return;
         const [current, ...extra] = this._buffers;
@@ -174,14 +189,19 @@ class RoundedContentEffect extends Clutter.Effect {
                 }
             }
         }
-        if (this._windowSet &&
-            this._actorWidth === actorWidth &&
-            this._actorHeight === actorHeight &&
-            this._offsetX === offsetX && this._offsetY === offsetY &&
-            this._width === width && this._height === height &&
-            this._scale === scale && sameRadii)
+        const geometryChanged = !this._windowSet ||
+            this._actorWidth !== actorWidth ||
+            this._actorHeight !== actorHeight ||
+            this._offsetX !== offsetX || this._offsetY !== offsetY ||
+            this._width !== width || this._height !== height ||
+            this._scale !== scale;
+        if (this._windowSet && !geometryChanged && sameRadii)
             return;
         this._windowSet = true;
+        if (geometryChanged) {
+            this._geometryChanged = GLib.get_monotonic_time();
+            this._disposeFull();
+        }
         this._actorWidth = actorWidth;
         this._actorHeight = actorHeight;
         this._offsetX = offsetX;
@@ -225,6 +245,9 @@ class RoundedContentEffect extends Clutter.Effect {
         }
         const dirty = (flags & Clutter.EffectPaintFlags.ACTOR_DIRTY) !== 0;
         this._prune();
+        if (this._full && GLib.get_monotonic_time() - this._full.drawn >=
+            KEEP_USEC)
+            this._disposeFull();
 
         const framebuffer = paintContext.get_framebuffer();
         const place = this._placement(framebuffer);
@@ -388,27 +411,59 @@ class RoundedContentEffect extends Clutter.Effect {
         // painting the clipped interior directly needs no offscreen buffer.
         const direct = this._tileLayout(place);
         if (direct && direct.strips.length === 0) {
-            if (direct.middle) {
-                const clipNode = Clutter.ClipNode.new();
-                const box = new Clutter.ActorBox();
-                box.init(direct.middle.x1, direct.middle.y1,
-                    direct.middle.x2, direct.middle.y2);
-                clipNode.add_rectangle(box);
-                clipNode.add_child(Clutter.ActorNode.new(actor, -1));
-                node.add_child(clipNode);
-            }
+            this._paintDirect(node, direct.direct);
             return true;
         }
-        const buffer = this._bufferFor(place, settled);
-        if (!buffer?.place)
-            return false;
-        const layout = this._tileLayout(buffer.place);
-        if (!layout)
-            return false;
         const clip = dirty
             ? redrawClip(paintContext, actor,
                 {aligned: place.stageAligned})
             : null;
+        // High-damage updates (video, animations) render the client once into
+        // one full-window buffer instead of re-entering it per strip.
+        if (direct && this._useFullWindow(actor, place, dirty, clip, direct,
+            settled)) {
+            const full = this._fullFor(place);
+            if (full) {
+                this._placeFull(full, place);
+                const fill = Clutter.LayerNode.new_to_framebuffer(
+                    full.framebuffer, full.pipeline);
+                node.add_child(fill);
+                fill.add_child(Clutter.ActorNode.new(actor, 255));
+                const opacity = actor.get_paint_opacity() / 255;
+                this._color.init_from_4f(opacity, opacity, opacity, opacity);
+                full.pipeline.set_color(this._color);
+                const draw = Clutter.PipelineNode.new(full.pipeline);
+                node.add_child(draw);
+                const {densityX, densityY, x1, y1, shiftX, shiftY,
+                    width, height} = place;
+                const left = x1 - shiftX / densityX;
+                const top = y1 - shiftY / densityY;
+                full.box.init(left, top, left + width / densityX,
+                    top + height / densityY);
+                draw.add_texture_rectangle(full.box, 0, 0,
+                    Math.min(1, width / full.size[0]),
+                    Math.min(1, height / full.size[1]));
+                for (const cached of this._buffers) {
+                    cached.stripIds.clear();
+                    cached.layoutKey = '';
+                }
+                full.drawn = GLib.get_monotonic_time();
+                this._scheduleFullPrune();
+                if (this._buffers.length > 1)
+                    this._scheduleIdlePrune();
+                return true;
+            }
+        }
+        const buffer = this._bufferFor(place, settled);
+        if (!buffer?.place)
+            return false;
+        // A buffer at another density is a stopgap while the place settles:
+        // request the follow-up paint that allocates the target density.
+        if (buffer.place.key !== place.key)
+            this.queue_repaint();
+        const layout = this._tileLayout(buffer.place);
+        if (!layout)
+            return false;
         if (buffer.layoutKey !== layout.key) {
             buffer.stripIds.clear();
             buffer.layoutKey = layout.key;
@@ -434,15 +489,7 @@ class RoundedContentEffect extends Clutter.Effect {
         // Paint the clipped actor before the cached strips: a client's
         // compositor background blur samples the target framebuffer, so
         // strips drawn first would bleed into the blur near the seam.
-        if (layout.middle) {
-            const clipNode = Clutter.ClipNode.new();
-            const box = new Clutter.ActorBox();
-            box.init(layout.middle.x1, layout.middle.y1,
-                layout.middle.x2, layout.middle.y2);
-            clipNode.add_rectangle(box);
-            clipNode.add_child(Clutter.ActorNode.new(actor, -1));
-            node.add_child(clipNode);
-        }
+        this._paintDirect(node, layout.direct);
         if (layout.strips.length > 0)
             this._paintStrips(node, buffer, layout);
         const now = GLib.get_monotonic_time();
@@ -457,10 +504,11 @@ class RoundedContentEffect extends Clutter.Effect {
     }
 
     /**
-     * Pixel-aligned windows use two top/bottom corner strips with a full-width
-     * direct middle; fractional/subpixel and transformed paints add left/right
-     * edge strips to keep edge antialiasing on the paint target's pixel grid.
-     * Every paint avoids a full-window offscreen buffer.
+     * Pixel-aligned windows at one texel per actor pixel cache one strip per
+     * rounded corner and paint the straight spans directly; fractional,
+     * subpixel, magnified and transformed paints cache the corner tiles and
+     * thin antialias edge strips. Every paint avoids a full-window offscreen
+     * buffer.
      */
     _tileLayout(place) {
         if (!place || !(place.densityX > 0) || !(place.densityY > 0))
@@ -500,10 +548,16 @@ class RoundedContentEffect extends Clutter.Effect {
             box.init(strip.x1, strip.y1, strip.x2, strip.y2);
             return {...strip, box};
         });
+        const direct = layout.direct.map(rect => {
+            const box = new Clutter.ActorBox();
+            box.init(rect.x1, rect.y1, rect.x2, rect.y2);
+            return {box};
+        });
         const key = strips.map(strip =>
             `${strip.id}:${strip.x1},${strip.y1},${strip.x2},${strip.y2}`)
-            .join('|');
-        const result = {strips, middle: layout.middle, key};
+            .join('|') + '#' + layout.direct.map(rect =>
+            `${rect.x1},${rect.y1},${rect.x2},${rect.y2}`).join('|');
+        const result = {strips, middle: layout.middle, direct, key};
         this._layoutPlace = place;
         this._layout = result;
         return result;
@@ -531,6 +585,165 @@ class RoundedContentEffect extends Clutter.Effect {
         }
     }
 
+    /**
+     * High-damage paints render the client once into one full-window buffer.
+     * Local damage stays on the cached rim and direct clipped spans.
+     */
+    _useFullWindow(actor, place, dirty, clip, layout, settled) {
+        if (!dirty || !layout || layout.strips.length <= 1 ||
+            !place.stageAligned || !place.aligned ||
+            actor.is_in_clone_paint?.()) {
+            this._highDamageAt = 0;
+            return false;
+        }
+        const now = GLib.get_monotonic_time();
+        if ((this._geometryChanged &&
+                now - this._geometryChanged < RESIZE_USEC) ||
+            (!settled && this._full?.place?.key !== place.key)) {
+            this._highDamageAt = 0;
+            return false;
+        }
+        if (clip && this._clipDamageRatio(clip) < FULL_DAMAGE_RATIO) {
+            this._highDamageAt = 0;
+            return false;
+        }
+        const previous = this._highDamageAt;
+        this._highDamageAt = now;
+        if (this._full)
+            return true;
+        return previous > 0 && now - previous <= FULL_PRESSURE_USEC;
+    }
+
+    // Approximate share of the visible window covered by the redraw clip.
+    // The clip is in Stage coordinates. Only contains_rectangle is used: some
+    // MtkRegion iteration bindings crash older GJS; a full check followed by
+    // a small grid is enough to separate local damage from window-wide redraws.
+    _clipDamageRatio(clip) {
+        try {
+            const x1 = clip.ox + clip.sx * this._offsetX;
+            const y1 = clip.oy + clip.sy * this._offsetY;
+            const x2 = x1 + clip.sx * this._width;
+            const y2 = y1 + clip.sy * this._height;
+            if (!(x2 > x1) || !(y2 > y1) ||
+                ![x1, y1, x2, y2].every(Number.isFinite))
+                return 0;
+            const left = Math.floor(x1);
+            const top = Math.floor(y1);
+            const right = Math.ceil(x2);
+            const bottom = Math.ceil(y2);
+            const width = right - left;
+            const height = bottom - top;
+            if (!(width > 0) || !(height > 0))
+                return 0;
+            const region = clip.region;
+            const overlap = rect => region.contains_rectangle(rect);
+            const whole = Mtk.Rectangle.new(left, top, width, height);
+            if (overlap(whole) === Mtk.RegionOverlap.IN)
+                return 1;
+            const cols = 4;
+            const rows = 4;
+            let covered = 0;
+            for (let row = 0; row < rows; row++) {
+                const cellTop = top + Math.floor(row * height / rows);
+                const cellBottom = top + Math.floor((row + 1) * height / rows);
+                for (let col = 0; col < cols; col++) {
+                    const cellLeft = left + Math.floor(col * width / cols);
+                    const cellRight = left +
+                        Math.floor((col + 1) * width / cols);
+                    const cellWidth = cellRight - cellLeft;
+                    const cellHeight = cellBottom - cellTop;
+                    if (!(cellWidth > 0) || !(cellHeight > 0))
+                        continue;
+                    const rect = Mtk.Rectangle.new(cellLeft, cellTop,
+                        cellWidth, cellHeight);
+                    if (overlap(rect) === Mtk.RegionOverlap.IN)
+                        covered++;
+                }
+            }
+            return covered / (cols * rows);
+        } catch (_e) {
+            return 0;
+        }
+    }
+
+    _fullFor(place) {
+        this._ensureTemplate();
+        const width = Math.max(1, Math.ceil(place.width));
+        const height = Math.max(1, Math.ceil(place.height));
+        let full = this._full;
+        if (!full) {
+            full = {
+                framebuffer: null,
+                pipeline: null,
+                size: [0, 0],
+                place: null,
+                box: new Clutter.ActorBox(),
+                drawn: 0,
+            };
+            this._full = full;
+        }
+        if (!full.pipeline) {
+            full.pipeline = this._template.copy();
+            full.pipeline.set_layer_filters(0,
+                Cogl.PipelineFilter.LINEAR, Cogl.PipelineFilter.LINEAR);
+            this._uploadShared(full.pipeline);
+        }
+        if (!full.framebuffer || full.size[0] !== width ||
+            full.size[1] !== height) {
+            const context = getCoglContext(this.get_actor());
+            const framebuffer = Cogl.Offscreen.new_with_texture(
+                Cogl.Texture2D.new_with_size(context, width, height));
+            framebuffer.allocate();
+            framebuffer.orthographic(0, 0, width, height, -1, 1);
+            full.framebuffer = framebuffer;
+            full.size = [width, height];
+            full.pipeline.set_layer_texture(0, framebuffer.get_texture());
+        }
+        return full;
+    }
+
+    _placeFull(full, place) {
+        if (full.place && sameLayoutPlace(full.place, place))
+            return;
+        const {densityX, densityY, x1, y1, shiftX, shiftY} = place;
+        const modelview = new Graphene.Matrix().init_scale(densityX, densityY, 1);
+        modelview.translate(new Graphene.Point3D({
+            x: shiftX - x1 * densityX,
+            y: shiftY - y1 * densityY,
+            z: 0,
+        }));
+        full.framebuffer.set_modelview_matrix(modelview);
+        const left = x1 - shiftX / densityX;
+        const top = y1 - shiftY / densityY;
+        const map = [left, top, full.size[0] / densityX,
+            full.size[1] / densityY];
+        this._upload(full.pipeline, 'fboMap', map);
+        this._upload(full.pipeline, 'texelScale', [place.texelScale]);
+        full.place = place;
+    }
+
+    _scheduleFullPrune() {
+        if (!this._full || this._fullPruneId)
+            return;
+        this._armFullPrune(IDLE_PRUNE_MS);
+    }
+
+    _armFullPrune(delayMs) {
+        this._fullPruneId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs,
+            () => {
+                this._fullPruneId = 0;
+                if (!this._full)
+                    return GLib.SOURCE_REMOVE;
+                const elapsed = GLib.get_monotonic_time() - this._full.drawn;
+                if (elapsed < KEEP_USEC) {
+                    this._armFullPrune(IDLE_PRUNE_MS);
+                    return GLib.SOURCE_REMOVE;
+                }
+                this._disposeFull();
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
     // In place of the least recently drawn one, once all are taken.
     _bufferFor(place, settled) {
         let buffer = null;
@@ -556,6 +769,20 @@ class RoundedContentEffect extends Clutter.Effect {
         return buffer;
     }
 
+    _paintDirect(node, rects) {
+        if (!rects?.length)
+            return;
+        const actor = this.get_actor();
+        // Clutter.ClipNode intersects the regions added to one node, so each
+        // direct rectangle needs its own clip node to paint the actor.
+        for (const {box} of rects) {
+            const clipNode = Clutter.ClipNode.new();
+            clipNode.add_rectangle(box);
+            clipNode.add_child(Clutter.ActorNode.new(actor, -1));
+            node.add_child(clipNode);
+        }
+    }
+
     _fillStrips(node, buffer, layout, refresh) {
         const ids = new Set(refresh.ids);
         const actor = this.get_actor();
@@ -576,10 +803,16 @@ class RoundedContentEffect extends Clutter.Effect {
     _stripFor(buffer, strip) {
         const {densityX, densityY} = buffer.place;
         let state = buffer.strips.get(strip.id);
-        if (!state || state.size[0] < strip.widthPx ||
-            state.size[1] < strip.heightPx) {
-            const now = GLib.get_monotonic_time();
-            const growth = now - buffer.resized < RESIZE_USEC ? GROWTH : 1;
+        const now = GLib.get_monotonic_time();
+        const resizing = buffer.resized > 0 &&
+            now - buffer.resized < RESIZE_USEC;
+        const allocate = !state ||
+            state.size[0] < strip.widthPx ||
+            state.size[1] < strip.heightPx ||
+            (!resizing && (state.size[0] > strip.widthPx + 2 ||
+                state.size[1] > strip.heightPx + 2));
+        if (allocate) {
+            const growth = resizing ? GROWTH : 1;
             const width = Math.max(strip.widthPx,
                 Math.ceil(strip.widthPx * growth));
             const height = Math.max(strip.heightPx,
@@ -659,12 +892,7 @@ class RoundedContentEffect extends Clutter.Effect {
     }
 
     _makeBuffer() {
-        if (!this._template) {
-            const context = getCoglContext(this.get_actor());
-            this._template = this._snippet.createPipeline(context);
-            this._template.set_layer_filters(0,
-                Cogl.PipelineFilter.LINEAR, Cogl.PipelineFilter.LINEAR);
-        }
+        this._ensureTemplate();
         const buffer = {
             pipeline: this._template.copy(),
             strips: new Map(),
@@ -687,11 +915,34 @@ class RoundedContentEffect extends Clutter.Effect {
         buffer.pipeline = null;
     }
 
+    _ensureTemplate() {
+        if (this._template)
+            return;
+        const context = getCoglContext(this.get_actor());
+        this._template = this._snippet.createPipeline(context);
+        this._template.set_layer_filters(0,
+            Cogl.PipelineFilter.LINEAR, Cogl.PipelineFilter.LINEAR);
+    }
+
+    _disposeFull() {
+        if (this._fullPruneId) {
+            GLib.source_remove(this._fullPruneId);
+            this._fullPruneId = 0;
+        }
+        this._highDamageAt = 0;
+        if (!this._full)
+            return;
+        this._full.framebuffer = null;
+        this._full.pipeline = null;
+        this._full = null;
+    }
+
     _place(buffer, place) {
-        const now = GLib.get_monotonic_time();
-        if (buffer.place?.width !== place.width ||
-            buffer.place?.height !== place.height)
-            buffer.resized = now;
+        const previous = buffer.place;
+        if (previous &&
+            (previous.width !== place.width ||
+                previous.height !== place.height))
+            buffer.resized = GLib.get_monotonic_time();
         buffer.place = place;
         buffer.stripIds.clear();
         buffer.layoutKey = '';
@@ -741,6 +992,8 @@ class RoundedContentEffect extends Clutter.Effect {
     _uploadToBuffers() {
         for (const buffer of this._buffers)
             this._uploadToBuffer(buffer);
+        if (this._full?.pipeline)
+            this._uploadShared(this._full.pipeline);
     }
 
     _uploadToBuffer(buffer) {
@@ -766,8 +1019,10 @@ class RoundedContentEffect extends Clutter.Effect {
             GLib.source_remove(this._pruneId);
             this._pruneId = 0;
         }
+        this._disposeFull();
         for (const buffer of this._buffers)
             this._disposeBuffer(buffer);
+        this._geometryChanged = 0;
         this._template = null;
         this._buffers = [];
         this._recentKeys = [];

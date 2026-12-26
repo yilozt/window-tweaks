@@ -904,7 +904,7 @@ for (const style of CORNER_STYLES) {
         assert(/INV_SQRT_2PI/.test(declarations),
             `${label} folds constants`);
         if (style === 'squircle') {
-            assert(/sdSquircleRect/.test(declarations) &&
+            assert(/inversesqrt\(max\(u6\.x \+ u6\.y/.test(declarations) &&
                 /sqrt\(sqrt\(max\(1\.0 - t4/.test(declarations),
             `${label} uses the superellipse corner and arc`);
         }

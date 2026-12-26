@@ -10,13 +10,14 @@ export const MAX_SHADOW_LAYERS = 8;
 const SHAPE_HELPERS = {
     round: `
 float cornerDistance(vec2 p, vec2 halfSize, float r) {
-    return sdRoundRect(p, halfSize, r);
+    vec2 q = abs(p) - halfSize + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
 }
 `,
     squircle: `
 // Superellipse (squircle) corner inside the same r x r corner box as the
 // circular rounding. See decorationShader.js for the distance derivation.
-float sdSquircleRect(vec2 p, vec2 halfSize, float r) {
+float cornerDistance(vec2 p, vec2 halfSize, float r) {
     vec2 q = abs(p) - halfSize + r;
     if (r <= 0.0 || q.x <= 0.0 || q.y <= 0.0)
         return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
@@ -29,10 +30,6 @@ float sdSquircleRect(vec2 p, vec2 halfSize, float r) {
     vec2 u6 = u4 * u2;
     float invG = inversesqrt(max(u6.x + u6.y, 1e-12));
     return r * (root4 - 1.0) * root4 * root2 * invG;
-}
-
-float cornerDistance(vec2 p, vec2 halfSize, float r) {
-    return sdSquircleRect(p, halfSize, r);
 }
 `,
 };
@@ -186,11 +183,6 @@ float coverage(float distance) {
 float cornerRadius(vec4 corners, vec2 p) {
     vec2 side = p.x < 0.0 ? corners.xw : corners.yz;
     return p.y < 0.0 ? side.x : side.y;
-}
-
-float sdRoundRect(vec2 p, vec2 halfSize, float r) {
-    vec2 q = abs(p) - halfSize + r;
-    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
 }
 ${SHAPE_HELPERS[style]}${layerCount > 0 ? shadowHelpers(style) + buildShadowFunction(layerCount) : ''}`;
 

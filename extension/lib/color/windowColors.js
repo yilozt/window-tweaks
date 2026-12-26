@@ -80,7 +80,7 @@ export async function sampleWindowColor(actor, suspend = []) {
  * @param {Clutter.Actor} actor the window actor
  * @param {number} stripHeight the sampled strip in texture pixels (the caller
  *   converts window pixels with the actor's resource scale)
- * @returns {Promise<{color: {r,g,b}, average: {r,g,b}, alpha: number,
+ * @returns {Promise<{color: {r,g,b,a}, average: {r,g,b,a}, alpha: number,
  *   uniform: boolean, coverage: number}|null>}
  */
 export async function sampleWindowTop(actor, stripHeight, suspend = []) {

@@ -14,14 +14,29 @@ uniform vec2 outputSize;
 
 // One fragment per column and output row. Row 0 is the median colour, row 1
 // packs agreeCount + opaqueCount * 64 + minY * 4096 + maxY * 262144 into
-// three bytes. Alpha is 1 on both rows so the readback never unpremultiplies
-// metadata as a colour.
+// three bytes, row 2 carries the median alpha and the column's maximum alpha.
+// Alpha is 1 on all rows so the readback never unpremultiplies metadata as a
+// colour; the median RGB is stored unpremultiplied for the same reason.
 const COLUMN_CODE = `
 vec2 outPixel = floor(cogl_tex_coord0_in.xy * outputSize);
 int column = int(outPixel.x);
 int part = int(outPixel.y);
 int rows = int(sourceSize.y);
 float columnX = (float(column) + 0.5) / sourceSize.x;
+
+int maxAlpha = 0;
+for (int y = 0; y < ${MAX_STRIP_ROWS}; y++) {
+    if (y >= rows)
+        break;
+    vec4 p = texture2D(cogl_sampler0,
+        vec2(columnX, (float(y) + 0.5) / sourceSize.y));
+    int alpha = int(floor(p.a * 255.0 + 0.5));
+    if (alpha > maxAlpha)
+        maxAlpha = alpha;
+}
+int threshold = (maxAlpha * 240) / 255;
+if (threshold < 1)
+    threshold = 1;
 
 int opaque = 0;
 int minY = 0;
@@ -32,7 +47,8 @@ for (int y = 0; y < ${MAX_STRIP_ROWS}; y++) {
         break;
     vec4 p = texture2D(cogl_sampler0,
         vec2(columnX, (float(y) + 0.5) / sourceSize.y));
-    if (floor(p.a * 255.0 + 0.5) >= 240.0) {
+    int alpha = int(floor(p.a * 255.0 + 0.5));
+    if (alpha >= threshold) {
         opaque++;
         if (firstOpaque == 1) {
             minY = y;
@@ -45,41 +61,53 @@ for (int y = 0; y < ${MAX_STRIP_ROWS}; y++) {
 }
 
 vec3 median = vec3(0.0);
+float medianAlpha = 0.0;
 int agree = 0;
 if (opaque > 0) {
     int rank = int(floor(float(opaque) * 0.5));
     float medR = 0.0;
     float medG = 0.0;
     float medB = 0.0;
+    float medA = 0.0;
     int foundR = 0;
     int foundG = 0;
     int foundB = 0;
+    int foundA = 0;
     for (int i = 0; i < ${MAX_STRIP_ROWS}; i++) {
         if (i >= rows)
             break;
         vec4 pi = texture2D(cogl_sampler0,
             vec2(columnX, (float(i) + 0.5) / sourceSize.y));
-        if (floor(pi.a * 255.0 + 0.5) >= 240.0) {
-            vec3 ci = floor(pi.rgb * 255.0 + 0.5);
+        int ai = int(floor(pi.a * 255.0 + 0.5));
+        if (ai >= threshold) {
+            vec3 straightI = clamp(pi.rgb / max(pi.a, 0.0001), 0.0, 1.0);
+            vec3 ci = floor(straightI * 255.0 + 0.5);
             int lessR = 0;
             int leR = 0;
             int lessG = 0;
             int leG = 0;
             int lessB = 0;
             int leB = 0;
+            int lessA = 0;
+            int leA = 0;
             for (int j = 0; j < ${MAX_STRIP_ROWS}; j++) {
                 if (j >= rows)
                     break;
                 vec4 pj = texture2D(cogl_sampler0,
                     vec2(columnX, (float(j) + 0.5) / sourceSize.y));
-                if (floor(pj.a * 255.0 + 0.5) >= 240.0) {
-                    vec3 cj = floor(pj.rgb * 255.0 + 0.5);
+                int aj = int(floor(pj.a * 255.0 + 0.5));
+                if (aj >= threshold) {
+                    vec3 straightJ = clamp(pj.rgb / max(pj.a, 0.0001),
+                        0.0, 1.0);
+                    vec3 cj = floor(straightJ * 255.0 + 0.5);
                     if (cj.r < ci.r) lessR++;
                     if (cj.r <= ci.r) leR++;
                     if (cj.g < ci.g) lessG++;
                     if (cj.g <= ci.g) leG++;
                     if (cj.b < ci.b) lessB++;
                     if (cj.b <= ci.b) leB++;
+                    if (aj < ai) lessA++;
+                    if (aj <= ai) leA++;
                 }
             }
             if (foundR == 0 && lessR <= rank && rank < leR) {
@@ -94,20 +122,29 @@ if (opaque > 0) {
                 medB = ci.b;
                 foundB = 1;
             }
+            if (foundA == 0 && lessA <= rank && rank < leA) {
+                medA = float(ai);
+                foundA = 1;
+            }
         }
     }
     median = vec3(medR, medG, medB);
+    medianAlpha = medA;
     if (part == 1) {
         for (int j = 0; j < ${MAX_STRIP_ROWS}; j++) {
             if (j >= rows)
                 break;
             vec4 pj = texture2D(cogl_sampler0,
                 vec2(columnX, (float(j) + 0.5) / sourceSize.y));
-            if (floor(pj.a * 255.0 + 0.5) >= 240.0) {
-                vec3 cj = floor(pj.rgb * 255.0 + 0.5);
+            int aj = int(floor(pj.a * 255.0 + 0.5));
+            if (aj >= threshold) {
+                vec3 straightJ = clamp(pj.rgb / max(pj.a, 0.0001),
+                    0.0, 1.0);
+                vec3 cj = floor(straightJ * 255.0 + 0.5);
                 if (abs(cj.r - medR) <= 8.0 &&
                     abs(cj.g - medG) <= 8.0 &&
-                    abs(cj.b - medB) <= 8.0)
+                    abs(cj.b - medB) <= 8.0 &&
+                    abs(float(aj) - medA) <= 8.0)
                     agree++;
             }
         }
@@ -116,7 +153,7 @@ if (opaque > 0) {
 
 if (part == 0) {
     cogl_color_out = vec4(median / 255.0, 1.0);
-} else {
+} else if (part == 1) {
     int meta = agree + opaque * 64 + minY * 4096 + maxY * 262144;
     int mid = int(floor(float(meta) / 256.0));
     int b0 = meta - mid * 256;
@@ -124,6 +161,9 @@ if (part == 0) {
     int b1 = mid - high * 256;
     cogl_color_out = vec4(float(b0) / 255.0, float(b1) / 255.0,
         float(high) / 255.0, 1.0);
+} else {
+    cogl_color_out = vec4(medianAlpha / 255.0, float(maxAlpha) / 255.0,
+        0.0, 1.0);
 }
 `;
 

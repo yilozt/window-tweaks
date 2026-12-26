@@ -23,6 +23,8 @@
 //                                  corner (shader clipping checks)
 //   SSD_DECORATION_TEST_PHOTO=1         draw a photo-like multi-colour top
 //                                  edge on window A (non-uniform sampling)
+//   SSD_DECORATION_TEST_TRANSLUCENT=1  draw window A with a half-transparent
+//                                  background (alpha-aware sampling)
 //   SSD_DECORATION_TEST_SIDEBAR=1       draw a flat sidebar + divider +
 //                                  content top edge on window A
 //   SSD_DECORATION_TEST_SIDEBAR=rtl     the same layout mirrored (sidebar right)
@@ -66,6 +68,7 @@ label.probe { color: #e8e8e8; font-size: 21px; font-weight: 600; }
 label.hint { color: #9aa4b2; font-size: 14px; }
 label.corner { color: #ff5566; font-size: 16px; font-weight: 700; }
 window.a { background: #243447; }
+window.a.translucent { background: rgba(36, 52, 71, 0.5); }
 window.a.recolored { background: #e8b84a; }
 /* A photo-like top: every scanline of the first rows has several colours,
  * so the 8 px sample is not a fixed colour. */
@@ -282,6 +285,8 @@ function newWindow(app, title, cssClass, body, hint) {
     win.add_css_class(cssClass);
     if (env('PHOTO') && cssClass === 'a')
         win.add_css_class('photo');
+    if (env('TRANSLUCENT') && cssClass === 'a')
+        win.add_css_class('translucent');
     const sidebar = env('SIDEBAR');
     if (sidebar && cssClass === 'a')
         win.add_css_class(sidebar === 'rtl' ? 'sidebar-rtl' : 'sidebar');

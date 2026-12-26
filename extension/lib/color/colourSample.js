@@ -56,11 +56,35 @@ const PARTITION_VERTICAL = 8;
 const PARTITION_FLAT_SHARE = 0.75;
 const PARTITION_MIN_DIFF = 4;
 const PARTITION_AGREE = 0.6;
+// Pixels within this share of the strongest alpha in a region are content;
+// lower pixels are transparent or antialiased padding. At 240/255 this keeps
+// the old opaque rule while letting a uniformly translucent window through.
+const VISIBLE_ALPHA_SHARE = 240 / 255;
 const SAMPLE_DEBUG = GLib.getenv('SSD_FRAME_SAMPLE_DEBUG') === '1';
 
 function channelDiff(first, second) {
     return Math.max(Math.abs(first.r - second.r),
-        Math.abs(first.g - second.g), Math.abs(first.b - second.b));
+        Math.abs(first.g - second.g), Math.abs(first.b - second.b),
+        Math.abs((first.a ?? 255) - (second.a ?? 255)));
+}
+
+function alphaThreshold(maxAlpha) {
+    return Math.max(1, Math.floor(maxAlpha * VISIBLE_ALPHA_SHARE));
+}
+
+function maximumAlpha(pixels, stride, channels, width, height) {
+    if (channels !== 4)
+        return 255;
+    let max = 0;
+    for (let y = 0; y < height; y++) {
+        const row = y * stride;
+        for (let x = 0; x < width; x++) {
+            const alpha = pixels[row + x * channels + 3];
+            if (alpha > max)
+                max = alpha;
+        }
+    }
+    return max;
 }
 
 function median(values) {
@@ -73,43 +97,53 @@ function median(values) {
  * that colour. A horizontal border or one row of text leaves the median
  * colour in place; a photo or a toolbar does not.
  */
-function columnSample(pixels, stride, channels, x, height) {
+function columnSample(pixels, stride, channels, x, height, threshold) {
     const reds = [];
     const greens = [];
     const blues = [];
+    const alphas = [];
     for (let y = 0; y < height; y++) {
         const offset = y * stride + x * channels;
-        if (channels === 4 && pixels[offset + 3] < 240)
+        const alpha = channels === 4 ? pixels[offset + 3] : 255;
+        if (alpha < threshold)
             continue;
         reds.push(pixels[offset]);
         greens.push(pixels[offset + 1]);
         blues.push(pixels[offset + 2]);
+        alphas.push(alpha);
     }
-    // A subpixel-padded edge column has too few opaque rows; the layout
-    // columns must be mostly opaque.
+    // A subpixel-padded edge column has too few visible rows; the layout
+    // columns must be mostly visible.
     if (reds.length < Math.max(1, Math.ceil(height * 0.5)))
         return null;
-    const colour = {r: median(reds), g: median(greens), b: median(blues)};
+    const colour = {
+        r: median(reds),
+        g: median(greens),
+        b: median(blues),
+        a: median(alphas),
+    };
     let agree = 0;
     for (let y = 0; y < height; y++) {
         const offset = y * stride + x * channels;
-        if (channels === 4 && pixels[offset + 3] < 240)
+        const alpha = channels === 4 ? pixels[offset + 3] : 255;
+        if (alpha < threshold)
             continue;
         if (Math.abs(pixels[offset] - colour.r) <= PARTITION_VERTICAL &&
             Math.abs(pixels[offset + 1] - colour.g) <= PARTITION_VERTICAL &&
-            Math.abs(pixels[offset + 2] - colour.b) <= PARTITION_VERTICAL)
+            Math.abs(pixels[offset + 2] - colour.b) <= PARTITION_VERTICAL &&
+            Math.abs(alpha - colour.a) <= PARTITION_VERTICAL)
             agree++;
     }
     return {...colour, agreement: agree / reds.length};
 }
 
 /**
- * Drop non-opaque padding around a sampled texture. Clutter paints a
- * fractional-scale window actor at ceil(size * resource scale) with a
- * transparent or antialiased edge column/row when the allocation does not
- * land on a whole texel; the row/column is not solid window content and must
- * not decide whether the layout is opaque. A wholly translucent strip has no
- * opaque pixels to crop to and is returned unchanged for the pattern rule.
+ * Drop transparent or antialiased padding around a sampled texture. Clutter
+ * paints a fractional-scale window actor at ceil(size * resource scale) with
+ * an edge column/row when the allocation does not land on a whole texel; the
+ * row/column is not window content and must not decide the layout. Visibility
+ * follows the strip's strongest alpha, so a uniformly translucent window
+ * keeps its whole strip instead of being cropped as padding.
  */
 export function trimTransparentBorder(pixbuf) {
     const width = pixbuf.get_width();
@@ -119,16 +153,18 @@ export function trimTransparentBorder(pixbuf) {
     const pixels = pixbuf.get_pixels();
     const stride = pixbuf.get_rowstride();
     const channels = pixbuf.get_n_channels();
+    const threshold = alphaThreshold(
+        maximumAlpha(pixels, stride, channels, width, height));
     const visibleColumn = x => {
         for (let y = 0; y < height; y++) {
-            if (pixels[y * stride + x * channels + 3] >= 240)
+            if (pixels[y * stride + x * channels + 3] >= threshold)
                 return true;
         }
         return false;
     };
     const visibleRow = y => {
         for (let x = 0; x < width; x++) {
-            if (pixels[y * stride + x * channels + 3] >= 240)
+            if (pixels[y * stride + x * channels + 3] >= threshold)
                 return true;
         }
         return false;
@@ -175,9 +211,13 @@ export function detectSidebarPartition(pixbuf) {
     const pixels = pixbuf.get_pixels();
     const stride = pixbuf.get_rowstride();
     const channels = pixbuf.get_n_channels();
+    const threshold = alphaThreshold(
+        maximumAlpha(pixels, stride, channels, width, height));
     const sampled = [];
-    for (let x = 0; x < width; x++)
-        sampled.push(columnSample(pixels, stride, channels, x, height));
+    for (let x = 0; x < width; x++) {
+        sampled.push(columnSample(pixels, stride, channels, x, height,
+            threshold));
+    }
     return detectSidebarPartitionFromColumns(sampled, height);
 }
 
@@ -231,11 +271,13 @@ export function detectSidebarPartitionFromColumns(sampled, height) {
             last.sumR += column.r;
             last.sumG += column.g;
             last.sumB += column.b;
+            last.sumA += column.a ?? 255;
             last.flat += column.agreement >= PARTITION_AGREE ? 1 : 0;
         } else {
             runs.push({
                 x1: x, x2: x + 1, count: 1, seed: column,
                 sumR: column.r, sumG: column.g, sumB: column.b,
+                sumA: column.a ?? 255,
                 flat: column.agreement >= PARTITION_AGREE ? 1 : 0,
             });
         }
@@ -249,6 +291,7 @@ export function detectSidebarPartitionFromColumns(sampled, height) {
             r: Math.round(run.sumR / run.count),
             g: Math.round(run.sumG / run.count),
             b: Math.round(run.sumB / run.count),
+            a: Math.round(run.sumA / run.count),
         };
     }
     // A compositor or GTK window edge can leave a 1-2 px hairline of a
@@ -425,7 +468,7 @@ export function detectSidebarPartitionFromColumns(sampled, height) {
     };
 }
 
-/** Average the opaque pixels of a pixbuf, or null when it has none. */
+/** Average the visible pixels of a pixbuf, or null when it has none. */
 export function averagePixbuf(pixbuf) {
     const scaled = pixbuf.scale_simple(SAMPLE_SIZE, SAMPLE_SIZE,
         GdkPixbuf.InterpType.BILINEAR);
@@ -461,11 +504,11 @@ export function averagePixbuf(pixbuf) {
 
 /**
  * Read the strip shader's column summary. The summary texture has one column
- * per source strip column and two rows: the first is the column's median
- * colour, the second packs the opaque-row count, agreement count and opaque
- * row bounds (see topStripGpu.js). Return the transparent-border trim
- * rectangle and the sidebar partition so the caller can scale the trimmed
- * strip on the GPU.
+ * per source strip column and three rows: the first is the column's median
+ * colour, the second packs the visible-row count, agreement count and row
+ * bounds, the third carries the median and maximum alpha (see
+ * topStripGpu.js). Return the transparent-border trim rectangle and the
+ * sidebar partition so the caller can scale the trimmed strip on the GPU.
  *
  * @returns {?{trim: {x: number, y: number, width: number, height: number},
  *   partition: ?object}}
@@ -475,7 +518,7 @@ export function analyzeStripSummary(summary) {
         return null;
     const columns = summary.get_width();
     const height = summary.get_height();
-    if (columns < 1 || height < 2)
+    if (columns < 1 || height < 3)
         return null;
     const pixels = summary.get_pixels();
     const stride = summary.get_rowstride();
@@ -485,6 +528,7 @@ export function analyzeStripSummary(summary) {
         return pixels[offset + channel];
     };
     const samples = [];
+    let maxAlpha = 0;
     for (let x = 0; x < columns; x++) {
         const packed = read(x, 1, 0) + read(x, 1, 1) * 256 +
             read(x, 1, 2) * 65536;
@@ -492,23 +536,28 @@ export function analyzeStripSummary(summary) {
         const opaque = Math.floor(packed / 64) % 64;
         const minY = Math.floor(packed / 64 / 64) % 64;
         const maxY = Math.floor(packed / 64 / 64 / 64) % 64;
-        samples.push({
+        const sample = {
             r: read(x, 0, 0),
             g: read(x, 0, 1),
             b: read(x, 0, 2),
+            a: read(x, 2, 0),
+            maxAlpha: read(x, 2, 1),
             agree,
             opaque,
             minY,
             maxY,
-        });
+        };
+        maxAlpha = Math.max(maxAlpha, sample.maxAlpha);
+        samples.push(sample);
     }
+    const threshold = alphaThreshold(maxAlpha);
     let first = -1;
     let last = -1;
     let top = Number.POSITIVE_INFINITY;
     let bottom = -1;
     for (let x = 0; x < columns; x++) {
         const sample = samples[x];
-        if (sample.opaque === 0)
+        if (sample.maxAlpha < threshold || sample.opaque === 0)
             continue;
         if (first < 0)
             first = x;
@@ -521,12 +570,13 @@ export function analyzeStripSummary(summary) {
     const trimHeight = bottom - top + 1;
     const minOpaque = Math.max(1, Math.ceil(trimHeight * 0.5));
     const columnsSample = samples.slice(first, last + 1).map(sample => {
-        if (sample.opaque < minOpaque)
+        if (sample.maxAlpha < threshold || sample.opaque < minOpaque)
             return null;
         return {
             r: sample.r,
             g: sample.g,
             b: sample.b,
+            a: sample.a,
             agreement: sample.agree / sample.opaque,
         };
     });
@@ -551,9 +601,9 @@ export function analyzeStripSummary(summary) {
  * must change along x in only a few columns, and the strip must not be a near
  * 50/50 split of two different families. A photo or a video changes colour
  * along x, has many different families, no family with a meaningful share,
- * or is a split; it reports uniform: false. A mostly transparent strip (a
- * translucent window) is not a fixed colour either: it has to stay a mask so
- * the content behind it keeps showing through.
+ * or is a split; it reports uniform: false. Alpha is part of the colour:
+ * transparent padding is ignored, while a uniformly translucent strip keeps
+ * one colour and varying opacity splits the families instead of masking it.
  */
 export function analyzeTopStrip(pixbuf) {
     const trimmed = trimTransparentBorder(pixbuf);
@@ -593,20 +643,22 @@ export function analyzeTopStripGrid(grid, partition = null) {
             const r = pixels[offset];
             const g = pixels[offset + 1];
             const b = pixels[offset + 2];
-            totalR += r;
-            totalG += g;
-            totalB += b;
+            totalR += r * alpha;
+            totalG += g * alpha;
+            totalB += b * alpha;
             totalA += alpha;
             opaque++;
             // Compare with the cluster's seed, not its running average: a
             // smooth photo gradient must not chain one cluster across the
-            // whole strip.
+            // whole strip. Alpha is a channel too, so a translucent region
+            // does not merge with an opaque one.
             let cluster = clusters.find(item =>
                 Math.abs(r - item.seedR) <= COLOR_TOLERANCE &&
                 Math.abs(g - item.seedG) <= COLOR_TOLERANCE &&
-                Math.abs(b - item.seedB) <= COLOR_TOLERANCE);
+                Math.abs(b - item.seedB) <= COLOR_TOLERANCE &&
+                Math.abs(alpha - item.seedA) <= COLOR_TOLERANCE);
             if (!cluster) {
-                cluster = {seedR: r, seedG: g, seedB: b,
+                cluster = {seedR: r, seedG: g, seedB: b, seedA: alpha,
                     count: 0, r: 0, g: 0, b: 0, a: 0};
                 clusters.push(cluster);
             }
@@ -634,11 +686,10 @@ export function analyzeTopStripGrid(grid, partition = null) {
             r: cluster.r / cluster.count,
             g: cluster.g / cluster.count,
             b: cluster.b / cluster.count,
+            a: cluster.a / cluster.count,
         };
         let family = families.find(item =>
-            Math.abs(color.r - item.seed.r) <= FAMILY_TOLERANCE &&
-            Math.abs(color.g - item.seed.g) <= FAMILY_TOLERANCE &&
-            Math.abs(color.b - item.seed.b) <= FAMILY_TOLERANCE);
+            channelDiff(color, item.seed) <= FAMILY_TOLERANCE);
         if (!family) {
             family = {seed: color, count: 0, r: 0, g: 0, b: 0};
             families.push(family);
@@ -671,10 +722,7 @@ export function analyzeTopStripGrid(grid, partition = null) {
             const color = colors[y * TOP_GRID_WIDTH + x];
             if (!color)
                 continue;
-            if (previous &&
-                (Math.abs(color.r - previous.r) > FAMILY_TOLERANCE ||
-                 Math.abs(color.g - previous.g) > FAMILY_TOLERANCE ||
-                 Math.abs(color.b - previous.b) > FAMILY_TOLERANCE))
+            if (previous && channelDiff(color, previous) > FAMILY_TOLERANCE)
                 changes++;
             previous = color;
         }
@@ -702,8 +750,7 @@ export function analyzeTopStripGrid(grid, partition = null) {
                   ` border=${partition.border ? 'yes' : 'no'}`
                 : ''));
     }
-    let uniform = alpha >= 0.95 &&
-        familyCoverage >= MIN_FAMILY_COVERAGE &&
+    let uniform = familyCoverage >= MIN_FAMILY_COVERAGE &&
         familyCount <= MAX_FAMILIES &&
         stableTransitions <= MAX_TRANSITIONS && !split;
     // Only a clearly structured strip or a clearly busy one changes the
@@ -714,7 +761,7 @@ export function analyzeTopStripGrid(grid, partition = null) {
         familyCount <= STABLE_FAMILIES &&
         stableTransitions <= STABLE_TRANSITIONS)
         stable = 'uniform';
-    else if (!uniform && (alpha < 0.9 || familyCount >= CLEAR_FAMILIES ||
+    else if (!uniform && (familyCount >= CLEAR_FAMILIES ||
         stableTransitions >= CLEAR_TRANSITIONS ||
         familyCoverage < CLEAR_FAMILY_COVERAGE || split))
         stable = 'pattern';
@@ -729,16 +776,15 @@ export function analyzeTopStripGrid(grid, partition = null) {
             r: Math.round(dominant.r / dominant.count),
             g: Math.round(dominant.g / dominant.count),
             b: Math.round(dominant.b / dominant.count),
+            a: Math.round(dominant.a / dominant.count),
         },
         average: {
-            r: Math.round(totalR / opaque),
-            g: Math.round(totalG / opaque),
-            b: Math.round(totalB / opaque),
+            r: Math.round(totalR / totalA),
+            g: Math.round(totalG / totalA),
+            b: Math.round(totalB / totalA),
+            a: Math.round(totalA / opaque),
         },
         alpha,
-        // A window can be a pixel short of fully opaque after a fractional
-        // scale resample; 0.95 still reads as a fixed colour, while a really
-        // translucent window stays a mask.
         uniform,
         stable,
         coverage,
@@ -773,9 +819,7 @@ export function stripMotion(previous, current) {
         if (!before || !after)
             continue;
         compared++;
-        if (Math.abs(before.r - after.r) > MOTION_TOLERANCE ||
-            Math.abs(before.g - after.g) > MOTION_TOLERANCE ||
-            Math.abs(before.b - after.b) > MOTION_TOLERANCE)
+        if (channelDiff(before, after) > MOTION_TOLERANCE)
             changed++;
     }
     return compared === 0 ? 0 : changed / compared;

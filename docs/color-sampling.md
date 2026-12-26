@@ -15,8 +15,9 @@ toolbar further down is not used. If the shader path is unavailable the
 sampler falls back to reading the same clipped strip as a pixbuf.
 
 At fractional scales Clutter can leave transparent or antialiased padding
-around the actor paint after a move or resize. The sampler crops non-opaque
-borders and works on the opaque column span.
+around the actor paint after a move or resize. The sampler crops borders that
+are much fainter than the strip's strongest alpha and works on the visible
+column span, so a uniformly translucent window keeps its whole strip.
 
 ## Fixed colour or moving content
 
@@ -26,13 +27,16 @@ changes rarely along the horizontal axis. Close shades are merged into
 families so a themed window with several related UI shades still counts as one
 background. The leading exact shade becomes the bar colour.
 
-A photo, video, game or translucent strip has many families, changes along the
-top edge, or lacks an opaque background. It keeps the reserved strip and the
-theme titlebar. A sample that disagrees with the accepted look is held until
-the next sample agrees, so a menu, a blink or a mid-repaint frame cannot make
-the colour jump. Consecutive samples also compare their grid cells, so a video
-that happens to have a uniform dark band in one frame is recognized as moving
-content.
+Alpha is part of the colour comparison, family grouping, transitions and
+motion. A uniformly translucent window therefore still counts as one fixed
+colour with its unpremultiplied RGB and sampled alpha; varying opacity splits
+families or counts as transitions instead of forcing the theme titlebar. A
+photo, video or game still has many families or changes along the top edge. It
+keeps the reserved strip and the theme titlebar. A sample that disagrees with
+the accepted look is held until the next sample agrees, so a menu, a blink or
+a mid-repaint frame cannot make the colour jump. Consecutive samples also
+compare their grid cells, so a video that happens to have a uniform dark band
+in one frame is recognized as moving content.
 
 ## Sidebar partition
 

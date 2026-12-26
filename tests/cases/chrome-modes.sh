@@ -798,6 +798,60 @@ wait_field WINDOWS 3 'len(d["windows"])' 1 || true
 : "$WINDOWS"
 : "$WINDOWS"
 
+echo "== sampled translucent top =="
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
+sleep 0.4
+MARK=$(wc -l < "$LOG")
+spawn_group env -u SSD_DECORATION_TEST_RECOLOR_FILE \
+    WAYLAND_DISPLAY="$PROXY_DISPLAY" \
+    SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
+    SSD_DECORATION_TEST_TRANSLUCENT=1 \
+    SSD_DECORATION_TEST_NAME=probe-translucent \
+    "$CLIENT" >"$STATE/probe-translucent.log" 2>&1
+TRANSLUCENT_PROXY_PID=$SPAWNED_PID
+wait_field_ge WINDOWS 10 'len(d["windows"])' 2 || true
+wait_field WINDOWS 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-translucent")' 1 || true
+call "$HOOK.WindowMove" probe-translucent 620 140
+call "$HOOK.SetOverview" false
+call "$HOOK.Focus" probe-translucent
+sleep 0.8
+wait_log_since "$LOG" "$MARK" \
+    'colours .* uniform=yes .*alpha=0\.50' 8 || true
+TRANSLUCENT_SAMPLE=$(tail -n +$((MARK + 1)) "$LOG" |
+    grep -E 'colours .* uniform=yes .*alpha=0\.50' | tail -n 1)
+check 'a translucent top is sampled as uniform with its alpha' \
+    "$([ -n "$TRANSLUCENT_SAMPLE" ] && echo 1 || echo 0)" \
+    "sample=${TRANSLUCENT_SAMPLE:-none}"
+TRANSLUCENT_COLOR=$(printf '%s\n' "$TRANSLUCENT_SAMPLE" |
+    sed -n 's/.*colours [0-9]* \(#[0-9a-f]\{6\}\).*/\1/p')
+TRANSLUCENT_NEAR=0
+if [ -n "$TRANSLUCENT_COLOR" ]; then
+    TR=$((16#${TRANSLUCENT_COLOR:1:2}))
+    TG=$((16#${TRANSLUCENT_COLOR:3:2}))
+    TB=$((16#${TRANSLUCENT_COLOR:5:2}))
+    if [ "$TR" -ge 34 ] && [ "$TR" -le 38 ] &&
+        [ "$TG" -ge 50 ] && [ "$TG" -le 54 ] &&
+        [ "$TB" -ge 69 ] && [ "$TB" -le 73 ]; then
+        TRANSLUCENT_NEAR=1
+    fi
+fi
+check 'a translucent top keeps its unpremultiplied colour' \
+    "$TRANSLUCENT_NEAR" "colour=${TRANSLUCENT_COLOR:-none}"
+TRANSLUCENT_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d.get("frames", []) if f.get("title") == "probe-translucent"), "")')
+check 'a translucent top tints the titlebar with its sampled colour' \
+    "$([ -n "$TRANSLUCENT_COLOR" ] &&
+        printf '%s' "$TRANSLUCENT_STYLE" |
+        grep -qF "background-color: $TRANSLUCENT_COLOR" && echo 1 || echo 0)" \
+    "$TRANSLUCENT_STYLE"
+call "$HOOK.WindowClose" probe-translucent
+sleep 0.4
+stop_spawned "$TRANSLUCENT_PROXY_PID"
+TRANSLUCENT_PROXY_PID=
+WINDOWS=1
+wait_field WINDOWS 3 'len(d["windows"])' 1 || true
+: "$WINDOWS"
+
 echo "== sampled sidebar + border + content layout =="
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
 sleep 0.4

@@ -3,10 +3,10 @@
 // The clipped top-strip texture is rendered through two tiny Cogl passes
 // instead of reading the full strip back and scaling it in GdkPixbuf:
 //
-//   1. a column summary (strip width x 2): per-column median colour, opaque
-//      row count, agreement count and opaque row bounds. This supplies the
-//      transparent-border trim and the sidebar partition without the sampler
-//      having to see every pixel;
+//   1. a column summary (strip width x 3): per-column median colour and
+//      alpha, visible row count, agreement count, row bounds and maximum
+//      alpha. This supplies the alpha-relative transparent-border trim and
+//      the sidebar partition without the sampler having to see every pixel;
 //   2. the 16 x 4 grid used by the structural decision and motion check,
 //      bilinearly sampled from the trimmed strip.
 //
@@ -97,7 +97,7 @@ function ensureCache(actor) {
     if (cache?.context === context)
         return cache;
     const sourceSize = [0, 0];
-    const summaryOutput = [0, 2];
+    const summaryOutput = [0, 3];
     const gridTrim = [0, 0, 0, 0];
     const columnTemplate = newPipeline(context,
         TOP_STRIP_COLUMN_SHADER.declarations,
@@ -180,14 +180,14 @@ export async function sampleTopStripGpu(texture, actor) {
                 return null;
             }
             const summaryTarget = ensureTarget(state, 'summary', sourceWidth,
-                2, state.context);
+                3, state.context);
             state.sourceSize[0] = sourceWidth;
             state.sourceSize[1] = sourceHeight;
             state.summaryOutput[0] = sourceWidth;
             drawPass(summaryTarget, state.columnTemplate, texture,
                 state.summaryUniforms);
             const summary = await compositeTextureToPixbuf(
-                summaryTarget.texture, sourceWidth, 2);
+                summaryTarget.texture, sourceWidth, 3);
             const analyzed = analyzeStripSummary(summary);
             if (!analyzed)
                 return null;

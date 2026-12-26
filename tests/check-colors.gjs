@@ -139,8 +139,9 @@ same('dark titlebar text draws on-light controls',
 same('an unreadable foreground keeps the theme controls',
     chromeContrast(null), null);
 
-// The sampled titlebar: a solid top edge supplies its exact colour; a
-// photo-like strip or a translucent one stays a mask.
+// The sampled titlebar: a solid top edge supplies its exact colour, a
+// uniformly translucent one keeps its colour and alpha, and a photo-like
+// strip stays a mask.
 function strip(r, g, b, a = 255) {
     const pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8,
         16, 4);
@@ -161,12 +162,23 @@ const nearOpaqueStrip = analyzeTopStrip(strip(0x24, 0x34, 0x47, 250));
 check('a near-opaque strip is still a fixed colour',
     nearOpaqueStrip.uniform === true);
 const translucentStrip = analyzeTopStrip(strip(0x24, 0x34, 0x47, 128));
-check('a translucent strip is a mask, not a fixed colour',
-    translucentStrip.uniform === false);
+check('a translucent strip is still a fixed colour',
+    translucentStrip.uniform === true);
+check('the translucent strip keeps its colour', (() => {
+    const c = translucentStrip.color;
+    return c.r === 0x24 && c.g === 0x34 && c.b === 0x47 && c.a === 128;
+})());
 check('the translucent strip alpha is read',
     Math.abs(translucentStrip.alpha - 0.5) < 0.01);
-check('a translucent strip is clearly a mask',
-    translucentStrip.stable === 'pattern');
+check('a translucent strip is unambiguous',
+    translucentStrip.stable === 'uniform');
+const mixedAlpha = strip(0x24, 0x34, 0x47);
+mixedAlpha.new_subpixbuf(4, 0, 8, 4).fill(0x24344780);
+const mixedAlphaStrip = analyzeTopStrip(mixedAlpha);
+check('varying alpha splits the colour families',
+    mixedAlphaStrip.uniform === false);
+check('varying alpha is clearly a mask',
+    mixedAlphaStrip.stable === 'pattern');
 const split = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8,
     64, 4);
 split.fill(0x000000ff);
@@ -340,13 +352,13 @@ check('a wide middle band folds into the closer content block', (() => {
 // and partition decoding.
 function columnSummary(columns) {
     const pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8,
-        columns.length, 2);
+        columns.length, 3);
     pixbuf.fill(0x000000ff);
     for (let x = 0; x < columns.length; x++) {
         const column = columns[x];
         if (!column)
             continue;
-        const {r, g, b} = column;
+        const {r, g, b, a = 255, maxAlpha = a} = column;
         pixbuf.new_subpixbuf(x, 0, 1, 1).fill(
             (((r << 24) | (g << 16) | (b << 8) | 0xff) >>> 0));
         const meta = column.agree + column.opaque * 64 +
@@ -356,14 +368,19 @@ function columnSummary(columns) {
         const b2 = (meta >> 16) & 0xff;
         pixbuf.new_subpixbuf(x, 1, 1, 1).fill(
             (((b0 << 24) | (b1 << 16) | (b2 << 8) | 0xff) >>> 0));
+        pixbuf.new_subpixbuf(x, 2, 1, 1).fill(
+            (((a << 24) | (maxAlpha << 16) | 0xff) >>> 0));
     }
     return pixbuf;
 }
-function summaryColumn(colour, agree, opaque, minY, maxY) {
+function summaryColumn(colour, agree, opaque, minY, maxY, alpha = 255,
+    maxAlpha = alpha) {
     return {
         r: (colour >> 24) & 0xff,
         g: (colour >> 16) & 0xff,
         b: (colour >> 8) & 0xff,
+        a: alpha,
+        maxAlpha,
         agree,
         opaque,
         minY,
@@ -413,6 +430,30 @@ check('the packed summary metadata round-trips large counts', (() => {
         p.segments[0].role === 'sidebar' &&
         Math.abs(p.segments[1].start - 14 / 64) < 0.001 &&
         Math.abs(p.segments[1].end - 16 / 64) < 0.001;
+})());
+const translucentColumns = [];
+for (let x = 0; x < 66; x++) {
+    if (x === 0 || x === 65) {
+        translucentColumns.push(summaryColumn(0x1d2329ff, 4, 4, 0, 3,
+            20, 20));
+        continue;
+    }
+    const local = x - 1;
+    const colour = local < 14 ? 0x1d2329ff
+        : (local < 16 ? 0x3c4650ff : 0x252d36ff);
+    translucentColumns.push(summaryColumn(colour, 4, 4, 0, 3, 128, 128));
+}
+const translucentSummary = analyzeStripSummary(
+    columnSummary(translucentColumns));
+check('a column summary trims alpha-relative padding', (() => {
+    const t = translucentSummary?.trim;
+    return t && t.x === 1 && t.width === 64;
+})());
+check('a translucent column summary keeps its partition alpha', (() => {
+    const p = translucentSummary?.partition;
+    return p?.segments.length === 3 &&
+        p.segments[0].color.a === 128 &&
+        p.segments[2].color.a === 128;
 })());
 
 // A titlebar is mostly one background with a lighter active tab, tab labels
@@ -528,6 +569,10 @@ check('a moving fixed-looking strip is a picture',
     videoVerdict.stable === 'pattern');
 check('the first sample has no motion to compare',
     stripVerdict(videoFrame, null).stable === 'uniform');
+const opacityBefore = analyzeTopStrip(strip(0x24, 0x34, 0x47));
+const opacityAfter = analyzeTopStrip(strip(0x24, 0x34, 0x47, 128));
+check('an opacity change counts as motion',
+    stripMotion(opacityBefore.cells, opacityAfter.cells) === 1);
 
 // A titlebar changes a label or a tab between samples, not the whole band.
 const labelBefore = analyzeTopStrip(tiled(0x181818ff, [

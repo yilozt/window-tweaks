@@ -625,13 +625,13 @@ float helper(vec2 p) {
     validate('rounded content clip', 40.25, 30.75, 1.25, 1.25, 320, 200,
         [16, 18, 12, 20], 1.25);
 
-    // Edge-strip partition: fractional scales and transformed/subpixel
-    // paints still split into cached edge strips plus a direct interior.
+    // Rim partition: the corners stay in cached strips and the opaque middle
+    // is one direct rectangle so the actor paints only once into the target.
     const validateLayout = (label, opts) => {
         const layout = contentStripLayout(opts);
         assert(layout, `${label} has a strip layout`);
         assert(layout.strips.length > 0, `${label} has strips`);
-        if (layout.middle)
+        if (layout.direct)
             assert(layout.strips.length >= 2 ||
                 layout.strips.some(strip => strip.id === 'all'),
             `${label} has partition strips`);
@@ -652,71 +652,47 @@ float helper(vec2 p) {
                 assert(!overlap, `${label} strips do not overlap`);
             }
         }
-        assert(Array.isArray(layout.direct),
-            `${label} has direct rectangles`);
-        for (const rect of layout.direct) {
-            assert(rect.x2 > rect.x1 && rect.y2 > rect.y1,
+        const direct = layout.direct;
+        assert(direct === null || !Array.isArray(direct),
+            `${label} has one direct rectangle`);
+        if (direct) {
+            assert(direct.x2 > direct.x1 && direct.y2 > direct.y1,
                 `${label} direct rect has actor bounds`);
             for (const strip of layout.strips) {
-                const overlap = Math.min(rect.x2, strip.x2) >
-                    Math.max(rect.x1, strip.x1) &&
-                    Math.min(rect.y2, strip.y2) >
-                    Math.max(rect.y1, strip.y1);
+                const overlap = Math.min(direct.x2, strip.x2) >
+                    Math.max(direct.x1, strip.x1) &&
+                    Math.min(direct.y2, strip.y2) >
+                    Math.max(direct.y1, strip.y1);
                 assert(!overlap,
                     `${label} direct rect does not overlap a strip`);
             }
-        }
-        for (let i = 0; i < layout.direct.length; i++) {
-            for (let j = i + 1; j < layout.direct.length; j++) {
-                const a = layout.direct[i];
-                const b = layout.direct[j];
-                const overlap = Math.min(a.x2, b.x2) > Math.max(a.x1, b.x1) &&
-                    Math.min(a.y2, b.y2) > Math.max(a.y1, b.y1);
-                assert(!overlap, `${label} direct rects do not overlap`);
-            }
-        }
-        if (layout.middle) {
             const byId = new Map(layout.strips.map(strip =>
                 [strip.id, strip]));
             const top = byId.get('top');
             const bottom = byId.get('bottom');
             const left = byId.get('left');
             const right = byId.get('right');
-            if (top)
-                assert(layout.middle.y1 === top.y2,
-                    `${label} top strip meets middle`);
-            if (bottom)
-                assert(layout.middle.y2 === bottom.y1,
-                    `${label} bottom strip meets middle`);
-            if (left)
-                assert(layout.middle.x1 === left.x2,
-                    `${label} left strip meets middle`);
-            if (right)
-                assert(layout.middle.x2 === right.x1,
-                    `${label} right strip meets middle`);
-            for (const id of ['top-left', 'top-right']) {
-                const corner = byId.get(id);
-                if (corner)
-                    assert(layout.middle.y1 === corner.y2,
-                        `${label} ${id} meets middle`);
-            }
-            for (const id of ['bottom-left', 'bottom-right']) {
-                const corner = byId.get(id);
-                if (corner)
-                    assert(layout.middle.y2 === corner.y1,
-                        `${label} ${id} meets middle`);
-            }
+            assert(top && bottom && left && right,
+                `${label} has four rim strips`);
+            assert(top.y2 === direct.y1,
+                `${label} top strip meets direct rect`);
+            assert(bottom.y1 === direct.y2,
+                `${label} bottom strip meets direct rect`);
+            assert(left.x2 === direct.x1,
+                `${label} left strip meets direct rect`);
+            assert(right.x1 === direct.x2,
+                `${label} right strip meets direct rect`);
         }
         return layout;
     };
-    const stripBase = (dx, dy, left = 0, top = 0, pixelAligned = false) => ({
+    const stripBase = (dx, dy, left = 0, top = 0) => ({
         offsetX: 0, offsetY: 0, width: 640, height: 400,
         radii: [16, 16, 16, 16], texelScale: Math.min(dx, dy),
         densityX: dx, densityY: dy, baseLeft: left, baseTop: top,
-        pixelAligned,
     });
     const windowCoverage = (layout, width, height) => {
-        const rects = [...layout.strips, ...layout.direct];
+        const rects = [...layout.strips,
+            ...(layout.direct ? [layout.direct] : [])];
         let missed = 0;
         let doubled = 0;
         for (let y = 0; y < height; y++) {
@@ -746,7 +722,8 @@ float helper(vec2 p) {
         const maxX = Math.ceil((opts.offsetX + opts.width - baseLeft) * dx);
         const minY = Math.floor((opts.offsetY - baseTop) * dy);
         const maxY = Math.ceil((opts.offsetY + opts.height - baseTop) * dy);
-        const rects = [...layout.strips, ...layout.direct];
+        const rects = [...layout.strips,
+            ...(layout.direct ? [layout.direct] : [])];
         let missed = 0;
         let doubled = 0;
         for (let ty = minY; ty < maxY; ty++) {
@@ -772,18 +749,15 @@ float helper(vec2 p) {
         return {missed, doubled};
     };
     const integerLayout = validateLayout('integer strip layout',
-        stripBase(1, 1, 0, 0, true));
+        stripBase(1, 1, 0, 0));
     check(integerLayout.strips.map(strip => strip.id).join(','),
-        'top-left,top-right,bottom-left,bottom-right',
-        'integer layout caches four corner tiles');
-    check(integerLayout.direct.length, 3,
-        'integer layout paints straight spans directly');
-    assert(integerLayout.middle, 'integer layout keeps a direct interior');
+        'left,right,top,bottom', 'integer layout caches four rim strips');
+    assert(integerLayout.direct, 'integer layout has one direct interior');
     const integerCoverage = windowCoverage(integerLayout, 640, 400);
     check(`${integerCoverage.missed},${integerCoverage.doubled}`, '0,0',
-        'integer corner tiles and direct spans cover the window once');
+        'integer rim strips and direct rect cover the window once');
     const asymmetricLayout = validateLayout('asymmetric corner layout', {
-        ...stripBase(1, 1, 0, 0, true),
+        ...stripBase(1, 1, 0, 0),
         width: 200, height: 120, radii: [4, 18, 0, 14],
     });
     const asymmetricCoverage = windowCoverage(asymmetricLayout, 200, 120);
@@ -791,11 +765,9 @@ float helper(vec2 p) {
         '0,0', 'asymmetric corner layout covers the window once');
     const fractionalLayout = validateLayout('fractional strip layout',
         stripBase(1.25, 1.25));
-    check(fractionalLayout.strips.length, 8,
-        'fractional layout caches corner tiles and edge strips');
-    check(fractionalLayout.direct.length, 3,
-        'fractional layout paints the straight spans directly');
-    assert(fractionalLayout.middle, 'fractional layout keeps a direct interior');
+    check(fractionalLayout.strips.length, 4,
+        'fractional layout caches four rim strips');
+    assert(fractionalLayout.direct, 'fractional layout has one direct interior');
     const rimOpts = {
         offsetX: 0, offsetY: 0, width: 200, height: 120,
         radii: [4, 18, 12, 20], texelScale: 1.25,
@@ -805,51 +777,42 @@ float helper(vec2 p) {
     const rimCoverage = targetCoverage(rimLayout, rimOpts);
     check(`${rimCoverage.missed},${rimCoverage.doubled}`, '0,0',
         'fractional rim layout covers the window once');
+    const reservedOpts = {
+        offsetX: 0, offsetY: 0, width: 640, height: 400,
+        radii: [0, 0, 24, 24], texelScale: 1.5,
+        densityX: 1.5, densityY: 1.5, baseLeft: 0.2, baseTop: 0.4,
+    };
+    const reservedLayout = validateLayout('reserved rim layout', reservedOpts);
+    const reservedCoverage = targetCoverage(reservedLayout, reservedOpts);
+    check(`${reservedCoverage.missed},${reservedCoverage.doubled}`, '0,0',
+        'reserved bottom-corner layout covers the window once');
     const subpixelLayout = validateLayout('subpixel strip layout',
         stripBase(0.95, 0.95, 13.7, 21.3));
-    check(subpixelLayout.strips.length, 8,
-        'subpixel layout caches corner tiles and edge strips');
-    assert(subpixelLayout.middle, 'subpixel layout keeps a direct interior');
+    check(subpixelLayout.strips.length, 4,
+        'subpixel layout caches four rim strips');
+    assert(subpixelLayout.direct, 'subpixel layout has one direct interior');
     const transformedLayout = validateLayout('transformed strip layout',
         stripBase(1, 1, 0.25, 0.75));
-    check(transformedLayout.strips.length, 8,
-        'transformed layout caches corner tiles and edge strips');
-    assert(transformedLayout.middle, 'transformed layout keeps interior');
+    check(transformedLayout.strips.length, 4,
+        'transformed layout caches four rim strips');
+    assert(transformedLayout.direct, 'transformed layout keeps interior');
     const tinyLayout = validateLayout('tiny strip layout', {
         offsetX: 0, offsetY: 0, width: 8, height: 8,
         radii: [4, 4, 4, 4], texelScale: 1,
         densityX: 1, densityY: 1, baseLeft: 0, baseTop: 0,
     });
-    check(tinyLayout.middle, null, 'tiny layout has no direct interior');
+    check(tinyLayout.direct, null, 'tiny layout has no direct interior');
     check(tinyLayout.strips.length, 1, 'tiny layout falls back to one strip');
 
-    // A short pixel-aligned window clamps both corner bands to half the
-    // height; the shared split keeps the strips disjoint and covers every
-    // row exactly once instead of double-compositing the overlap.
     const shortLayout = validateLayout('short pixel-aligned layout', {
         offsetX: 0, offsetY: 0, width: 100, height: 30,
         radii: [16, 16, 16, 16], texelScale: 1,
         densityX: 1, densityY: 1, baseLeft: 0, baseTop: 0,
-        pixelAligned: true,
     });
-    check(shortLayout.strips.length, 2,
-        'short pixel-aligned layout has two bands');
-    const shortTop = shortLayout.strips.find(strip => strip.id === 'top');
-    const shortBottom = shortLayout.strips.find(strip =>
-        strip.id === 'bottom');
-    assert(shortTop && shortBottom,
-        'short pixel-aligned layout keeps top and bottom strips');
-    assert(shortTop.y2 <= shortBottom.y1,
-        'short pixel-aligned strips are disjoint');
-    check(shortLayout.middle, null,
-        'short pixel-aligned layout has no middle');
-    for (let y = -1; y < 31; y++) {
-        const row = y + 0.5;
-        const hits = shortLayout.strips.filter(strip =>
-            strip.y1 <= row && row < strip.y2).length;
-        assert(hits === 1,
-            `short pixel-aligned row ${y} composited exactly once`);
-    }
+    check(shortLayout.direct, null,
+        'short pixel-aligned layout has no direct interior');
+    check(shortLayout.strips.length, 1,
+        'short pixel-aligned layout falls back to one strip');
 
     // A damaged clip only refreshes the strips it intersects; missing valid
     // strips are refreshed even for a clean paint, and a full redraw selects
@@ -859,17 +822,17 @@ float helper(vec2 p) {
         clip !== null && strip.x1 < clip.x2 && strip.x2 > clip.x1 &&
         strip.y1 < clip.y2 && strip.y2 > clip.y1;
     const centreClip = {
-        x1: fractionalLayout.middle.x1 + 10,
-        y1: fractionalLayout.middle.y1 + 10,
-        x2: fractionalLayout.middle.x1 + 40,
-        y2: fractionalLayout.middle.y1 + 40,
+        x1: fractionalLayout.direct.x1 + 10,
+        y1: fractionalLayout.direct.y1 + 10,
+        x2: fractionalLayout.direct.x1 + 40,
+        y2: fractionalLayout.direct.y1 + 40,
     };
     const centre = stripRefreshPlan(fractionalLayout.strips, allIds,
         hitClip(centreClip));
     assert(centre.ids.length === 0 && !centre.all,
         'a centre clip refreshes no strip');
     const bottomStrip = fractionalLayout.strips.find(strip =>
-        strip.id === 'bottom-edge');
+        strip.id === 'bottom');
     const bottomClip = {
         x1: bottomStrip.x1 + 100,
         y1: bottomStrip.y1 + 1,
@@ -879,17 +842,17 @@ float helper(vec2 p) {
     const bottomOnly = stripRefreshPlan(fractionalLayout.strips, allIds,
         hitClip(bottomClip));
     assert(bottomOnly.ids.length === 1 &&
-        bottomOnly.ids[0] === 'bottom-edge' && !bottomOnly.all,
-    'a bottom-edge clip refreshes only the bottom edge strip');
+        bottomOnly.ids[0] === 'bottom' && !bottomOnly.all,
+    'a bottom-edge clip refreshes only the bottom strip');
     const full = stripRefreshPlan(fractionalLayout.strips, allIds,
         () => true);
     assert(full.all && full.ids.length === fractionalLayout.strips.length,
         'a full redraw selects every strip');
-    const partialValid = new Set(['top-left']);
+    const partialValid = new Set(['left']);
     const missing = stripRefreshPlan(fractionalLayout.strips, partialValid,
         hitClip(centreClip));
     assert(missing.ids.length === fractionalLayout.strips.length - 1 &&
-        !missing.ids.includes('top-left') && !missing.all,
+        !missing.ids.includes('left') && !missing.all,
     'missing valid strips refresh on a clean paint');
     const none = stripRefreshPlan([], allIds, () => true);
     assert(none.ids.length === 0 && !none.all,

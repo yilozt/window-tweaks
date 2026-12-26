@@ -3,7 +3,7 @@
 The Shell frame leaves the client as a normal Mutter window. The proxy adds
 no nested renderer, offscreen texture or extra compositing stage to the
 content path. The rounded content effect keeps per-strip buffers only for the
-rounded rim, paints the straight spans and interior directly, and reuses a
+rounded rim, paints the interior through one direct rectangle, and reuses a
 full-window buffer only during sustained high-damage animation; the latency
 budget below accounts for that pass.
 

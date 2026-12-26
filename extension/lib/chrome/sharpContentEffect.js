@@ -397,9 +397,9 @@ class RoundedContentEffect extends Clutter.Effect {
     }
 
     /**
-     * Draw the straight middle directly from the client actor and the strip
-     * ring through cached strip buffers. Only strips touched by the redraw
-     * clip are re-rendered.
+     * Paint the client actor once through the direct rectangle and draw the
+     * cached rim strips around it. Only strips touched by the redraw clip are
+     * re-rendered.
      */
     _paintTiled(node, paintContext, place, dirty, framebuffer) {
         if (!place || !(place.densityX > 0) || !(place.densityY > 0))
@@ -407,21 +407,15 @@ class RoundedContentEffect extends Clutter.Effect {
         const actor = this.get_actor();
         const settled = this._settledPlace(place, framebuffer);
         this._rememberPlace(place);
-        // Square-cornered, pixel-aligned windows have no strips to cache;
-        // painting the clipped interior directly needs no offscreen buffer.
-        const direct = this._tileLayout(place);
-        if (direct && direct.strips.length === 0) {
-            this._paintDirect(node, direct.direct);
-            return true;
-        }
+        const targetLayout = this._tileLayout(place);
         const clip = dirty
             ? redrawClip(paintContext, actor,
                 {aligned: place.stageAligned})
             : null;
         // High-damage updates (video, animations) render the client once into
         // one full-window buffer instead of re-entering it per strip.
-        if (direct && this._useFullWindow(actor, place, dirty, clip, direct,
-            settled)) {
+        if (targetLayout && this._useFullWindow(actor, place, dirty, clip,
+            targetLayout, settled)) {
             const full = this._fullFor(place);
             if (full) {
                 this._placeFull(full, place);
@@ -486,9 +480,9 @@ class RoundedContentEffect extends Clutter.Effect {
             touches);
         if (refresh.ids.length > 0)
             this._fillStrips(node, buffer, layout, refresh);
-        // Paint the clipped actor before the cached strips: a client's
-        // compositor background blur samples the target framebuffer, so
-        // strips drawn first would bleed into the blur near the seam.
+        // Fill strips before the direct paint so their background blur
+        // samples the clean backdrop; paint the one direct rectangle next,
+        // then draw the cached strips over the target framebuffer.
         this._paintDirect(node, layout.direct);
         if (layout.strips.length > 0)
             this._paintStrips(node, buffer, layout);
@@ -504,11 +498,10 @@ class RoundedContentEffect extends Clutter.Effect {
     }
 
     /**
-     * Pixel-aligned windows at one texel per actor pixel cache one strip per
-     * rounded corner and paint the straight spans directly; fractional,
-     * subpixel, magnified and transformed paints cache the corner tiles and
-     * thin antialias edge strips. Every paint avoids a full-window offscreen
-     * buffer.
+     * Cache the left/right corner columns and thin top/bottom rims, and paint
+     * the opaque middle through one direct rectangle. A single direct paint
+     * keeps compositor background blur from sampling earlier paint output.
+     * Every paint avoids a full-window offscreen buffer.
      */
     _tileLayout(place) {
         if (!place || !(place.densityX > 0) || !(place.densityY > 0))
@@ -519,18 +512,9 @@ class RoundedContentEffect extends Clutter.Effect {
         const dy = place.densityY;
         const baseLeft = place.x1 - place.shiftX / dx;
         const baseTop = place.y1 - place.shiftY / dy;
-        const x0 = this._offsetX;
-        const y0 = this._offsetY;
-        const x1 = x0 + Math.max(1, this._width);
-        const y1 = y0 + Math.max(1, this._height);
-        const nearInt = value =>
-            Math.abs(value - Math.round(value)) <= EPSILON;
-        const pixelAligned = place.aligned &&
-            [(x0 - baseLeft) * dx, (x1 - baseLeft) * dx,
-                (y0 - baseTop) * dy, (y1 - baseTop) * dy].every(nearInt);
         const layout = contentStripLayout({
-            offsetX: x0,
-            offsetY: y0,
+            offsetX: this._offsetX,
+            offsetY: this._offsetY,
             width: Math.max(1, this._width),
             height: Math.max(1, this._height),
             radii: this._radii,
@@ -539,7 +523,6 @@ class RoundedContentEffect extends Clutter.Effect {
             densityY: dy,
             baseLeft,
             baseTop,
-            pixelAligned,
         });
         if (!layout)
             return null;
@@ -548,16 +531,15 @@ class RoundedContentEffect extends Clutter.Effect {
             box.init(strip.x1, strip.y1, strip.x2, strip.y2);
             return {...strip, box};
         });
-        const direct = layout.direct.map(rect => {
-            const box = new Clutter.ActorBox();
-            box.init(rect.x1, rect.y1, rect.x2, rect.y2);
-            return {box};
-        });
+        const rect = layout.direct;
+        const direct = rect ? {box: new Clutter.ActorBox()} : null;
+        if (direct)
+            direct.box.init(rect.x1, rect.y1, rect.x2, rect.y2);
         const key = strips.map(strip =>
             `${strip.id}:${strip.x1},${strip.y1},${strip.x2},${strip.y2}`)
-            .join('|') + '#' + layout.direct.map(rect =>
-            `${rect.x1},${rect.y1},${rect.x2},${rect.y2}`).join('|');
-        const result = {strips, middle: layout.middle, direct, key};
+            .join('|') + '#' + (rect ?
+            `${rect.x1},${rect.y1},${rect.x2},${rect.y2}` : '');
+        const result = {strips, direct, key};
         this._layoutPlace = place;
         this._layout = result;
         return result;
@@ -587,7 +569,7 @@ class RoundedContentEffect extends Clutter.Effect {
 
     /**
      * High-damage paints render the client once into one full-window buffer.
-     * Local damage stays on the cached rim and direct clipped spans.
+     * Local damage stays on the cached rim and direct clipped rectangle.
      */
     _useFullWindow(actor, place, dirty, clip, layout, settled) {
         if (!dirty || !layout || layout.strips.length <= 1 ||
@@ -769,18 +751,15 @@ class RoundedContentEffect extends Clutter.Effect {
         return buffer;
     }
 
-    _paintDirect(node, rects) {
-        if (!rects?.length)
+    _paintDirect(node, direct) {
+        if (!direct)
             return;
-        const actor = this.get_actor();
-        // Clutter.ClipNode intersects the regions added to one node, so each
-        // direct rectangle needs its own clip node to paint the actor.
-        for (const {box} of rects) {
-            const clipNode = Clutter.ClipNode.new();
-            clipNode.add_rectangle(box);
-            clipNode.add_child(Clutter.ActorNode.new(actor, -1));
-            node.add_child(clipNode);
-        }
+        // One direct paint into the target framebuffer keeps background blur
+        // from sampling pixels an earlier paint of this actor wrote.
+        const clipNode = Clutter.ClipNode.new();
+        clipNode.add_rectangle(direct.box);
+        clipNode.add_child(Clutter.ActorNode.new(this.get_actor(), -1));
+        node.add_child(clipNode);
     }
 
     _fillStrips(node, buffer, layout, refresh) {

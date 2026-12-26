@@ -107,16 +107,15 @@ well.
 
 A `Clutter.Effect` on the client actor clips the content to the per-corner
 rounded rectangle. Every paint partitions the actor on the paint target's
-pixel grid: cached strips carry the antialiased mask, and the straight spans
-are painted directly from the client through a ClipNode. Pixel-aligned
-windows at one texel per actor pixel cache only four corner tiles; fractional,
-subpixel, magnified and transformed paints cache the four corner tiles plus
-thin edge strips along the four straight edges, so edges stay antialiased
-without falling back to a full-window buffer. That rim partition applies only
-when the mask has a fully opaque interior; very small windows with no fully
-opaque interior (such as an 8x8 window with radius 4) still use a single
-full-actor offscreen strip, and short pixel-aligned windows where the corner
-tiles meet keep the two-band fallback.
+pixel grid into cached rim strips and one direct rectangle: the left and right
+strips cover the corner columns over the full height, the top and bottom
+strips carry the thin antialias rim above and below, and the opaque middle is
+painted directly from the client through one ClipNode. A single direct paint
+matters for clients with compositor background blur: each paint samples the
+target framebuffer, so a second direct paint of the same actor would blur
+pixels the first paint already wrote into the rim. Windows with no fully
+opaque interior (such as an 8x8 window with radius 4) fall back to one
+full-actor offscreen strip.
 The cached rim is stored in per-strip offscreen buffers per density, with
 per-strip validity. Only strips touched by the redraw clip, in Stage
 coordinates, are refreshed: each touched strip renders the actor once into
@@ -124,22 +123,21 @@ its buffer, then all strips are drawn as texture sub-rectangles. A full
 redraw renders the actor into each strip buffer. Strip buffers allocate at
 their exact size on first use and keep growth headroom only while a resize is
 active; an oversized strip shrinks back when it next refreshes after the
-resize settles. The direct spans are painted before the cached strips so a
-client's background blur samples the frame's backdrop rather than the strip
-textures. A redraw clip wholly inside the mask's fully opaque interior is
-painted directly from the client at any scale, so local damage skips the
-offscreen buffers and edge work without touching a rounded edge.
+resize settles. Strip buffers are filled before the direct paint and drawn
+after it, so both the strip fills and the direct rectangle see the clean
+frame backdrop rather than a previous paint of the client. A redraw clip
+wholly inside the mask's fully opaque interior is painted directly from the
+client at any scale, so local damage skips the offscreen buffers and edge
+work without touching a rounded edge.
 When a multi-strip layout receives repeated high-damage paints, geometry has
 settled and the paint is not a clone, the effect renders the client once into
 one full-window buffer and draws the masked result in one rectangle instead of
-re-entering the client per span and strip. The full-window route needs
-consecutive high-damage paints within 100 ms, so an isolated full repaint stays
-on the rim path; a single-strip layout also stays there because it already
-renders the client once. The full-window buffer is released once high-damage
-painting pauses, and strip
-validity is cleared so the next partial paint refills the strips. A full-window
-high-damage repaint is the one path where a client's background blur samples
-the offscreen buffer instead of the frame's backdrop.
+re-entering the client per strip and direct paint. The full-window route
+needs consecutive high-damage paints within 100 ms, so an isolated full
+repaint stays on the rim path; a single-strip layout also stays there because
+it already renders the client once. The full-window buffer is released once
+high-damage painting pauses, and strip validity is cleared so the next
+partial paint refills the strips.
 Corners are antialiased at the paint density. A new target density reuses the
 sharper cached strips and queues a follow-up paint that allocates its buffer
 once the place settles, so scale animations do not churn buffers and a static

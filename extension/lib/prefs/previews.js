@@ -205,11 +205,11 @@ function squircleCorner(cr, ox, oy, sx, sy, radius, from, to) {
     }
 }
 
-function continuousCorner(cr, ox, oy, sx, sy, radius) {
+function continuousCorner(cr, ox, oy, sx, sy, radius, from, to) {
     const steps = 16;
     const {C, D, E} = CONTINUOUS_CORNERS;
     for (let i = 1; i <= steps; i++) {
-        const u = i / steps;
+        const u = from + (to - from) * (i / steps);
         const w = u * u;
         const a = 1 + D * w + E * w * w;
         const b = C * w - 1 + D * w * w;
@@ -233,16 +233,16 @@ function continuousPath(cr, x, y, width, height, radii) {
     cr.moveTo(x + a, y);
     cr.lineTo(x + width - b, y);
     if (b > 0)
-        continuousCorner(cr, x + width, y, -1, 1, b);
+        continuousCorner(cr, x + width, y, -1, 1, b, 0, 1);
     cr.lineTo(x + width, y + height - c);
     if (c > 0)
-        continuousCorner(cr, x + width, y + height, -1, -1, c);
+        continuousCorner(cr, x + width, y + height, -1, -1, c, 1, 0);
     cr.lineTo(x + d, y + height);
     if (d > 0)
-        continuousCorner(cr, x, y + height, 1, -1, d);
+        continuousCorner(cr, x, y + height, 1, -1, d, 0, 1);
     cr.lineTo(x, y + a);
     if (a > 0)
-        continuousCorner(cr, x, y, 1, 1, a);
+        continuousCorner(cr, x, y, 1, 1, a, 1, 0);
     cr.closePath();
 }
 

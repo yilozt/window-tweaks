@@ -4,6 +4,9 @@ members = [
     "apps/*",
 ]
 
+[workspace.package]
+license = "GPL-3.0-only"
+
 [profile.release]
 opt-level = 3
 lto = "fat"

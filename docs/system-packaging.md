@@ -75,7 +75,8 @@ recipes may use a musl toolchain instead of clang if they prefer.
 
 `scripts/build-release.sh` builds the static proxy (unless `--bin PATH` is
 passed) and packages a GNOME extension zip with `metadata.json` at the archive
-root, ready for `gnome-extensions install`:
+root and the GPLv3 license text at `LICENSE`, ready for
+`gnome-extensions install`:
 
 ```sh
 scripts/build-release.sh x86_64-unknown-linux-musl
@@ -83,7 +84,8 @@ gnome-extensions install --force dist/window-tweaks-x86_64-unknown-linux-musl.zi
 ```
 
 CI runs the same script for both x86_64 and aarch64 and uploads the resulting
-`window-tweaks-<TARGET>.zip` artifacts.
+`window-tweaks-<TARGET>.zip` artifacts. Each release note names the source tree
+for the tagged version, alongside the `LICENSE` bundled in the zip.
 
 ## Distributor notes
 

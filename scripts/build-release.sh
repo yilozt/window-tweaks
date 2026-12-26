@@ -93,6 +93,7 @@ for po in "$ROOT"/po/*.po; do
     msgfmt --check -o "$STAGE/locale/$lang/LC_MESSAGES/window-tweaks.mo" "$po"
 done
 install -m 755 "$BIN" "$STAGE/bin/ssd-decoration-proxy"
+cp "$ROOT/LICENSE" "$STAGE/LICENSE"
 
 mkdir -p "$OUT_DIR"
 OUT_DIR=$(cd "$OUT_DIR" && pwd)

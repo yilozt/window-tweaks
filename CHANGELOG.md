@@ -4,23 +4,41 @@
 
 - Adds server-side decorations for X11 and XWayland windows on GNOME Shell
   46–51, with an `x11-decorations` preference to opt out.
-- Matches X11 helper tags on GNOME Shell 46–48 through a socket tag channel
-  using client PID, class/title and geometry; keeps metadata updates and
-  channel rematches limited to the affected clients.
+- Matches X11 helper tags on GNOME Shell 46–48 by exact client XID through the
+  undocumented `MetaWindowX11` `win.xwindow` property. The helper publishes
+  XID-only entries (`client=1`, `win=<client XID>`, `pid=0`, tag
+  `ssd-frame:ssd`) with no `app_id`/`title`/`geometry` metadata, no X-Resource
+  PID query and no PID fallback; the Wayland proxy channel and 49–51 native
+  tags are unchanged.
+- Keeps X11 Shell frames steady across title and WM_CLASS changes on GNOME
+  Shell 46–48 through exact XID matching: title/WM_CLASS changes on
+  XID-matched X11 windows do not trigger snapshot/rematch or channel frames,
+  and XID updates do not expand to same-PID siblings; genuine releases and CSD
+  transitions still drop the frame.
+- Requires `win.xwindow` for 46–48 XID matching (verified GNOME 46–51;
+  undocumented `MetaWindowX11` property read safely for X11 windows). If it is
+  unavailable on a future Shell (XID 0), windows cannot receive a channel tag
+  and 46–48 X11 takeover should not be relied on without updating the
+  extension and helper.
+- Caches X11 window eligibility and handles configure changes without
+  re-reading window properties; the helper publishes no tag frames for title,
+  class or configure changes.
+- Publishes change-only tag-channel updates from dirty entries with
+  event-driven wakeups instead of idle polling or full-map copies.
 - Restores Mutter's decorations and leaves X11 clients open on disable, even
   when the X11 helper has crashed or been killed.
 - Preserves X11 hints changed by clients while the helper was running or dead,
   and restores withdrawn or unmapped windows that still carry a helper backup.
-- Keeps failed or timed-out X11 restores pending with retries, waits for a
-  successful restore before re-enabling the helper, and restarts a crashed
-  helper directly without a forced one-shot restore.
+- Keeps failed or timed-out X11 restores pending with retries, blocks helper
+  startup until a restore succeeds, and restarts a crashed helper directly
+  without a forced one-shot restore.
 - Keeps the Shell frame steady while a live X11 helper re-forces decoration
   hints, drops it after a short grace timeout when a hung helper leaves a
   stale tag over a Mutter-decorated window, and returns released windows to
   the CSD rounder.
-- On GNOME Shell 46–48, keeps X11 windows decorated when the client PID cannot
-  be resolved or the helper tag channel breaks, and recovers the helper after
-  a broken channel; 49–51 native tags are unaffected.
+- On GNOME Shell 46–48, keeps X11 windows decorated when the helper tag channel
+  breaks, and recovers the helper after a broken channel; 49–51 native tags are
+  unaffected.
 - Rescans open X11 windows when the helper becomes live, so transient dialogs
   opened while `x11-decorations` was off or the helper was unavailable are
   framed.

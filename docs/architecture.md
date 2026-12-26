@@ -41,9 +41,26 @@ tag. On GNOME Shell 49+ the Wayland tag travels through
 over an inherited tag channel and the proxy tag source in
 `features/proxyTags/` matches them to windows. The proxy tag source can read
 entries from multiple channels, so the 46–48 X11 helper's channel coexists
-with the Wayland proxy's. Channel updates diff entries and rematch only the
-affected client PIDs; title and WM_CLASS changes refresh helper metadata only
-on 46–48, and geometry changes reuse cached metadata.
+with the Wayland proxy's. Publishers send change-only incremental frames and
+wake their writers on channel activity instead of idle polling. Channel
+updates apply those incremental frames with deterministic ordering and
+rematch only affected entries; XID updates do not expand to same-PID
+siblings. Wayland entries match by proxy PID with app-id/title and geometry
+tie-breaks, and the Wayland publisher/parser still require a positive client
+PID while the helper uses a distinct XID publisher that permits `pid=0`; X11
+helper entries are XID-only and use `matchBy: 'xid'` to match
+`entry.win` exactly to the client XID read from the undocumented
+`MetaWindowX11` GObject property `win.xwindow` (a number, not `get_xwindow()`,
+not the frame/toplevel XID; guarded `try/catch` for X11 windows). XID entries
+have no PID fallback; unavailable XID 0 never matches, so `win.xwindow` is
+required for 46–48 XID matching (verified GNOME 46–51; on a future Shell
+without it, update extension/helper before relying on 46–48 takeover).
+Title/WM_CLASS changes on XID-matched X11 windows do not trigger
+snapshot/rematch or channel frames. Exact XID matching keeps the Shell frame
+steady through title and WM_CLASS changes; genuine releases and CSD
+transitions still drop it. Configure events reuse cached eligibility without
+re-reading window properties; helper publishes no tag frames for title, class
+or configure changes.
 
 On GNOME Shell 46–51 the same model covers eligible X11/XWayland windows. The
 X11 helper marks an eligible window undecorated through `_MOTIF_WM_HINTS` and
@@ -51,21 +68,19 @@ writes `_NET_WM_WINDOW_TAG=ssd-frame:ssd`; Mutter applies both as live
 property changes, drops its own X11 frame and `Meta.Window.decorated` becomes
 false. On GNOME Shell 49–51 the existing native tag source reads the tag
 through `get_tag()`. On 46–48, where Mutter has no X11 tag atom, the helper
-also publishes tag entries over a tag channel; the proxy tag source matches
-them to `Meta.Window` by X11 client PID from X-Resource (what
-`Meta.Window.get_pid()` reports), WM_CLASS class as app-id, title and
-geometry, because the Shell has no XID getter. On 46–48 the helper takes over
-a window only after that client PID resolves, and a window whose PID cannot
-be resolved keeps or regains Mutter's decoration; a broken tag channel makes
-the helper restore or leave Mutter's decoration and exit for recovery, while
-49–51 native property tags are unaffected. The Shell draws its normal frame,
-reserved titlebar, modes, controls, rounded corners/shadow and colour
-sampling around the client. Transient dialogs with a resolving
-`WM_TRANSIENT_FOR` parent qualify even when Mutter marks them skip-taskbar;
-they are tracked and framed like any other tagged window while
-`x11-decorations` is enabled and a live helper is available, and the Shell
-rescans open windows when the helper starts or restarts so a dialog opened
-while it was off or unavailable is picked up.
+also publishes XID-only tag entries over a tag channel (`client=1`,
+`win=<client XID>`, `pid=0`, tag `ssd-frame:ssd`) without `app_id`, `title`
+or `geometry` metadata and without X-Resource PID queries; the proxy tag
+source matches `entry.win` exactly to `Meta.Window`'s client XID from
+`win.xwindow`. A broken tag channel makes it restore or leave Mutter's
+decoration and exit for recovery, while 49–51 native property tags are
+unaffected. The Shell draws its normal frame, reserved titlebar, modes,
+controls, rounded corners/shadow and colour sampling around the client.
+Transient dialogs with a resolving `WM_TRANSIENT_FOR` parent qualify even when
+Mutter marks them skip-taskbar; they are tracked and framed like any other
+tagged window while `x11-decorations` is enabled and a live helper is
+available, and the Shell rescans open windows when the helper starts or
+restarts so a dialog opened while it was off or unavailable is picked up.
 Normal windows and non-transient dialogs with explicit skip-taskbar,
 override-redirect windows and other window types stay untouched. The client
 stays a normal `Meta.Window`/XWayland surface, so input, focus, overview and
@@ -101,9 +116,10 @@ frame request and writes `_NET_WM_WINDOW_TAG=ssd-frame:ssd`; release clears
 the tag before restoring the hints. A graceful shutdown inspects the current
 hints and preserves client-authored ones, matching the one-shot restore. On
 49–51 Mutter reads the tag natively; on 46–48 the helper also publishes the
-tag over its tag channel, requires a resolved X11 client PID before takeover,
-and exits for recovery if the channel breaks. Normal and dialog windows at
-least 120×80 are eligible, including transient dialogs with a resolving
+tag over its tag channel as XID-only entries (`client=1`, `win=<client XID>`,
+`pid=0`) with no metadata or X-Resource PID query, and exits for recovery if
+the channel breaks. Normal and dialog windows at least 120×80 are eligible,
+including transient dialogs with a resolving
 `WM_TRANSIENT_FOR` parent that Mutter marks skip-taskbar; normal windows and
 non-transient dialogs with explicit skip-taskbar, override-redirect and other
 window types are left untouched. A runtime hint rewrite does not flicker the
@@ -118,10 +134,10 @@ the helper and runs the one-shot `--x11-restore` when needed, so tags and
 hints are restored even if the helper is dead or force-exited. Restore
 preserves hints changed by a client while the helper was dead or stopped,
 scans withdrawn or unmapped windows carrying a backup, times out hung
-restores, and keeps failed or timed-out restores pending with retries;
-re-enabling waits for a successful restore. A helper crash while enabled
-restarts it to reconcile from the backup without forcing a one-shot restore
-first. See the proxy
+restores, and keeps failed or timed-out restores pending with retries,
+blocking helper startup until a restore succeeds. A helper crash while
+enabled restarts it to reconcile from the backup without forcing a one-shot
+restore first. See the proxy
 [README](../apps/ssd-decoration-proxy/README.md) for the full rules and
 [`session.md`](session.md) for lifecycle and disable behavior.
 
@@ -192,9 +208,9 @@ disable. The rest of the extension is split into explicit layers:
   `tags.js`, `render.js` and prefs-only `prefs.js`). Stateful or I/O-heavy
   fallbacks live outside it: `behavior/cursor.js` + `behavior/legacyCursor.js`
   (46–49 cursor facade and simulation), `features/proxyTags/` (tag source
-  assembly, native/proxy implementations and the channels used by the
-  Wayland proxy and 46–48 X11 helper) and `core/tagMatcher.js` (pure frame
-  parser/cache/matcher).
+  assembly, native/proxy implementations, incremental entry indexing and the
+  channels used by the Wayland proxy and 46–48 X11 helper) and
+  `core/tagMatcher.js` (pure frame parser/cache/matcher).
   `tests/check-boundaries.sh` enforces that prefs and pure tests stay off the
   Shell runtime and version config.
 - `lib/infra/` holds logging, i18n and the session/readiness status files.

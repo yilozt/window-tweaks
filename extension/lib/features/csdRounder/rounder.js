@@ -145,6 +145,7 @@ export class CsdRounder {
         this._shadowLookCache = new Map();
         this._modeLookup = null;
         this._tagLookup = null;
+        this._chromeSuppressedLookup = null;
         this._extensionsSignal = 0;
         this._rwcEnabled = false;
         this._rwcKnown = false;
@@ -439,6 +440,16 @@ export class CsdRounder {
         this._tagLookup = lookup;
     }
 
+    /**
+     * App-rule chrome suppression lookup from the tracker. A matching
+     * `chrome: none` rule disables CSD rounding and shadow as well as frames.
+     */
+    setChromeSuppressed(lookup) {
+        this._chromeSuppressedLookup =
+            typeof lookup === 'function' ? lookup : null;
+        this._syncAll();
+    }
+
     /** Re-evaluate the windows after a mode toggle. */
     resync() {
         this._syncAll();
@@ -490,6 +501,8 @@ export class CsdRounder {
             return false;
         if (this._tag(win) === TAG_SSD)
             return false;
+        if (this._chromeSuppressed(win))
+            return false;
         if (!ROUNDABLE_TYPES.has(win.get_window_type()) ||
             win.is_override_redirect() || win.is_skip_taskbar())
             return false;
@@ -529,6 +542,21 @@ export class CsdRounder {
         if (this._tagLookup)
             return this._tagLookup(win);
         return readNativeWindowTag(win);
+    }
+
+    /** Whether an app rule suppresses decorated chrome for a window. */
+    _chromeSuppressed(win) {
+        try {
+            return Boolean(this._chromeSuppressedLookup?.(win));
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    /** Whether a watched window is currently rounded (test hook). */
+    isRoundable(win) {
+        const record = this._windows.get(win);
+        return Boolean(record && this._isRoundable(record));
     }
 
     /**

@@ -39,7 +39,10 @@ import {WindowSettingsFeature} from './features/windowSettings.js';
 import {DisableGuardFeature} from './features/disableGuard/index.js';
 import {ProxySessionFeature} from './features/proxy/sessionFeature.js';
 import {X11DecorationsFeature} from './features/x11Decorations/index.js';
-import {x11DialogWatchAllowed} from './features/x11Decorations/gating.js';
+import {
+    x11DialogWatchAllowed,
+    x11DialogWatchBypass,
+} from './features/x11Decorations/gating.js';
 import {subscribeX11DecorationsState, x11HelperAlive}
     from './features/x11Decorations/process.js';
 import {CsdRounderFeature} from './features/csdRounder/index.js';
@@ -324,6 +327,7 @@ export class FrameTracker {
             lookupFrame: win => this.lookupFrame(win),
             frameForClientActor: actor => this._frameForClientActor(actor),
             tagForWindow: win => this._tag(win),
+            chromeSuppressed: win => this._ruleFor(win)?.chrome === 'none',
         });
         this._loadSettings();
         this._colorToken = this._settings?.get_int('resample-colors') ?? 0;
@@ -501,13 +505,24 @@ export class FrameTracker {
             type !== Meta.WindowType.DIALOG &&
             type !== Meta.WindowType.MODAL_DIALOG)
             return;
-        // Mutter marks transient X11 dialogs skip-taskbar; keep them watched
-        // only while X11 takeover is actually available so setting off or an
-        // unsupported Shell keeps Mutter's normal skip-taskbar behavior.
-        const x11Dialog = isX11Window(win) &&
+        // Mutter marks transient X11 dialogs skip-taskbar; the helper ignores
+        // parentless dialogs, so bypass that only when the dialog has a
+        // resolving transient parent and takeover is actually available.
+        let x11Dialog = false;
+        if (isX11Window(win) &&
             (type === Meta.WindowType.DIALOG ||
-                type === Meta.WindowType.MODAL_DIALOG) &&
-            this._x11DialogWatchAllowed();
+                type === Meta.WindowType.MODAL_DIALOG)) {
+            let transient = false;
+            try {
+                transient = Boolean(win.get_transient_for?.());
+            } catch (_e) {
+                // A closing window may refuse the query.
+            }
+            x11Dialog = x11DialogWatchBypass({
+                ...this._x11DialogWatchOptions(),
+                transient,
+            });
+        }
         if (win.is_override_redirect() ||
             (!x11Dialog && win.is_skip_taskbar()))
             return;
@@ -536,12 +551,16 @@ export class FrameTracker {
             this._context.windowAdded(win, null);
     }
 
-    _x11DialogWatchAllowed() {
-        return x11DialogWatchAllowed({
+    _x11DialogWatchOptions() {
+        return {
             enabled: this._settings?.get_boolean('x11-decorations') === true,
             supported: supportsX11Decorations,
             available: x11HelperAlive(),
-        });
+        };
+    }
+
+    _x11DialogWatchAllowed() {
+        return x11DialogWatchAllowed(this._x11DialogWatchOptions());
     }
 
     _onX11DecorationsStateChanged() {

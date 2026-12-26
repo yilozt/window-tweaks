@@ -221,12 +221,21 @@ export class ProxyTagSource {
         if (previous.isX11 && positivePid(previous.xid))
             return [];
         const snapshot = snapshotWindow(win, previous.order);
-        const keys = new Set([
-            ...snapshotKeys(previous),
-            ...snapshotKeys(snapshot),
-        ]);
+        const previousKeys = snapshotKeys(previous);
+        const nextKeys = snapshotKeys(snapshot);
         this._setSnapshot(win, snapshot);
-        return this._rematchKeys([...keys], true);
+        if (nextKeys.length === 0) {
+            // The refreshed snapshot is no longer in any bucket, so rematch
+            // the remaining windows in its old buckets and clear its tag.
+            const changed = this._rematchKeys(previousKeys, false);
+            if (this._tags.delete(win))
+                changed.push(win);
+            if (changed.length)
+                this._onChange?.(changed);
+            return changed;
+        }
+        const keys = [...new Set([...previousKeys, ...nextKeys])];
+        return this._rematchKeys(keys, true);
     }
 
     _refreshGeometryForKeys(keys) {

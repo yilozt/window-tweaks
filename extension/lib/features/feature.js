@@ -93,6 +93,7 @@ export class TrackerContext {
         lookupFrame = null,
         frameForClientActor = null,
         tagForWindow = null,
+        chromeSuppressed = null,
         services = null,
     } = {}) {
         this.settings = settings;
@@ -110,6 +111,7 @@ export class TrackerContext {
         this._frameForClientActor = frameForClientActor;
         this._tagForWindow = tagForWindow ??
             (win => readNativeWindowTag(win));
+        this._chromeSuppressed = chromeSuppressed;
         this._services = new FeatureServices(services);
         this._features = [];
     }
@@ -203,6 +205,11 @@ export class TrackerContext {
     /** The current decoration tag for a window. */
     tagForWindow(win) {
         return this._tagForWindow?.(win) ?? null;
+    }
+
+    /** Whether an app rule suppresses decorated chrome for a window. */
+    isChromeSuppressed(win) {
+        return Boolean(this._chromeSuppressed?.(win));
     }
 
     register(feature) {

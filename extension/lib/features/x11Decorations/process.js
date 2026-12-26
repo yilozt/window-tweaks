@@ -94,6 +94,7 @@ class X11DecorationSupervisor {
         this._restorePending = false;
         this._restartId = 0;
         this._restartDelay = RESTART_MIN_MS;
+        this._stabilityId = 0;
         this._stopTimerId = 0;
         this._stopFallbackId = 0;
         this._restoreProc = null;
@@ -119,6 +120,7 @@ class X11DecorationSupervisor {
             GLib.source_remove(this._restartId);
             this._restartId = 0;
         }
+        this._clearStability();
         syncX11HelperAlive();
         if (this._proc || this._restoreProc)
             return;
@@ -133,6 +135,7 @@ class X11DecorationSupervisor {
             GLib.source_remove(this._restartId);
             this._restartId = 0;
         }
+        this._clearStability();
         this._restartDelay = RESTART_MIN_MS;
         const proc = this._proc;
         if (proc) {
@@ -271,6 +274,7 @@ class X11DecorationSupervisor {
         }
         this._proc = proc;
         this._needsRestore = true;
+        this._armStability(proc);
         if (readFd >= 0) {
             this._closeTagChannel();
             let channel = null;
@@ -357,6 +361,7 @@ class X11DecorationSupervisor {
             return;
         this._proc = null;
         this._closeTagChannel();
+        this._clearStability();
         if (this._stopTimerId) {
             GLib.source_remove(this._stopTimerId);
             this._stopTimerId = 0;
@@ -503,6 +508,28 @@ class X11DecorationSupervisor {
             return;
         }
         this._spawn();
+    }
+
+    /**
+     * After a helper stays alive for RESTART_MAX_MS, treat it as healthy and
+     * reset crash-loop backoff so a much later crash restarts promptly.
+     */
+    _armStability(proc) {
+        this._clearStability();
+        this._stabilityId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            RESTART_MAX_MS, () => {
+                this._stabilityId = 0;
+                if (this._proc === proc && !this._stopping && this._enabled)
+                    this._restartDelay = RESTART_MIN_MS;
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    _clearStability() {
+        if (!this._stabilityId)
+            return;
+        GLib.source_remove(this._stabilityId);
+        this._stabilityId = 0;
     }
 
     _scheduleRestart() {

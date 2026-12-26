@@ -30,6 +30,14 @@
  *   --modal                    set _NET_WM_STATE_MODAL before mapping
  *   --transient-for XID        set WM_TRANSIENT_FOR to XID before mapping
  *   --withdrawn                create the window and properties without mapping
+ *   --second-window            also map a second toplevel in the same process
+ *   --second-title TITLE       second window title (default: x11-probe-second)
+ *   --second-class CLASS       second window WM_CLASS class
+ *                              (default: org.example.X11ProbeSecond)
+ *   --second-instance INSTANCE second window WM_CLASS instance
+ *                              (default: x11-probe-second)
+ *   --second-geometry WxH+X+Y  second window size and position
+ *                              (default: 220x150+640+360)
  *   --retitle TITLE            SIGURG runtime title replacement
  *   --reclass CLASS            SIGURG runtime WM_CLASS class replacement
  *
@@ -45,6 +53,7 @@
  *
  * Stdout events:
  *   x11-probe ready xid=0x...
+ *   x11-probe second xid=0x...  (when --second-window is used)
  *   x11-probe hints=decorated|undecorated decorations=0|1
  *   x11-probe state motif=... tag=... backup=... skip_taskbar=0|1 mapped=0|1
  *   x11-probe tag-deleted
@@ -121,6 +130,9 @@ static void usage(FILE *stream) {
         "                  [--tag VALUE] [--frame-extents L,R,T,B]\n"
         "                  [--skip-taskbar] [--override-redirect] [--dialog]\n"
         "                  [--modal] [--transient-for XID] [--withdrawn]\n"
+        "                  [--second-window] [--second-title TITLE]\n"
+        "                  [--second-class CLASS] [--second-instance INSTANCE]\n"
+        "                  [--second-geometry WxH+X+Y]\n"
         "                  [--retitle TITLE] [--reclass CLASS]\n");
 }
 
@@ -478,6 +490,14 @@ int main(int argc, char **argv) {
     const char *tag_value = NULL;
     const char *retitle = NULL;
     const char *reclass = NULL;
+    int second_window = 0;
+    const char *second_title = "x11-probe-second";
+    const char *second_class = "org.example.X11ProbeSecond";
+    const char *second_instance = "x11-probe-second";
+    int second_x = 640;
+    int second_y = 360;
+    int second_width = 220;
+    int second_height = 150;
 
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -500,6 +520,46 @@ int main(int argc, char **argv) {
             modal = 1;
         } else if (strcmp(arg, "--withdrawn") == 0) {
             withdrawn = 1;
+        } else if (strcmp(arg, "--second-window") == 0) {
+            second_window = 1;
+        } else if (strcmp(arg, "--second-title") == 0 ||
+            strcmp(arg, "--second-class") == 0 ||
+            strcmp(arg, "--second-instance") == 0 ||
+            strcmp(arg, "--second-geometry") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "x11-probe: %s needs a value\n", arg);
+                usage(stderr);
+                return 2;
+            }
+            const char *value = argv[++i];
+            if (strcmp(arg, "--second-title") == 0) {
+                if (!*value) {
+                    fprintf(stderr,
+                        "x11-probe: --second-title needs a value\n");
+                    return 2;
+                }
+                second_title = value;
+            } else if (strcmp(arg, "--second-class") == 0) {
+                if (!*value) {
+                    fprintf(stderr,
+                        "x11-probe: --second-class needs a value\n");
+                    return 2;
+                }
+                second_class = value;
+            } else if (strcmp(arg, "--second-instance") == 0) {
+                if (!*value) {
+                    fprintf(stderr,
+                        "x11-probe: --second-instance needs a value\n");
+                    return 2;
+                }
+                second_instance = value;
+            } else if (parse_geometry(value, &second_x, &second_y,
+                &second_width, &second_height) != 0) {
+                fprintf(stderr,
+                    "x11-probe: invalid --second-geometry '%s'\n", value);
+                return 2;
+            }
+            second_window = 1;
         } else if (strcmp(arg, "--title") == 0 ||
             strcmp(arg, "--class") == 0 ||
             strcmp(arg, "--instance") == 0 ||
@@ -735,6 +795,49 @@ int main(int argc, char **argv) {
             PropModeReplace, (const unsigned char *)&parent, 1);
     }
 
+    Window second_win = 0;
+    if (second_window) {
+        XSetWindowAttributes second_attributes;
+        memset(&second_attributes, 0, sizeof(second_attributes));
+        second_attributes.background_pixel = background.pixel;
+        second_attributes.border_pixel = 0;
+        second_attributes.event_mask = ExposureMask | StructureNotifyMask;
+        unsigned long second_mask =
+            CWBackPixel | CWBorderPixel | CWEventMask;
+        second_win = XCreateWindow(dpy, root, second_x, second_y,
+            (unsigned int)second_width, (unsigned int)second_height, 0,
+            DefaultDepth(dpy, screen), InputOutput, DefaultVisual(dpy, screen),
+            second_mask, &second_attributes);
+        if (!second_win) {
+            fprintf(stderr, "x11-probe: cannot create the second window\n");
+            XDestroyWindow(dpy, win);
+            XSync(dpy, False);
+            XCloseDisplay(dpy);
+            return 1;
+        }
+        XStoreName(dpy, second_win, second_title);
+        XChangeProperty(dpy, second_win, net_wm_name, utf8_string, 8,
+            PropModeReplace, (const unsigned char *)second_title,
+            (int)strlen(second_title));
+        XChangeProperty(dpy, second_win, net_wm_pid, XA_CARDINAL, 32,
+            PropModeReplace, (const unsigned char *)&pid, 1);
+        XClassHint second_class_hint = {
+            .res_name = (char *)second_instance,
+            .res_class = (char *)second_class,
+        };
+        XSetClassHint(dpy, second_win, &second_class_hint);
+        XSetWMProtocols(dpy, second_win, &wm_delete_window, 1);
+        XSizeHints second_size_hints;
+        memset(&second_size_hints, 0, sizeof(second_size_hints));
+        second_size_hints.flags =
+            PPosition | PSize | USPosition | USSize;
+        second_size_hints.x = second_x;
+        second_size_hints.y = second_y;
+        second_size_hints.width = second_width;
+        second_size_hints.height = second_height;
+        XSetWMNormalHints(dpy, second_win, &second_size_hints);
+    }
+
     Probe probe = {
         .dpy = dpy,
         .win = win,
@@ -763,10 +866,16 @@ int main(int argc, char **argv) {
     if (tag_value)
         write_tag_property(&probe, tag_value);
 
-    if (!withdrawn)
+    if (!withdrawn) {
         XMapWindow(dpy, win);
+        if (second_win)
+            XMapWindow(dpy, second_win);
+    }
     XSync(dpy, False);
     printf("x11-probe ready xid=0x%lx\n", (unsigned long)win);
+    if (second_win)
+        printf("x11-probe second xid=0x%lx\n",
+            (unsigned long)second_win);
     fflush(stdout);
 
     int running = 1;
@@ -778,7 +887,7 @@ int main(int argc, char **argv) {
             switch (event.type) {
             case Expose:
                 if (event.xexpose.count == 0)
-                    XClearWindow(dpy, win);
+                    XClearWindow(dpy, event.xexpose.window);
                 break;
             case ConfigureNotify:
                 /* The X server repaints exposed areas from background_pixel;
@@ -818,6 +927,8 @@ int main(int argc, char **argv) {
     }
 
     XDestroyWindow(dpy, win);
+    if (second_win)
+        XDestroyWindow(dpy, second_win);
     XSync(dpy, False);
     XCloseDisplay(dpy);
     close(signal_fds[0]);

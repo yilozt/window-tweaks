@@ -1,0 +1,1679 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>紧凑标题栏 · 窗口控制弹层原型</title>
+<script>
+  document.documentElement.dataset.theme =
+    matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+</script>
+<style>
+:root {
+  color-scheme: light;
+  --font: "Cantarell", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
+    "Microsoft YaHei", system-ui, sans-serif;
+  --ease: cubic-bezier(.22, .61, .36, 1);
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+
+  --fg: rgba(0, 0, 0, .88);
+  --fg-muted: rgba(0, 0, 0, .58);
+  --fg-faint: rgba(0, 0, 0, .40);
+  --titlebar-bg: #ffffff;
+  --window-bg: #fafafb;
+  --sidebar-bg: #f0f0f3;
+  --surface: #ffffff;
+  --hairline: rgba(0, 0, 0, .085);
+  --window-outline: rgba(0, 0, 0, .12);
+  --window-shadow: 0 0 0 1px var(--window-outline),
+    0 22px 56px -16px rgba(0, 0, 0, .42),
+    0 4px 16px rgba(0, 0, 0, .16);
+  --dot: rgba(0, 0, 0, .55);
+  --handle-hover: rgba(0, 0, 0, .08);
+  --handle-active: rgba(0, 0, 0, .14);
+  --icon-color: rgba(0, 0, 0, .78);
+  --btn-bg: rgba(0, 0, 0, .06);
+  --btn-hover: rgba(0, 0, 0, .10);
+  --btn-active: rgba(0, 0, 0, .18);
+  --popup-bg: #ffffff;
+  --popup-border: rgba(0, 0, 0, .10);
+  --popup-shadow: 0 16px 40px -12px rgba(0, 0, 0, .38),
+    0 4px 12px rgba(0, 0, 0, .14);
+  --accent: #3584e4;
+  --accent-hover: #1c71d8;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(53, 132, 228, .13);
+  --accent-text: #1c71d8;
+  --focus-ring: #3584e4;
+  --tooltip-bg: rgba(24, 24, 28, .95);
+  --tooltip-fg: #ffffff;
+  --tooltip-border: rgba(255, 255, 255, .08);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --fg: rgba(255, 255, 255, .92);
+  --fg-muted: rgba(255, 255, 255, .64);
+  --fg-faint: rgba(255, 255, 255, .42);
+  --titlebar-bg: #2e2e32;
+  --window-bg: #222226;
+  --sidebar-bg: #28282c;
+  --surface: #2e2e32;
+  --hairline: rgba(255, 255, 255, .085);
+  --window-outline: rgba(255, 255, 255, .12);
+  --window-shadow: 0 0 0 1px var(--window-outline),
+    0 26px 64px -18px rgba(0, 0, 0, .72),
+    0 6px 20px rgba(0, 0, 0, .38);
+  --dot: rgba(255, 255, 255, .65);
+  --handle-hover: rgba(255, 255, 255, .12);
+  --handle-active: rgba(255, 255, 255, .20);
+  --icon-color: rgba(255, 255, 255, .80);
+  --btn-bg: rgba(255, 255, 255, .07);
+  --btn-hover: rgba(255, 255, 255, .12);
+  --btn-active: rgba(255, 255, 255, .20);
+  --popup-bg: #363636;
+  --popup-border: rgba(255, 255, 255, .12);
+  --popup-shadow: 0 18px 46px -12px rgba(0, 0, 0, .70),
+    0 4px 14px rgba(0, 0, 0, .40);
+  --accent: #78aeed;
+  --accent-hover: #8fbcf2;
+  --accent-fg: #141415;
+  --accent-soft: rgba(120, 174, 237, .16);
+  --accent-text: #9cc7f7;
+  --focus-ring: #78aeed;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font);
+  font-size: 14px;
+  color: var(--fg);
+  background: #141126;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.icon-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------------------------------------------------------------- desktop */
+
+.desktop {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(90% 70% at 18% 8%, rgba(129, 90, 213, .72) 0%, rgba(129, 90, 213, 0) 55%),
+    radial-gradient(70% 60% at 88% 16%, rgba(50, 123, 196, .65) 0%, rgba(50, 123, 196, 0) 60%),
+    radial-gradient(95% 85% at 60% 105%, rgba(20, 80, 130, .75) 0%, rgba(20, 80, 130, 0) 65%),
+    linear-gradient(135deg, #1c1537 0%, #16213c 48%, #121b2b 100%);
+}
+
+.topbar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 32px;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 0 14px;
+  color: rgba(255, 255, 255, .92);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .35);
+  transition: opacity .22s ease, transform .26s var(--ease);
+  pointer-events: none;
+}
+
+.topbar-left { justify-self: start; }
+.topbar-center { justify-self: center; letter-spacing: .01em; }
+.topbar-right { justify-self: end; display: flex; align-items: center; gap: 8px; }
+.topbar-icon { width: 15px; height: 15px; opacity: .92; }
+
+.desktop.is-fullscreen .topbar {
+  opacity: 0;
+  transform: translateY(-100%);
+}
+
+/* ---------------------------------------------------------------- window */
+
+.window {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100px;
+  height: 100px;
+  z-index: 10;
+  border-radius: 15px;
+  box-shadow: var(--window-shadow);
+  transform-origin: 50% 85%;
+  transition:
+    left .32s var(--ease),
+    top .32s var(--ease),
+    width .32s var(--ease),
+    height .32s var(--ease),
+    border-radius .26s var(--ease),
+    box-shadow .26s ease,
+    opacity .2s ease,
+    transform .24s var(--ease);
+  will-change: left, top, width, height;
+}
+
+.window-frame {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 15px;
+  background: var(--window-bg);
+  color: var(--fg);
+  transition: border-radius .26s var(--ease), background-color .18s ease;
+}
+
+.window.square { border-radius: 0; box-shadow: none; }
+.window.square .window-frame { border-radius: 0; }
+
+.window.dismissed {
+  opacity: 0;
+  transform: translateY(26px) scale(.94);
+  pointer-events: none;
+}
+
+.window.pulse {
+  outline: 2px solid transparent;
+  outline-offset: 3px;
+  animation: window-pulse .6s ease;
+}
+
+@keyframes window-pulse {
+  0% { outline-color: rgba(120, 174, 237, 0); }
+  35% { outline-color: rgba(120, 174, 237, .72); }
+  100% { outline-color: rgba(120, 174, 237, 0); }
+}
+
+/* Compact titlebar: 16px reserved strip with the centered three-dot handle. */
+.compact-bar {
+  flex: 0 0 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--titlebar-bg);
+  border-bottom: 1px solid var(--hairline);
+  transition: background-color .18s ease, border-color .18s ease;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.window.dragging { transition: none; }
+.window.dragging .compact-bar { cursor: grabbing; }
+
+.handle {
+  width: 46px;
+  height: 14px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: background-color .12s ease;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.handle:hover { background: var(--handle-hover); }
+.handle:active,
+.handle[aria-expanded="true"] { background: var(--handle-active); }
+.handle:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+.handle .dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--dot);
+  display: block;
+}
+
+/* The chrome colour follow the real extension's light/dark/mock palette. */
+[data-theme="dark"] .window .compact-bar { background: var(--titlebar-bg); }
+
+/* ---------------------------------------------------------------- client */
+
+.client {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  background: var(--window-bg);
+  container-type: inline-size;
+  transition: background-color .18s ease;
+}
+
+.sidebar {
+  flex: 0 0 132px;
+  width: 132px;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--hairline);
+}
+
+.side-item {
+  padding: 5px 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.side-item.active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.side-sep {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--hairline);
+}
+
+.pane {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.pane-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pane-head h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: .01em;
+}
+
+.pane-count {
+  font-size: 11.5px;
+  color: var(--fg-faint);
+  white-space: nowrap;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 10px;
+  align-content: start;
+  overflow: hidden;
+}
+
+.file-card {
+  min-width: 0;
+  padding: 10px 10px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  transition: background-color .18s ease, border-color .18s ease;
+}
+
+.file-icon {
+  width: 26px;
+  height: 26px;
+  margin-bottom: 5px;
+  color: var(--fc, var(--accent-text));
+}
+.file-icon svg { width: 100%; height: 100%; display: block; }
+[data-theme="dark"] .file-icon { filter: brightness(1.12) saturate(1.05); }
+
+.c1 { --fc: #4a9eff; }
+.c2 { --fc: #9b6cf2; }
+.c3 { --fc: #f08a4b; }
+.c4 { --fc: #22b573; }
+.c5 { --fc: #e0a01a; }
+.c6 { --fc: #e061b4; }
+.c7 { --fc: #2aa7c9; }
+.c8 { --fc: #77839c; }
+
+.file-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-meta {
+  font-size: 10.5px;
+  color: var(--fg-faint);
+  white-space: nowrap;
+}
+
+.recent {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.recent-head {
+  padding: 2px 8px 4px;
+  font-size: 11px;
+  letter-spacing: .02em;
+  color: var(--fg-faint);
+}
+
+.recent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+}
+
+.recent-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--fg-muted);
+  stroke-width: 1.4;
+}
+
+.recent-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recent-meta {
+  font-size: 11px;
+  color: var(--fg-faint);
+  white-space: nowrap;
+}
+
+@container (max-width: 520px) {
+  .sidebar { display: none; }
+  .pane { padding: 14px; }
+  .cards { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; }
+  .recent { display: none; }
+}
+
+/* ---------------------------------------------------------------- popup */
+
+.popup {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 60;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  border-radius: 14px;
+  background: var(--popup-bg);
+  border: 1px solid var(--popup-border);
+  box-shadow: var(--popup-shadow);
+  color: var(--fg);
+  opacity: 0;
+  transform: translateY(-5px) scale(.94);
+  transform-origin: 50% 0;
+  pointer-events: none;
+  transition: opacity .13s ease, transform .16s var(--ease-out);
+  will-change: transform, opacity;
+}
+
+.popup.above { transform: translateY(5px) scale(.94); transform-origin: 50% 100%; }
+.popup.open { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+
+.popup::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: var(--arrow-x, 50%);
+  width: 9px;
+  height: 9px;
+  border-radius: 2px 0 0 0;
+  background: var(--popup-bg);
+  border-left: 1px solid var(--popup-border);
+  border-top: 1px solid var(--popup-border);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.popup.above::before {
+  top: auto;
+  bottom: -5px;
+  border-radius: 0 0 2px 0;
+  border-left: 0;
+  border-top: 0;
+  border-right: 1px solid var(--popup-border);
+  border-bottom: 1px solid var(--popup-border);
+}
+
+.popup-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sep {
+  flex: 0 0 1px;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--hairline);
+}
+
+.icon-btn {
+  position: relative;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--icon-color);
+  transition: background-color .12s ease, color .12s ease, transform .1s ease;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.icon-btn:hover { background: var(--btn-hover); color: var(--fg); }
+.icon-btn:active { background: var(--btn-active); transform: scale(.94); }
+.icon-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+.icon-btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
+.icon-btn[aria-pressed="true"]:hover { background: var(--accent-hover); color: var(--accent-fg); }
+
+/* ---------------------------------------------------------------- closed */
+
+.closed-card {
+  position: absolute;
+  left: 50%;
+  top: 56%;
+  z-index: 15;
+  transform: translate(-50%, -46%) scale(.97);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 22px 26px 20px;
+  border-radius: 16px;
+  background: var(--popup-bg);
+  border: 1px solid var(--popup-border);
+  box-shadow: var(--popup-shadow);
+  color: var(--fg);
+  text-align: center;
+  opacity: 0;
+  transition: opacity .18s ease, transform .2s var(--ease-out);
+}
+
+.closed-card.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+
+.closed-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.closed-icon .icon { width: 20px; height: 20px; }
+
+.closed-title { font-size: 13.5px; font-weight: 600; }
+.closed-text { font-size: 11.5px; color: var(--fg-muted); }
+
+.reopen-btn {
+  margin-top: 4px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: background-color .12s ease, transform .1s ease;
+}
+.reopen-btn:hover { background: var(--accent-hover); }
+.reopen-btn:active { transform: scale(.97); }
+.reopen-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* ---------------------------------------------------------------- dock */
+
+.dock {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  z-index: 24;
+  transform: translateX(-50%);
+  padding: 5px 8px 4px;
+  border-radius: 16px;
+  background: rgba(18, 18, 25, .50);
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .32);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(20px) saturate(140%);
+  transition: opacity .22s ease, transform .26s var(--ease);
+}
+
+.desktop.is-fullscreen .dock {
+  opacity: 0;
+  transform: translate(-50%, 14px);
+  pointer-events: none;
+}
+
+.dock-app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 44px;
+  border-radius: 12px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.dock-app:focus-visible { outline: 2px solid rgba(255, 255, 255, .82); outline-offset: 2px; }
+
+.dock-glyph {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  background: linear-gradient(150deg, #69b9ff, #3273d6 72%);
+  box-shadow: inset 0 1px rgba(255, 255, 255, .35), 0 2px 6px rgba(0, 0, 0, .28);
+  transition: transform .15s var(--ease-out);
+}
+.dock-app:hover .dock-glyph { transform: translateY(-2px); }
+.dock-glyph svg { width: 24px; height: 24px; display: block; }
+
+.run-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .34);
+  transition: background-color .15s ease, box-shadow .15s ease;
+}
+.dock-app.running .run-dot { background: rgba(255, 255, 255, .86); }
+.dock-app.attention .run-dot {
+  background: #9cc7f7;
+  box-shadow: 0 0 0 2px rgba(120, 174, 237, .28);
+}
+
+/* ---------------------------------------------------------------- toast */
+
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: 84px;
+  z-index: 55;
+  max-width: calc(100vw - 32px);
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(22, 22, 27, .82);
+  border: 1px solid rgba(255, 255, 255, .12);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+  color: #ffffff;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  transition: opacity .18s ease, transform .2s var(--ease-out);
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------------------------------------------------------------- prototype controls */
+
+.proto-controls {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 10px;
+  border-radius: 999px;
+  background: rgba(18, 18, 25, .52);
+  border: 1px solid rgba(255, 255, 255, .14);
+  color: rgba(255, 255, 255, .82);
+  font-size: 11.5px;
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  transition: opacity .22s ease, transform .26s var(--ease);
+}
+
+.desktop.is-fullscreen .proto-controls {
+  opacity: 0;
+  transform: translateY(12px);
+  pointer-events: none;
+}
+
+.proto-title { opacity: .72; }
+
+.seg {
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .08);
+}
+
+.seg button {
+  padding: 3px 9px;
+  border-radius: 999px;
+  color: rgba(255, 255, 255, .72);
+  font-size: 11.5px;
+  transition: background-color .12s ease, color .12s ease;
+}
+.seg button:hover { color: #ffffff; }
+.seg button[aria-pressed="true"] { background: rgba(255, 255, 255, .20); color: #ffffff; }
+
+.proto-reset {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .10);
+  color: rgba(255, 255, 255, .85);
+  font-size: 11.5px;
+  transition: background-color .12s ease, color .12s ease;
+}
+.proto-reset:hover { background: rgba(255, 255, 255, .18); color: #ffffff; }
+
+.seg button:focus-visible,
+.proto-reset:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, .82);
+  outline-offset: 1px;
+}
+
+/* ---------------------------------------------------------------- tooltip */
+
+.tooltip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 80;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--tooltip-bg);
+  border: 1px solid var(--tooltip-border);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .25);
+  color: var(--tooltip-fg);
+  font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity .1s ease, transform .1s ease;
+}
+.tooltip.show { opacity: 1; transform: translateY(0); }
+
+@media (max-width: 640px) {
+  .proto-controls { left: 8px; bottom: 76px; }
+  .proto-title { display: none; }
+  .toast { bottom: 138px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    transition-duration: .001ms !important;
+  }
+}
+</style>
+</head>
+<body>
+
+<svg xmlns="http://www.w3.org/2000/svg" class="icon-sprite" aria-hidden="true">
+  <symbol id="ic-split-left" viewBox="0 0 16 16">
+    <rect x="2" y="2.5" width="12" height="11" rx="2"/>
+    <path d="M8 2.5v11"/>
+    <rect x="3.3" y="3.8" width="3.4" height="8.4" rx=".8" fill="currentColor" stroke="none"/>
+  </symbol>
+  <symbol id="ic-split-right" viewBox="0 0 16 16">
+    <rect x="2" y="2.5" width="12" height="11" rx="2"/>
+    <path d="M8 2.5v11"/>
+    <rect x="9.3" y="3.8" width="3.4" height="8.4" rx=".8" fill="currentColor" stroke="none"/>
+  </symbol>
+  <symbol id="ic-minimize" viewBox="0 0 16 16">
+    <path d="M3.25 11.25h9.5"/>
+  </symbol>
+  <symbol id="ic-maximize" viewBox="0 0 16 16">
+    <rect x="3" y="3" width="10" height="10" rx="1.75"/>
+  </symbol>
+  <symbol id="ic-restore" viewBox="0 0 16 16">
+    <rect x="2.5" y="6" width="7.5" height="7.5" rx="1.5"/>
+    <path d="M5.5 6V4.5A1.5 1.5 0 0 1 7 3h4.5A1.5 1.5 0 0 1 13 4.5V9a1.5 1.5 0 0 1-1.5 1.5H10"/>
+  </symbol>
+  <symbol id="ic-fullscreen" viewBox="0 0 16 16">
+    <path d="M2.75 6V3.75a1 1 0 0 1 1-1H6"/>
+    <path d="M10 2.75h2.25a1 1 0 0 1 1 1V6"/>
+    <path d="M13.25 10v2.25a1 1 0 0 1-1 1H10"/>
+    <path d="M6 13.25H3.75a1 1 0 0 1-1-1V10"/>
+  </symbol>
+  <symbol id="ic-exit-fullscreen" viewBox="0 0 16 16">
+    <path d="M6 2.5v3H2.5"/>
+    <path d="M10 2.5v3h3.5"/>
+    <path d="M13.5 10H10v3.5"/>
+    <path d="M2.5 10H6v3.5"/>
+  </symbol>
+  <symbol id="ic-close" viewBox="0 0 16 16">
+    <path d="M4.25 4.25l7.5 7.5M11.75 4.25l-7.5 7.5"/>
+  </symbol>
+  <symbol id="ic-window" viewBox="0 0 16 16">
+    <rect x="2" y="2.75" width="12" height="10.5" rx="2"/>
+    <path d="M2 6h12"/>
+  </symbol>
+  <symbol id="ic-doc" viewBox="0 0 16 16">
+    <path d="M4 2.5h4.6l3.4 3.4v7.1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-9.5a1 1 0 0 1 1-1z"/>
+    <path d="M8.6 2.5v3.4H12"/>
+  </symbol>
+  <symbol id="ic-folder" viewBox="0 0 24 24">
+    <path d="M2.5 7.4A2.4 2.4 0 0 1 4.9 5h4.2l2 2.4h7.9a2.4 2.4 0 0 1 2.4 2.4v7.8a2.4 2.4 0 0 1-2.4 2.4H4.9a2.4 2.4 0 0 1-2.4-2.4z" fill="currentColor"/>
+    <path d="M2.5 7.4A2.4 2.4 0 0 1 4.9 5h4.2l2 2.4h7.9a2.4 2.4 0 0 1 2.4 2.4V10H2.5z" fill="rgba(255,255,255,.24)"/>
+  </symbol>
+  <symbol id="ic-wifi" viewBox="0 0 16 16">
+    <path d="M2.5 6.4a8 8 0 0 1 11 0"/>
+    <path d="M4.5 8.8a5 5 0 0 1 7 0"/>
+    <path d="M6.4 11.1a2.2 2.2 0 0 1 3.2 0"/>
+    <circle cx="8" cy="13" r=".8" fill="currentColor" stroke="none"/>
+  </symbol>
+  <symbol id="ic-volume" viewBox="0 0 16 16">
+    <path d="M2.75 6.4h2.2L7.8 4v8l-2.85-2.4h-2.2z"/>
+    <path d="M10 6.1a2.9 2.9 0 0 1 0 3.8"/>
+  </symbol>
+  <symbol id="ic-battery" viewBox="0 0 16 16">
+    <rect x="2" y="5" width="11" height="6" rx="1.5"/>
+    <path d="M14.5 7v2"/>
+    <rect x="3.3" y="6.3" width="6.4" height="3.4" rx=".6" fill="currentColor" stroke="none"/>
+  </symbol>
+</svg>
+
+<div class="desktop" id="desktop">
+  <header class="topbar" aria-hidden="true">
+    <div class="topbar-left">活动</div>
+    <div class="topbar-center">12月26日 星期六 14:30</div>
+    <div class="topbar-right">
+      <svg class="icon topbar-icon"><use href="#ic-wifi"/></svg>
+      <svg class="icon topbar-icon"><use href="#ic-volume"/></svg>
+      <svg class="icon topbar-icon"><use href="#ic-battery"/></svg>
+    </div>
+  </header>
+
+  <div class="window" id="win" role="group" aria-label="示例窗口">
+    <div class="window-frame">
+      <div class="compact-bar">
+        <button type="button" class="handle" id="handle"
+          aria-label="窗口控制" aria-haspopup="dialog" aria-expanded="false"
+          aria-controls="popup" data-tip="窗口控制">
+          <span class="dot"></span>
+          <span class="dot"></span>
+          <span class="dot"></span>
+        </button>
+      </div>
+      <div class="client" aria-hidden="true">
+        <aside class="sidebar">
+          <div class="side-item active">最近</div>
+          <div class="side-item">文档</div>
+          <div class="side-item">图片</div>
+          <div class="side-item">下载</div>
+          <div class="side-sep"></div>
+          <div class="side-item">废纸篓</div>
+        </aside>
+        <main class="pane">
+          <div class="pane-head">
+            <h1>文档</h1>
+            <span class="pane-count">8 个项目</span>
+          </div>
+          <div class="cards">
+            <div class="file-card">
+              <span class="file-icon c1"><svg viewBox="0 0 24 24"><use href="#ic-folder"/></svg></span>
+              <span class="file-name">项目</span>
+              <span class="file-meta">12 个项目</span>
+            </div>
+            <div class="file-card">
+              <span class="file-icon c2"><svg viewBox="0 0 24 24"><use href="#ic-folder"/></svg></span>
+              <span class="file-name">设计稿</span>
+              <span class="file-meta">28 个项目</span>
+            </div>
+            <div class="file-card">
+              <span class="file-icon c3"><svg viewBox="0 0 24 24"><use href="#ic-folder"/></svg></span>
+              <span class="file-name">阅读笔记</span>
+              <span class="file-meta">6 个项目</span>
+            </div>
+            <div class="file-card">
+              <span class="file-icon c4"><svg viewBox="0 0 24 24"><use href="#ic-folder"/></svg></span>
+              <span class="file-name">旅行照片</span>
+              <span class="file-meta">64 个项目</span>
+            </div>
+            <div class="file-card">
+              <span class="file-icon c5"><svg viewBox="0 0 24 24"><use href="#ic-folder"/></svg></span>
+              <span class="file-name">账单</span>
+              <span class="file-meta">9 个项目</span>
+            </div>
+            <div class="file-card">
+              <span class="file-icon c6"><svg viewBox="0 0 24 24"><use href="#ic-folder"/></svg></span>
+              <span class="file-name">截图</span>
+              <span class="file-meta">21 个项目</span>
+            </div>
+            <div class="file-card">
+              <span class="file-icon c7"><svg viewBox="0 0 24 24"><use href="#ic-folder"/></svg></span>
+              <span class="file-name">音乐</span>
+              <span class="file-meta">15 个项目</span>
+            </div>
+            <div class="file-card">
+              <span class="file-icon c8"><svg viewBox="0 0 24 24"><use href="#ic-folder"/></svg></span>
+              <span class="file-name">归档</span>
+              <span class="file-meta">4 个项目</span>
+            </div>
+          </div>
+          <div class="recent">
+            <div class="recent-head">最近打开</div>
+            <div class="recent-row">
+              <svg class="icon recent-icon"><use href="#ic-doc"/></svg>
+              <span class="recent-name">窗口控制原型.md</span>
+              <span class="recent-meta">刚刚</span>
+            </div>
+            <div class="recent-row">
+              <svg class="icon recent-icon"><use href="#ic-doc"/></svg>
+              <span class="recent-name">设计评审记录.pdf</span>
+              <span class="recent-meta">12 分钟前</span>
+            </div>
+            <div class="recent-row">
+              <svg class="icon recent-icon"><use href="#ic-doc"/></svg>
+              <span class="recent-name">会议纪要.docx</span>
+              <span class="recent-meta">今天 11:20</span>
+            </div>
+            <div class="recent-row">
+              <svg class="icon recent-icon"><use href="#ic-doc"/></svg>
+              <span class="recent-name">旅行计划.md</span>
+              <span class="recent-meta">昨天</span>
+            </div>
+            <div class="recent-row">
+              <svg class="icon recent-icon"><use href="#ic-doc"/></svg>
+              <span class="recent-name">阅读清单.txt</span>
+              <span class="recent-meta">周三</span>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <div class="closed-card" id="closedCard" role="status" hidden>
+    <div class="closed-icon"><svg class="icon"><use href="#ic-window"/></svg></div>
+    <div class="closed-title">窗口已关闭</div>
+    <div class="closed-text">紧凑标题栏演示窗口已退出</div>
+    <button type="button" class="reopen-btn" id="reopenBtn">重新打开窗口</button>
+  </div>
+
+  <div class="dock">
+    <button type="button" class="dock-app" id="dockApp" aria-label="示例窗口" data-tip="示例窗口">
+      <span class="dock-glyph"><svg viewBox="0 0 24 24"><use href="#ic-folder"/></svg></span>
+      <span class="run-dot" aria-hidden="true"></span>
+    </button>
+  </div>
+
+  <div class="popup" id="popup" role="group" aria-label="窗口控制" hidden>
+    <div class="popup-row">
+      <button type="button" class="icon-btn" id="leftBtn" data-action="split-left"
+        aria-label="左半屏" aria-pressed="false" data-tip="左半屏">
+        <svg class="icon"><use href="#ic-split-left"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="rightBtn" data-action="split-right"
+        aria-label="右半屏" aria-pressed="false" data-tip="右半屏">
+        <svg class="icon"><use href="#ic-split-right"/></svg>
+      </button>
+      <span class="sep" aria-hidden="true"></span>
+      <button type="button" class="icon-btn" data-action="minimize"
+        aria-label="最小化" data-tip="最小化">
+        <svg class="icon"><use href="#ic-minimize"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="maxBtn" data-action="maximize"
+        aria-label="最大化" data-tip="最大化">
+        <svg class="icon"><use href="#ic-maximize"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="fsBtn" data-action="fullscreen"
+        aria-label="全屏" data-tip="全屏">
+        <svg class="icon"><use href="#ic-fullscreen"/></svg>
+      </button>
+      <span class="sep" aria-hidden="true"></span>
+      <button type="button" class="icon-btn" data-action="close"
+        aria-label="关闭" data-tip="关闭">
+        <svg class="icon"><use href="#ic-close"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="proto-controls" role="group" aria-label="原型设置">
+    <span class="proto-title">主题</span>
+    <div class="seg" role="group" aria-label="主题">
+      <button type="button" data-theme-set="auto" aria-pressed="true">自动</button>
+      <button type="button" data-theme-set="light" aria-pressed="false">浅色</button>
+      <button type="button" data-theme-set="dark" aria-pressed="false">深色</button>
+    </div>
+    <button type="button" class="proto-reset" id="resetBtn">重置</button>
+  </div>
+
+  <div class="tooltip" id="tooltip" role="tooltip"></div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const docEl = document.documentElement;
+  const desktop = $('desktop');
+  const win = $('win');
+  const handle = $('handle');
+  const popup = $('popup');
+  const compactBar = win.querySelector('.compact-bar');
+  const leftBtn = $('leftBtn');
+  const rightBtn = $('rightBtn');
+  const maxBtn = $('maxBtn');
+  const fsBtn = $('fsBtn');
+  const dockApp = $('dockApp');
+  const closedCard = $('closedCard');
+  const reopenBtn = $('reopenBtn');
+  const toast = $('toast');
+  const tooltip = $('tooltip');
+  const resetBtn = $('resetBtn');
+
+  const popupRow = popup.querySelector('.popup-row');
+  const mainButtons = [...popupRow.querySelectorAll('.icon-btn')];
+  const themeButtons = [...document.querySelectorAll('[data-theme-set]')];
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+
+  const TOPBAR_H = 32;
+
+  const state = {
+    windowState: 'normal', // normal | left | right | maximized | fullscreen
+    preFullscreen: null,
+    minimized: false,
+    closed: false,
+    popupOpen: false,
+    freePos: null,
+    theme: 'auto',
+  };
+
+  let popupHideTimer = 0;
+  let closedTimer = 0;
+  let toastTimer = 0;
+  let hintVisible = false;
+  let tipTimer = 0;
+  let tipEl = null;
+
+  /* theme */
+
+  function applyTheme(theme) {
+    state.theme = theme;
+    const resolved = theme === 'auto'
+      ? (darkQuery.matches ? 'dark' : 'light')
+      : theme;
+    docEl.dataset.theme = resolved;
+    docEl.style.colorScheme = resolved;
+    for (const btn of themeButtons) {
+      btn.setAttribute('aria-pressed',
+        String(btn.dataset.themeSet === theme));
+    }
+  }
+
+  darkQuery.addEventListener('change', () => {
+    if (state.theme === 'auto')
+      applyTheme('auto');
+  });
+
+  for (const btn of themeButtons) {
+    btn.addEventListener('click', () => applyTheme(btn.dataset.themeSet));
+  }
+
+  /* toast */
+
+  function hideToast() {
+    clearTimeout(toastTimer);
+    toastTimer = 0;
+    toast.classList.remove('show');
+    hintVisible = false;
+  }
+
+  function showToast(text, {duration = 2600, hint = false} = {}) {
+    clearTimeout(toastTimer);
+    hintVisible = hint;
+    toast.textContent = text;
+    toast.classList.add('show');
+    toastTimer = setTimeout(() => {
+      toast.classList.remove('show');
+      hintVisible = false;
+    }, duration);
+  }
+
+  /* tooltip */
+
+  function hideTip() {
+    clearTimeout(tipTimer);
+    tipTimer = 0;
+    tipEl = null;
+    tooltip.classList.remove('show');
+  }
+
+  function placeTip(el) {
+    const text = el.dataset.tip;
+    if (!text)
+      return;
+    tipEl = el;
+    tooltip.textContent = text;
+    tooltip.classList.add('show');
+    const r = el.getBoundingClientRect();
+    const tw = tooltip.offsetWidth;
+    const th = tooltip.offsetHeight;
+    let x = r.left + r.width / 2 - tw / 2;
+    x = Math.min(Math.max(6, x), innerWidth - tw - 6);
+    let y = r.bottom + 8;
+    if (y + th > innerHeight - 6)
+      y = r.top - th - 8;
+    tooltip.style.left = `${Math.round(x)}px`;
+    tooltip.style.top = `${Math.round(Math.max(6, y))}px`;
+  }
+
+  function scheduleTip(el, delay) {
+    if (tipEl === el)
+      return;
+    hideTip();
+    tipTimer = setTimeout(() => {
+      tipTimer = 0;
+      if (el.isConnected)
+        placeTip(el);
+    }, delay);
+  }
+
+  for (const el of document.querySelectorAll('[data-tip]')) {
+    el.addEventListener('pointerenter', () => scheduleTip(el, 420));
+    el.addEventListener('pointerleave', hideTip);
+    el.addEventListener('pointerdown', hideTip);
+    el.addEventListener('focus', () => {
+      if (el.matches(':focus-visible'))
+        scheduleTip(el, 120);
+    });
+    el.addEventListener('blur', hideTip);
+  }
+
+  /* geometry */
+
+  function computeRect() {
+    const vw = desktop.clientWidth || innerWidth;
+    const vh = desktop.clientHeight || innerHeight;
+    const workH = vh - TOPBAR_H;
+    switch (state.windowState) {
+    case 'left':
+      return {x: 0, y: TOPBAR_H, w: Math.round(vw / 2), h: workH};
+    case 'right':
+      return {x: Math.round(vw / 2), y: TOPBAR_H, w: Math.floor(vw / 2), h: workH};
+    case 'maximized':
+      return {x: 0, y: TOPBAR_H, w: vw, h: workH};
+    case 'fullscreen':
+      return {x: 0, y: 0, w: vw, h: vh};
+    default: {
+      const w = Math.round(Math.min(vw - 24, Math.min(820,
+        Math.max(340, vw * 0.62))));
+      const h = Math.round(Math.min(vh - TOPBAR_H - 32, Math.min(520,
+        Math.max(260, workH * 0.68))));
+      let x = Math.round((vw - w) / 2);
+      let y = Math.max(TOPBAR_H + 12,
+        Math.round(TOPBAR_H + (workH - h) / 2 - 10));
+      if (state.freePos) {
+        x = Math.min(Math.max(state.freePos.x, 12),
+          Math.max(12, vw - w - 12));
+        y = Math.min(Math.max(state.freePos.y, TOPBAR_H + 6),
+          Math.max(TOPBAR_H + 6, vh - h - 10));
+      }
+      return {x, y, w, h};
+    }
+    }
+  }
+
+  function applyGeometry() {
+    const r = computeRect();
+    win.style.left = `${r.x}px`;
+    win.style.top = `${r.y}px`;
+    win.style.width = `${r.w}px`;
+    win.style.height = `${r.h}px`;
+    win.classList.toggle('square', state.windowState !== 'normal');
+    win.classList.toggle('dismissed', state.minimized || state.closed);
+    desktop.classList.toggle('is-fullscreen',
+      state.windowState === 'fullscreen' && !state.minimized && !state.closed);
+  }
+
+  /* controls */
+
+  function setIcon(btn, iconId) {
+    const use = btn.querySelector('use');
+    if (use)
+      use.setAttribute('href', `#${iconId}`);
+  }
+
+  function syncControls() {
+    const ws = state.windowState;
+    const maxed = ws === 'maximized';
+    setIcon(maxBtn, maxed ? 'ic-restore' : 'ic-maximize');
+    maxBtn.setAttribute('aria-label', maxed ? '还原' : '最大化');
+    maxBtn.dataset.tip = maxed ? '还原' : '最大化';
+
+    const full = ws === 'fullscreen';
+    setIcon(fsBtn, full ? 'ic-exit-fullscreen' : 'ic-fullscreen');
+    fsBtn.setAttribute('aria-label', full ? '退出全屏' : '全屏');
+    fsBtn.dataset.tip = full ? '退出全屏' : '全屏';
+
+    const left = ws === 'left';
+    const right = ws === 'right';
+    leftBtn.setAttribute('aria-pressed', String(left));
+    rightBtn.setAttribute('aria-pressed', String(right));
+    leftBtn.dataset.tip = left ? '取消分屏' : '左半屏';
+    rightBtn.dataset.tip = right ? '取消分屏' : '右半屏';
+
+    const hidden = state.minimized || state.closed;
+    win.inert = hidden;
+    if (hidden)
+      win.setAttribute('aria-hidden', 'true');
+    else
+      win.removeAttribute('aria-hidden');
+
+    dockApp.classList.toggle('running', !state.closed);
+    dockApp.classList.toggle('attention', state.minimized);
+    const dockTip = state.closed ? '打开示例窗口'
+      : state.minimized ? '恢复窗口' : '示例窗口';
+    dockApp.dataset.tip = dockTip;
+    dockApp.setAttribute('aria-label', dockTip);
+  }
+
+  /* closed card */
+
+  function hideClosedCard() {
+    clearTimeout(closedTimer);
+    closedTimer = 0;
+    closedCard.classList.remove('show');
+    closedCard.hidden = true;
+  }
+
+  function revealClosedCard() {
+    clearTimeout(closedTimer);
+    closedTimer = setTimeout(() => {
+      if (!state.closed)
+        return;
+      closedCard.hidden = false;
+      requestAnimationFrame(() => {
+        if (state.closed)
+          closedCard.classList.add('show');
+      });
+      reopenBtn.focus({preventScroll: true});
+    }, reduceMotion.matches ? 0 : 140);
+  }
+
+  /* popup */
+
+  function positionPopup() {
+    if (!state.popupOpen)
+      return;
+    const margin = 8;
+    const anchor = handle.getBoundingClientRect();
+    const w = popup.offsetWidth;
+    const h = popup.offsetHeight;
+    const center = anchor.left + anchor.width / 2;
+    let left = center - w / 2;
+    left = Math.min(Math.max(left, margin),
+      Math.max(margin, innerWidth - w - margin));
+    let top = anchor.bottom + 6;
+    let above = false;
+    if (top + h > innerHeight - margin && anchor.top - h - 6 >= margin) {
+      top = anchor.top - h - 6;
+      above = true;
+    }
+    top = Math.max(margin, top);
+    popup.style.left = `${Math.round(left)}px`;
+    popup.style.top = `${Math.round(top)}px`;
+    popup.classList.toggle('above', above);
+    const arrowX = Math.min(Math.max(center - left, 18), w - 18);
+    popup.style.setProperty('--arrow-x', `${Math.round(arrowX)}px`);
+  }
+
+  function openPopup() {
+    if (state.closed || state.minimized || state.popupOpen)
+      return;
+    clearTimeout(popupHideTimer);
+    hideTip();
+    if (hintVisible)
+      hideToast();
+    state.popupOpen = true;
+    syncControls();
+    popup.hidden = false;
+    positionPopup();
+    requestAnimationFrame(() => {
+      if (!state.popupOpen)
+        return;
+      popup.classList.add('open');
+      positionPopup();
+      leftBtn.focus({preventScroll: true});
+    });
+    handle.setAttribute('aria-expanded', 'true');
+  }
+
+  function closePopup({focusTo = null} = {}) {
+    if (!state.popupOpen) {
+      if (focusTo)
+        focusTo.focus({preventScroll: true});
+      return;
+    }
+    const hadFocus = popup.contains(document.activeElement);
+    state.popupOpen = false;
+    hideTip();
+    popup.classList.remove('open');
+    clearTimeout(popupHideTimer);
+    popupHideTimer = setTimeout(() => {
+      if (!state.popupOpen)
+        popup.hidden = true;
+    }, reduceMotion.matches ? 0 : 150);
+    handle.setAttribute('aria-expanded', 'false');
+    syncControls();
+    if (focusTo)
+      focusTo.focus({preventScroll: true});
+    else if (hadFocus)
+      handle.focus({preventScroll: true});
+  }
+
+  /* state transitions */
+
+  function syncAfterStateChange() {
+    applyGeometry();
+    syncControls();
+  }
+
+  function leaveFullscreen(showMessage = true) {
+    const prev = state.preFullscreen ?? 'normal';
+    state.preFullscreen = null;
+    state.windowState = prev;
+    syncAfterStateChange();
+    if (showMessage)
+      showToast('已退出全屏');
+  }
+
+  function chooseSplit(side) {
+    const active = state.windowState === side;
+    state.windowState = active ? 'normal' : side;
+    state.preFullscreen = null;
+    closePopup({focusTo: handle});
+    syncAfterStateChange();
+    showToast(active ? '已取消分屏'
+      : `已分屏到${side === 'left' ? '左' : '右'}半屏`);
+  }
+
+  function minimizeWindow() {
+    closePopup({focusTo: dockApp});
+    state.minimized = true;
+    syncAfterStateChange();
+    showToast('已最小化 · 点击底部图标恢复');
+  }
+
+  function restoreWindow() {
+    if (!state.minimized)
+      return;
+    state.minimized = false;
+    syncAfterStateChange();
+    handle.focus({preventScroll: true});
+    showToast('窗口已恢复');
+  }
+
+  function closeWindow() {
+    closePopup({focusTo: dockApp});
+    state.closed = true;
+    state.minimized = false;
+    syncAfterStateChange();
+    revealClosedCard();
+    showToast('窗口已关闭');
+  }
+
+  function reopenWindow() {
+    hideClosedCard();
+    state.closed = false;
+    state.minimized = false;
+    state.windowState = 'normal';
+    state.preFullscreen = null;
+    syncAfterStateChange();
+    handle.focus({preventScroll: true});
+    showToast('窗口已重新打开');
+  }
+
+  function resetDemo() {
+    clearTimeout(popupHideTimer);
+    closePopup();
+    hideClosedCard();
+    hideToast();
+    hideTip();
+    state.windowState = 'normal';
+    state.preFullscreen = null;
+    state.minimized = false;
+    state.closed = false;
+    state.freePos = null;
+    state.popupOpen = false;
+    popup.classList.remove('open');
+    popup.hidden = true;
+    handle.setAttribute('aria-expanded', 'false');
+    syncAfterStateChange();
+    showToast('已重置演示');
+  }
+
+  /* popup actions */
+
+  popup.addEventListener('click', (event) => {
+    const btn = event.target.closest('button[data-action]');
+    if (!btn || !popup.contains(btn))
+      return;
+    hideTip();
+
+    switch (btn.dataset.action) {
+    case 'split-left':
+      chooseSplit('left');
+      break;
+    case 'split-right':
+      chooseSplit('right');
+      break;
+    case 'minimize':
+      minimizeWindow();
+      break;
+    case 'maximize': {
+      const maxed = state.windowState === 'maximized';
+      state.windowState = maxed ? 'normal' : 'maximized';
+      state.preFullscreen = null;
+      closePopup({focusTo: handle});
+      syncAfterStateChange();
+      showToast(maxed ? '已还原窗口' : '已最大化');
+      break;
+    }
+    case 'fullscreen': {
+      const full = state.windowState === 'fullscreen';
+      closePopup({focusTo: handle});
+      if (full) {
+        leaveFullscreen(true);
+      } else {
+        state.preFullscreen = state.windowState;
+        state.windowState = 'fullscreen';
+        syncAfterStateChange();
+        showToast('已进入全屏 · 按 Esc 退出');
+      }
+      break;
+    }
+    case 'close':
+      closeWindow();
+      break;
+    }
+  });
+
+  /* events */
+
+  let drag = null;
+  let suppressHandleClick = false;
+
+  compactBar.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || state.windowState !== 'normal' ||
+        state.minimized || state.closed)
+      return;
+    const rect = win.getBoundingClientRect();
+    drag = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      winX: rect.x,
+      winY: rect.y,
+      moved: false,
+      startedOnHandle: handle.contains(event.target),
+    };
+    try {
+      compactBar.setPointerCapture(event.pointerId);
+    } catch (_e) {
+      // Synthetic events may not capture.
+    }
+  });
+
+  compactBar.addEventListener('pointermove', (event) => {
+    if (!drag || event.pointerId !== drag.pointerId)
+      return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved && Math.max(Math.abs(dx), Math.abs(dy)) < 4)
+      return;
+    if (!drag.moved) {
+      drag.moved = true;
+      win.classList.add('dragging');
+      if (state.popupOpen)
+        closePopup();
+    }
+    event.preventDefault();
+    state.freePos = {
+      x: Math.round(drag.winX + dx),
+      y: Math.round(drag.winY + dy),
+    };
+    applyGeometry();
+  });
+
+  function endCompactDrag(event) {
+    if (!drag || (event && event.pointerId !== drag.pointerId))
+      return;
+    const moved = drag.moved;
+    const startedOnHandle = drag.startedOnHandle;
+    const released = event?.type === 'pointerup';
+    try {
+      compactBar.releasePointerCapture(drag.pointerId);
+    } catch (_e) {
+      // Already released.
+    }
+    drag = null;
+    win.classList.remove('dragging');
+    hideTip();
+    if (moved) {
+      suppressHandleClick = true;
+      setTimeout(() => {
+        suppressHandleClick = false;
+      }, 0);
+    } else if (released && startedOnHandle) {
+      suppressHandleClick = true;
+      setTimeout(() => {
+        suppressHandleClick = false;
+      }, 0);
+      togglePopupFromHandle();
+    }
+  }
+
+  compactBar.addEventListener('pointerup', endCompactDrag);
+  compactBar.addEventListener('pointercancel', endCompactDrag);
+
+  function togglePopupFromHandle() {
+    if (state.popupOpen)
+      closePopup({focusTo: handle});
+    else
+      openPopup();
+  }
+
+  handle.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (suppressHandleClick) {
+      suppressHandleClick = false;
+      return;
+    }
+    togglePopupFromHandle();
+  });
+
+  handle.addEventListener('keydown', (event) => {
+    if (!state.popupOpen &&
+        (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      openPopup();
+    }
+  });
+
+  popup.addEventListener('keydown', (event) => {
+    const btn = event.target.closest?.('.icon-btn');
+    if (!btn)
+      return;
+    const row = mainButtons;
+    const index = row.indexOf(btn);
+    let next = null;
+    switch (event.key) {
+    case 'ArrowRight':
+      next = row[(index + 1) % row.length];
+      break;
+    case 'ArrowLeft':
+      next = row[(index - 1 + row.length) % row.length];
+      break;
+    case 'Home':
+      next = row[0];
+      break;
+    case 'End':
+      next = row[row.length - 1];
+      break;
+    default:
+      return;
+    }
+    if (next) {
+      event.preventDefault();
+      hideTip();
+      next.focus({preventScroll: true});
+    }
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape')
+      return;
+    if (state.popupOpen) {
+      event.preventDefault();
+      closePopup({focusTo: handle});
+    } else if (state.windowState === 'fullscreen' &&
+        !state.minimized && !state.closed) {
+      event.preventDefault();
+      leaveFullscreen(true);
+    }
+  });
+
+  document.addEventListener('pointerdown', (event) => {
+    if (!state.popupOpen)
+      return;
+    if (popup.contains(event.target) || handle.contains(event.target))
+      return;
+    closePopup();
+  }, true);
+
+  dockApp.addEventListener('click', () => {
+    if (state.closed) {
+      reopenWindow();
+      return;
+    }
+    if (state.minimized) {
+      restoreWindow();
+      return;
+    }
+    hideTip();
+    win.classList.remove('pulse');
+    void win.offsetWidth;
+    win.classList.add('pulse');
+    handle.focus({preventScroll: true});
+  });
+
+  win.addEventListener('animationend', () => win.classList.remove('pulse'));
+  reopenBtn.addEventListener('click', reopenWindow);
+  resetBtn.addEventListener('click', resetDemo);
+
+  window.addEventListener('resize', () => {
+    hideTip();
+    applyGeometry();
+    if (state.popupOpen)
+      positionPopup();
+  });
+
+  win.addEventListener('transitionend', () => {
+    if (state.popupOpen)
+      positionPopup();
+  });
+
+  /* init */
+
+  applyTheme('auto');
+  applyGeometry();
+  syncControls();
+
+  setTimeout(() => {
+    if (!state.popupOpen && !state.closed && !state.minimized)
+      showToast('点击窗口顶部的 ••• 打开窗口控制', {duration: 5200, hint: true});
+  }, 500);
+})();
+</script>
+</body>
+</html>

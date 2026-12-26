@@ -91,7 +91,9 @@ the work area.
 
 Double-clicking the titlebar maximizes or restores the window. The compact
 `border` strip and floating hover bars use the same drag and double-click
-behavior.
+behavior. A press on the compact strip's three centered dots becomes a drag
+once the pointer moves past a small slop; releasing without moving opens the
+compact window-actions popup instead.
 
 ## Resizing
 

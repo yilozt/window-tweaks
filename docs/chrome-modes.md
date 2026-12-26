@@ -34,6 +34,15 @@ always visible and shows only three centered drag dots: no title, icon or
 window controls. It still drags, opens the window menu on right click and
 maximizes on double click, so the compact bar remains usable with a mouse.
 
+Clicking the dots without dragging opens a compact window-actions popup
+anchored under the strip. It offers icon buttons for left and right split,
+minimize, maximize/restore, fullscreen and close. Split replays the current
+Mutter tile shortcuts through the shared virtual keyboard; the popup follows
+the light, dark and high-contrast theme classes, closes on an outside click or
+Escape, and navigates its buttons with the arrow keys and Return. The popup is
+only reachable from the normal compact bar; maximized, tiled and fullscreen
+windows keep their strip hidden as before.
+
 ### `sliding`
 
 Reserves no strip. The frame draws a compact outline and theme shadow around

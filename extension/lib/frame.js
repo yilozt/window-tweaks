@@ -5,6 +5,7 @@ import Meta from 'gi://Meta';
 import St from 'gi://St';
 
 import {ColorSampler} from './behavior/colorSampler.js';
+import {CompactPopup} from './behavior/compactPopup.js';
 import {readNativeWindowTag} from './compat/tags.js';
 import {isWindowMaximized, supportsExternalConstraint}
     from './compat/window.js';
@@ -97,6 +98,7 @@ export class Frame {
         this._normalSize = null;
         this._wasMaximizedOrTiled = this._isMaximizedOrTiledState();
         this._restoreSizeId = 0;
+        this._compactPopup = null;
         // A Mutter move grab owns the window position; the reserved strip
         // must not clamp it back while the grab is dragging, or the frame
         // would fight Mutter's edge tiling.
@@ -521,6 +523,28 @@ export class Frame {
         this._fullscreen.setEnabled(enabled);
     }
 
+    /**
+     * Toggle the compact titlebar window-actions popup for this frame.
+     * Only the border mode's dots handle calls this; other states keep their
+     * titlebar hidden so no popup is reachable there.
+     */
+    toggleCompactPopup() {
+        if (this._destroyed || this._closing)
+            return;
+        if (this._compactPopup?.isOpen) {
+            this._compactPopup.close();
+            return;
+        }
+        if (this._geometry.currentDecision().titlebarHidden)
+            return;
+        this._ensureCompactPopup()?.open();
+    }
+
+    /** Close the compact titlebar popup if it is open. */
+    closeCompactPopup() {
+        this._compactPopup?.close();
+    }
+
     /** Update overlay state and invalidate the cached geometry decision. */
     setOverlay(overlay) {
         const next = Boolean(overlay);
@@ -770,6 +794,8 @@ export class Frame {
         this._destroyed = true;
         this._layers.destroy();
         this._dragController?.endDrag();
+        this._compactPopup?.destroy();
+        this._compactPopup = null;
         this._resizeController?.destroy();
         this._hoverController?.destroy();
         this._sampler?.destroy();
@@ -851,6 +877,82 @@ export class Frame {
 
     // -- Private implementation --------------------------------------------
 
+    _ensureCompactPopup() {
+        if (this._compactPopup)
+            return this._compactPopup;
+        this._compactPopup = new CompactPopup({
+            win: this.win,
+            getAnchor: () => this._compactMenuAnchor(),
+            getWorkArea: rect => this._geometry.workAreaForRect(rect),
+            getCapabilities: () => this._compactMenuCapabilities(),
+            getState: () => ({
+                maximized: isWindowMaximized(this.win),
+                fullscreen: Boolean(this.win?.is_fullscreen?.()),
+                halfAnchor: this._geometry.currentDecision().halfAnchor,
+            }),
+            onTile: side => this._dragController?.toggleTile(side),
+            onMinimize: () => this.win.minimize(),
+            onMaximize: () => this._dragController?.toggleMaximize(),
+            onToggleFullscreen: () => this._toggleWindowFullscreen(),
+            onClose: () => this.win.delete(global.get_current_time()),
+            animationsEnabled: () => this.animationsEnabled,
+            isDestroyed: () => this._destroyed || this._closing,
+        });
+        return this._compactPopup;
+    }
+
+    /** The border strip rect the popup anchors under; falls back to geometry. */
+    _compactMenuAnchor() {
+        const titlebar = this._view?.titlebar;
+        if (titlebar?.visible && titlebar.get_transformed_position) {
+            try {
+                const [x, y] = titlebar.get_transformed_position();
+                const [width, height] = titlebar.get_transformed_size();
+                if (width > 0 && height > 0)
+                    return {x, y, width, height};
+            } catch (_e) {
+                // Fall through to the geometric strip rect.
+            }
+        }
+        const r = this._geometry.frameRect();
+        const h = this.height;
+        return {x: r.x, y: r.y - h, width: r.width, height: h};
+    }
+
+    /** Actions the compact popup should offer for this window. */
+    _compactMenuCapabilities() {
+        const controls = this._titlebar.controlOptions();
+        const dialog = this._isDialog;
+        const fullscreen = Boolean(this.win?.is_fullscreen?.());
+        return {
+            tileLeft: !dialog &&
+                Boolean(this._dragController?.canTile('left')),
+            tileRight: !dialog &&
+                Boolean(this._dragController?.canTile('right')),
+            minimize: controls.minimize,
+            maximize: controls.maximize && !fullscreen,
+            fullscreen: !dialog,
+            close: controls.close,
+        };
+    }
+
+    /** Toggle a normal window's native fullscreen from the compact popup. */
+    _toggleWindowFullscreen() {
+        if (this._destroyed || this._closing || !this.win)
+            return;
+        try {
+            const entering = !this.win.is_fullscreen();
+            if (entering)
+                this.win.make_fullscreen();
+            else
+                this.win.unmake_fullscreen();
+            debugLog(`[window-tweaks] fullscreen ` +
+                `${this.win.get_id()} ${entering ? 'on' : 'off'}`);
+        } catch (e) {
+            debugLog(`[window-tweaks] fullscreen failed: ${e}`);
+        }
+    }
+
     _createControllers(options) {
         const win = this.win;
         this._sampler = new ColorSampler({
@@ -898,6 +1000,8 @@ export class Frame {
             isDestroyed: () => this._destroyed,
             isWindowFullActive: () => this.windowFullActive,
             isCompactMode: () => this._geometry.compactMode(),
+            isBorderMode: () => this._geometry.currentDecision().borderMode,
+            onCompactMenu: () => this.toggleCompactPopup(),
             isOverlay: () => this._overlay,
             isTitlebarOverlayActive: () => this._geometry.titlebarOverlayActive(),
             getScale: () => this._scale,

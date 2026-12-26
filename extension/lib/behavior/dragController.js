@@ -22,6 +22,12 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const CLICK_DISTANCE = 12;
 const DOUBLE_CLICK_MS = 300;
+// A press on the compact border's three-dot handle opens the window-actions
+// popup on release when the pointer did not move beyond this slop; moving
+// past it remains a regular titlebar drag.
+const CLICK_SLOP = 4;
+// Generous horizontal hit area around the centred three dots.
+const DOTS_HIT_HALF_WIDTH = 24;
 // Once the pointer leaves this radius a drag in a floating mode is handed to
 // Mutter's move grab, which owns edge tiling, the tile preview and
 // maximize-on-drop. A reserved strip sits outside the client rect, where
@@ -38,6 +44,8 @@ export class DragController {
      * @param {() => boolean} options.isDestroyed whether the frame is gone
      * @param {() => boolean} options.isWindowFullActive fullscreen-to-window
      * @param {() => boolean} options.isCompactMode compact strip mode
+     * @param {() => boolean} options.isBorderMode compact border strip mode
+     * @param {() => void} [options.onCompactMenu] compact dots click hook
      * @param {() => boolean} options.isOverlay overlay geometry flag
      * @param {() => boolean} options.isTitlebarOverlayActive overlay titlebar
      * @param {() => number} options.getScale monitor scale getter
@@ -57,6 +65,8 @@ export class DragController {
         this._isWindowFullActive =
             options.isWindowFullActive ?? (() => false);
         this._isCompactMode = options.isCompactMode ?? (() => false);
+        this._isBorderMode = options.isBorderMode ?? (() => false);
+        this._onCompactMenu = options.onCompactMenu ?? null;
         this._isOverlay = options.isOverlay ?? (() => false);
         this._isTitlebarOverlayActive =
             options.isTitlebarOverlayActive ?? (() => false);
@@ -177,7 +187,7 @@ export class DragController {
 
         try {
             this._win.activate(global.get_current_time());
-            this._startDrag(event);
+            this._startDrag(event, this._isDotsHandle(x, y));
         } catch (e) {
             debugLog(`[window-tweaks] drag failed: ${e}`);
         }
@@ -188,7 +198,7 @@ export class DragController {
     // would clamp the anchored point into the content; keep that drag on our
     // own grab. Floating bars lie over the client rect and hand off in
     // _tryNativeMove.
-    _startDrag(event) {
+    _startDrag(event, dots = false) {
         const [x, y] = event.get_coords();
         const view = this._getView();
         const dragActor = view?.dragBox;
@@ -213,6 +223,10 @@ export class DragController {
             winX: rect.x,
             winY: rect.y,
             winW: rect.width,
+            dots,
+            // A dots press waits for motion past the click slop before it
+            // becomes a drag; other titlebar presses drag immediately.
+            dragging: !dots,
             overlay: this._isOverlay(),
             immersive: this._isTitlebarOverlayActive(),
             reserved: !this._isCompactMode() && !this._isOverlay() &&
@@ -287,6 +301,11 @@ export class DragController {
         const [x, y] = event.get_coords();
         const dx = x - this._drag.x;
         const dy = y - this._drag.y;
+        if (!this._drag.dragging) {
+            if (Math.abs(dx) < CLICK_SLOP && Math.abs(dy) < CLICK_SLOP)
+                return Clutter.EVENT_STOP;
+            this._drag.dragging = true;
+        }
         if (this._tryNativeMove(event, x, y, dx, dy))
             return Clutter.EVENT_STOP;
         let winX = Math.round(this._drag.winX + dx);
@@ -371,6 +390,8 @@ export class DragController {
     /** Finish the current drag, applying a pending snap and releasing input. */
     endDrag() {
         const snap = this._snap;
+        const clickDots = Boolean(!this._isDestroyed() &&
+            this._drag?.dots && !this._drag.dragging);
         this._snap = null;
         if (this._preview)
             this._preview.visible = false;
@@ -389,6 +410,8 @@ export class DragController {
         this._dragActor = null;
         if (snap)
             this._applySnap(snap);
+        else if (clickDots)
+            this._onCompactMenu?.();
     }
 
     _applySnap({kind, rect}) {
@@ -406,7 +429,7 @@ export class DragController {
     // Leave tiling to Mutter: after our grab is gone, replay its
     // toggle-tiled shortcut through the virtual keyboard so the keybinding
     // handler owns the tile mode, constraints and saved rectangle.
-    _scheduleTileSnap(kind, rect) {
+    _scheduleTileSnap(kind, rect, action = 'snap') {
         const name = kind === 'left'
             ? 'toggle-tiled-left' : 'toggle-tiled-right';
         this._cancelTileSnap();
@@ -422,8 +445,9 @@ export class DragController {
             let triggered = false;
             if (global.display.focus_window === this._win)
                 triggered = this._keyboard.trigger(name);
-            debugLog(`[window-tweaks] snap ${kind} ` +
-                `${rect.x},${rect.y} ${rect.width}x${rect.height}` +
+            const target = rect
+                ? ` ${rect.x},${rect.y} ${rect.width}x${rect.height}` : '';
+            debugLog(`[window-tweaks] ${action} ${kind}${target}` +
                 (triggered ? ' keybinding' : ' keybinding failed'));
             return GLib.SOURCE_REMOVE;
         });
@@ -447,6 +471,69 @@ export class DragController {
             maximizeWindow(this._win);
     }
 
+    /** Whether a half-tile shortcut can be replayed for this window. */
+    canTile(side) {
+        if (this._isDestroyed() || !this._win ||
+            (side !== 'left' && side !== 'right') ||
+            this._isWindowFullActive())
+            return false;
+        const name = side === 'left'
+            ? 'toggle-tiled-left' : 'toggle-tiled-right';
+        return Boolean(this._keyboard?.canTrigger(name));
+    }
+
+    /**
+     * Tile to a screen half through Mutter's keybinding, the same path a
+     * titlebar edge drop uses. Triggering an active half un-tiles it.
+     */
+    toggleTile(side) {
+        if (!this.canTile(side))
+            return false;
+        this._scheduleTileSnap(side, null, 'tile');
+        return true;
+    }
+
+    /** Whether a bar press at stage coordinates hits the compact dots handle. */
+    _isDotsHandle(x, y) {
+        if (this._isDestroyed() || !this._isBorderMode() || !this._win)
+            return false;
+        const view = this._getView();
+        if (!view?.dragDots?.visible || !view.titlebar?.visible)
+            return false;
+        let left = null;
+        let top = null;
+        let width = 0;
+        let height = 0;
+        try {
+            const titlebar = view.titlebar;
+            const [tx, ty] = titlebar.get_transformed_position();
+            const [tw, th] = titlebar.get_transformed_size();
+            if (tw > 0 && th > 0) {
+                left = tx;
+                top = ty;
+                width = tw;
+                height = th;
+            }
+        } catch (_e) {
+            // Fall back to the geometric strip rect below.
+        }
+        if (left === null) {
+            const rect = this._win.get_frame_rect();
+            height = this._getHeight();
+            width = rect.width;
+            left = rect.x;
+            top = rect.y - height;
+        }
+        if (!(height > 0) || !(width > 0))
+            return false;
+        if (y < top || y >= top + height)
+            return false;
+        const half = Math.min(width / 2,
+            DOTS_HIT_HALF_WIDTH * (height / 16));
+        const center = left + width / 2;
+        return x >= center - half && x <= center + half;
+    }
+
     /** Release input and destroy the snap preview actor. */
     destroy() {
         this._cancelTileSnap();
@@ -460,5 +547,6 @@ export class DragController {
             this._keyboard?.destroy();
         this._keyboard = null;
         this._lastPress = null;
+        this._onCompactMenu = null;
     }
 }

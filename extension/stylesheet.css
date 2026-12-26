@@ -253,6 +253,135 @@
     box-shadow: none;
 }
 
+/* Compact titlebar window-actions popup. A floating panel anchored under the
+ * three-dot handle: two split buttons, minimize, maximize/restore, fullscreen
+ * and close. The surface follows the same light/dark/high-contrast classes as
+ * the frame; the arrow is a Cairo-drawn triangle in the panel colour. */
+.ssd-compact-popup-root {
+    background-color: transparent;
+}
+
+.ssd-compact-popup {
+    padding: 6px;
+    spacing: 2px;
+    border-radius: 14px;
+    border: 1px solid rgba(0, 0, 0, 0.10);
+    background-color: #ffffff;
+    box-shadow: 0 10px 28px 2px rgba(0, 0, 0, 0.30);
+}
+
+.ssd-frame-dark .ssd-compact-popup {
+    border-color: rgba(255, 255, 255, 0.12);
+    background-color: #363636;
+    box-shadow: 0 12px 32px 3px rgba(0, 0, 0, 0.55);
+}
+
+.ssd-frame-hc .ssd-compact-popup {
+    border-color: #ffffff;
+    background-color: #000000;
+    box-shadow: none;
+}
+
+.ssd-compact-popup-button {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    border-radius: 9999px;
+    border: 0;
+    background-color: transparent;
+    color: rgba(0, 0, 0, 0.78);
+    box-shadow: none;
+}
+
+.ssd-compact-popup-button:hover {
+    background-color: rgba(0, 0, 0, 0.10);
+    color: rgba(0, 0, 0, 0.90);
+}
+
+.ssd-compact-popup-button:active {
+    background-color: rgba(0, 0, 0, 0.18);
+}
+
+.ssd-frame-dark .ssd-compact-popup-button {
+    color: rgba(255, 255, 255, 0.80);
+}
+
+.ssd-frame-dark .ssd-compact-popup-button:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+}
+
+.ssd-frame-dark .ssd-compact-popup-button:active {
+    background-color: rgba(255, 255, 255, 0.20);
+}
+
+.ssd-frame-hc .ssd-compact-popup-button {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 0 0 1px #ffffff;
+}
+
+.ssd-frame-hc .ssd-compact-popup-button:hover {
+    background-color: #ffffff;
+    color: #000000;
+}
+
+.ssd-frame-hc .ssd-compact-popup-button:active {
+    background-color: rgba(255, 255, 255, 0.30);
+    color: #ffffff;
+}
+
+.ssd-frame-light .ssd-compact-popup-button-active,
+.ssd-frame-dark .ssd-compact-popup-button-active {
+    background-color: rgba(53, 132, 228, 0.14);
+    color: #1c71d8;
+}
+
+.ssd-frame-dark .ssd-compact-popup-button-active {
+    background-color: rgba(120, 174, 237, 0.16);
+    color: #9cc7f7;
+}
+
+.ssd-frame-light .ssd-compact-popup-button-keyboard {
+    box-shadow: inset 0 0 0 2px #3584e4;
+}
+
+.ssd-frame-dark .ssd-compact-popup-button-keyboard {
+    box-shadow: inset 0 0 0 2px #78aeed;
+}
+
+.ssd-frame-hc .ssd-compact-popup-button-keyboard {
+    box-shadow: inset 0 0 0 2px #ffffff;
+}
+
+.ssd-compact-popup-sep {
+    min-width: 1px;
+    min-height: 18px;
+    margin-left: 4px;
+    margin-right: 4px;
+    background-color: rgba(0, 0, 0, 0.085);
+}
+
+.ssd-frame-dark .ssd-compact-popup-sep {
+    background-color: rgba(255, 255, 255, 0.085);
+}
+
+.ssd-frame-hc .ssd-compact-popup-sep {
+    background-color: #ffffff;
+}
+
+.ssd-compact-popup-arrow {
+    color: #ffffff;
+}
+
+.ssd-frame-dark .ssd-compact-popup-arrow {
+    color: #363636;
+}
+
+.ssd-frame-hc .ssd-compact-popup-arrow {
+    color: #000000;
+}
+
 /* Snap target while dragging a reserved titlebar to a monitor edge. */
 .ssd-snap-preview {
     background-color: rgba(53, 132, 228, 0.25);

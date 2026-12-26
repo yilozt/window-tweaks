@@ -157,9 +157,10 @@ A frame's base titlebar and window controls are built with its view, while
 mode- or data-specific pieces are created on first use: sampled partition
 bands appear only when a window actually supplies a partition layout, capsule
 pills and the title/app stack only in capsule mode, compact drag dots only in
-border mode, and resize handles on the first active layout. A dormant CSD
-"Fullscreen to Window" frame builds only its hidden root actor and title label
-until the mode is actually enabled.
+border mode, the compact window-actions popup only on the first dots click,
+and resize handles on the first active layout. A dormant CSD "Fullscreen to
+Window" frame builds only its hidden root actor and title label until the mode
+is actually enabled.
 
 ## CSD rounding
 

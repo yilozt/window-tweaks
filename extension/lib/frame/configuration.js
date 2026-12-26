@@ -129,6 +129,7 @@ export class FrameConfiguration {
             return;
         // A drag or snap owning the hidden titlebar must not outlive the mode.
         frame.dragController.endDrag();
+        frame.closeCompactPopup();
         frame.resizeController.endWindowResize();
         frame.hoverController.closeOverlayBar(true);
         const oldHeight = frame.height;

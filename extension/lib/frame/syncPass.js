@@ -163,6 +163,11 @@ export class FrameSyncPass {
         const visible = !win.minimized &&
             (!win.is_fullscreen() || frame.fullscreen.enabled) &&
             !overviewVisible && onScreen;
+        // The compact popup belongs to the visible border strip; hide it as
+        // soon as the strip is hidden, minimized or switched to another mode.
+        if (!visible || geometry.titlebarHidden() ||
+            frame.chromeMode !== 'border')
+            frame.closeCompactPopup();
         // Hidden, minimized and workspace-offscreen windows, and the stale
         // overview buffers once the overview closes, keep only the buffer
         // still needed for display.

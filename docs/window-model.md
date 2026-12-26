@@ -3,13 +3,26 @@
 A tagged window keeps its normal Mutter client rectangle. The frame reserves a
 titlebar strip above it and draws the surrounding chrome in the Shell.
 
-X11/XWayland windows use the same model after the X11 helper takes them over.
-Clearing `_MOTIF_WM_HINTS` decorations makes Mutter destroy its own X11 frame,
-so `Meta.Window.decorated` becomes false and the Shell frame wraps the same
+X11/XWayland windows use the same model after the X11 helper takes them over
+on GNOME Shell 46–51 while `x11-decorations` is enabled. Clearing
+`_MOTIF_WM_HINTS` decorations makes Mutter destroy its own X11 frame, so
+`Meta.Window.decorated` becomes false and the Shell frame wraps the same
 client rectangle. The reserved titlebar is added above that client rectangle
 and the client is moved down for the reserved strip exactly as for a Wayland
-window; no X11 frame border remains to offset. Transient X11 dialogs are taken
-over under the same model and get the same frame geometry.
+window; no X11 frame border remains to offset. Transient X11 dialogs with a
+resolving `WM_TRANSIENT_FOR` parent are taken over under the same model and
+get the same frame geometry when a live helper is available; the Shell
+rescans open windows when the helper starts or restarts, so a dialog opened
+while the setting was off or the helper was unavailable is picked up. On
+GNOME Shell 49–51 Mutter reads `_NET_WM_WINDOW_TAG` natively; on 46–48 the
+helper publishes entries over its tag channel and the Shell matches them to
+the X11 window by client PID (X-Resource, as reported by
+`Meta.Window.get_pid()`), WM_CLASS class, title and geometry. The Shell keeps
+its frame while `ssd-frame:ssd` remains, so a runtime hint rewrite does not
+flicker it. If the helper hangs and Mutter decorates the window while the tag
+remains, the Shell drops its frame after a short grace timeout to avoid a
+double titlebar; when the takeover releases, the window returns to CSD
+rounding where applicable.
 
 ## Reserved titlebar
 

@@ -33,7 +33,7 @@ Test output, screenshots, Shell logs and proxy logs stay under
 | `tests/check-prefs.gjs` | preferences window and previews |
 | `tests/lib/check-shot.gjs` | stage screenshot pixel checks |
 | `tests/test-geometry.gjs` | pure geometry decisions |
-| `tests/test-contracts.gjs` | pure feature service, theme state and disable-handoff contracts |
+| `tests/test-contracts.gjs` | pure feature service, X11 dialog gating, tag-entry diffing, theme state and disable-handoff contracts |
 | `tests/test-state-key.gjs` | pure cache-key and snapshot comparison helpers |
 | `tests/test-modes.gjs` | mode contract and registry |
 | `tests/test-compat.gjs` | GNOME Shell 46–51 compatibility helpers, capability boundaries, shader declarations, tag-channel cache and matching |
@@ -58,9 +58,10 @@ gjs -m tests/test-geometry.gjs
 `smoke-test.sh` cases are `theme`, `chrome-modes`, `tile-modes`,
 `input-geometry`, `fullscreen`, `lock-screen`, `proxy-systemd`,
 `topstrip-input`, `monitors`, `scale`, `hotplug`, `rtl` and `xwayland`
-(X11/XWayland decoration takeover, helper lifecycle and crash restore,
-dialogs, skip/override and size limits); each owns its private Shell state
-directory and cleans up its processes through the shared fixture.
+(X11/XWayland decoration takeover on GNOME Shell 46–51, helper lifecycle and
+crash restore, live and one-shot hint preservation, dialogs, skip/override and
+size limits); each owns its private Shell state directory and cleans up its
+processes through the shared fixture.
 `--case NAME` runs one case, `--list` prints descriptions.
 See [`testing.md`](testing.md) for the library contracts, hook D-Bus API,
 environment variables, artifact layout and adding-scenario guide.

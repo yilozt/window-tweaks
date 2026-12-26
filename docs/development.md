@@ -13,8 +13,9 @@ Test output, screenshots, Shell logs and proxy logs stay under
 - `scripts/install.sh` installs or uninstalls the extension and bundled proxy.
 - `tests/` holds the test runners, shared test libraries under `tests/lib/`,
   scenario cases under `tests/cases/`, the private test-shell harness, checks
-  and test clients. `tests/clients/` carries the GTK4/GJS test windows and
-  top-strip probe; the libadwaita stylesheet probe is `extension/lib/probe/adw-probe.js`.
+  and test clients. `tests/clients/` carries the GTK4/GJS test windows,
+  top-strip probe and X11 probe; the libadwaita stylesheet probe is
+  `extension/lib/probe/adw-probe.js`.
   `.github/workflows/scripts/` contains the isolated headless integration
   environment used by CI.
   See [`testing.md`](testing.md) for the test architecture, hook API,
@@ -57,7 +58,8 @@ gjs -m tests/test-geometry.gjs
 `smoke-test.sh` cases are `theme`, `chrome-modes`, `tile-modes`,
 `input-geometry`, `fullscreen`, `lock-screen`, `proxy-systemd`,
 `topstrip-input`, `monitors`, `scale`, `hotplug`, `rtl` and `xwayland`
-(X11/XWayland decoration takeover); each owns its private Shell state
+(X11/XWayland decoration takeover, helper lifecycle and crash restore,
+dialogs, skip/override and size limits); each owns its private Shell state
 directory and cleans up its processes through the shared fixture.
 `--case NAME` runs one case, `--list` prints descriptions.
 See [`testing.md`](testing.md) for the library contracts, hook D-Bus API,

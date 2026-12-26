@@ -3,7 +3,11 @@
 ## Unreleased
 
 - Adds server-side decorations for X11 and XWayland windows on GNOME Shell
-  49–51. Disabling restores Mutter's decorations and leaves X11 clients open.
+  49–51, with an `x11-decorations` preference to opt out.
+- Restores Mutter's decorations and leaves X11 clients open on disable, even
+  when the X11 helper has crashed or been killed.
+- Takes over transient X11 dialogs so they get the same Shell frame as other
+  decorated windows.
 
 ## Version 5
 

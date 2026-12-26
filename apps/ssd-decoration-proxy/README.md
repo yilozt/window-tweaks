@@ -23,7 +23,9 @@ In normal use the Shell extension owns the proxy. It starts the bundled
 forwards to Mutter's original display. The proxy listens on
 `$XDG_RUNTIME_DIR/wayland-ssd` and exits with the Shell. On GNOME Shell 49–51
 the extension also starts the X11 helper with `--x11-decorations
---exit-with-parent` and its own lifecycle.
+--exit-with-parent` and its own lifecycle when the `x11-decorations` setting
+is on (the default). Turning the setting off stops and restores an active
+helper; turning it on starts a helper and reconciles open X11 windows.
 
 For development, run a listening proxy manually or wrap one program:
 
@@ -114,12 +116,19 @@ managed top-level windows; it does not proxy or render the X11 stream. GNOME
 Shell 46–48 has no X11 tag atom, so the helper is not used there and X11
 windows remain untouched.
 
-An X11 window is eligible when Mutter would decorate it: normal, dialog or
-modal type, not override-redirect or skip-taskbar, a normal size, and
-`_MOTIF_WM_HINTS` not requesting `decorations=0`. For each eligible window the
+An X11 window is eligible when it has a normal, dialog or modal type, is at
+least 120×80, and `_MOTIF_WM_HINTS` does not request `decorations=0`.
+Transient dialogs (`_NET_WM_WINDOW_TYPE_DIALOG` or modal with a resolving
+`WM_TRANSIENT_FOR` parent) qualify even when Mutter classifies them as
+skip-taskbar. Normal windows with `_NET_WM_STATE_SKIP_TASKBAR`,
+override-redirect windows and other window types stay untouched. A cyclic or
+broken `WM_TRANSIENT_FOR` chain is treated as unresolved.
+`_MOTIF_WM_HINTS` is accepted only with the `_MOTIF_WM_HINTS` property type and
+exactly five 32-bit words; malformed properties are ignored, and
+`_GTK_FRAME_EXTENTS` is not used to infer CSD. For each eligible window the
 helper:
 
-1. backs up the original `_MOTIF_WM_HINTS` in a private property;
+1. backs up the original `_MOTIF_WM_HINTS` in `_WINDOW_TWEAKS_ORIG_MOTIF`;
 2. writes `_MOTIF_WM_HINTS` with `decorations=0`, so Mutter destroys its own
    X11 frame and `Meta.Window.decorated` becomes false;
 3. sets `_NET_WM_WINDOW_TAG=ssd-frame:ssd`.
@@ -131,17 +140,38 @@ colour sampling as for a Wayland window. The client remains a normal
 `Meta.Window`/XWayland surface, so input, focus, overview and workspace
 clones, drag, resize, maximize, tile and fullscreen reuse the existing paths.
 
-Release reverses the order: clear the tag, then restore the original hints. A
+Release reverses the order: clear the tag, then restore the original hints
+(or delete the property if the client had none), then delete the backup. A
 client that changes `_MOTIF_WM_HINTS` at runtime releases or reacquires the
 takeover; if it sets `decorations=0`, the helper clears the tag and restores
-the hints. On startup the helper reconciles existing windows. After a crash it
-recovers the original hints from the private backup property and reconciles
+the hints. The Shell keeps its frame while `ssd-frame:ssd` remains, so runtime
+hint rewrites do not flicker the chrome; clearing the tag is the lifecycle
+signal. On startup the helper reconciles existing windows. After a crash it
+recovers the original hints from `_WINDOW_TWEAKS_ORIG_MOTIF` and reconciles
 again. The Shell extension restarts an unexpectedly exited helper with
 bounded backoff.
 
 X11 CSD/frameless windows (`decorations=0`) are left untouched and keep using
 the existing CSD rounder where applicable. Override-redirect windows (menus,
-popups, docks) and skip-taskbar windows are ignored.
+popups, docks), normal skip-taskbar windows and other window types are
+ignored; transient dialogs are the exception described above.
+
+### Restore
+
+`ssd-decoration-proxy --x11-restore` is a one-shot mode that connects to
+Xwayland through `DISPLAY`/`XAUTHORITY` and restores the windows protected by
+`_WINDOW_TWEAKS_ORIG_MOTIF` without running a helper. For each window with a
+valid backup it deletes `_NET_WM_WINDOW_TAG`, restores the original
+`_MOTIF_WM_HINTS` (or deletes the property if there was none), then deletes
+the backup. A malformed backup is cleaned up by deleting the tag and backup
+and removing the forced `_MOTIF_WM_HINTS` so Mutter's default decoration
+applies. Windows without a backup are untouched, and the operation is
+idempotent.
+
+On stop or disable, a live helper restores on SIGTERM first. The extension
+supervisor also runs `--x11-restore` when the helper is dead, was SIGKILLed,
+has a restart pending or was force-exited after hanging, so X11 windows
+regain Mutter's decoration even after a helper crash or kill.
 
 ## Environment
 
@@ -155,7 +185,7 @@ popups, docks) and skip-taskbar windows are ignored.
 | `SSD_FRAME_TAG_FD` | inherited tag channel descriptor passed by the extension (3) |
 | `SSD_DECORATION_DECISION_FILE` | write the latest JSON decision for a toplevel |
 | `SSD_DECORATION_CHILD_DEBUG` | keep the client's stdout and stderr attached |
-| `DISPLAY`, `XAUTHORITY` | X11 helper: Xwayland display and authentication cookie |
+| `DISPLAY`, `XAUTHORITY` | X11 helper and `--x11-restore`: Xwayland display and authentication cookie |
 
 Readiness is checked when each client connects. The extension writes
 `$XDG_RUNTIME_DIR/ssd-frame-shell-ready` and refreshes it; while the marker is
@@ -170,8 +200,9 @@ manager so clients keep client-side decorations. See
 - The X11 helper is an ordinary X11 client and cannot preempt Mutter's
   `MapRequest`, so a newly mapped window may briefly show Mutter's frame
   before the property changes settle.
-- X11 CSD classification follows `_MOTIF_WM_HINTS`: `decorations=0` means the
-  client keeps its own chrome.
+- X11 CSD classification follows `_MOTIF_WM_HINTS` only: `decorations=0`
+  means the client keeps its own chrome, and `_GTK_FRAME_EXTENTS` is not
+  used.
 - Wine under X11/XWayland has not been tested with the X11 helper.
 - On GNOME Shell 46–48, fallback matching requires a client PID visible to
   the proxy and an app-id/title/geometry combination that identifies each

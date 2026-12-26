@@ -8,7 +8,8 @@ Clearing `_MOTIF_WM_HINTS` decorations makes Mutter destroy its own X11 frame,
 so `Meta.Window.decorated` becomes false and the Shell frame wraps the same
 client rectangle. The reserved titlebar is added above that client rectangle
 and the client is moved down for the reserved strip exactly as for a Wayland
-window; no X11 frame border remains to offset.
+window; no X11 frame border remains to offset. Transient X11 dialogs are taken
+over under the same model and get the same frame geometry.
 
 ## Reserved titlebar
 

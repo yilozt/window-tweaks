@@ -32,6 +32,7 @@ tests/
     rtl.sh
     xwayland.sh
   smoke-test.sh            # thin --list / --case dispatcher for cases/
+  build-x11-probe.sh       # build the deterministic X11 test client
   check-*.sh
   test-*.gjs
 .github/workflows/scripts/

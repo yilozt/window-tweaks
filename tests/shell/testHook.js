@@ -296,6 +296,21 @@ const frameInfoByActor = new WeakMap();
 const knownFrameActors = new WeakSet();
 let nextFrameIdentity = 0;
 
+/** Meta.Window exposes the X11 client XID as the undocumented `xwindow` property. */
+function x11WindowId(win) {
+    try {
+        if (!win)
+            return 0;
+        const value = win.xwindow;
+        if (value === null || value === undefined)
+            return 0;
+        const id = Number(value);
+        return Number.isFinite(id) && id > 0 ? Math.trunc(id) : 0;
+    } catch (_e) {
+        return 0;
+    }
+}
+
 function frameIdentity(actor, impl = null) {
     const primary = impl ?? actor;
     let id = primary ? frameIdentityByObject.get(primary) ?? 0 : 0;
@@ -348,8 +363,17 @@ function frameProbeInfo(actor) {
     } catch (_e) {
         // disposed actor
     }
+    let xwindow = previous.xwindow ?? 0;
+    try {
+        const value = x11WindowId(win);
+        if (value > 0)
+            xwindow = value;
+    } catch (_e) {
+        // disposed window
+    }
     const info = {
         frame_id: frameIdentity(actor, impl),
+        xwindow,
         window_id: windowId,
         title,
         visible,
@@ -625,6 +649,7 @@ export class TestHook {
         const windows = allNormal
             .map(win => ({
                 id: win.get_id(),
+                xwindow: x11WindowId(win),
                 wm_class: win.get_wm_class() || '',
                 wm_class_instance: win.get_wm_class_instance?.() || '',
                 gtk_application_id: win.get_gtk_application_id?.() || '',
@@ -1045,6 +1070,8 @@ export class TestHook {
             knownFrameActors.add(top);
             const frame = {
                 frame_id: frameIdentity(top, impl),
+                xwindow: x11WindowId(state?.window ??
+                    actorDebug?.window ?? null),
                 window_id: state?.window?.get_id?.() ?? 0,
                 window_decorated: Boolean(
                     (actorDebug?.window ?? state?.window)?.decorated),

@@ -337,6 +337,10 @@ check 'the X11 SSD probe maps its window' \
     "$(grep -q '^x11-probe ready xid=' "$SSD_LOG" && echo 1 || echo 0)"
 SSD_XID=$(sed -n 's/^x11-probe ready xid=\(0x[0-9a-f]*\)$/\1/p' \
     "$SSD_LOG" | head -n 1)
+SSD_XID_DEC=0
+if [ -n "$SSD_XID" ]; then
+    SSD_XID_DEC=$((SSD_XID))
+fi
 
 SSD_WINDOWS=
 wait_field SSD_WINDOWS 10 \
@@ -362,6 +366,12 @@ SSD_PID=$(field 'next((w.get("pid") for w in d["windows"] if w["title"] == "x11-
 check 'the X11 client PID is visible to the Shell' \
     "$([ "$SSD_PID" = "$X11_SSD_PID" ] && echo 1 || echo 0)" \
     "shell_pid=${SSD_PID:-none} probe_pid=${X11_SSD_PID:-none}"
+
+SSD_XWINDOW=$(field 'next((w.get("xwindow") for w in d["windows"] if w["title"] == "x11-ssd-probe"), 0)')
+check 'the Shell exposes the X11 client XID via win.xwindow' \
+    "$([ -n "$SSD_XID" ] && [ "$SSD_XID_DEC" -gt 0 ] &&
+        [ "$SSD_XWINDOW" = "$SSD_XID_DEC" ] && echo 1 || echo 0)" \
+    "probe_xid=${SSD_XID:-none} expected=${SSD_XID_DEC:-none} win.xwindow=${SSD_XWINDOW:-none}"
 
 SSD_TAG=
 wait_acquired "$SSD_LOG" "$X11_SSD_PID" x11-ssd-probe SSD_TAG 10
@@ -409,6 +419,12 @@ wait_field FRAME_COUNT 10 \
 check 'the Shell Frame exists for the X11 SSD window' \
     "$([ "$FRAME_COUNT" = 1 ] && echo 1 || echo 0)" \
     "frames=${FRAME_COUNT:-0}"
+
+SSD_FRAME_XWINDOW=$(field 'next((f.get("xwindow") for f in d.get("frames", []) if f.get("title") == "x11-ssd-probe"), 0)')
+check 'the Shell Frame reports the same X11 client XID' \
+    "$([ "$SSD_XID_DEC" -gt 0 ] &&
+        [ "$SSD_FRAME_XWINDOW" = "$SSD_XID_DEC" ] && echo 1 || echo 0)" \
+    "expected=${SSD_XID_DEC:-none} frame_xwindow=${SSD_FRAME_XWINDOW:-none}"
 
 wait_log_since "$LOG" "$ERROR_MARK" \
     '\[window-tweaks\] decorate .* "x11-ssd-probe"' 5 || true
@@ -1115,6 +1131,12 @@ spawn_group "$X11_PROBE" --title x11-rename-probe \
     >"$RENAME_LOG" 2>&1
 RENAME_PID=$SPAWNED_PID
 wait_log_contains "$RENAME_LOG" '^x11-probe ready xid=' 5 || true
+RENAME_XID=$(sed -n 's/^x11-probe ready xid=\(0x[0-9a-f]*\)$/\1/p' \
+    "$RENAME_LOG" | head -n 1)
+RENAME_XID_DEC=0
+if [ -n "$RENAME_XID" ]; then
+    RENAME_XID_DEC=$((RENAME_XID))
+fi
 wait_field RENAME_WINDOWS 10 \
     'sum(1 for w in d["windows"] if w["title"] == "x11-rename-probe")' 1 || true
 RENAME_TAG_OLD=
@@ -1129,6 +1151,14 @@ check 'the rename probe is taken over before its runtime title and class change'
         hook_tag_allows "$RENAME_TAG_OLD" ssd-frame:ssd &&
         [ "$RENAME_FRAMES_OLD" = 1 ] && echo 1 || echo 0)" \
     "backup=${RENAME_BACKUP:-none} tag=${RENAME_TAG_OLD:-none} frames=${RENAME_FRAMES_OLD:-none}"
+
+RENAME_XWINDOW_OLD=$(field 'next((w.get("xwindow") for w in d["windows"] if w["title"] == "x11-rename-probe"), 0)')
+RENAME_FRAME_XWINDOW_OLD=$(field 'next((f.get("xwindow") for f in d.get("frames", []) if f.get("title") == "x11-rename-probe"), 0)')
+check 'the rename probe window and Frame expose the probe XID' \
+    "$([ -n "$RENAME_XID" ] && [ "$RENAME_XID_DEC" -gt 0 ] &&
+        [ "$RENAME_XWINDOW_OLD" = "$RENAME_XID_DEC" ] &&
+        [ "$RENAME_FRAME_XWINDOW_OLD" = "$RENAME_XID_DEC" ] && echo 1 || echo 0)" \
+    "probe_xid=${RENAME_XID:-none} expected=${RENAME_XID_DEC:-none} window=${RENAME_XWINDOW_OLD:-none} frame=${RENAME_FRAME_XWINDOW_OLD:-none}"
 
 RENAME_FRAME_ID_OLD=$(field 'next((f.get("frame_id") for f in d.get("frames", []) if f.get("title") == "x11-rename-probe"), 0)')
 call "$HOOK.StartFrameIdentityProbe"
@@ -1172,6 +1202,17 @@ check 'the renamed window stays tagged and framed under its refreshed app id and
         echo 1 || echo 0)" \
     "windows=${RENAME_WINDOWS_OLD:-none}/${RENAME_WINDOWS_NEW:-none} frames=${RENAME_FRAMES_OLD_AFTER:-none}/${RENAME_FRAMES_NEW:-none} decorated=${RENAME_DECORATED:-none} motif=${RENAME_MOTIF_AFTER:-none} tag=${RENAME_TAG_PROP:-none} hook_tag=${RENAME_TAG:-none} backup=${RENAME_BACKUP_AFTER:-none}"
 
+RENAME_XWINDOW_NEW=$(field 'next((w.get("xwindow") for w in d["windows"] if w["title"] == "x11-renamed-probe"), 0)')
+RENAME_FRAME_XWINDOW_NEW=$(field 'next((f.get("xwindow") for f in d.get("frames", []) if f.get("title") == "x11-renamed-probe"), 0)')
+check 'the renamed window and Frame keep the same client XID' \
+    "$([ "$RENAME_XID_DEC" -gt 0 ] &&
+        [ "$RENAME_XWINDOW_NEW" = "$RENAME_XID_DEC" ] &&
+        [ "$RENAME_FRAME_XWINDOW_NEW" = "$RENAME_XID_DEC" ] &&
+        [ "$RENAME_XWINDOW_OLD" = "$RENAME_XWINDOW_NEW" ] &&
+        [ "$RENAME_FRAME_XWINDOW_OLD" = "$RENAME_FRAME_XWINDOW_NEW" ] &&
+        echo 1 || echo 0)" \
+    "expected=${RENAME_XID_DEC:-none} window=${RENAME_XWINDOW_OLD:-none}->${RENAME_XWINDOW_NEW:-none} frame=${RENAME_FRAME_XWINDOW_OLD:-none}->${RENAME_FRAME_XWINDOW_NEW:-none}"
+
 RENAME_FRAME_ID_NEW=$(field 'next((f.get("frame_id") for f in d.get("frames", []) if f.get("title") == "x11-renamed-probe"), 0)')
 RENAME_FRAME_PROBE_RAW=$(gdbus call --session --dest org.gnome.Shell \
     --object-path "$HOOK_PATH" --method "$HOOK.StopFrameIdentityProbe")
@@ -1180,19 +1221,23 @@ import ast, json, sys
 value = ast.literal_eval(sys.stdin.read().strip())
 payload = value[0] if isinstance(value, tuple) else value
 data = json.loads(payload)
+target_xid = int(sys.argv[1])
 before = [f for f in data.get("initial", [])
-    if f.get("title") == "x11-rename-probe"]
+    if f.get("xwindow") == target_xid]
 after = [f for f in data.get("final", [])
-    if f.get("title") == "x11-renamed-probe"]
+    if f.get("xwindow") == target_xid]
 before_id = before[0].get("frame_id", 0) if len(before) == 1 else 0
 after_id = after[0].get("frame_id", 0) if len(after) == 1 else 0
+before_title = before[0].get("title") if len(before) == 1 else None
+after_title = after[0].get("title") if len(after) == 1 else None
 target = {before_id, after_id}
 events = [e for e in data.get("events", [])
     if e.get("frame_id") in target]
 ok = int(len(before) == 1 and len(after) == 1 and before_id > 0 and
-    before_id == after_id and not events)
+    before_id == after_id and before_title == "x11-rename-probe" and
+    after_title == "x11-renamed-probe" and not events)
 print(before_id, after_id, len(events), ok)
-')
+' "$RENAME_XID_DEC")
 read -r RENAME_FRAME_BEFORE RENAME_FRAME_AFTER RENAME_FRAME_EVENTS RENAME_FRAME_OK <<<"$RENAME_FRAME_SUMMARY"
 check 'the Shell Frame identity stays stable through the runtime rename' \
     "$([ "${RENAME_FRAME_ID_OLD:-0}" != 0 ] &&
@@ -2047,6 +2092,205 @@ wait_until 5 'the retry-test helper exits on cleanup' \
 wait_until 10 'the retry-test cleanup restores the X11 probe' \
     probe_restored "$ABSENT_LOG" "$ABSENT_PID" absent || true
 wait_until 5 'no helper runs after the restore retry cleanup' _helper_absent || true
+
+echo "== same-PID XID isolation =="
+# Re-enable the extension for this final integration case; cleanup disables it
+# again before closing the probe so the existing extension-disabled teardown
+# section still starts from the same state.
+enable_extension
+wait_until 10 'the supervisor starts a helper for the same-PID test' \
+    _helper_replaced "" || true
+SIBLING_LOG=$STATE/x11-sibling.log
+spawn_group "$X11_PROBE" --title x11-sibling-probe \
+    --class org.example.X11SiblingProbe --instance x11-probe-sibling \
+    --geometry 280x180+520+240 --decorated \
+    --second-window --second-title x11-sibling-second \
+    --second-class org.example.X11SecondProbe \
+    --second-instance x11-probe-second \
+    --second-geometry 200x140+840+260 \
+    --retitle x11-sibling-renamed --reclass org.example.X11SiblingRenamed \
+    >"$SIBLING_LOG" 2>&1
+SIBLING_PID=$SPAWNED_PID
+wait_log_contains "$SIBLING_LOG" '^x11-probe ready xid=' 5 || true
+wait_log_contains "$SIBLING_LOG" '^x11-probe second xid=' 5 || true
+SIBLING_XID=$(sed -n 's/^x11-probe ready xid=\(0x[0-9a-f]*\)$/\1/p' \
+    "$SIBLING_LOG" | head -n 1)
+SIBLING_SECOND_XID=$(sed -n \
+    's/^x11-probe second xid=\(0x[0-9a-f]*\)$/\1/p' \
+    "$SIBLING_LOG" | head -n 1)
+SIBLING_XID_DEC=0
+if [ -n "$SIBLING_XID" ]; then
+    SIBLING_XID_DEC=$((SIBLING_XID))
+fi
+SIBLING_SECOND_XID_DEC=0
+if [ -n "$SIBLING_SECOND_XID" ]; then
+    SIBLING_SECOND_XID_DEC=$((SIBLING_SECOND_XID))
+fi
+check 'the same-PID probe maps two distinct X11 XIDs' \
+    "$([ "$SIBLING_XID_DEC" -gt 0 ] && [ "$SIBLING_SECOND_XID_DEC" -gt 0 ] &&
+        [ "$SIBLING_XID_DEC" != "$SIBLING_SECOND_XID_DEC" ] &&
+        echo 1 || echo 0)" \
+    "first=${SIBLING_XID:-none} second=${SIBLING_SECOND_XID:-none}"
+
+wait_field SIBLING_WINDOWS 10 \
+    'sum(1 for w in d["windows"] if w["title"] in ("x11-sibling-probe", "x11-sibling-second"))' \
+    2 || true
+SIBLING_MAIN_PID=$(field 'next((w.get("pid") for w in d["windows"] if w["title"] == "x11-sibling-probe"), 0)')
+SIBLING_SECOND_PID=$(field 'next((w.get("pid") for w in d["windows"] if w["title"] == "x11-sibling-second"), 0)')
+SIBLING_MAIN_XWINDOW=$(field 'next((w.get("xwindow") for w in d["windows"] if w["title"] == "x11-sibling-probe"), 0)')
+SIBLING_SECOND_XWINDOW=$(field 'next((w.get("xwindow") for w in d["windows"] if w["title"] == "x11-sibling-second"), 0)')
+check 'the same-PID windows share their client PID and expose distinct XIDs' \
+    "$([ "$SIBLING_MAIN_PID" = "$SIBLING_PID" ] &&
+        [ "$SIBLING_SECOND_PID" = "$SIBLING_PID" ] &&
+        [ "$SIBLING_MAIN_XWINDOW" = "$SIBLING_XID_DEC" ] &&
+        [ "$SIBLING_SECOND_XWINDOW" = "$SIBLING_SECOND_XID_DEC" ] &&
+        echo 1 || echo 0)" \
+    "pid=${SIBLING_MAIN_PID:-none}/${SIBLING_SECOND_PID:-none} probe=${SIBLING_PID:-none} xid=${SIBLING_MAIN_XWINDOW:-none}/${SIBLING_SECOND_XWINDOW:-none} expected=${SIBLING_XID_DEC:-none}/${SIBLING_SECOND_XID_DEC:-none}"
+
+wait_until 10 'the helper tags the same-PID probe windows' \
+    probe_state_value_is "$SIBLING_LOG" "$SIBLING_PID" tag ssd-frame:ssd || true
+SIBLING_TAG_MAIN=
+wait_for_hook_tag SIBLING_TAG_MAIN 10 x11-sibling-probe ssd-frame:ssd || true
+SIBLING_TAG_SECOND=
+wait_for_hook_tag SIBLING_TAG_SECOND 10 x11-sibling-second ssd-frame:ssd || true
+wait_field SIBLING_FRAMES 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") in ("x11-sibling-probe", "x11-sibling-second"))' \
+    2 || true
+SIBLING_MAIN_FRAME_XWINDOW=$(field 'next((f.get("xwindow") for f in d.get("frames", []) if f.get("title") == "x11-sibling-probe"), 0)')
+SIBLING_SECOND_FRAME_XWINDOW=$(field 'next((f.get("xwindow") for f in d.get("frames", []) if f.get("title") == "x11-sibling-second"), 0)')
+SIBLING_MAIN_FRAME_ID_OLD=$(field 'next((f.get("frame_id") for f in d.get("frames", []) if f.get("title") == "x11-sibling-probe"), 0)')
+SIBLING_SECOND_FRAME_ID_OLD=$(field 'next((f.get("frame_id") for f in d.get("frames", []) if f.get("title") == "x11-sibling-second"), 0)')
+SIBLING_MAIN_RECT_OLD=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "x11-sibling-probe")')
+SIBLING_SECOND_RECT_OLD=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "x11-sibling-second")')
+SIBLING_SECOND_FRAME_RECT_OLD=$(field 'next("%d %d %d %d" % (f.get("x", 0), f.get("y", 0), f.get("width", 0), f.get("height", 0)) for f in d.get("frames", []) if f.get("title") == "x11-sibling-second")')
+check 'both same-PID X11 windows receive tags and Shell Frames by XID' \
+    "$(hook_tag_allows "$SIBLING_TAG_MAIN" ssd-frame:ssd &&
+        hook_tag_allows "$SIBLING_TAG_SECOND" ssd-frame:ssd &&
+        [ "$SIBLING_MAIN_FRAME_XWINDOW" = "$SIBLING_XID_DEC" ] &&
+        [ "$SIBLING_SECOND_FRAME_XWINDOW" = "$SIBLING_SECOND_XID_DEC" ] &&
+        [ "$SIBLING_MAIN_FRAME_ID_OLD" != 0 ] &&
+        [ "$SIBLING_SECOND_FRAME_ID_OLD" != 0 ] &&
+        echo 1 || echo 0)" \
+    "tag=${SIBLING_TAG_MAIN:-none}/${SIBLING_TAG_SECOND:-none} frame_xwindow=${SIBLING_MAIN_FRAME_XWINDOW:-none}/${SIBLING_SECOND_FRAME_XWINDOW:-none} frame_id=${SIBLING_MAIN_FRAME_ID_OLD:-none}/${SIBLING_SECOND_FRAME_ID_OLD:-none}"
+
+call "$HOOK.StartFrameIdentityProbe"
+SIBLING_LOG_MARK=$(wc -l < "$SIBLING_LOG")
+kill -URG "$SIBLING_PID"
+wait_log_since "$SIBLING_LOG" "$SIBLING_LOG_MARK" \
+    '^x11-probe renamed title=x11-sibling-renamed class=org.example.X11SiblingRenamed$' \
+    3 || true
+check 'one same-PID X11 window renames its title and WM_CLASS' \
+    "$(tail -n +$((SIBLING_LOG_MARK + 1)) "$SIBLING_LOG" |
+        grep -q '^x11-probe renamed title=x11-sibling-renamed class=org.example.X11SiblingRenamed$' &&
+        echo 1 || echo 0)"
+wait_field SIBLING_WINDOWS_NEW 10 \
+    'sum(1 for w in d["windows"] if w["title"] == "x11-sibling-renamed")' 1 || true
+wait_field SIBLING_WINDOWS_OLD 10 \
+    'sum(1 for w in d["windows"] if w["title"] == "x11-sibling-probe")' 0 || true
+wait_until 10 'the helper tag property stays ssd for the renamed sibling' \
+    probe_state_value_is "$SIBLING_LOG" "$SIBLING_PID" tag ssd-frame:ssd || true
+SIBLING_TAG_MAIN_AFTER=
+wait_for_hook_tag SIBLING_TAG_MAIN_AFTER 10 x11-sibling-renamed ssd-frame:ssd || true
+SIBLING_TAG_SECOND_AFTER=
+wait_for_hook_tag SIBLING_TAG_SECOND_AFTER 10 x11-sibling-second ssd-frame:ssd || true
+wait_field SIBLING_MAIN_FRAMES_NEW 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-sibling-renamed")' \
+    1 || true
+wait_field SIBLING_MAIN_FRAMES_OLD 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-sibling-probe")' \
+    0 || true
+wait_field SIBLING_SECOND_FRAMES_AFTER 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-sibling-second")' \
+    1 || true
+SIBLING_MAIN_FRAME_ID_NEW=$(field 'next((f.get("frame_id") for f in d.get("frames", []) if f.get("title") == "x11-sibling-renamed"), 0)')
+SIBLING_SECOND_FRAME_ID_NEW=$(field 'next((f.get("frame_id") for f in d.get("frames", []) if f.get("title") == "x11-sibling-second"), 0)')
+SIBLING_MAIN_XWINDOW_NEW=$(field 'next((w.get("xwindow") for w in d["windows"] if w["title"] == "x11-sibling-renamed"), 0)')
+SIBLING_SECOND_XWINDOW_NEW=$(field 'next((w.get("xwindow") for w in d["windows"] if w["title"] == "x11-sibling-second"), 0)')
+SIBLING_MAIN_RECT_NEW=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "x11-sibling-renamed")')
+SIBLING_SECOND_RECT_NEW=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "x11-sibling-second")')
+SIBLING_SECOND_FRAME_RECT_NEW=$(field 'next("%d %d %d %d" % (f.get("x", 0), f.get("y", 0), f.get("width", 0), f.get("height", 0)) for f in d.get("frames", []) if f.get("title") == "x11-sibling-second")')
+SIBLING_SECOND_DECORATED=$(field 'next((w.get("decorated") for w in d["windows"] if w["title"] == "x11-sibling-second"), None)')
+SIBLING_MAIN_DECORATED=$(field 'next((w.get("decorated") for w in d["windows"] if w["title"] == "x11-sibling-renamed"), None)')
+probe_read_state "$SIBLING_LOG" "$SIBLING_PID"
+SIBLING_TAG_PROP=$P_TAG
+check 'renaming one same-PID window keeps its tag and leaves its sibling unchanged' \
+    "$([ "$SIBLING_TAG_PROP" = ssd-frame:ssd ] &&
+        hook_tag_allows "$SIBLING_TAG_MAIN_AFTER" ssd-frame:ssd &&
+        hook_tag_allows "$SIBLING_TAG_SECOND_AFTER" ssd-frame:ssd &&
+        [ "$SIBLING_WINDOWS_NEW" = 1 ] && [ "$SIBLING_WINDOWS_OLD" = 0 ] &&
+        [ "$SIBLING_MAIN_FRAMES_NEW" = 1 ] &&
+        [ "$SIBLING_MAIN_FRAMES_OLD" = 0 ] &&
+        [ "$SIBLING_SECOND_FRAMES_AFTER" = 1 ] &&
+        [ "$SIBLING_MAIN_DECORATED" = False ] &&
+        [ "$SIBLING_SECOND_DECORATED" = False ] &&
+        [ "$SIBLING_MAIN_XWINDOW_NEW" = "$SIBLING_XID_DEC" ] &&
+        [ "$SIBLING_SECOND_XWINDOW_NEW" = "$SIBLING_SECOND_XID_DEC" ] &&
+        [ "$SIBLING_MAIN_XWINDOW_NEW" = "$SIBLING_MAIN_XWINDOW" ] &&
+        [ "$SIBLING_SECOND_XWINDOW_NEW" = "$SIBLING_SECOND_XWINDOW" ] &&
+        [ "$SIBLING_MAIN_RECT_NEW" = "$SIBLING_MAIN_RECT_OLD" ] &&
+        [ "$SIBLING_SECOND_RECT_NEW" = "$SIBLING_SECOND_RECT_OLD" ] &&
+        [ "$SIBLING_SECOND_FRAME_RECT_NEW" = "$SIBLING_SECOND_FRAME_RECT_OLD" ] &&
+        echo 1 || echo 0)" \
+    "tag=${SIBLING_TAG_PROP:-none} hook_tag=${SIBLING_TAG_MAIN_AFTER:-none}/${SIBLING_TAG_SECOND_AFTER:-none} windows=${SIBLING_WINDOWS_OLD:-none}/${SIBLING_WINDOWS_NEW:-none} frames=${SIBLING_MAIN_FRAMES_NEW:-none}/${SIBLING_SECOND_FRAMES_AFTER:-none} xid=${SIBLING_MAIN_XWINDOW_NEW:-none}/${SIBLING_SECOND_XWINDOW_NEW:-none} rect=${SIBLING_MAIN_RECT_OLD:-none}->${SIBLING_MAIN_RECT_NEW:-none} sibling=${SIBLING_SECOND_RECT_OLD:-none}->${SIBLING_SECOND_RECT_NEW:-none}"
+
+SIBLING_FRAME_PROBE_RAW=$(gdbus call --session --dest org.gnome.Shell \
+    --object-path "$HOOK_PATH" --method "$HOOK.StopFrameIdentityProbe")
+SIBLING_FRAME_SUMMARY=$(printf '%s' "$SIBLING_FRAME_PROBE_RAW" | python3 -c '
+import ast, json, sys
+value = ast.literal_eval(sys.stdin.read().strip())
+payload = value[0] if isinstance(value, tuple) else value
+data = json.loads(payload)
+main_xid = int(sys.argv[1])
+second_xid = int(sys.argv[2])
+def only_xid(frames, xid):
+    found = [f for f in frames if f.get("xwindow") == xid]
+    return found[0] if len(found) == 1 else {}
+def pair(frame):
+    return (frame.get("frame_id", 0), frame.get("title"))
+main_before = pair(only_xid(data.get("initial", []), main_xid))
+main_after = pair(only_xid(data.get("final", []), main_xid))
+second_before = pair(only_xid(data.get("initial", []), second_xid))
+second_after = pair(only_xid(data.get("final", []), second_xid))
+targets = {main_before[0], main_after[0], second_before[0], second_after[0]} - {0}
+events = [e for e in data.get("events", []) if e.get("frame_id") in targets]
+ok = int(
+    main_before[0] > 0 and main_before == (main_before[0], "x11-sibling-probe") and
+    main_after == (main_before[0], "x11-sibling-renamed") and
+    second_before[0] > 0 and second_before == (second_before[0], "x11-sibling-second") and
+    second_after == (second_before[0], "x11-sibling-second") and
+    main_before[0] != second_before[0] and not events)
+print(main_before[0], main_after[0], second_before[0], second_after[0],
+    len(events), ok)
+' "$SIBLING_XID_DEC" "$SIBLING_SECOND_XID_DEC")
+read -r SIBLING_MAIN_FRAME_BEFORE SIBLING_MAIN_FRAME_AFTER \
+    SIBLING_SECOND_FRAME_BEFORE SIBLING_SECOND_FRAME_AFTER \
+    SIBLING_FRAME_EVENTS SIBLING_FRAME_OK <<<"$SIBLING_FRAME_SUMMARY"
+check 'both same-PID Shell Frames stay identical while one window renames' \
+    "$([ "$SIBLING_MAIN_FRAME_ID_OLD" = "$SIBLING_MAIN_FRAME_BEFORE" ] &&
+        [ "$SIBLING_MAIN_FRAME_ID_NEW" = "$SIBLING_MAIN_FRAME_AFTER" ] &&
+        [ "$SIBLING_MAIN_FRAME_BEFORE" = "$SIBLING_MAIN_FRAME_AFTER" ] &&
+        [ "$SIBLING_SECOND_FRAME_ID_OLD" = "$SIBLING_SECOND_FRAME_BEFORE" ] &&
+        [ "$SIBLING_SECOND_FRAME_ID_NEW" = "$SIBLING_SECOND_FRAME_AFTER" ] &&
+        [ "$SIBLING_SECOND_FRAME_BEFORE" = "$SIBLING_SECOND_FRAME_AFTER" ] &&
+        [ "$SIBLING_FRAME_EVENTS" = 0 ] && [ "$SIBLING_FRAME_OK" = 1 ] &&
+        echo 1 || echo 0)" \
+    "main=${SIBLING_MAIN_FRAME_ID_OLD:-none}->${SIBLING_MAIN_FRAME_ID_NEW:-none} probe=${SIBLING_MAIN_FRAME_BEFORE:-none}->${SIBLING_MAIN_FRAME_AFTER:-none} sibling=${SIBLING_SECOND_FRAME_ID_OLD:-none}->${SIBLING_SECOND_FRAME_ID_NEW:-none} probe=${SIBLING_SECOND_FRAME_BEFORE:-none}->${SIBLING_SECOND_FRAME_AFTER:-none} events=${SIBLING_FRAME_EVENTS:-unknown} ok=${SIBLING_FRAME_OK:-none}"
+
+disable_extension
+wait_until 5 'the same-PID test helper exits on disable' \
+    _helper_absent || true
+call "$HOOK.WindowClose" x11-sibling-renamed
+wait_field SIBLING_REMAINING 10 \
+    'sum(1 for w in d["windows"] if w["title"] in ("x11-sibling-renamed", "x11-sibling-second"))' \
+    0 || true
+wait_field SIBLING_REMAINING_FRAMES 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") in ("x11-sibling-renamed", "x11-sibling-second"))' \
+    0 || true
+check 'the same-PID X11 probe closes both windows together' \
+    "$([ "$SIBLING_REMAINING" = 0 ] && [ "$SIBLING_REMAINING_FRAMES" = 0 ] &&
+        echo 1 || echo 0)" \
+    "windows=${SIBLING_REMAINING:-unknown} frames=${SIBLING_REMAINING_FRAMES:-unknown}"
+stop_spawned "$SIBLING_PID"
 
 echo "== closing the X11 windows cleans up =="
 # Keep one tiny override-redirect client connected until teardown: Mutter 51

@@ -86,6 +86,42 @@ cleanup_spawned() {
     SPAWNED_PROCS=()
 }
 
+# x11_helper_pids
+# Prints one pid per line for the live X11 decoration helper processes owned by
+# the current private Shell runtime (and SSD_FRAME_TEST_ID when set). Disabled
+# or restarted helpers are not matched; the one-shot --x11-restore process has
+# a different argument and is not included.
+x11_helper_pids() {
+    python3 - "$XDG_RUNTIME_DIR" "${SSD_FRAME_TEST_ID:-}" <<'PY'
+import os
+import sys
+
+runtime, test_id = sys.argv[1:3]
+runtime_env = f'XDG_RUNTIME_DIR={runtime}'.encode()
+test_env = f'SSD_FRAME_TEST_ID={test_id}'.encode() if test_id else None
+for pid in os.listdir('/proc'):
+    if not pid.isdigit():
+        continue
+    try:
+        entries = open(f'/proc/{pid}/environ', 'rb').read().split(b'\0')
+        if runtime_env not in entries:
+            continue
+        if test_env and test_env not in entries:
+            continue
+        cmdline = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\0')
+        if b'--x11-decorations' in cmdline:
+            print(pid)
+    except OSError:
+        continue
+PY
+}
+
+# x11_helper_pid
+# Prints the first live X11 decoration helper pid for this Shell, if any.
+x11_helper_pid() {
+    x11_helper_pids | head -n 1
+}
+
 # proxy_pid [DISPLAY]
 # Prints the pid of the ssd-decoration-proxy listening on DISPLAY inside the
 # current private runtime directory, or nothing when it is not running.

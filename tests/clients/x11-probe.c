@@ -16,16 +16,28 @@
  *   --min-size WxH             WM_NORMAL_HINTS minimum size
  *   --max-size WxH             WM_NORMAL_HINTS maximum size
  *   --decorated                start as an SSD client with no motif hints (default)
+ *   --motif-decorated          start with explicit decorated _MOTIF_WM_HINTS
+ *                              (FUNCTIONS|DECORATIONS flags, functions and
+ *                              decorations bits set)
  *   --undecorated              start with _MOTIF_WM_HINTS decorations=0
  *   --frame-extents L,R,T,B    write _GTK_FRAME_EXTENTS for a CSD-style client
+ *   --skip-taskbar             set _NET_WM_STATE_SKIP_TASKBAR before mapping
+ *   --override-redirect        create an override-redirect window
+ *   --dialog                   set _NET_WM_WINDOW_TYPE_DIALOG before mapping
+ *   --modal                    set _NET_WM_STATE_MODAL before mapping
+ *   --transient-for XID        set WM_TRANSIENT_FOR to XID before mapping
  *
  * Signals:
  *   SIGUSR1  toggle _MOTIF_WM_HINTS decorated/undecorated and log the state
+ *   SIGUSR2  dump _MOTIF_WM_HINTS, _NET_WM_WINDOW_TAG and the backup property
+ *   SIGWINCH delete _NET_WM_WINDOW_TAG (for backup recovery tests)
  *   SIGTERM / SIGINT  exit cleanly
  *
  * Stdout events:
  *   x11-probe ready xid=0x...
  *   x11-probe hints=decorated|undecorated decorations=0|1
+ *   x11-probe state motif=... tag=... backup=...
+ *   x11-probe tag-deleted
  *   x11-probe closing          (after WM_DELETE_WINDOW)
  *
  * Build with tests/build-x11-probe.sh.
@@ -51,7 +63,13 @@
 #define BACKGROUND_RED 0x24
 #define BACKGROUND_GREEN 0x34
 #define BACKGROUND_BLUE 0x47
+#define MWM_HINTS_FUNCTIONS (1UL << 0)
 #define MWM_HINTS_DECORATIONS (1UL << 1)
+/* Explicit decorated client hints: distinct non-zero words so a restore can
+ * be compared byte-for-byte. Mutter only tests the decoration flag. */
+#define ORIGINAL_MOTIF_FLAGS (MWM_HINTS_FUNCTIONS | MWM_HINTS_DECORATIONS)
+#define ORIGINAL_MOTIF_FUNCTIONS 0x3eUL
+#define ORIGINAL_MOTIF_DECORATIONS 0x1fUL
 
 static int signal_fds[2] = {-1, -1};
 
@@ -67,6 +85,8 @@ typedef struct {
     Display *dpy;
     Window win;
     Atom motif_hints;
+    Atom tag;
+    Atom backup;
     Atom wm_delete_window;
     int decorated;
 } Probe;
@@ -75,7 +95,10 @@ static void usage(FILE *stream) {
     fprintf(stream,
         "usage: x11-probe [--title TITLE] [--class CLASS] [--instance INSTANCE]\n"
         "                  [--geometry WxH+X+Y] [--min-size WxH] [--max-size WxH]\n"
-        "                  [--decorated|--undecorated] [--frame-extents L,R,T,B]\n");
+        "                  [--decorated|--undecorated|--motif-decorated]\n"
+        "                  [--frame-extents L,R,T,B] [--skip-taskbar]\n"
+        "                  [--override-redirect] [--dialog] [--modal]\n"
+        "                  [--transient-for XID]\n");
 }
 
 static int parse_size(const char *text, int *width, int *height) {
@@ -129,6 +152,13 @@ static int parse_extents(const char *text, int extents[4]) {
     return 0;
 }
 
+static void write_motif_words(Probe *probe, const unsigned long hints[5]) {
+    XChangeProperty(probe->dpy, probe->win, probe->motif_hints,
+        probe->motif_hints, 32, PropModeReplace,
+        (const unsigned char *)hints, 5);
+    XFlush(probe->dpy);
+}
+
 static void write_motif_hints(Probe *probe, int decorated) {
     unsigned long hints[5] = {
         MWM_HINTS_DECORATIONS,
@@ -137,10 +167,115 @@ static void write_motif_hints(Probe *probe, int decorated) {
         0,
         0,
     };
-    XChangeProperty(probe->dpy, probe->win, probe->motif_hints,
-        probe->motif_hints, 32, PropModeReplace,
-        (const unsigned char *)hints, 5);
+    write_motif_words(probe, hints);
+}
+
+static void write_original_motif_hints(Probe *probe) {
+    unsigned long hints[5] = {
+        ORIGINAL_MOTIF_FLAGS,
+        ORIGINAL_MOTIF_FUNCTIONS,
+        ORIGINAL_MOTIF_DECORATIONS,
+        0,
+        0,
+    };
+    write_motif_words(probe, hints);
+}
+
+/* Read one property into Xlib-allocated data; NULL when absent/empty. */
+static unsigned char *read_property(Probe *probe, Atom property, int *format,
+    unsigned long *nitems) {
+    Atom actual_type = None;
+    int actual_format = 0;
+    unsigned long count = 0;
+    unsigned long bytes_after = 0;
+    unsigned char *data = NULL;
+    *format = 0;
+    *nitems = 0;
+    int status = XGetWindowProperty(probe->dpy, probe->win, property, 0, 64,
+        False, AnyPropertyType, &actual_type, &actual_format, &count,
+        &bytes_after, &data);
+    if (status != Success || actual_type == None || data == NULL || count == 0) {
+        if (data)
+            XFree(data);
+        return NULL;
+    }
+    *format = actual_format;
+    *nitems = count;
+    return data;
+}
+
+static void print_words(const unsigned char *data, unsigned long nitems) {
+    const long *words = (const long *)data;
+    for (unsigned long i = 0; i < nitems; i++) {
+        /* Xlib sign-extends 32-bit format values into long; print the word. */
+        unsigned long word = (unsigned long)words[i] & 0xffffffffUL;
+        printf("%s0x%lx", i ? "," : "", word);
+    }
+}
+
+static void print_tag(const unsigned char *data, unsigned long nitems) {
+    for (unsigned long i = 0; i < nitems; i++) {
+        unsigned char c = data[i];
+        if (c >= 32 && c < 127)
+            putchar(c);
+        else
+            printf("\\x%02x", c);
+    }
+}
+
+/* Log the helper-visible properties so tests can read this window's state
+ * without xprop and without scanning other windows. */
+static void dump_state(Probe *probe) {
+    int format = 0;
+    unsigned long nitems = 0;
+    printf("x11-probe state");
+
+    unsigned char *data = read_property(probe, probe->motif_hints, &format,
+        &nitems);
+    if (!data)
+        printf(" motif=absent");
+    else if (format != 32)
+        printf(" motif=invalid");
+    else {
+        printf(" motif=");
+        print_words(data, nitems);
+    }
+    if (data)
+        XFree(data);
+
+    data = read_property(probe, probe->tag, &format, &nitems);
+    if (!data)
+        printf(" tag=absent");
+    else if (format != 8)
+        printf(" tag=invalid");
+    else {
+        printf(" tag=");
+        print_tag(data, nitems);
+    }
+    if (data)
+        XFree(data);
+
+    data = read_property(probe, probe->backup, &format, &nitems);
+    if (!data)
+        printf(" backup=absent");
+    else if (format != 32)
+        printf(" backup=invalid");
+    else {
+        printf(" backup=");
+        print_words(data, nitems);
+    }
+    if (data)
+        XFree(data);
+
+    printf("\n");
+    fflush(stdout);
+}
+
+static void delete_tag(Probe *probe) {
+    XDeleteProperty(probe->dpy, probe->win, probe->tag);
     XFlush(probe->dpy);
+    printf("x11-probe tag-deleted\n");
+    fflush(stdout);
 }
 
 static void handle_signals(Probe *probe, int *running) {
@@ -162,6 +297,10 @@ static void handle_signals(Probe *probe, int *running) {
                     probe->decorated ? "decorated" : "undecorated",
                     probe->decorated ? 1 : 0);
                 fflush(stdout);
+            } else if (signals[i] == SIGUSR2) {
+                dump_state(probe);
+            } else if (signals[i] == SIGWINCH) {
+                delete_tag(probe);
             } else if (signals[i] == SIGTERM || signals[i] == SIGINT) {
                 *running = 0;
             }
@@ -183,6 +322,8 @@ static int setup_signals(void) {
     action.sa_handler = handle_signal;
     sigemptyset(&action.sa_mask);
     if (sigaction(SIGUSR1, &action, NULL) != 0 ||
+        sigaction(SIGUSR2, &action, NULL) != 0 ||
+        sigaction(SIGWINCH, &action, NULL) != 0 ||
         sigaction(SIGTERM, &action, NULL) != 0 ||
         sigaction(SIGINT, &action, NULL) != 0)
         return -1;
@@ -204,20 +345,40 @@ int main(int argc, char **argv) {
     int frame_extents[4] = {0, 0, 0, 0};
     int has_frame_extents = 0;
     int decorated = 1;
+    int initial_motif = 0; /* 0 absent, 1 undecorated, 2 explicit decorated */
+    int skip_taskbar = 0;
+    int override_redirect = 0;
+    int dialog = 0;
+    int modal = 0;
+    Window transient_for = 0;
 
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
         if (strcmp(arg, "--decorated") == 0) {
             decorated = 1;
+            initial_motif = 0;
+        } else if (strcmp(arg, "--motif-decorated") == 0) {
+            decorated = 1;
+            initial_motif = 2;
         } else if (strcmp(arg, "--undecorated") == 0) {
             decorated = 0;
+            initial_motif = 1;
+        } else if (strcmp(arg, "--skip-taskbar") == 0) {
+            skip_taskbar = 1;
+        } else if (strcmp(arg, "--override-redirect") == 0) {
+            override_redirect = 1;
+        } else if (strcmp(arg, "--dialog") == 0) {
+            dialog = 1;
+        } else if (strcmp(arg, "--modal") == 0) {
+            modal = 1;
         } else if (strcmp(arg, "--title") == 0 ||
             strcmp(arg, "--class") == 0 ||
             strcmp(arg, "--instance") == 0 ||
             strcmp(arg, "--geometry") == 0 ||
             strcmp(arg, "--min-size") == 0 ||
             strcmp(arg, "--max-size") == 0 ||
-            strcmp(arg, "--frame-extents") == 0) {
+            strcmp(arg, "--frame-extents") == 0 ||
+            strcmp(arg, "--transient-for") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "x11-probe: %s needs a value\n", arg);
                 usage(stderr);
@@ -248,6 +409,15 @@ int main(int argc, char **argv) {
                         value);
                     return 2;
                 }
+            } else if (strcmp(arg, "--transient-for") == 0) {
+                char *end = NULL;
+                unsigned long value_xid = strtoul(value, &end, 0);
+                if (end == value || *end != '\0' || value_xid == 0) {
+                    fprintf(stderr, "x11-probe: invalid --transient-for '%s'\n",
+                        value);
+                    return 2;
+                }
+                transient_for = (Window)value_xid;
             } else if (parse_extents(value, frame_extents) != 0) {
                 fprintf(stderr, "x11-probe: invalid --frame-extents '%s'\n",
                     value);
@@ -299,10 +469,14 @@ int main(int argc, char **argv) {
     attributes.background_pixel = background.pixel;
     attributes.border_pixel = 0;
     attributes.event_mask = ExposureMask | StructureNotifyMask;
+    unsigned long attribute_mask = CWBackPixel | CWBorderPixel | CWEventMask;
+    if (override_redirect) {
+        attributes.override_redirect = True;
+        attribute_mask |= CWOverrideRedirect;
+    }
     Window win = XCreateWindow(dpy, root, x, y, (unsigned int)width,
         (unsigned int)height, 0, DefaultDepth(dpy, screen), InputOutput,
-        DefaultVisual(dpy, screen),
-        CWBackPixel | CWBorderPixel | CWEventMask, &attributes);
+        DefaultVisual(dpy, screen), attribute_mask, &attributes);
     if (!win) {
         fprintf(stderr, "x11-probe: cannot create the window\n");
         XCloseDisplay(dpy);
@@ -315,6 +489,16 @@ int main(int argc, char **argv) {
     Atom net_wm_pid = XInternAtom(dpy, "_NET_WM_PID", False);
     Atom utf8_string = XInternAtom(dpy, "UTF8_STRING", False);
     Atom wm_delete_window = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
+    Atom tag_atom = XInternAtom(dpy, "_NET_WM_WINDOW_TAG", False);
+    Atom backup_atom = XInternAtom(dpy, "_WINDOW_TWEAKS_ORIG_MOTIF", False);
+    Atom net_wm_state = XInternAtom(dpy, "_NET_WM_STATE", False);
+    Atom net_wm_state_modal = XInternAtom(dpy, "_NET_WM_STATE_MODAL", False);
+    Atom net_wm_state_skip_taskbar =
+        XInternAtom(dpy, "_NET_WM_STATE_SKIP_TASKBAR", False);
+    Atom net_wm_window_type = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
+    Atom net_wm_window_type_dialog =
+        XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DIALOG", False);
+    Atom wm_transient_for = XInternAtom(dpy, "WM_TRANSIENT_FOR", False);
 
     XStoreName(dpy, win, title);
     XChangeProperty(dpy, win, net_wm_name, utf8_string, 8, PropModeReplace,
@@ -360,14 +544,39 @@ int main(int argc, char **argv) {
             PropModeReplace, (const unsigned char *)extents, 4);
     }
 
+    if (skip_taskbar || modal) {
+        long states[2];
+        int count = 0;
+        if (skip_taskbar)
+            states[count++] = (long)net_wm_state_skip_taskbar;
+        if (modal)
+            states[count++] = (long)net_wm_state_modal;
+        XChangeProperty(dpy, win, net_wm_state, XA_ATOM, 32, PropModeReplace,
+            (const unsigned char *)states, count);
+    }
+    if (dialog) {
+        long type = (long)net_wm_window_type_dialog;
+        XChangeProperty(dpy, win, net_wm_window_type, XA_ATOM, 32,
+            PropModeReplace, (const unsigned char *)&type, 1);
+    }
+    if (transient_for) {
+        long parent = (long)transient_for;
+        XChangeProperty(dpy, win, wm_transient_for, XA_WINDOW, 32,
+            PropModeReplace, (const unsigned char *)&parent, 1);
+    }
+
     Probe probe = {
         .dpy = dpy,
         .win = win,
         .motif_hints = motif_hints,
+        .tag = tag_atom,
+        .backup = backup_atom,
         .wm_delete_window = wm_delete_window,
         .decorated = decorated,
     };
-    if (!decorated)
+    if (initial_motif == 2)
+        write_original_motif_hints(&probe);
+    else if (!decorated)
         write_motif_hints(&probe, 0);
 
     XMapWindow(dpy, win);

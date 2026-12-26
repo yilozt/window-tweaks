@@ -833,6 +833,8 @@ export class TestHook {
                 state?.resizeLayer ?? null;
             const frame = {
                 window_id: state?.window?.get_id?.() ?? 0,
+                window_decorated: Boolean(
+                    (actorDebug?.window ?? state?.window)?.decorated),
                 title: '',
                 handle_opacity: -1,
                 buttons: [],

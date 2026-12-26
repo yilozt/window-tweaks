@@ -55,6 +55,17 @@ export function compositeTextureToPixbuf(texture, width = -1, height = -1) {
 let cache = null;
 let errorLogged = false;
 let readyLogged = false;
+// The cached targets and their uniform arrays are shared by every window,
+// and each readback is asynchronous: a second sample drawing a target would
+// overwrite the first before its readback finishes. Run the GPU section one
+// sample at a time; settle the chain on failure so it cannot wedge.
+let gpuQueue = Promise.resolve();
+
+function exclusiveGpu(task) {
+    const result = gpuQueue.then(task);
+    gpuQueue = result.then(() => {}, () => {});
+    return result;
+}
 
 function logFailure(message, error) {
     if (errorLogged)
@@ -85,34 +96,34 @@ function ensureCache(actor) {
     const context = getCoglContext(actor);
     if (cache?.context === context)
         return cache;
-    const summarySource = [0, 0];
-    const summaryOutput = [0, 0];
-    const gridSource = [0, 0];
+    const sourceSize = [0, 0];
+    const summaryOutput = [0, 2];
     const gridTrim = [0, 0, 0, 0];
-    const gridSize = [STRIP_GRID_WIDTH, STRIP_GRID_HEIGHT];
+    const columnTemplate = newPipeline(context,
+        TOP_STRIP_COLUMN_SHADER.declarations,
+        TOP_STRIP_COLUMN_SHADER.code);
+    const gridTemplate = newPipeline(context,
+        TOP_STRIP_GRID_SHADER.declarations,
+        TOP_STRIP_GRID_SHADER.code);
+    // The grid resolution never changes, so upload it once per pipeline.
+    gridTemplate.snippet.setUniform(gridTemplate.pipeline, 'gridSize',
+        [STRIP_GRID_WIDTH, STRIP_GRID_HEIGHT]);
     cache = {
         context,
-        columnTemplate: newPipeline(context,
-            TOP_STRIP_COLUMN_SHADER.declarations,
-            TOP_STRIP_COLUMN_SHADER.code),
-        gridTemplate: newPipeline(context,
-            TOP_STRIP_GRID_SHADER.declarations,
-            TOP_STRIP_GRID_SHADER.code),
+        columnTemplate,
+        gridTemplate,
         summary: null,
         grid: null,
-        summarySource,
+        sourceSize,
         summaryOutput,
         summaryUniforms: [
-            ['sourceSize', summarySource],
+            ['sourceSize', sourceSize],
             ['outputSize', summaryOutput],
         ],
-        gridSource,
         gridTrim,
-        gridSize,
         gridUniforms: [
-            ['sourceSize', gridSource],
+            ['sourceSize', sourceSize],
             ['trimRect', gridTrim],
-            ['gridSize', gridSize],
         ],
     };
     return cache;
@@ -127,8 +138,8 @@ function ensureTarget(state, kind, width, height, context) {
 }
 
 function drawPass(target, template, source, uniforms) {
-    // Reuse the template pipeline: each pass draws synchronously before the
-    // caller awaits the readback, and only the bound texture changes.
+    // Reuse the template pipeline: the GPU section is serialized, so only the
+    // bound texture and uniforms change between passes.
     const pipeline = template.pipeline;
     pipeline.set_layer_texture(0, source);
     for (let i = 0; i < uniforms.length; i++) {
@@ -152,51 +163,53 @@ function drawPass(target, template, source, uniforms) {
 export async function sampleTopStripGpu(texture, actor) {
     if (!texture || !actor || actor.is_destroyed?.())
         return null;
-    const sourceWidth = texture.get_width();
-    const sourceHeight = texture.get_height();
-    if (sourceWidth < 1 || sourceHeight < 1 ||
-        sourceHeight > MAX_STRIP_ROWS)
-        return null;
-    let state;
-    try {
-        state = ensureCache(actor);
-    } catch (e) {
-        logFailure('pipeline setup failed', e);
-        return null;
-    }
-    try {
-        const summaryTarget = ensureTarget(state, 'summary', sourceWidth, 2,
-            state.context);
-        state.summarySource[0] = sourceWidth;
-        state.summarySource[1] = sourceHeight;
-        state.summaryOutput[0] = sourceWidth;
-        state.summaryOutput[1] = 2;
-        drawPass(summaryTarget, state.columnTemplate, texture,
-            state.summaryUniforms);
-        const summary = await compositeTextureToPixbuf(summaryTarget.texture,
-            sourceWidth, 2);
-        const analyzed = analyzeStripSummary(summary);
-        if (!analyzed)
+    return exclusiveGpu(async () => {
+        try {
+            if (actor.is_destroyed?.())
+                return null;
+            const sourceWidth = texture.get_width();
+            const sourceHeight = texture.get_height();
+            if (sourceWidth < 1 || sourceHeight < 1 ||
+                sourceHeight > MAX_STRIP_ROWS)
+                return null;
+            let state;
+            try {
+                state = ensureCache(actor);
+            } catch (e) {
+                logFailure('pipeline setup failed', e);
+                return null;
+            }
+            const summaryTarget = ensureTarget(state, 'summary', sourceWidth,
+                2, state.context);
+            state.sourceSize[0] = sourceWidth;
+            state.sourceSize[1] = sourceHeight;
+            state.summaryOutput[0] = sourceWidth;
+            drawPass(summaryTarget, state.columnTemplate, texture,
+                state.summaryUniforms);
+            const summary = await compositeTextureToPixbuf(
+                summaryTarget.texture, sourceWidth, 2);
+            const analyzed = analyzeStripSummary(summary);
+            if (!analyzed)
+                return null;
+            const gridTarget = ensureTarget(state, 'grid', STRIP_GRID_WIDTH,
+                STRIP_GRID_HEIGHT, state.context);
+            state.gridTrim[0] = analyzed.trim.x;
+            state.gridTrim[1] = analyzed.trim.y;
+            state.gridTrim[2] = analyzed.trim.width;
+            state.gridTrim[3] = analyzed.trim.height;
+            drawPass(gridTarget, state.gridTemplate, texture,
+                state.gridUniforms);
+            const grid = await compositeTextureToPixbuf(gridTarget.texture,
+                STRIP_GRID_WIDTH, STRIP_GRID_HEIGHT);
+            const sample = analyzeTopStripGrid(grid, analyzed.partition);
+            if (sample && !readyLogged) {
+                readyLogged = true;
+                debugLog('[window-tweaks] strip shader ready');
+            }
+            return sample;
+        } catch (e) {
+            logFailure('readback failed', e);
             return null;
-        const gridTarget = ensureTarget(state, 'grid', STRIP_GRID_WIDTH,
-            STRIP_GRID_HEIGHT, state.context);
-        state.gridSource[0] = sourceWidth;
-        state.gridSource[1] = sourceHeight;
-        state.gridTrim[0] = analyzed.trim.x;
-        state.gridTrim[1] = analyzed.trim.y;
-        state.gridTrim[2] = analyzed.trim.width;
-        state.gridTrim[3] = analyzed.trim.height;
-        drawPass(gridTarget, state.gridTemplate, texture, state.gridUniforms);
-        const grid = await compositeTextureToPixbuf(gridTarget.texture,
-            STRIP_GRID_WIDTH, STRIP_GRID_HEIGHT);
-        const sample = analyzeTopStripGrid(grid, analyzed.partition);
-        if (sample && !readyLogged) {
-            readyLogged = true;
-            debugLog('[window-tweaks] strip shader ready');
         }
-        return sample;
-    } catch (e) {
-        logFailure('readback failed', e);
-        return null;
-    }
+    });
 }

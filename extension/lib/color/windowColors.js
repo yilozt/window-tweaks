@@ -37,7 +37,7 @@ async function paintActor(actor, suspend = [], clip = null) {
     }));
     for (const state of states) {
         if (state.bypass)
-            state.effect.setBypassed(true);
+            state.effect.setBypassed(true, false);
         else
             state.effect.enabled = false;
     }

@@ -22,7 +22,7 @@ import {getCoglContext} from '../compat/shell.js';
 import {shadowLayers} from '../style/adwaitaSyntax.js';
 
 import {buildChromeStrips} from './chromeStrips.js';
-import {redrawClip} from './paintClip.js';
+import {clipRectangleOverlap, redrawClip} from './paintClip.js';
 import {damageActor} from './redraw.js';
 import {MAX_SHADOW_LAYERS, WINDOW_CHROME_SHADERS}
     from './windowChromeShader.js';
@@ -304,52 +304,15 @@ class ChromeEffect extends Clutter.Effect {
         this._snippet.setUniform(pipeline, name, values);
     }
 
-    _probeRect(left, top, right, bottom) {
-        const x = Math.floor(left);
-        const y = Math.floor(top);
-        const rect = this._clipRect;
-        rect.x = x;
-        rect.y = y;
-        rect.width = Math.max(1, Math.ceil(right) - x);
-        rect.height = Math.max(1, Math.ceil(bottom) - y);
-        return rect;
-    }
-
     _stripOutsideClip(box, clip) {
-        try {
-            const [x1, y1, x2, y2] = box;
-            const left = clip.ox + clip.sx * x1;
-            const top = clip.oy + clip.sy * y1;
-            const right = clip.ox + clip.sx * x2;
-            const bottom = clip.oy + clip.sy * y2;
-            if (!Number.isFinite(left) || !Number.isFinite(top) ||
-                !Number.isFinite(right) || !Number.isFinite(bottom) ||
-                right <= left || bottom <= top)
-                return false;
-            return clip.region.contains_rectangle(
-                this._probeRect(left, top, right, bottom)) ===
-                Mtk.RegionOverlap.OUT;
-        } catch (_e) {
-            return false;
-        }
+        const [x1, y1, x2, y2] = box;
+        return clipRectangleOverlap(clip, this._clipRect, x1, y1,
+            x2, y2) === Mtk.RegionOverlap.OUT;
     }
 
     _clipCoversActor(actor, clip) {
-        try {
-            const left = clip.ox;
-            const top = clip.oy;
-            const right = clip.ox + clip.sx * actor.width;
-            const bottom = clip.oy + clip.sy * actor.height;
-            if (!Number.isFinite(left) || !Number.isFinite(top) ||
-                !Number.isFinite(right) || !Number.isFinite(bottom) ||
-                right <= left || bottom <= top)
-                return false;
-            return clip.region.contains_rectangle(
-                this._probeRect(left, top, right, bottom)) ===
-                Mtk.RegionOverlap.IN;
-        } catch (_e) {
-            return false;
-        }
+        return clipRectangleOverlap(clip, this._clipRect, 0, 0,
+            actor.width, actor.height) === Mtk.RegionOverlap.IN;
     }
 
     vfunc_paint(node, paintContext, flags) {

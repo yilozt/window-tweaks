@@ -27,7 +27,8 @@ import {
     stripRefreshPlan,
 } from './contentInterior.js';
 import {newContentSnippet} from './decorationEffect.js';
-import {redrawClip, stageAlignedBasis} from './paintClip.js';
+import {clipRectangleOverlap, redrawClip,
+    stageAlignedBasis} from './paintClip.js';
 
 // Buffers kept at once, such as the desktop's, the overview's and a second monitor's.
 const BUFFERS = 3;
@@ -112,13 +113,15 @@ class RoundedContentEffect extends Clutter.Effect {
     /**
      * Paint the actor without this effect for one offscreen read, such as the
      * colour sample. Unlike disabling the effect, this keeps its buffers.
+     * A synchronous read may skip queueing until it restores the bypass.
      */
-    setBypassed(bypass) {
+    setBypassed(bypass, queueRepaint = true) {
         const value = Boolean(bypass);
         if (value === this._bypass)
             return;
         this._bypass = value;
-        this.queue_repaint();
+        if (queueRepaint)
+            this.queue_repaint();
     }
 
     /**
@@ -536,7 +539,8 @@ class RoundedContentEffect extends Clutter.Effect {
                 return false;
             if (!clip)
                 return true;
-            return !this._stripOutsideClip(strip, clip);
+            return clipRectangleOverlap(clip, this._clipRect, strip.x1,
+                strip.y1, strip.x2, strip.y2) !== Mtk.RegionOverlap.OUT;
         };
         const refresh = stripRefreshPlan(layout.strips, buffer.stripIds,
             touches);
@@ -605,30 +609,6 @@ class RoundedContentEffect extends Clutter.Effect {
         this._layoutPlace = place;
         this._layout = result;
         return result;
-    }
-
-    _stripOutsideClip(strip, clip) {
-        try {
-            const left = clip.ox + clip.sx * strip.x1;
-            const top = clip.oy + clip.sy * strip.y1;
-            const right = clip.ox + clip.sx * strip.x2;
-            const bottom = clip.oy + clip.sy * strip.y2;
-            if (!Number.isFinite(left) || !Number.isFinite(top) ||
-                !Number.isFinite(right) || !Number.isFinite(bottom) ||
-                right <= left || bottom <= top)
-                return false;
-            const x = Math.floor(left);
-            const y = Math.floor(top);
-            const rect = this._clipRect;
-            rect.x = x;
-            rect.y = y;
-            rect.width = Math.max(1, Math.ceil(right) - x);
-            rect.height = Math.max(1, Math.ceil(bottom) - y);
-            return clip.region.contains_rectangle(rect) ===
-                Mtk.RegionOverlap.OUT;
-        } catch (_e) {
-            return false;
-        }
     }
 
     /**

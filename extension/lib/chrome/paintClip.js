@@ -47,3 +47,38 @@ export function redrawClip(paintContext, actor, {aligned = true} = {}) {
         return null;
     }
 }
+
+/**
+ * Probe whether an actor-local rectangle is inside, overlapping or outside
+ * the redraw clip. The caller supplies a reusable rectangle result so paint
+ * paths do not allocate one per strip. Returns null for invalid bounds.
+ *
+ * @param {object} clip result of redrawClip()
+ * @param {object} probe reusable rectangle with x/y/width/height fields
+ * @param {number} x1 actor-local left edge
+ * @param {number} y1 actor-local top edge
+ * @param {number} x2 actor-local right edge
+ * @param {number} y2 actor-local bottom edge
+ * @returns {?number} Mtk.RegionOverlap value, or null when invalid
+ */
+export function clipRectangleOverlap(clip, probe, x1, y1, x2, y2) {
+    try {
+        const left = clip.ox + clip.sx * x1;
+        const top = clip.oy + clip.sy * y1;
+        const right = clip.ox + clip.sx * x2;
+        const bottom = clip.oy + clip.sy * y2;
+        if (!Number.isFinite(left) || !Number.isFinite(top) ||
+            !Number.isFinite(right) || !Number.isFinite(bottom) ||
+            right <= left || bottom <= top)
+            return null;
+        const x = Math.floor(left);
+        const y = Math.floor(top);
+        probe.x = x;
+        probe.y = y;
+        probe.width = Math.max(1, Math.ceil(right) - x);
+        probe.height = Math.max(1, Math.ceil(bottom) - y);
+        return clip.region.contains_rectangle(probe);
+    } catch (_e) {
+        return null;
+    }
+}

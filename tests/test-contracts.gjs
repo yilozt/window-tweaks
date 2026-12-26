@@ -139,16 +139,16 @@ function throws(fn, pattern, label) {
     check(theme.accent, '', 'cleared style resets accent');
 }
 
-// X11 decoration helper gating: native tags, DISPLAY and binary are required.
+// X11 decoration helper gating: setting, DISPLAY and binary are required.
 {
-    check(x11SkipReason({nativeTags: false, display: ':0', binary: true}),
-        'native window tags unavailable', 'x11 helper needs native tags');
-    check(x11SkipReason({nativeTags: true, display: '', binary: true}),
+    check(x11SkipReason({enabled: false, display: ':0', binary: true}),
+        'disabled', 'x11 helper respects the setting');
+    check(x11SkipReason({enabled: true, display: '', binary: true}),
         'no DISPLAY', 'x11 helper needs DISPLAY');
-    check(x11SkipReason({nativeTags: true, display: ':0', binary: false}),
+    check(x11SkipReason({enabled: true, display: ':0', binary: false}),
         'ssd-decoration-proxy binary not found',
         'x11 helper needs the proxy binary');
-    check(x11SkipReason({nativeTags: true, display: ':0', binary: true}),
+    check(x11SkipReason({enabled: true, display: ':0', binary: true}),
         null, 'x11 helper starts when all conditions hold');
 }
 

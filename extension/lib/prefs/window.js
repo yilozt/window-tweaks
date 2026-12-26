@@ -488,6 +488,22 @@ export function buildPreferencesWindow(window, settings) {
     titlebarGroup.add(colorsRow);
     windowPage.add(titlebarGroup);
 
+    const x11Group = new Adw.PreferencesGroup({
+        title: _('X11 and XWayland'),
+        description: _('Applies the Shell frame to eligible X11 windows. ' +
+            'Turning this off restores Mutter\'s decorations and avoids ' +
+            'starting the helper that connects to Xwayland.'),
+    });
+    const x11Row = new Adw.SwitchRow({
+        title: _('Decorate X11 windows'),
+        subtitle: _('Takes over Mutter\'s frame for eligible X11 windows'),
+    });
+    x11Row.set_name('ssd-prefs-x11-decorations');
+    settings.bind('x11-decorations', x11Row, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    x11Group.add(x11Row);
+    windowPage.add(x11Group);
+
     const diagnosticsGroup = new Adw.PreferencesGroup({
         title: _('Diagnostics'),
         description: _('Detailed extension and proxy events for ' +

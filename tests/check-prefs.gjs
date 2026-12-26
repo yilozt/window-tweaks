@@ -51,7 +51,7 @@ const settings = new Gio.Settings({schema_id: SCHEMA_ID});
 const RESET_KEYS = ['chrome-mode', 'titlebar-height', 'corner-radius',
     'show-icon', 'show-title', 'auto-colors', 'resample-colors',
     'round-csd-windows', 'csd-theme-shadow', 'csd-corner-radius',
-    'route-launches', 'debug-logging'];
+    'route-launches', 'x11-decorations', 'debug-logging'];
 for (const key of RESET_KEYS)
     settings.reset(key);
 settings.set_string('app-rules',
@@ -359,6 +359,19 @@ check('turning launch routing off writes the setting',
 routeLaunches.active = true;
 check('turning launch routing back on writes the setting',
     settings.get_boolean('route-launches') === true);
+
+const x11Decorations = find(window, 'ssd-prefs-x11-decorations');
+check('the window has an X11 decorations switch',
+    x11Decorations !== null);
+check('X11 decorations are on by default',
+    x11Decorations?.active === true &&
+    settings.get_boolean('x11-decorations') === true);
+x11Decorations.active = false;
+check('turning X11 decorations off writes the setting',
+    settings.get_boolean('x11-decorations') === false);
+x11Decorations.active = true;
+check('turning X11 decorations back on writes the setting',
+    settings.get_boolean('x11-decorations') === true);
 
 const autoColors = find(window, 'ssd-prefs-auto-colors');
 check('the window has a colour sampling switch', autoColors !== null);

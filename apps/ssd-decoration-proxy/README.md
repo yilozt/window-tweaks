@@ -77,14 +77,17 @@ A toplevel has one tag:
 The Shell extension decorates only `ssd-frame:ssd`.
 `SSD_DECORATION_NO_TAG=1` disables tagging for debugging.
 
-### Tag channel (GNOME Shell 46–48)
+### Tag channel
 
 Mutter implements `xdg_toplevel_tag_manager_v1` and reads the X11
 `_NET_WM_WINDOW_TAG` atom only from GNOME Shell 49, so 46–48 need a side
-channel. The Shell extension creates a connected AF_UNIX socket pair for
-each publishing child (the Wayland proxy and, when enabled, the X11
-helper), passes one end as descriptor 3 with `SSD_FRAME_TAG_FD=3`, and closes
-its copy after the spawn. Multiple channels can coexist.
+channel for tags. The Shell extension creates a connected AF_UNIX socket pair
+for the Wayland proxy on every supported Shell and for the X11 helper on
+46–48, passes one end as descriptor 3 with `SSD_FRAME_TAG_FD=3`, and closes
+its copy after the spawn. Multiple channels can coexist. On 49+ the Wayland
+channel is metadata-only: it carries the client PID read with `SO_PEERCRED`
+and toplevel identity so the Shell can inspect the real client process for
+built-in rules, while decoration tags travel through the native protocol.
 
 Each publisher keeps its live entries in memory and a dedicated writer
 thread coalesces change-only updates into newline-delimited JSON frames with
@@ -136,7 +139,8 @@ a crashed Wayland proxy is restarted with a fresh channel. On 46–48 an X11
 helper crash closes its channel and clears its tags immediately; the
 supervisor restarts the helper with a fresh channel, and disable still runs
 the one-shot restore. GNOME Shell 49+ uses native protocol and X11 property
-tags, so no channel data is created or read.
+tags for decorations; the Wayland proxy channel remains active for client-PID
+metadata, and the X11 helper needs no channel.
 
 ## X11 helper
 
@@ -260,7 +264,7 @@ forcing a one-shot restore first.
 | `SSD_DECORATION_REQUIRE_SHELL` | `0` skips the extension readiness check |
 | `SSD_FRAME_READY_PATH` | readiness marker path override for a test shell |
 | `SSD_DECORATION_NO_TAG` | do not set `xdg_toplevel_tag` or publish entries on any tag channel |
-| `SSD_FRAME_TAG_FD` | inherited tag channel descriptor (3) passed by the extension to the Wayland proxy and, on GNOME Shell 46–48, the X11 helper |
+| `SSD_FRAME_TAG_FD` | inherited tag channel descriptor (3) passed by the extension to the Wayland proxy on every Shell and to the X11 helper on GNOME Shell 46–48 |
 | `SSD_DECORATION_DECISION_FILE` | write the latest JSON decision for a toplevel |
 | `SSD_DECORATION_CHILD_DEBUG` | keep the client's stdout and stderr attached |
 | `DISPLAY`, `XAUTHORITY` | X11 helper and `--x11-restore`: Xwayland display and authentication cookie |

@@ -33,7 +33,7 @@ Test output, screenshots, Shell logs and proxy logs stay under
 | `tests/check-prefs.gjs` | preferences window and previews |
 | `tests/lib/check-shot.gjs` | stage screenshot pixel checks |
 | `tests/test-geometry.gjs` | pure geometry decisions |
-| `tests/test-contracts.gjs` | pure feature service, X11 dialog gating, exact client-XID matching and incremental entry indexing, theme state and disable-handoff contracts |
+| `tests/test-contracts.gjs` | pure feature service, X11 dialog gating, exact client-XID matching and incremental entry indexing, built-in Steam rule/map detection, theme state and disable-handoff contracts |
 | `tests/test-state-key.gjs` | pure cache-key and snapshot comparison helpers |
 | `tests/test-modes.gjs` | mode contract and registry |
 | `tests/test-compat.gjs` | GNOME Shell 46–51 compatibility helpers, capability boundaries, shader declarations, tag-channel cache and matching |

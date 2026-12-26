@@ -26,6 +26,11 @@ import {
 } from '../extension/lib/core/tagMatcher.js';
 import {ProxyTagIndex}
     from '../extension/lib/features/proxyTags/entryIndex.js';
+import {
+    STEAM_GAME_RULE,
+    isSteamRuntimeLibrary,
+    steamGameFromMaps,
+} from '../extension/lib/core/builtinRules.js';
 
 let checks = 0;
 
@@ -51,6 +56,48 @@ function throws(fn, pattern, label) {
         throw new Error(`FAIL: ${label}: unexpected error ${e}`);
     }
     throw new Error(`FAIL: ${label}: expected an error`);
+}
+
+// Built-in Steam game detection recognizes mapped libraries in Steam trees.
+{
+    check(STEAM_GAME_RULE.chrome, 'hover-transparent',
+        'the Steam game built-in rule uses the transparent overlay');
+    const line = path =>
+        `7f00-7f01 r-xp 00000000 08:01 123 ${path}`;
+    check(isSteamRuntimeLibrary(
+        '/home/u/.steam/steam/ubuntu12_32/steam-runtime/pinned_libs_32/libX.so'),
+    true, 'steam-runtime .so is a game library');
+    check(isSteamRuntimeLibrary(
+        '/home/u/.local/share/Steam/steamapps/common/Game/libgame.so.1.2'),
+    true, 'steamapps .so with a version suffix matches');
+    check(isSteamRuntimeLibrary(
+        '/mnt/Games/steamapps/compatdata/10/pfx/drive_c/Game.dll'),
+    true, 'steamapps .dll matches');
+    check(isSteamRuntimeLibrary(
+        '/home/u/.local/share/Steam/steamapps/common/' +
+        'SteamLinuxRuntime_sniper/pressure-vessel/lib64/libc.so.6'),
+    true, 'SteamLinuxRuntime .so matches');
+    check(isSteamRuntimeLibrary(
+        '/home/u/.steam/steam/ubuntu12_32/steamui.so'),
+    false, 'Steam client libraries are not games');
+    check(isSteamRuntimeLibrary(
+        '/home/u/.local/share/Steam/steamapps/common/Game/Game.pak'),
+    false, 'non-library game files are not matched');
+    check(isSteamRuntimeLibrary('/usr/lib/libgtk-4.so.1'), false,
+        'system libraries are not matched');
+    check(steamGameFromMaps([
+        '7f00-7f01 r-xp 00000000 08:01 1 /usr/lib/libc.so.6',
+        line('/home/u/games/steamapps/common/Game/libgame.so (deleted)'),
+    ].join('\n')), true, 'maps detect a deleted Steam library mapping');
+    check(steamGameFromMaps([
+        '7f00-7f01 r-xp 00000000 08:01 1 /usr/lib/libc.so.6',
+        line('/home/u/steamapps/common/My Game/My Game.dll'),
+    ].join('\n')), true, 'maps parse paths containing spaces');
+    check(steamGameFromMaps(
+        '7f00-7f01 r-xp 00000000 08:01 1 /usr/lib/libc.so.6\n'),
+    false, 'non-Steam process maps are not a game');
+    check(steamGameFromMaps(''), false, 'empty maps are not a game');
+    check(steamGameFromMaps(null), false, 'missing maps are not a game');
 }
 
 // Named service registry validates ownership, duplicates and requirements.

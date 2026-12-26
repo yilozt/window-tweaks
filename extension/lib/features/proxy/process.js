@@ -17,17 +17,18 @@
 // `--exit-with-parent` ends the child when GNOME Shell itself exits, which
 // ends the Wayland session anyway.
 //
-// On GNOME Shell 46-48 the proxy also receives a connected descriptor
-// (`SSD_FRAME_TAG_FD=3`) for its window tag channel. The channel and its
-// latest entries live in features/proxyTags/channel.js, so they survive a
-// detach/re-enable of the extension while the proxy stays alive; a proxy
-// restart rebuilds both.
+// The proxy receives a connected descriptor (`SSD_FRAME_TAG_FD=3`) for its
+// window tag channel on every supported Shell. On 46-48 the channel carries
+// the decoration tags; on 49+ the native tag protocol carries tags and the
+// channel provides the client PID/toplevel metadata that Mutter cannot expose
+// through a proxied Wayland surface. The channel and its latest entries live
+// in features/proxyTags/channel.js, so they survive a detach/re-enable of the
+// extension while the proxy stays alive; a proxy restart rebuilds both.
 
 import {debugLog, isDebugLoggingEnabled} from '../../infra/log.js';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {supportsNativeWindowTags} from '../../compat/tags.js';
 import {
     TAG_FD_ENV,
     TAG_FD_TARGET,
@@ -149,13 +150,11 @@ class ProxySupervisor {
         let writeFd = -1;
         let launcher = null;
         try {
-            if (!supportsNativeWindowTags) {
-                try {
-                    [readFd, writeFd] = createTagChannelPair();
-                } catch (e) {
-                    debugLog(`[window-tweaks] tag channel unavailable: ${e}`);
-                    readFd = writeFd = -1;
-                }
+            try {
+                [readFd, writeFd] = createTagChannelPair();
+            } catch (e) {
+                debugLog(`[window-tweaks] tag channel unavailable: ${e}`);
+                readFd = writeFd = -1;
             }
             launcher = new Gio.SubprocessLauncher({
                 flags: Gio.SubprocessFlags.STDOUT_PIPE |

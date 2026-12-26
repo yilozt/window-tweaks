@@ -122,6 +122,7 @@ export class ProxyTagSource {
         this._onChange = onChange;
         this._enabled = false;
         this._tags = new Map();
+        this._entries = new Map();
         this._snapshots = new Map();
         this._byKey = new Map();
         this._index = new ProxyTagIndex();
@@ -147,6 +148,7 @@ export class ProxyTagSource {
 
     _clear() {
         this._tags.clear();
+        this._entries.clear();
         this._snapshots.clear();
         this._byKey.clear();
         this._index.clear();
@@ -154,6 +156,11 @@ export class ProxyTagSource {
 
     tagFor(win) {
         return this._tags.get(win) ?? null;
+    }
+
+    /** The matched client PID for a proxied Wayland window, or 0. */
+    clientPidFor(win) {
+        return positivePid(this._entries.get(win)?.pid);
     }
 
     _setSnapshot(win, snapshot) {
@@ -206,6 +213,7 @@ export class ProxyTagSource {
                 this._byKey.delete(key);
         }
         this._tags.delete(win);
+        this._entries.delete(win);
         return this._rematchKeys(keys, true);
     }
 
@@ -230,6 +238,7 @@ export class ProxyTagSource {
             const changed = this._rematchKeys(previousKeys, false);
             if (this._tags.delete(win))
                 changed.push(win);
+            this._entries.delete(win);
             if (changed.length)
                 this._onChange?.(changed);
             return changed;
@@ -304,6 +313,10 @@ export class ProxyTagSource {
         for (const snapshot of windowList) {
             const win = snapshot.key;
             const entry = matched.get(win) ?? null;
+            if (entry)
+                this._entries.set(win, entry);
+            else
+                this._entries.delete(win);
             const previous = this._tags.get(win) ?? null;
             const next = entry?.tag ?? null;
             if (previous === next)

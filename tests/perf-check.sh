@@ -321,7 +321,8 @@ run_variant() {
         local i
         local proxy_display=${SSD_FRAME_SESSION_DISPLAY:-wayland-ssd}
         # Connect through the extension-managed proxy: on 46-48 the fallback
-        # tag channel belongs to that proxy, while 49+ tags natively.
+        # tag channel belongs to that proxy, while 49+ tags natively and the
+        # channel carries client-PID metadata.
         for i in $(seq 1 "$SSD_CLIENTS"); do
             setsid env WAYLAND_DISPLAY="$proxy_display" \
                 SSD_DECORATION_TEST_SINGLE=1 \

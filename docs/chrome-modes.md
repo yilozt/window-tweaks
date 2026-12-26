@@ -105,10 +105,18 @@ The `app-rules` setting is a JSON list matched against `wm_class`, instance and
 application ids. Each entry can:
 
 - override the chrome mode for one application;
-- use `full` to follow the global mode or `none` to drop all Shell chrome for
+- use `full` to follow the default mode or `none` to drop all Shell chrome for
   that application, also suppressing CSD rounding and the CSD theme shadow;
 - set `colors: false` to keep the theme titlebar colours when colour sampling
   is enabled globally.
+
+A built-in rule recognizes Steam games from the window process's memory map:
+when a mapped `.so` or `.dll` comes from a Steam runtime or game tree
+(`steamapps/`, `steam-runtime*` or `SteamLinuxRuntime*`), the window uses the
+`hover-transparent` mode, so its transparent titlebar overlays the content
+instead of reserving a strip. A user rule with an explicit mode or `none`
+overrides the built-in rule; `chrome: 'full'` keeps following the default,
+including this rule.
 
 The preferences window edits the list and can add a rule from the applications
 that are currently open.

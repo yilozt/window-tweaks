@@ -1,13 +1,15 @@
 //! Runtime window tag channel shared with the Shell extension.
 //!
-//! GNOME Shell 49+ exposes `xdg_toplevel_tag_manager_v1`, so the proxy can
-//! attach the tag directly to the toplevel. GNOME Shell 46-48 has no such
-//! protocol. For those versions the extension passes a connected file
-//! descriptor to the proxy when it spawns it (`SSD_FRAME_TAG_FD`); the proxy
-//! writes newline-delimited JSON frames with the live tag entries. Wayland
-//! entries identify a client by PID from `SO_PEERCRED` and carry the toplevel
-//! `app_id`, title and geometry; X11 helper entries identify a window by its
-//! XID (`win`) and publish `pid: 0` with null metadata.
+//! GNOME Shell 49+ exposes `xdg_toplevel_tag_manager_v1`, so the proxy
+//! attaches the tag directly to the toplevel. GNOME Shell 46-48 has no such
+//! protocol. The extension passes a connected file descriptor to the proxy
+//! when it spawns it (`SSD_FRAME_TAG_FD`) on every version; the proxy writes
+//! newline-delimited JSON frames with the live entries, supplying tags on
+//! 46-48 and client PID/toplevel metadata on 49+ (where Mutter reports the
+//! proxy's PID for the proxied Wayland surface). Wayland entries identify a
+//! client by PID from `SO_PEERCRED` and carry the toplevel `app_id`, title and
+//! geometry; X11 helper entries identify a window by its XID (`win`) and
+//! publish `pid: 0` with null metadata.
 //!
 //! Entries stay in memory here. A dedicated writer thread coalesces changes
 //! and writes full or incremental frames, so a blocked or closed channel

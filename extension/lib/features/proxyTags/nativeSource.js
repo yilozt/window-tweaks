@@ -2,34 +2,48 @@
 //
 // Wayland tags arrive through xdg_toplevel_tag_manager_v1; the X11 helper
 // sets _NET_WM_WINDOW_TAG, which Mutter exposes through the same property.
-// Window identity changes need no fallback matching, and the no-op window
-// bookkeeping keeps the same interface as the proxy tag source with zero
-// extra work.
+// The proxy tag channel still publishes the Wayland proxy's per-toplevel
+// metadata on 49+ so the Shell can resolve the real client PID behind a
+// proxied Wayland window (Mutter reports the proxy's PID). Matching it uses
+// the same pure matcher as the 46-48 tag source.
 
 import {readNativeWindowTag} from '../../compat/tags.js';
+import {ProxyTagSource} from './proxySource.js';
 
 export class NativeTagSource {
     constructor({onChange = null} = {}) {
         this._onChange = onChange;
+        this._metadata = new ProxyTagSource({onChange});
     }
 
-    enable() {}
+    enable() {
+        this._metadata.enable();
+    }
 
-    disable() {}
+    disable() {
+        this._metadata.disable();
+    }
 
     tagFor(win) {
         return readNativeWindowTag(win);
     }
 
-    addWindow(_win) {
+    clientPidFor(win) {
+        return this._metadata.clientPidFor(win);
+    }
+
+    addWindow(win) {
+        this._metadata.addWindow(win);
         return [];
     }
 
-    removeWindow(_win) {
+    removeWindow(win) {
+        this._metadata.removeWindow(win);
         return [];
     }
 
-    refreshWindow(_win) {
+    refreshWindow(win) {
+        this._metadata.refreshWindow(win);
         return [];
     }
 }

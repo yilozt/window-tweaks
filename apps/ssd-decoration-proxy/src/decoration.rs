@@ -330,10 +330,9 @@ fn publish_win(state: &ClientState, win: &Rc<RefCell<WinInfo>>) {
     let Some(publisher) = &state.publisher else {
         return;
     };
-    // 49+ has the native tag protocol; only 46-48 need the tag channel.
-    if state.tag_manager.borrow().is_some() {
-        return;
-    }
+    // The channel carries tags on 46-48 and client-PID/toplevel metadata on
+    // 49+, where Mutter reads the decoration tag natively but reports the
+    // proxy's PID for the proxied Wayland surface.
     let w = win.borrow();
     if !w.is_toplevel || w.id == 0 {
         return;

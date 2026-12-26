@@ -71,10 +71,17 @@ Capability decisions are made once at the assembly or creation point:
   `ProxyTagSource` on 46–48 through `features/proxyTags/index.js`; on 46–48
   the proxy tag source matches entries from every tag channel (the Wayland
   proxy and the X11 helper). Both sources expose the same `enable`, `disable`,
-  `tagFor`, `addWindow`, `removeWindow` and `refreshWindow` interface.
-  Tracker, CSD rounder and disable guard only use that interface.
+  `tagFor`, `clientPidFor`, `addWindow`, `removeWindow` and `refreshWindow`
+  interface. On 49+ the native source still matches the Wayland proxy's
+  metadata entries for `clientPidFor` because `Meta.Window.get_pid()` reports
+  the proxy's PID for proxied surfaces. Tracker, CSD rounder and disable guard
+  only use that interface.
 - `CAPS.nativeWindowTags` selects native tags on 49+ and the channel backend on
-  46–48 for both Wayland and X11/XWayland tags. On 49+ Mutter reads the X11
+  46–48 for both Wayland and X11/XWayland tags. On 49+ the Wayland proxy still
+  receives a channel descriptor for client-PID/toplevel metadata (the Shell
+  uses it to resolve the real client process behind the proxy for built-in
+  rules), while the X11 helper publishes tags only over the 46–48 channel.
+  On 49+ Mutter reads the X11
   `_NET_WM_WINDOW_TAG` atom; on 46–48 the X11 helper publishes XID-only tags
   over a tag channel (`client=1`, `win=<client XID>`, `pid=0`, tag
   `ssd-frame:ssd`) and the Shell matches entry `win` exactly to the client XID
@@ -179,10 +186,11 @@ feature graph.
   `ClutterBackend.get_sprite()` is available.
   `xdg_toplevel_tag_manager_v1`, `Meta.Window.get_tag()` and X11
   `_NET_WM_WINDOW_TAG` are available, so both Wayland and X11/XWayland tags
-  are read natively and no tag channel data is created or read. The X11
-  decoration helper runs on 46–51; on 49–51 Mutter reads its
-  `_NET_WM_WINDOW_TAG` property natively, while 46–48 match the helper's
-  XID-only entries from its tag channel.
+  are read natively. The Wayland proxy still publishes client-PID/toplevel
+  metadata over its tag channel so built-in rules can inspect the real client
+  process; the X11 helper needs no channel. The X11 decoration helper runs on
+  46–51; on 49–51 Mutter reads its `_NET_WM_WINDOW_TAG` property natively,
+  while 46–48 match the helper's XID-only entries from its tag channel.
 - **50–51**: `Meta.ExternalConstraint` and native actor cursors are available
   (`createExternalConstraintClass()` still requires the runtime `set_rect`
   probe, so the feature registers on 51+).

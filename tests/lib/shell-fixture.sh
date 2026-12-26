@@ -385,7 +385,7 @@ fixture_prepare_theme_shell() {
 # fixture_launch_main_probe
 # Starts the main GJS GTK client through the proxy on its own process group.
 fixture_launch_main_probe() {
-    # The tag channel belongs to the extension-managed proxy on 46-48, so
+    # The tag/metadata channel belongs to the extension-managed proxy, so
     # clients connect to that proxy directly on every supported Shell version.
     spawn_group env WAYLAND_DISPLAY="$PROXY_DISPLAY" "$CLIENT" \
         >"$PROBE_LOG" 2>&1

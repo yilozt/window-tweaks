@@ -89,7 +89,7 @@
     <key name="app-rules" type="s">
       <default>'[]'</default>
       <summary>Per-app rules</summary>
-      <description>JSON array of {"glob": "*app*", "chrome": "none"|"full"|"always"|"border"|"sliding"|"capsule"|"hover-transparent", "colors": false} entries, matched against wm_class, instance and application ids. A mode overrides the global chrome mode for that application; full follows the global mode; none drops the Shell chrome and also suppresses CSD rounding and the theme shadow. colors=false keeps the theme colours for that app when window colour sampling is on.</description>
+      <description>JSON array of {"glob": "*app*", "chrome": "none"|"full"|"always"|"border"|"sliding"|"capsule"|"hover-transparent", "colors": false} entries, matched against wm_class, instance and application ids. A mode overrides the default chrome mode for that application; full follows the default mode, including built-in rules; none drops the Shell chrome and also suppresses CSD rounding and the theme shadow. A built-in rule gives windows that map a Steam runtime or game .so/.dll the hover-transparent overlay titlebar unless a user rule sets an explicit mode or none. colors=false keeps the theme colours for that app when window colour sampling is on.</description>
     </key>
   </schema>
 </schemalist>

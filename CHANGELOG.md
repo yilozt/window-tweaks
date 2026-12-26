@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Adds a built-in Steam game rule: a window whose process memory map contains
+  a Steam runtime or game `.so`/`.dll` uses the `hover-transparent` overlay
+  titlebar by default. User rules with an explicit mode or `none` override it;
+  the Wayland proxy publishes client-PID metadata on GNOME Shell 49+ so the
+  real client process can be inspected behind the proxy.
 - Adds server-side decorations for X11 and XWayland windows on GNOME Shell
   46–51, with an `x11-decorations` preference to opt out.
 - Matches X11 helper tags on GNOME Shell 46–48 by exact client XID through the

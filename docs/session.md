@@ -80,10 +80,14 @@ windows with title, class, application id and whether each is decorated. The
 preferences rule picker uses that list so a rule can start from a live
 application. Both files are removed on disable.
 
-For GNOME Shell 46–48, which lacks `xdg_toplevel_tag_manager_v1` and the X11
-tag atom, the extension creates connected descriptor pairs before spawning
-the Wayland proxy and, when enabled, the X11 helper. Each child receives one
-end as descriptor 3 with `SSD_FRAME_TAG_FD=3`; multiple channels coexist.
+The extension creates a connected descriptor pair for the Wayland proxy on
+every supported Shell and passes one end as descriptor 3 with
+`SSD_FRAME_TAG_FD=3`. On GNOME Shell 46–48, which lacks
+`xdg_toplevel_tag_manager_v1` and the X11 tag atom, the X11 helper also gets a
+channel when enabled; multiple channels coexist. On 49–51 the Wayland channel
+does not carry decoration tags; it carries the proxy's per-toplevel client PID
+and identity metadata so the Shell can inspect the real Wayland client process
+for built-in rules (`Meta.Window.get_pid()` reports the proxy's PID).
 The children write versioned newline-delimited JSON frames (a full snapshot
 first, then change-only incremental updates) with their live entries. Each
 publisher wakes its writer from channel activity rather than polling idle,
@@ -111,8 +115,9 @@ Entries disappear when a window is destroyed, its client disconnects, or its
 channel closes; a restarted child gets a fresh channel. An X11 helper crash
 closes its channel and clears its tags immediately; the supervisor restarts
 the helper with a fresh channel, and disable still runs the one-shot restore.
-GNOME Shell 49+ uses native protocol and X11 property tags, so no channel
-data is created or read.
+GNOME Shell 49+ uses native protocol and X11 property tags for decorations;
+the Wayland proxy's metadata channel still provides the client PID behind
+proxied Wayland windows, while the X11 helper needs no channel.
 
 Existing connections are never migrated. A proxy started before the extension
 keeps serving; clients connecting after enable are decorated without a

@@ -30,6 +30,7 @@ tests/
     scale.sh
     hotplug.sh
     rtl.sh
+    xwayland.sh
   smoke-test.sh            # thin --list / --case dispatcher for cases/
   check-*.sh
   test-*.gjs

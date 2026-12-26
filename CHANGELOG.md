@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Adds server-side decorations for X11 and XWayland windows on GNOME Shell
+  49–51. Disabling restores Mutter's decorations and leaves X11 clients open.
+
 ## Version 5
 
 - Restores edge snapping for reserved titlebars: dragging to the top maximizes,

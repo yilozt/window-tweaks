@@ -10,6 +10,7 @@
 ## Features
 
 - Adds SSD decorations to windows and takes its colours from the system theme.
+- Adds SSD decorations to X11 and XWayland windows on GNOME Shell 49–51.
 - Samples colours from window content to build a matching colour scheme.
 - Provides several window frame modes.
 - Puts a fullscreen app's content inside a normal window, so you can watch a

@@ -70,6 +70,9 @@ Capability decisions are made once at the assembly or creation point:
   expose the same `enable`, `disable`, `tagFor`, `addWindow`, `removeWindow`
   and `refreshWindow` interface. Tracker, CSD rounder and disable guard only
   use that interface.
+- `CAPS.nativeWindowTags` also gates X11/XWayland decoration takeover:
+  Mutter 49+ reads the X11 `_NET_WM_WINDOW_TAG` atom, while 46–48 have no X11
+  tag atom and leave X11 windows untouched.
 
 Defensive checks remain in the compat adapters (for example
 `addExternalConstraint()`/`removeExternalConstraint()` guard missing window
@@ -119,7 +122,9 @@ feature graph.
   versioned full/incremental JSON frames and `ProxyTagSource` caches entries
   per proxy PID, matching them to windows by the proxy PID reported by
   `Meta.Window.get_pid()`, app-id/title, and window geometry as a
-  tie-breaker. The capability flag is `CAPS.nativeWindowTags` (49+).
+  tie-breaker. Mutter also has no X11 `_NET_WM_WINDOW_TAG` support, so
+  X11/XWayland windows remain untouched. The capability flag is
+  `CAPS.nativeWindowTags` (49+), which gates both native tag paths.
 - **46–49**: `Meta.ExternalConstraint` is unavailable, so Fullscreen to Window
   is not registered and its panel hook is not installed. Per-actor
   `Clutter.CursorType`/`set_cursor_type()` is absent; resize handles simulate
@@ -132,9 +137,11 @@ feature graph.
   versions. GNOME Shell 48.6+, 49.1+ and 50+ use the direct array path.
 - **49–51**: `Meta.Window.begin_grab_op()` uses
   `(window, op, sprite, timestamp, pos_hint)`, and
-  `ClutterBackend.get_sprite()` is available. `xdg_toplevel_tag_manager_v1`
-  and `Meta.Window.get_tag()` are available, so the proxy tag is delivered
-  natively and no tag channel data is created or read.
+  `ClutterBackend.get_sprite()` is available.
+  `xdg_toplevel_tag_manager_v1`, `Meta.Window.get_tag()` and X11
+  `_NET_WM_WINDOW_TAG` are available, so both Wayland and X11/XWayland tags
+  are delivered natively and no tag channel data is created or read. The X11
+  decoration helper runs only on these versions.
 - **50–51**: `Meta.ExternalConstraint` and native actor cursors are available
   (`createExternalConstraintClass()` still requires the runtime `set_rect`
   probe, so the feature registers on 51+).

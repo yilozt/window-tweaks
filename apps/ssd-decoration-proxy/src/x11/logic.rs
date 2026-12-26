@@ -175,9 +175,8 @@ pub(crate) fn transient_chain_valid(
         return Ok(false);
     }
     let mut visited = [0u32; MAX_TRANSIENT_DEPTH];
-    let mut visited_len = 0;
     let mut current = target;
-    for _ in 0..MAX_TRANSIENT_DEPTH {
+    for visited_len in 0..MAX_TRANSIENT_DEPTH {
         if current == 0 || current == root {
             return Ok(true);
         }
@@ -185,7 +184,6 @@ pub(crate) fn transient_chain_valid(
             return Ok(false);
         }
         visited[visited_len] = current;
-        visited_len += 1;
         let Some(parent) = read_parent(current)? else {
             return Ok(true);
         };
@@ -198,6 +196,7 @@ pub(crate) fn transient_chain_valid(
 pub(crate) struct WindowSnapshot {
     pub(crate) window_type: WindowType,
     pub(crate) has_transient_for: bool,
+    pub(crate) transient_target: Option<u32>,
     pub(crate) state_skip_taskbar: bool,
     pub(crate) motif: Option<MotifHints>,
     pub(crate) tag_is_ssd: bool,
@@ -224,7 +223,7 @@ pub(crate) fn decide(snapshot: WindowSnapshot, state: ManageState) -> Transition
     let client_intent = match state {
         ManageState::Unmanaged => snapshot.motif,
         ManageState::TakenOver(original) => {
-            if snapshot.motif == Some(original.forced_hints()) {
+            if snapshot.motif.is_some_and(MotifHints::has_forced_marker) {
                 original.hints
             } else {
                 snapshot.motif
@@ -344,13 +343,6 @@ pub(crate) fn invalid_backup_cleanup_ops(current: Option<MotifHints>) -> Vec<Op>
     ops
 }
 
-/// The fallback tag channel matches X11 windows by the X-Resource client PID;
-/// without a channel no PID is required. A missing or zero PID means the
-/// helper must leave an unmanaged window alone and release a taken-over one.
-pub(crate) fn pid_satisfies_channel(publisher_enabled: bool, pid: Option<u32>) -> bool {
-    !publisher_enabled || pid.is_some_and(|pid| pid != 0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,6 +357,7 @@ mod tests {
         WindowSnapshot {
             window_type,
             has_transient_for: false,
+            transient_target: None,
             state_skip_taskbar: false,
             motif: Some(decorated_hints()),
             tag_is_ssd: false,
@@ -740,6 +733,52 @@ mod tests {
     }
 
     #[test]
+    fn marked_hint_different_from_forced_value_is_helper_forced() {
+        let original = OriginalMotif {
+            hints: Some(decorated_hints()),
+        };
+        let mut snapshot = window_snapshot(WindowType::Normal);
+        snapshot.tag_is_ssd = true;
+
+        let marked_csd = MotifHints([MWM_HINTS_DECORATIONS | MWM_HINTS_FORCED_MARKER, 0, 0, 0, 0]);
+        snapshot.motif = Some(marked_csd);
+        assert_eq!(
+            decide(snapshot, ManageState::TakenOver(original)),
+            Transition::Update(original),
+            "a marked CSD hint must stay helper-forced instead of releasing"
+        );
+
+        let marked_decorated = MotifHints([
+            MWM_HINTS_DECORATIONS | MWM_HINTS_FORCED_MARKER,
+            0,
+            MWM_DECOR_BORDER,
+            0,
+            0,
+        ]);
+        snapshot.motif = Some(marked_decorated);
+        assert_eq!(
+            decide(snapshot, ManageState::TakenOver(original)),
+            Transition::Update(original),
+            "a marked decorated hint must not be stored as client intent"
+        );
+
+        let absent = OriginalMotif::absent();
+        snapshot.tag_is_ssd = false;
+        snapshot.motif = Some(MotifHints([
+            MWM_HINTS_DECORATIONS | MWM_HINTS_FORCED_MARKER,
+            1,
+            0,
+            0,
+            0,
+        ]));
+        assert_eq!(
+            decide(snapshot, ManageState::TakenOver(absent)),
+            Transition::Update(absent),
+            "marked-but-stale hints with no tag reassert instead of releasing"
+        );
+    }
+
+    #[test]
     fn client_csd_change_releases_with_client_intent() {
         let original = OriginalMotif {
             hints: Some(decorated_hints()),
@@ -821,16 +860,6 @@ mod tests {
             invalid_backup_cleanup_ops(None),
             vec![Op::DeleteTag, Op::DeleteBackup]
         );
-    }
-
-    #[test]
-    fn tag_channel_requires_a_nonzero_client_pid() {
-        assert!(pid_satisfies_channel(false, None));
-        assert!(pid_satisfies_channel(false, Some(0)));
-        assert!(pid_satisfies_channel(false, Some(42)));
-        assert!(!pid_satisfies_channel(true, None));
-        assert!(!pid_satisfies_channel(true, Some(0)));
-        assert!(pid_satisfies_channel(true, Some(42)));
     }
 
     #[test]

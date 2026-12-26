@@ -4,9 +4,10 @@
 //! attach the tag directly to the toplevel. GNOME Shell 46-48 has no such
 //! protocol. For those versions the extension passes a connected file
 //! descriptor to the proxy when it spawns it (`SSD_FRAME_TAG_FD`); the proxy
-//! writes newline-delimited JSON frames with the live tag entries, keyed by
-//! the client PID from `SO_PEERCRED` plus the toplevel `app_id`, title and
-//! geometry.
+//! writes newline-delimited JSON frames with the live tag entries. Wayland
+//! entries identify a client by PID from `SO_PEERCRED` and carry the toplevel
+//! `app_id`, title and geometry; X11 helper entries identify a window by its
+//! XID (`win`) and publish `pid: 0` with null metadata.
 //!
 //! Entries stay in memory here. A dedicated writer thread coalesces changes
 //! and writes full or incremental frames, so a blocked or closed channel
@@ -152,8 +153,29 @@ impl TagPublisher {
             geometry,
             tag: tag.to_string(),
         });
+        self.apply_entry((client, win), entry);
+    }
+
+    /// Publishes one X11-helper entry keyed by the window XID. X11 entries do
+    /// not carry wayland-style PID/app-id/title/geometry metadata.
+    pub(crate) fn set_xid_entry(&self, client: u64, win: u64, tag: Option<&str>) {
+        if !self.enabled || client == 0 || win == 0 {
+            return;
+        }
+        let entry = tag.filter(|tag| !tag.is_empty()).map(|tag| Entry {
+            client,
+            win,
+            pid: 0,
+            app_id: None,
+            title: None,
+            geometry: None,
+            tag: tag.to_string(),
+        });
+        self.apply_entry((client, win), entry);
+    }
+
+    fn apply_entry(&self, key: (u64, u64), entry: Option<Entry>) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let key = (client, win);
         match entry {
             Some(entry) => {
                 if inner.entries.get(&key) == Some(&entry) {
@@ -275,7 +297,7 @@ fn drain_wake(fd: i32) {
     let mut buffer = [0u8; 64];
     loop {
         match uapi::read(fd, &mut buffer) {
-            Ok(read) if read.is_empty() => break,
+            Ok([]) => break,
             Ok(_) => continue,
             Err(error) if error == uapi::Errno(uapi::c::EINTR) => continue,
             Err(_) => break,
@@ -675,12 +697,54 @@ mod tests {
     }
 
     #[test]
+    fn xid_entries_are_published_with_zero_pid_and_null_metadata() {
+        let (reader, writer) = UnixStream::pair().unwrap();
+        reader
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let publisher = TagPublisher::from_fd(Some(writer.into_raw_fd()));
+        let win = 0x20_0001u64;
+        publisher.set_xid_entry(1, win, Some("ssd-frame:ssd"));
+        publisher.flush();
+        let mut lines = BufReader::new(reader).lines();
+        let first = lines.next().unwrap().unwrap();
+        assert!(first.contains("\"client\":1,\"win\":2097153,\"pid\":0"));
+        assert!(first.contains("\"app_id\":null,\"title\":null,\"geometry\":null"));
+        assert!(first.contains("\"tag\":\"ssd-frame:ssd\""));
+        drop(publisher);
+        assert!(lines.next().is_none());
+    }
+
+    #[test]
+    fn wayland_set_entry_still_rejects_zero_pid() {
+        let (reader, writer) = UnixStream::pair().unwrap();
+        let publisher = TagPublisher::from_fd(Some(writer.into_raw_fd()));
+        publisher.set_entry(
+            1,
+            0x200001,
+            0,
+            Some("org.example.App"),
+            Some("Title"),
+            Some([0, 0, 100, 100]),
+            Some("ssd-frame:ssd"),
+        );
+        {
+            let inner = publisher.inner.lock().unwrap();
+            assert!(inner.entries.is_empty());
+            assert!(inner.dirty.is_empty());
+        }
+        drop(reader);
+        drop(publisher);
+    }
+
+    #[test]
     fn disabled_publisher_has_no_wake_fd_or_writer() {
         let publisher = TagPublisher::from_fd(None);
         assert!(!publisher.is_enabled());
         assert!(!publisher.is_broken());
         assert!(publisher.wake.is_none());
         publisher.set_entry(1, 1, 10, None, None, None, Some("ssd-frame:ssd"));
+        publisher.set_xid_entry(1, 0x200001, Some("ssd-frame:ssd"));
         assert!(publisher.inner.lock().unwrap().entries.is_empty());
     }
 

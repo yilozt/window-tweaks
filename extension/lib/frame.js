@@ -1278,6 +1278,7 @@ export class Frame {
             focused: Boolean(win?.appears_focused),
             maximized: Boolean(isWindowMaximized(win)),
             compactMode: decision.compactMode,
+            sliding: decision.sliding,
             capsuleMode: decision.capsuleMode,
             floatingBar: decision.floatingBar,
             flatTitlebar: decision.flatTitlebar,

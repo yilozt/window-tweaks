@@ -60,7 +60,8 @@
 - Adds an optional squircle (`n=4` superellipse) window corner shape for frames,
   shadows and CSD rounding, with style-aware shader template caching and 1.5x
   radius compensation for visual parity with round corners.
-- Fixes squircle titlebar corners being clamped to half the titlebar height.
+- Fixes squircle titlebar corners being clamped to half the titlebar height,
+  including the sliding titlebar backdrop/clip paths.
 - Skips saturated shadow error-function axes and hoists invariants out of the
   shadow corner integration.
 

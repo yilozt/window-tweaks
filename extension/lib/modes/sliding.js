@@ -245,9 +245,14 @@ export class SlidingMode extends ChromeMode {
         const texelScale = view.clientActor?.get_resource_scale?.() || 1;
         const width = Math.max(1, Math.round(view.actor.width ?? 1));
         const height = Math.max(1, Math.round(view.actor.height ?? 1));
+        // The clip actor is only the open strip; use the full client height
+        // for the window rect so its top radius is not clamped to half the
+        // strip height.
+        const windowHeight = Math.max(height, Math.round(
+            (ctx.frameRect ?? ctx.win?.get_frame_rect?.())?.height ?? height));
         this._slideClip.setCornerStyle?.(ctx.cornerStyle);
-        this._slideClip.updateWindow(width, height, 0, 0, width, height,
-            radii, texelScale);
+        this._slideClip.updateWindow(width, height, 0, 0, width,
+            windowHeight, radii, texelScale);
         this._slideClip.enabled = true;
     }
 

@@ -1158,10 +1158,19 @@ export class TestHook {
                     };
                 })(),
                 frame_effects: (state?.view?.actor?.get_effects?.() ?? [])
-                    .map(effect => ({
-                        corner_style: effect._cornerStyle ?? 'round',
-                        buffers: effect._buffers?.length ?? 0,
-                    })),
+                    .map(effect => {
+                        const uniform = name => {
+                            const value = effect._uniforms?.get?.(name);
+                            return value ? [...value] : [];
+                        };
+                        return {
+                            corner_style: effect._cornerStyle ?? 'round',
+                            buffers: effect._buffers?.length ?? 0,
+                            radii: uniform('radii'),
+                            actor: uniform('actorSize'),
+                            window: uniform('windowSize'),
+                        };
+                    }),
                 x: Math.round(top.x),
                 y: Math.round(top.y),
                 width: Math.round(top.width),

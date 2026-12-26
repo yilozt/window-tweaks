@@ -781,8 +781,10 @@ export class Stylist {
             const clamped = !state.floatingBar && !state.flatTitlebar &&
                 (Math.max(topR0, topR1) > stripHeight ||
                     (stripWidth > 0 && topR0 + topR1 > stripWidth));
+            // Sliding mode owns the bar's clip itself; a backdrop actor would
+            // stay behind the client while the bar is retracted.
             const moveBg = clamped && Boolean(bg) && !partition &&
-                !overlayTitlebar &&
+                !overlayTitlebar && !state.sliding &&
                 typeof view.setTitlebarBackdrop === 'function';
             if (moveBg) {
                 view.setTitlebarBackdrop({

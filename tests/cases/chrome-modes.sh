@@ -358,6 +358,14 @@ check 'the sliding frame clips the retracted titlebar' \
 SLIDING_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", [])), None)')
 check 'the retracted sliding titlebar is hidden' \
     "$([ "$SLIDING_BAR" = False ] && echo 1 || echo 0)" "visible=$SLIDING_BAR"
+SLIDING_BACKDROP=$(field "next(('ok' if not (f.get('titlebar_backdrop') or {}).get('visible') else 'no') for f in d.get('frames', []) if f.get('title') == 'probe-default')")
+check 'the retracted sliding mode hides the titlebar backdrop' \
+    "$([ "$SLIDING_BACKDROP" = ok ] && echo 1 || echo 0)" \
+    "backdrop=${SLIDING_BACKDROP:-missing}"
+SLIDING_STYLE=$(field 'next(f.get("titlebar_style", "") for f in d.get("frames", []) if f.get("title") == "probe-default")')
+check 'the sliding titlebar keeps its background while clipped' \
+    "$(printf '%s' "$SLIDING_STYLE" | grep -qF 'background-color: transparent' && echo 0 || echo 1)" \
+    "style=${SLIDING_STYLE:-none}"
 
 SX=$(field 'd["windows"][0]["frame_rect"]["x"]')
 SY=$(field 'd["windows"][0]["frame_rect"]["y"]')
@@ -370,10 +378,10 @@ check 'hovering the top edge slides the titlebar out' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'slide .* open' && echo 1 || echo 0)"
 check 'the sliding bar floats over the content' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
-SLIDE_CORNER=$(field "next(('ok' if f.get('titlebar_corner_effect') is None and any(e['corner_style'] == 'squircle' and e['buffers'] > 0 for e in f.get('frame_effects', [])) else 'no') for f in d.get('frames', []) if f.get('title') == 'probe-default')")
-check 'the sliding squircle bar is masked once by the slide clip' \
+SLIDE_CORNER=$(field "next(('ok' if f.get('titlebar_corner_effect') is None and any(e['corner_style'] == 'squircle' and e['buffers'] > 0 and len(e.get('window', [])) == 2 and len(e.get('actor', [])) == 2 and e['window'][1] > e['actor'][1] for e in f.get('frame_effects', [])) else 'no') for f in d.get('frames', []) if f.get('title') == 'probe-default')")
+check 'the sliding squircle bar is masked once by the full-height slide clip' \
     "$([ "$SLIDE_CORNER" = ok ] && echo 1 || echo 0)" \
-    "corner=${SLIDE_CORNER:-missing}"
+    "corner=${SLIDE_CORNER:-missing} effects=$(field "next(str(f.get('frame_effects')) for f in d.get('frames', []) if f.get('title') == 'probe-default')")"
 SLIDE_BELOW=$(field 'next((f.get("below") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
 check 'the sliding bar is stacked above its client' \
     "$([ "$SLIDE_BELOW" = probe-default ] && echo 1 || echo 0)" \

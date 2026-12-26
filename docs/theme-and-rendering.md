@@ -159,9 +159,12 @@ reserved titlebar sits above them; compact modes round all four corners. In
 squircle mode the reserved titlebar background is masked with the same corner
 shader, because St's CSS `border-radius` only draws circular corners; the mask
 uses the full decorated window rect so a radius taller than the titlebar is not
-clamped to half the strip height. Floating capsule pills and transparent
-overlay bars keep their own styling. Switching the shape drops strip buffers
-baked with the previous mask before repainting.
+clamped to half the strip height. Sliding mode keeps its background on the
+sliding titlebar and lets the slide clip mask that actor against the full
+client height, so no titlebar backdrop lingers behind the rounded content when
+the bar is retracted. Floating capsule pills and transparent overlay bars keep
+their own styling. Switching the shape drops strip buffers baked with the
+previous mask before repainting.
 
 Fullscreen, maximized and natively tiled windows drop the content effect and
 stay square. Maximized, natively tiled and fullscreen states use the theme's

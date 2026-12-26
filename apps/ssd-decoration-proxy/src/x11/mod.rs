@@ -72,7 +72,6 @@ struct Atoms {
     wm_state: Atom,
     wm_state_modal: Atom,
     wm_state_skip_taskbar: Atom,
-    gtk_frame_extents: Atom,
     type_normal: Atom,
     type_dialog: Atom,
     ineligible_types: Vec<Atom>,
@@ -116,7 +115,6 @@ impl Atoms {
             wm_state: intern(conn, "_NET_WM_STATE")?,
             wm_state_modal: intern(conn, "_NET_WM_STATE_MODAL")?,
             wm_state_skip_taskbar: intern(conn, "_NET_WM_STATE_SKIP_TASKBAR")?,
-            gtk_frame_extents: intern(conn, "_GTK_FRAME_EXTENTS")?,
             type_normal: intern(conn, "_NET_WM_WINDOW_TYPE_NORMAL")?,
             type_dialog: intern(conn, "_NET_WM_WINDOW_TYPE_DIALOG")?,
             ineligible_types,
@@ -130,6 +128,22 @@ struct X11Helper {
     atoms: Atoms,
     clients: BTreeSet<Window>,
     windows: BTreeMap<Window, ManageState>,
+}
+
+fn connect_display() -> Result<(RustConnection, usize), String> {
+    if env::var_os("DISPLAY").is_none_or(|display| display.is_empty()) {
+        return Err("DISPLAY is not set".into());
+    }
+    RustConnection::connect(None)
+        .map_err(|error| format!("could not connect to X11 display: {error}"))
+}
+
+fn root_for_screen(conn: &RustConnection, screen_num: usize) -> Result<Window, String> {
+    conn.setup()
+        .roots
+        .get(screen_num)
+        .map(|screen| screen.root)
+        .ok_or_else(|| format!("X11 screen {screen_num} does not exist"))
 }
 
 fn reply_or_none<T>(result: Result<T, ReplyError>, context: &str) -> Result<Option<T>, String> {
@@ -182,9 +196,9 @@ fn parse_window_property(reply: Option<&GetPropertyReply>) -> Option<Window> {
     Some(u32::from_ne_bytes(reply.value[..4].try_into().unwrap()))
 }
 
-fn parse_motif(reply: Option<&GetPropertyReply>) -> Option<MotifHints> {
+fn parse_motif(reply: Option<&GetPropertyReply>, motif: Atom) -> Option<MotifHints> {
     let reply = reply?;
-    if reply.type_ == 0 || reply.format != 32 || reply.value.len() < 4 {
+    if reply.type_ != motif || reply.format != 32 || reply.value.len() != 20 {
         return None;
     }
     let mut words = [0; 5];
@@ -203,6 +217,7 @@ fn parse_tag_is_ssd(reply: Option<&GetPropertyReply>) -> bool {
         && reply.value == logic::TAG_SSD.as_bytes()
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum BackupRead {
     Absent,
     Valid(OriginalMotif),
@@ -232,14 +247,97 @@ fn parse_backup(reply: Option<&GetPropertyReply>) -> BackupRead {
     }
 }
 
+fn get_property_raw(
+    conn: &RustConnection,
+    window: Window,
+    property: Atom,
+    request_type: Atom,
+) -> Result<Option<GetPropertyReply>, String> {
+    let cookie = conn
+        .get_property(
+            false,
+            window,
+            property,
+            request_type,
+            0,
+            PROPERTY_LONG_LENGTH,
+        )
+        .map_err(|error| format!("X11 get_property 0x{window:x}: {error}"))?;
+    reply_or_none(cookie.reply(), &format!("get_property 0x{window:x}"))
+}
+
+fn read_client_list_raw(
+    conn: &RustConnection,
+    root: Window,
+    atoms: &Atoms,
+) -> Result<BTreeSet<Window>, String> {
+    let list_reply = get_property_raw(conn, root, atoms.client_list, AtomEnum::WINDOW.into())?;
+    let stacking_reply = get_property_raw(
+        conn,
+        root,
+        atoms.client_list_stacking,
+        AtomEnum::WINDOW.into(),
+    )?;
+    let mut list = BTreeSet::new();
+    list.extend(parse_window_list(list_reply.as_ref()));
+    list.extend(parse_window_list(stacking_reply.as_ref()));
+    Ok(list)
+}
+
+fn apply_ops_raw(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+    ops: &[Op],
+) -> Result<(), String> {
+    for op in ops {
+        match *op {
+            Op::SetBackup(original) => {
+                let words = original.encode();
+                conn.change_property32(
+                    PropMode::REPLACE,
+                    window,
+                    atoms.backup,
+                    AtomEnum::CARDINAL,
+                    &words,
+                )
+                .map_err(|error| format!("X11 set backup 0x{window:x}: {error}"))?;
+            }
+            Op::DeleteBackup => {
+                conn.delete_property(window, atoms.backup)
+                    .map_err(|error| format!("X11 delete backup 0x{window:x}: {error}"))?;
+            }
+            Op::SetMotif(hints) => {
+                let words = hints.words();
+                conn.change_property32(PropMode::REPLACE, window, atoms.motif, atoms.motif, &words)
+                    .map_err(|error| format!("X11 set motif 0x{window:x}: {error}"))?;
+            }
+            Op::DeleteMotif => {
+                conn.delete_property(window, atoms.motif)
+                    .map_err(|error| format!("X11 delete motif 0x{window:x}: {error}"))?;
+            }
+            Op::SetTag => {
+                conn.change_property8(
+                    PropMode::REPLACE,
+                    window,
+                    atoms.tag,
+                    AtomEnum::STRING,
+                    logic::TAG_SSD.as_bytes(),
+                )
+                .map_err(|error| format!("X11 set tag 0x{window:x}: {error}"))?;
+            }
+            Op::DeleteTag => {
+                conn.delete_property(window, atoms.tag)
+                    .map_err(|error| format!("X11 delete tag 0x{window:x}: {error}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 impl X11Helper {
     fn new(conn: RustConnection, screen_num: usize) -> Result<Self, String> {
-        let root = conn
-            .setup()
-            .roots
-            .get(screen_num)
-            .ok_or_else(|| format!("X11 screen {screen_num} does not exist"))?
-            .root;
+        let root = root_for_screen(&conn, screen_num)?;
         let atoms = Atoms::load(&conn)?;
         let attributes = ChangeWindowAttributesAux::new()
             .event_mask(EventMask::SUBSTRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE);
@@ -263,23 +361,12 @@ impl X11Helper {
         property: Atom,
         request_type: Atom,
     ) -> Result<Option<GetPropertyReply>, String> {
-        let cookie = self
-            .conn
-            .get_property(
-                false,
-                window,
-                property,
-                request_type,
-                0,
-                PROPERTY_LONG_LENGTH,
-            )
-            .map_err(|error| format!("X11 get_property 0x{window:x}: {error}"))?;
-        reply_or_none(cookie.reply(), &format!("get_property 0x{window:x}"))
+        get_property_raw(&self.conn, window, property, request_type)
     }
 
     fn read_motif(&self, window: Window) -> Result<Option<MotifHints>, String> {
-        let reply = self.get_property(window, self.atoms.motif, AtomEnum::ANY.into())?;
-        Ok(parse_motif(reply.as_ref()))
+        let reply = self.get_property(window, self.atoms.motif, self.atoms.motif)?;
+        Ok(parse_motif(reply.as_ref(), self.atoms.motif))
     }
 
     fn read_transient(&self, window: Window) -> Result<Option<Window>, String> {
@@ -304,26 +391,12 @@ impl X11Helper {
     }
 
     fn transient_target_valid(&self, window: Window, target: Window) -> Result<bool, String> {
-        if target == 0 || target == self.root || target == window {
-            return Ok(false);
-        }
         if !self.clients.contains(&target) {
             return Ok(false);
         }
-        let mut current = target;
-        for _ in 0..32 {
-            if current == window {
-                return Ok(false);
-            }
-            let Some(parent) = self.read_transient(current)? else {
-                return Ok(true);
-            };
-            if parent == 0 || parent == self.root {
-                return Ok(true);
-            }
-            current = parent;
-        }
-        Ok(true)
+        logic::transient_chain_valid(window, target, self.root, |current| {
+            self.read_transient(current)
+        })
     }
 
     fn snapshot(&self, window: Window) -> Result<Option<WindowSnapshot>, String> {
@@ -346,7 +419,7 @@ impl X11Helper {
             AtomEnum::WM_TRANSIENT_FOR.into(),
             AtomEnum::WINDOW.into(),
         )?;
-        let motif_reply = self.get_property(window, self.atoms.motif, AtomEnum::ANY.into())?;
+        let motif_reply = self.get_property(window, self.atoms.motif, self.atoms.motif)?;
         let tag_reply = self.get_property(window, self.atoms.tag, AtomEnum::STRING.into())?;
 
         let state_atoms = parse_atom_list(state_reply.as_ref());
@@ -372,7 +445,7 @@ impl X11Helper {
             window_type,
             has_transient_for,
             state_skip_taskbar,
-            motif: parse_motif(motif_reply.as_ref()),
+            motif: parse_motif(motif_reply.as_ref(), self.atoms.motif),
             tag_is_ssd: parse_tag_is_ssd(tag_reply.as_ref()),
             width: geometry.width.into(),
             height: geometry.height.into(),
@@ -380,74 +453,11 @@ impl X11Helper {
     }
 
     fn apply_ops(&self, window: Window, ops: &[Op]) -> Result<(), String> {
-        for op in ops {
-            match *op {
-                Op::SetBackup(original) => {
-                    let words = original.encode();
-                    self.conn
-                        .change_property32(
-                            PropMode::REPLACE,
-                            window,
-                            self.atoms.backup,
-                            AtomEnum::CARDINAL,
-                            &words,
-                        )
-                        .map_err(|error| format!("X11 set backup 0x{window:x}: {error}"))?;
-                }
-                Op::DeleteBackup => {
-                    self.conn
-                        .delete_property(window, self.atoms.backup)
-                        .map_err(|error| format!("X11 delete backup 0x{window:x}: {error}"))?;
-                }
-                Op::SetMotif(hints) => {
-                    let words = hints.words();
-                    self.conn
-                        .change_property32(
-                            PropMode::REPLACE,
-                            window,
-                            self.atoms.motif,
-                            self.atoms.motif,
-                            &words,
-                        )
-                        .map_err(|error| format!("X11 set motif 0x{window:x}: {error}"))?;
-                }
-                Op::DeleteMotif => {
-                    self.conn
-                        .delete_property(window, self.atoms.motif)
-                        .map_err(|error| format!("X11 delete motif 0x{window:x}: {error}"))?;
-                }
-                Op::SetTag => {
-                    self.conn
-                        .change_property8(
-                            PropMode::REPLACE,
-                            window,
-                            self.atoms.tag,
-                            AtomEnum::STRING,
-                            logic::TAG_SSD.as_bytes(),
-                        )
-                        .map_err(|error| format!("X11 set tag 0x{window:x}: {error}"))?;
-                }
-                Op::DeleteTag => {
-                    self.conn
-                        .delete_property(window, self.atoms.tag)
-                        .map_err(|error| format!("X11 delete tag 0x{window:x}: {error}"))?;
-                }
-            }
-        }
-        Ok(())
+        apply_ops_raw(&self.conn, &self.atoms, window, ops)
     }
 
     fn sync_client_list(&mut self) -> Result<(), String> {
-        let list_reply =
-            self.get_property(self.root, self.atoms.client_list, AtomEnum::WINDOW.into())?;
-        let stacking_reply = self.get_property(
-            self.root,
-            self.atoms.client_list_stacking,
-            AtomEnum::WINDOW.into(),
-        )?;
-        let mut list = BTreeSet::new();
-        list.extend(parse_window_list(list_reply.as_ref()));
-        list.extend(parse_window_list(stacking_reply.as_ref()));
+        let list = read_client_list_raw(&self.conn, self.root, &self.atoms)?;
         self.clients = list.clone();
 
         let removed: Vec<Window> = self
@@ -517,12 +527,7 @@ impl X11Helper {
             }
         };
         if cleanup {
-            self.conn
-                .delete_property(window, self.atoms.tag)
-                .map_err(|error| format!("X11 delete tag 0x{window:x}: {error}"))?;
-            self.conn
-                .delete_property(window, self.atoms.backup)
-                .map_err(|error| format!("X11 delete backup 0x{window:x}: {error}"))?;
+            self.apply_ops(window, &logic::invalid_backup_cleanup_ops())?;
             connector_flush(&self.conn)?;
         }
 
@@ -591,7 +596,6 @@ impl X11Helper {
                     || event.atom == self.atoms.tag
                     || event.atom == self.atoms.wm_type
                     || event.atom == self.atoms.wm_state
-                    || event.atom == self.atoms.gtk_frame_extents
                     || event.atom == Atom::from(AtomEnum::WM_TRANSIENT_FOR)
                 {
                     self.reconcile(event.window)?;
@@ -663,13 +667,37 @@ fn connector_flush(conn: &RustConnection) -> Result<(), String> {
     conn.flush().map_err(|error| format!("X11 flush: {error}"))
 }
 
-pub(crate) fn run() -> Result<(), String> {
-    if env::var_os("DISPLAY").is_none_or(|display| display.is_empty()) {
-        return Err("DISPLAY is not set".into());
+fn restore_window(conn: &RustConnection, atoms: &Atoms, window: Window) -> Result<(), String> {
+    let backup_reply = get_property_raw(conn, window, atoms.backup, AtomEnum::ANY.into())?;
+    let ops = match parse_backup(backup_reply.as_ref()) {
+        BackupRead::Absent => return Ok(()),
+        BackupRead::Valid(original) => {
+            debugln!("[decor] x11 restore window=0x{window:x}");
+            logic::release_ops(original)
+        }
+        BackupRead::Invalid => {
+            debugln!("[decor] x11 invalid backup restore window=0x{window:x}");
+            logic::invalid_backup_cleanup_ops()
+        }
+    };
+    apply_ops_raw(conn, atoms, window, &ops)
+}
+
+pub(crate) fn restore() -> Result<(), String> {
+    let (conn, screen_num) = connect_display()?;
+    let root = root_for_screen(&conn, screen_num)?;
+    let atoms = Atoms::load(&conn)?;
+    for window in read_client_list_raw(&conn, root, &atoms)? {
+        restore_window(&conn, &atoms, window)?;
     }
+    connector_flush(&conn)?;
+    WrapperConnectionExt::sync(&conn).map_err(|error| format!("X11 sync: {error}"))?;
+    Ok(())
+}
+
+pub(crate) fn run() -> Result<(), String> {
     install_signal_handlers()?;
-    let (conn, screen_num) = RustConnection::connect(None)
-        .map_err(|error| format!("could not connect to X11 display: {error}"))?;
+    let (conn, screen_num) = connect_display()?;
     if SHUTDOWN.load(Ordering::Relaxed) {
         return Ok(());
     }
@@ -723,19 +751,92 @@ pub(crate) fn run() -> Result<(), String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn parses_only_expected_property_types() {
-        let reply = |type_| GetPropertyReply {
-            format: 8,
+    fn property_reply(type_: Atom, format: u8, value: Vec<u8>) -> GetPropertyReply {
+        let value_len = match format {
+            32 => value.len() as u32 / 4,
+            _ => value.len() as u32,
+        };
+        GetPropertyReply {
+            format,
             sequence: 0,
             length: 0,
             type_,
             bytes_after: 0,
-            value_len: logic::TAG_SSD.len() as u32,
-            value: logic::TAG_SSD.as_bytes().to_vec(),
-        };
+            value_len,
+            value,
+        }
+    }
+
+    fn words_bytes(words: &[u32]) -> Vec<u8> {
+        words.iter().flat_map(|word| word.to_ne_bytes()).collect()
+    }
+
+    #[test]
+    fn parses_only_expected_property_types() {
+        let reply = |type_| property_reply(type_, 8, logic::TAG_SSD.as_bytes().to_vec());
         assert!(parse_tag_is_ssd(Some(&reply(AtomEnum::STRING.into()))));
         assert!(!parse_tag_is_ssd(Some(&reply(AtomEnum::ATOM.into()))));
         assert!(!parse_tag_is_ssd(Some(&reply(0))));
+    }
+
+    #[test]
+    fn motif_parse_requires_standard_type_format_and_five_words() {
+        let motif = Atom::from(123u32);
+        let wrong_type = Atom::from(124u32);
+        let words = [1, 2, 3, 4, 5];
+        let valid = words_bytes(&words);
+
+        assert_eq!(parse_motif(None, motif), None);
+        assert_eq!(
+            parse_motif(Some(&property_reply(wrong_type, 32, valid.clone())), motif),
+            None
+        );
+        assert_eq!(
+            parse_motif(Some(&property_reply(motif, 8, vec![0; 20])), motif),
+            None
+        );
+        for len in [0usize, 4, 8, 12, 16, 24] {
+            let reply = property_reply(motif, 32, vec![0; len]);
+            assert_eq!(parse_motif(Some(&reply), motif), None, "len={len}");
+        }
+        let reply = property_reply(motif, 32, valid);
+        assert_eq!(
+            parse_motif(Some(&reply), motif),
+            MotifHints::from_words(&words)
+        );
+    }
+
+    #[test]
+    fn backup_parse_distinguishes_absent_invalid_and_valid() {
+        let cardinal = Atom::from(AtomEnum::CARDINAL);
+        let original = OriginalMotif {
+            hints: MotifHints::from_words(&[1, 2, 3, 4, 5]),
+        };
+
+        assert_eq!(parse_backup(None), BackupRead::Absent);
+        assert_eq!(
+            parse_backup(Some(&property_reply(0, 0, Vec::new()))),
+            BackupRead::Absent
+        );
+        assert_eq!(
+            parse_backup(Some(&property_reply(
+                AtomEnum::STRING.into(),
+                8,
+                vec![0; 32],
+            ))),
+            BackupRead::Invalid
+        );
+        assert_eq!(
+            parse_backup(Some(&property_reply(cardinal, 32, vec![0; 28]))),
+            BackupRead::Invalid
+        );
+        assert_eq!(
+            parse_backup(Some(&property_reply(
+                cardinal,
+                32,
+                words_bytes(&original.encode()),
+            ))),
+            BackupRead::Valid(original)
+        );
     }
 }

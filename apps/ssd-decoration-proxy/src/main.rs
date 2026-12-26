@@ -99,6 +99,7 @@ fn exit_with_parent_setup() -> Result<(), String> {
 struct ModeArgs {
     listen: Option<String>,
     x11_decorations: bool,
+    x11_restore: bool,
     exit_with_parent: bool,
     program: Vec<String>,
 }
@@ -119,6 +120,10 @@ fn parse_args(args: &[String]) -> ModeArgs {
             }
             "--x11-decorations" => {
                 parsed.x11_decorations = true;
+                i += 1;
+            }
+            "--x11-restore" => {
+                parsed.x11_restore = true;
                 i += 1;
             }
             "--exit-with-parent" => {
@@ -182,6 +187,7 @@ fn main() {
     let ModeArgs {
         listen,
         x11_decorations,
+        x11_restore,
         exit_with_parent,
         program,
     } = parse_args(&args);
@@ -190,6 +196,18 @@ fn main() {
     if exit_with_parent && let Err(error) = exit_with_parent_setup() {
         errln!("[decor] {error}");
         exit(2);
+    }
+
+    if x11_restore {
+        if x11_decorations || listen.is_some() || !program.is_empty() {
+            errln!("usage: ssd-decoration-proxy --x11-restore");
+            exit(2);
+        }
+        if let Err(error) = x11::restore() {
+            errln!("[decor] {error}");
+            exit(1);
+        }
+        return;
     }
 
     if x11_decorations {
@@ -211,7 +229,8 @@ fn main() {
         errln!(
             "usage: ssd-decoration-proxy \
              [--listen [NAME] [--exit-with-parent] | --x11-decorations [--exit-with-parent] \
-             | --check [--display NAME] | -- <program> [args...]]"
+             | --x11-restore [--exit-with-parent] | --check [--display NAME] \
+             | -- <program> [args...]]"
         );
         exit(2);
     }
@@ -343,5 +362,18 @@ mod tests {
             assert!(parsed.listen.is_none());
             assert!(parsed.program.is_empty());
         }
+    }
+
+    #[test]
+    fn x11_restore_parses_alone_and_with_exit_with_parent() {
+        let parsed = parse_args(&["--x11-restore".into()]);
+        assert!(parsed.x11_restore);
+        assert!(!parsed.x11_decorations);
+        assert!(parsed.listen.is_none());
+        assert!(parsed.program.is_empty());
+
+        let parsed = parse_args(&["--exit-with-parent".into(), "--x11-restore".into()]);
+        assert!(parsed.x11_restore);
+        assert!(parsed.exit_with_parent);
     }
 }

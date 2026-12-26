@@ -1,16 +1,16 @@
 // Pure enable policy for the X11 decoration helper.
 //
-// X11 windows only carry native tags on GNOME Shell 49+, the helper needs
-// Xwayland through DISPLAY, and it cannot start without the bundled proxy
-// binary. Return the skip reason for diagnostics, or null when it can start.
+// The feature list already gates GNOME Shell 49+; the helper still needs the
+// user's setting, Xwayland through DISPLAY and the bundled proxy binary.
+// Return the skip reason for diagnostics, or null when it can start.
 
 export function x11SkipReason({
-    nativeTags = false,
+    enabled = false,
     display = null,
     binary = false,
 } = {}) {
-    if (!nativeTags)
-        return 'native window tags unavailable';
+    if (!enabled)
+        return 'disabled';
     if (!display)
         return 'no DISPLAY';
     if (!binary)

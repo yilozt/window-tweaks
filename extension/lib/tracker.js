@@ -480,7 +480,13 @@ export class FrameTracker {
             type !== Meta.WindowType.DIALOG &&
             type !== Meta.WindowType.MODAL_DIALOG)
             return;
-        if (win.is_override_redirect() || win.is_skip_taskbar())
+        // Mutter marks transient X11 dialogs skip-taskbar; keep them watched
+        // so the helper's tag can give them the Shell frame.
+        const x11Dialog = isX11Window(win) &&
+            (type === Meta.WindowType.DIALOG ||
+                type === Meta.WindowType.MODAL_DIALOG);
+        if (win.is_override_redirect() ||
+            (!x11Dialog && win.is_skip_taskbar()))
             return;
 
         this._watched.add(win);
@@ -535,7 +541,10 @@ export class FrameTracker {
     _onDecorated(win) {
         if (!isX11Window(win))
             return;
-        if (win.decorated)
+        // A client rewriting its motif hints can briefly raise decorated while
+        // the helper re-forces it; keep the frame while the SSD tag remains
+        // and only gate new frames in _maybeDecorate.
+        if (this._tag(win) !== TAG_SSD)
             this._dropFrame(win, 'decorated');
         this._maybeDecorate(win);
     }

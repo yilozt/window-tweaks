@@ -103,14 +103,15 @@ The corner-shape setting compiles three analytic template families from the
 same sources: round (circular arcs, the default), squircle (an `n=4`
 superellipse in the same corner box, using two square roots for its boundary
 and a first-order implicit signed distance for antialiasing), and continuous
-(a degree-6 implicit fit to Apple-like continuous corners, evaluated through
-the symmetric invariants of `w = (q/r)^2`). Squircle radii are scaled by 1.5
-and continuous radii by 1.528665 before reaching the shaders so switching
-shapes stays visually comparable to round corners. The blurred shadow's corner
-correction integrates the same shape arc, so the shadow, outline and content
-mask follow one shape without a new pass. Templates are cached per Cogl context,
-corner shape and shadow layer count; switching shape invalidates only the
-pipeline and cached content strips, not the actor geometry.
+(a degree-6 implicit fit to the `n≈3.26` continuous-corner superellipse,
+evaluated through the symmetric invariants of `w = (q/r)^2`). Squircle radii
+are scaled by 1.5 and continuous radii by 1.528665 before reaching the shaders
+so switching shapes stays visually comparable to round corners. The blurred
+shadow's corner correction integrates the same shape arc, so the shadow,
+outline and content mask follow one shape without a new pass. Templates are
+cached per Cogl context, corner shape and shadow layer count; switching shape
+invalidates only the pipeline and cached content strips, not the actor
+geometry.
 
 State and geometry updates compare fields directly instead of serializing
 temporary keys. The effect reuses one preallocated `Clutter.ActorBox` per ring

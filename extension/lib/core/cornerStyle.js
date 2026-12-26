@@ -9,13 +9,13 @@ export const DEFAULT_CORNER_STYLE = 'round';
 export const SQUIRCLE_RADIUS_SCALE = 1.5;
 export const CONTINUOUS_RADIUS_SCALE = 1.528665;
 
-// Degree-6 implicit fit to the symmetric continuous corner when the corner box
-// side is CONTINUOUS_RADIUS_SCALE times the nominal radius.
+// Degree-6 implicit fit to Tern's continuous superellipse (n≈3.258816) when
+// the corner box side is CONTINUOUS_RADIUS_SCALE times the nominal radius.
 export const CONTINUOUS_CORNERS = Object.freeze({
-    C: 3.22252094,
-    C2: 1.22252094,
-    D: -2.21660441,
-    E: 1.72647525,
+    C: 2,
+    C2: 0,
+    D: -0.91109694,
+    E: 0.59549703,
 });
 
 export function normalizeCornerStyle(value) {

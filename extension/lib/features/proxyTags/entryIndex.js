@@ -86,8 +86,10 @@ export class ProxyTagIndex {
     }
 
     /**
-     * Apply an incremental frame's entries/removals for one owner. Returns
-     * only the match PIDs whose indexed entries changed.
+     * Apply an incremental frame's entries/removals for one owner. Entries
+     * apply before removals, matching ProxyTagCache overlap semantics (a key
+     * present in both ends removed). Returns only the match PIDs whose
+     * indexed entries changed.
      */
     applyDelta(ownerPid, entries = [], removed = []) {
         const affected = new Set();
@@ -97,17 +99,6 @@ export class ProxyTagIndex {
                 affected.add(pid);
         };
         let ownerMap = this._owners.get(ownerPid);
-        for (const item of Array.isArray(removed) ? removed : []) {
-            if (!item || !ownerMap)
-                continue;
-            const key = removalKey(item);
-            const previous = ownerMap.get(key);
-            if (!previous)
-                continue;
-            affect(previous);
-            this._removeEntry(ownerPid, previous);
-            ownerMap.delete(key);
-        }
         for (const entry of Array.isArray(entries) ? entries : []) {
             if (!entry)
                 continue;
@@ -141,6 +132,17 @@ export class ProxyTagIndex {
                     affected.add(pid);
             }
             ownerMap.set(key, entry);
+        }
+        for (const item of Array.isArray(removed) ? removed : []) {
+            if (!item || !ownerMap)
+                continue;
+            const key = removalKey(item);
+            const previous = ownerMap.get(key);
+            if (!previous)
+                continue;
+            affect(previous);
+            this._removeEntry(ownerPid, previous);
+            ownerMap.delete(key);
         }
         if (ownerMap && ownerMap.size === 0)
             this._owners.delete(ownerPid);

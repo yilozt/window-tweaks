@@ -390,13 +390,24 @@ function geometryMatches(geometry, win) {
 }
 
 function fallbackScore(info, win) {
+    const hasIdentity = info.appId !== '' || info.title !== '';
+    let identityMatch = false;
     let score = 0;
-    if (info.appId && win.appIds.includes(info.appId))
+    if (info.appId && win.appIds.includes(info.appId)) {
+        identityMatch = true;
         score += 4;
-    if (info.title && win.title === info.title)
+    }
+    if (info.title && win.title === info.title) {
+        identityMatch = true;
         score += 4;
+    }
     if (info.geometry && geometryMatches(info.geometry, win))
         score += 2;
+    // A titled/named entry must still share at least app_id or title in the
+    // fallback; geometry only breaks ties. Entries with neither identity keep
+    // geometry-only matching, still gated by mutual uniqueness.
+    if (hasIdentity && !identityMatch)
+        return 0;
     return score;
 }
 

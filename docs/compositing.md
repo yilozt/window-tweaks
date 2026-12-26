@@ -21,6 +21,12 @@ frame tracks client visibility directly, hides with minimized, off-workspace,
 overview and fullscreen windows, and restacks all frames on active workspace
 changes and polls.
 
+X11/XWayland windows present through Xwayland as normal `Meta.WindowActor`s,
+so the same frame actor, `BindConstraint`, stacking order, overview and
+workspace mirrors, and fullscreen/scanout decisions apply. The X11 helper only
+edits X11 window properties; it does not proxy the X11 stream or add a
+separate compositing path.
+
 ## Workspace animation
 
 The Shell workspace slide clones each `Meta.WindowActor`, so a normal clone

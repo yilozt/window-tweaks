@@ -56,9 +56,10 @@ gjs -m tests/test-geometry.gjs
 
 `smoke-test.sh` cases are `theme`, `chrome-modes`, `tile-modes`,
 `input-geometry`, `fullscreen`, `lock-screen`, `proxy-systemd`,
-`topstrip-input`, `monitors`, `scale`, `hotplug` and `rtl`; each owns its
-private Shell state directory and cleans up its processes through the shared
-fixture. `--case NAME` runs one case, `--list` prints descriptions.
+`topstrip-input`, `monitors`, `scale`, `hotplug`, `rtl` and `xwayland`
+(X11/XWayland decoration takeover); each owns its private Shell state
+directory and cleans up its processes through the shared fixture.
+`--case NAME` runs one case, `--list` prints descriptions.
 See [`testing.md`](testing.md) for the library contracts, hook D-Bus API,
 environment variables, artifact layout and adding-scenario guide.
 

@@ -8,15 +8,16 @@ those tags and draws the frame.
 ## Topology
 
 ```
-client (SSD request)
-  │  Wayland
-  ▼
-ssd-decoration-proxy              advertises xdg-decoration and KDE decoration,
-  │                               forwards the stream to Mutter unchanged,
-  │                               tags the toplevel ssd-frame:ssd
-  ▼
-Mutter                            normal Meta.Window, native content,
-  │                               native input/IME/DnD/clipboard
+Wayland client                    X11/XWayland client
+  │  Wayland                       │  X11
+  ▼                                ▼
+ssd-decoration-proxy              Xwayland ◀── ssd-decoration-proxy
+  │  negotiates decoration,        │             --x11-decorations
+  │  forwards stream, tags         │             (sets X11 properties)
+  │                                │
+  ▼                                ▼
+Mutter ◀───────────────────────────┘  normal Meta.Window, native content,
+  │                                    native input/IME/DnD/clipboard
   ▼
 Shell extension
   ├─ FrameTracker                 window registry, tag tracking, settings/rules,
@@ -34,12 +35,25 @@ The client never connects to a nested display. It stays a normal Mutter window,
 so content commit to presented keeps the native path, and subsurfaces, alpha,
 shared memory, IME, clipboard, popups and drag-and-drop need no forwarding.
 
-The proxy changes only the decoration negotiation and the toplevel tag.
-On GNOME Shell 49+ the tag travels through `xdg_toplevel_tag_manager_v1`; on
-46–48 the proxy writes the same decisions over an inherited tag channel and
-the proxy tag source in `features/proxyTags/` matches them to windows. Chrome
-lives in `global.window_group` as Shell actors and is painted during the
-Shell's normal window composition.
+The Wayland proxy changes only the decoration negotiation and the toplevel
+tag. On GNOME Shell 49+ the Wayland tag travels through
+`xdg_toplevel_tag_manager_v1`; on 46–48 the proxy writes the same decisions
+over an inherited tag channel and the proxy tag source in
+`features/proxyTags/` matches them to windows.
+
+On GNOME Shell 49–51 the same model covers eligible X11/XWayland windows. The
+X11 helper marks an eligible window undecorated through `_MOTIF_WM_HINTS` and
+sets `_NET_WM_WINDOW_TAG=ssd-frame:ssd`; Mutter applies both as live property
+changes, drops its own X11 frame and `Meta.Window.decorated` becomes false.
+The existing native tag source reads the tag through `get_tag()`, and the
+Shell draws its normal frame, reserved titlebar, modes, controls, rounded
+corners/shadow and colour sampling around the client. The client stays a
+normal `Meta.Window`/XWayland surface, so input, focus, overview and workspace
+clones, drag, resize, maximize, tile and fullscreen reuse the existing paths.
+GNOME Shell 46–48 has no X11 tag atom, so X11 windows are left untouched.
+
+Chrome lives in `global.window_group` as Shell actors and is painted during
+the Shell's normal window composition.
 
 ## Decoration proxy
 
@@ -55,9 +69,20 @@ toplevel:
 | `ssd-frame:none` | no decoration request or a frameless toplevel |
 
 The Shell extension decorates only `ssd-frame:ssd`. Everything else is left as
-an ordinary Mutter window. See the proxy
-[README](../apps/ssd-decoration-proxy/README.md) for protocol policy and
-classification rules.
+an ordinary Mutter window.
+
+On GNOME Shell 49–51 the same binary also runs as an X11 helper
+(`--x11-decorations --exit-with-parent`). It connects to Xwayland through
+`DISPLAY`/`XAUTHORITY` as an ordinary X11 client, not a window manager or
+stream proxy. For windows Mutter would decorate it backs up
+`_MOTIF_WM_HINTS` in a private property, clears the X11 frame request and sets
+`_NET_WM_WINDOW_TAG=ssd-frame:ssd`; release clears the tag before restoring the
+hints. X11 CSD/frameless, override-redirect and skip-taskbar windows are left
+untouched. Startup reconciles existing windows, crash recovery restores hints
+from the backup property, and the extension restarts an unexpectedly exited
+helper with bounded backoff. See the proxy
+[README](../apps/ssd-decoration-proxy/README.md) for the full rules and
+[`session.md`](session.md) for lifecycle and disable behavior.
 
 ## Extension layout
 
@@ -177,5 +202,10 @@ The extension is optional. If it is missing, disabled or incompatible with the
 running Shell, the proxy withholds server-side decorations before the client's
 first commit, so the client falls back to client-side decoration or an
 undecorated window. There is no fallback to a nested compositor.
+
+The X11 helper is optional in the same way. Where it is absent, stopped or
+unsupported (GNOME Shell 46–48), X11 windows keep Mutter's decorations.
+Stopping the helper restores original tags and hints and leaves X11 clients
+running.
 
 See [`session.md`](session.md) for the runtime lifecycle.

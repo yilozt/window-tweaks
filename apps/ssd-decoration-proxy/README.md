@@ -1,7 +1,7 @@
 # ssd-decoration-proxy
 
-The Wayland decoration proxy of the Shell-frame backend. It sits between a
-client and Mutter and does three things:
+The decoration proxy of the Shell-frame backend. In its default Wayland mode
+it sits between a client and Mutter and does three things:
 
 1. advertises `zxdg_decoration_manager_v1` and the legacy KDE
    `org_kde_kwin_server_decoration_manager`;
@@ -13,14 +13,17 @@ client and Mutter and does three things:
 Everything else is forwarded to Mutter unchanged. The proxy does not render,
 buffer frames or own client surfaces. The client remains a normal Mutter
 window, and the `window-tweaks@yilozt` extension draws the chrome around
-tagged windows.
+tagged windows. On GNOME Shell 49–51 the same binary also runs as an
+[X11 helper](#x11-helper) for existing X11/XWayland windows.
 
 ## Use
 
 In normal use the Shell extension owns the proxy. It starts the bundled
 `bin/ssd-decoration-proxy` with `--listen wayland-ssd --exit-with-parent` and
 forwards to Mutter's original display. The proxy listens on
-`$XDG_RUNTIME_DIR/wayland-ssd` and exits with the Shell.
+`$XDG_RUNTIME_DIR/wayland-ssd` and exits with the Shell. On GNOME Shell 49–51
+the extension also starts the X11 helper with `--x11-decorations
+--exit-with-parent` and its own lifecycle.
 
 For development, run a listening proxy manually or wrap one program:
 
@@ -97,6 +100,49 @@ while the proxy stays alive restores existing windows without a proxy restart;
 a crashed proxy is restarted with a fresh channel. GNOME Shell 49+ uses the
 native protocol tag and no channel data is created.
 
+## X11 helper
+
+On GNOME Shell 49–51 the binary also runs as an X11 decoration helper:
+
+```sh
+ssd-decoration-proxy --x11-decorations --exit-with-parent
+```
+
+It connects to Xwayland's X display through `DISPLAY` and `XAUTHORITY`. It is
+an ordinary X11 client, not a window manager, and only changes properties on
+managed top-level windows; it does not proxy or render the X11 stream. GNOME
+Shell 46–48 has no X11 tag atom, so the helper is not used there and X11
+windows remain untouched.
+
+An X11 window is eligible when Mutter would decorate it: normal, dialog or
+modal type, not override-redirect or skip-taskbar, a normal size, and
+`_MOTIF_WM_HINTS` not requesting `decorations=0`. For each eligible window the
+helper:
+
+1. backs up the original `_MOTIF_WM_HINTS` in a private property;
+2. writes `_MOTIF_WM_HINTS` with `decorations=0`, so Mutter destroys its own
+   X11 frame and `Meta.Window.decorated` becomes false;
+3. sets `_NET_WM_WINDOW_TAG=ssd-frame:ssd`.
+
+Mutter reads both as live property changes. The existing native tag source
+sees the tag through `Meta.Window.get_tag()`, and the Shell extension draws
+the same frame, reserved titlebar, modes, controls, rounded corners/shadow and
+colour sampling as for a Wayland window. The client remains a normal
+`Meta.Window`/XWayland surface, so input, focus, overview and workspace
+clones, drag, resize, maximize, tile and fullscreen reuse the existing paths.
+
+Release reverses the order: clear the tag, then restore the original hints. A
+client that changes `_MOTIF_WM_HINTS` at runtime releases or reacquires the
+takeover; if it sets `decorations=0`, the helper clears the tag and restores
+the hints. On startup the helper reconciles existing windows. After a crash it
+recovers the original hints from the private backup property and reconciles
+again. The Shell extension restarts an unexpectedly exited helper with
+bounded backoff.
+
+X11 CSD/frameless windows (`decorations=0`) are left untouched and keep using
+the existing CSD rounder where applicable. Override-redirect windows (menus,
+popups, docks) and skip-taskbar windows are ignored.
+
 ## Environment
 
 | Variable | Effect |
@@ -109,6 +155,7 @@ native protocol tag and no channel data is created.
 | `SSD_FRAME_TAG_FD` | inherited tag channel descriptor passed by the extension (3) |
 | `SSD_DECORATION_DECISION_FILE` | write the latest JSON decision for a toplevel |
 | `SSD_DECORATION_CHILD_DEBUG` | keep the client's stdout and stderr attached |
+| `DISPLAY`, `XAUTHORITY` | X11 helper: Xwayland display and authentication cookie |
 
 Readiness is checked when each client connects. The extension writes
 `$XDG_RUNTIME_DIR/ssd-frame-shell-ready` and refreshes it; while the marker is
@@ -118,7 +165,14 @@ manager so clients keep client-side decorations. See
 
 ## Limits
 
-- X11 and Xwayland clients are not tagged.
+- X11/XWayland takeover needs GNOME Shell 49+; 46–48 leave X11 windows
+  under Mutter's own decorations.
+- The X11 helper is an ordinary X11 client and cannot preempt Mutter's
+  `MapRequest`, so a newly mapped window may briefly show Mutter's frame
+  before the property changes settle.
+- X11 CSD classification follows `_MOTIF_WM_HINTS`: `decorations=0` means the
+  client keeps its own chrome.
+- Wine under X11/XWayland has not been tested with the X11 helper.
 - On GNOME Shell 46–48, fallback matching requires a client PID visible to
   the proxy and an app-id/title/geometry combination that identifies each
   window of that client; two identical windows of one process with different

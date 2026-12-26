@@ -3,6 +3,13 @@
 A tagged window keeps its normal Mutter client rectangle. The frame reserves a
 titlebar strip above it and draws the surrounding chrome in the Shell.
 
+X11/XWayland windows use the same model after the X11 helper takes them over.
+Clearing `_MOTIF_WM_HINTS` decorations makes Mutter destroy its own X11 frame,
+so `Meta.Window.decorated` becomes false and the Shell frame wraps the same
+client rectangle. The reserved titlebar is added above that client rectangle
+and the client is moved down for the reserved strip exactly as for a Wayland
+window; no X11 frame border remains to offset.
+
 ## Reserved titlebar
 
 ```

@@ -1,12 +1,14 @@
-//! X11 takeover helper for GNOME Shell 49-51 / Mutter 49+.
+//! X11 takeover helper for GNOME Shell 46-51 / Mutter 46-51.
 //!
-//! Mutter reads `_NET_WM_WINDOW_TAG` as an XA_STRING property and exposes it
-//! through `Meta.Window.get_tag()`, while `_MOTIF_WM_HINTS` (type
-//! `_MOTIF_WM_HINTS`, format 32, five CARDINAL words) controls whether Mutter
-//! creates its own server-side frame. This helper forces both properties on
-//! eligible managed clients, saves the client's original motif state in a
-//! private backup property for crash recovery, and restores everything on
-//! release or shutdown.
+//! Mutter reads `_NET_WM_WINDOW_TAG` as an XA_STRING property on GNOME Shell
+//! 49-51 and exposes it through `Meta.Window.get_tag()`. On GNOME Shell 46-48
+//! the helper instead publishes XID-keyed entries over the inherited
+//! `SSD_FRAME_TAG_FD` tag channel. `_MOTIF_WM_HINTS` (type `_MOTIF_WM_HINTS`,
+//! format 32, five CARDINAL words) controls whether Mutter creates its own
+//! server-side frame. This helper forces both properties on eligible managed
+//! clients, saves the client's original motif state in a private backup
+//! property for crash recovery, and restores everything on release or
+//! shutdown.
 
 mod logic;
 
@@ -23,7 +25,6 @@ use x11rb::{
     errors::ReplyError,
     protocol::{
         Event,
-        res::{ClientIdMask, ClientIdSpec, ClientIdValue, ConnectionExt as ResConnectionExt},
         xproto::{
             Atom, AtomEnum, ChangeWindowAttributesAux, ConfigureNotifyEvent,
             ConnectionExt as XprotoConnectionExt, EventMask, GetPropertyReply, PropMode, Window,
@@ -33,10 +34,12 @@ use x11rb::{
     wrapper::ConnectionExt as WrapperConnectionExt,
 };
 
-use self::logic::{
-    ManageState, MotifHints, NetWmWindowType, Op, OriginalMotif, Transition, WindowSnapshot,
+use {
+    self::logic::{
+        ManageState, MotifHints, NetWmWindowType, Op, OriginalMotif, Transition, WindowSnapshot,
+    },
+    crate::{debugln, tags::TagPublisher},
 };
-use crate::{debugln, tags::TagPublisher};
 
 const PROPERTY_LONG_LENGTH: u32 = 4096;
 const TAG_CLIENT_ID: u64 = 1;
@@ -75,10 +78,6 @@ struct Atoms {
     wm_state: Atom,
     wm_state_modal: Atom,
     wm_state_skip_taskbar: Atom,
-    wm_class: Atom,
-    wm_name: Atom,
-    net_wm_name: Atom,
-    utf8_string: Atom,
     type_normal: Atom,
     type_dialog: Atom,
     ineligible_types: Vec<Atom>,
@@ -122,29 +121,11 @@ impl Atoms {
             wm_state: intern(conn, "_NET_WM_STATE")?,
             wm_state_modal: intern(conn, "_NET_WM_STATE_MODAL")?,
             wm_state_skip_taskbar: intern(conn, "_NET_WM_STATE_SKIP_TASKBAR")?,
-            wm_class: Atom::from(AtomEnum::WM_CLASS),
-            wm_name: Atom::from(AtomEnum::WM_NAME),
-            net_wm_name: intern(conn, "_NET_WM_NAME")?,
-            utf8_string: intern(conn, "UTF8_STRING")?,
             type_normal: intern(conn, "_NET_WM_WINDOW_TYPE_NORMAL")?,
             type_dialog: intern(conn, "_NET_WM_WINDOW_TYPE_DIALOG")?,
             ineligible_types,
         })
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct TagMetadata {
-    pid: u32,
-    app_id: Option<String>,
-    title: Option<String>,
-    geometry: [i32; 4],
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct CachedSnapshot {
-    snapshot: WindowSnapshot,
-    geometry: [i32; 4],
 }
 
 struct X11Helper {
@@ -153,8 +134,7 @@ struct X11Helper {
     atoms: Atoms,
     clients: BTreeSet<Window>,
     windows: BTreeMap<Window, ManageState>,
-    snapshots: BTreeMap<Window, CachedSnapshot>,
-    tag_meta: BTreeMap<Window, TagMetadata>,
+    snapshots: BTreeMap<Window, WindowSnapshot>,
     publisher: TagPublisher,
 }
 
@@ -186,10 +166,25 @@ fn reply_or_none<T>(result: Result<T, ReplyError>, context: &str) -> Result<Opti
 }
 
 fn parse_u32s(value: &[u8]) -> Vec<u32> {
-    value
-        .chunks_exact(4)
-        .map(|chunk| u32::from_ne_bytes(chunk.try_into().unwrap()))
-        .collect()
+    let mut words = Vec::with_capacity(value.len() / 4);
+    for chunk in value.chunks(4) {
+        let Ok(bytes) = <[u8; 4]>::try_from(chunk) else {
+            break;
+        };
+        words.push(u32::from_ne_bytes(bytes));
+    }
+    words
+}
+
+fn parse_words<const N: usize>(value: &[u8]) -> Option<[u32; N]> {
+    if value.len() != N * 4 {
+        return None;
+    }
+    let mut words = [0; N];
+    for (slot, chunk) in words.iter_mut().zip(value.chunks(4)) {
+        *slot = u32::from_ne_bytes(chunk.try_into().ok()?);
+    }
+    Some(words)
 }
 
 fn parse_atom_list(reply: Option<&GetPropertyReply>) -> Vec<Atom> {
@@ -226,13 +221,10 @@ fn parse_window_property(reply: Option<&GetPropertyReply>) -> Option<Window> {
 
 fn parse_motif(reply: Option<&GetPropertyReply>, motif: Atom) -> Option<MotifHints> {
     let reply = reply?;
-    if reply.type_ != motif || reply.format != 32 || reply.value.len() != 20 {
+    if reply.type_ != motif || reply.format != 32 {
         return None;
     }
-    let mut words = [0; 5];
-    for (slot, chunk) in words.iter_mut().zip(reply.value.chunks_exact(4)) {
-        *slot = u32::from_ne_bytes(chunk.try_into().unwrap());
-    }
+    let words = parse_words::<5>(&reply.value)?;
     MotifHints::from_words(&words)
 }
 
@@ -243,92 +235,6 @@ fn parse_tag_is_ssd(reply: Option<&GetPropertyReply>) -> bool {
     reply.type_ == Atom::from(AtomEnum::STRING)
         && reply.format == 8
         && reply.value == logic::TAG_SSD.as_bytes()
-}
-
-/// The extension matches tag entries by width and height only, so a
-/// position-only move must not publish a frame. The x/y pair is still kept in
-/// the cached metadata for later size, title or class updates.
-fn geometry_affects_tag(old: [i32; 4], new: [i32; 4]) -> bool {
-    old[2] != new[2] || old[3] != new[3]
-}
-
-fn parse_wm_class(reply: Option<&GetPropertyReply>) -> Option<String> {
-    let reply = reply?;
-    if reply.type_ != Atom::from(AtomEnum::STRING) || reply.format != 8 {
-        return None;
-    }
-    let mut parts = reply.value.split(|&byte| byte == 0);
-    let instance = parts.next().unwrap_or(&[]);
-    let class = parts.next().unwrap_or(&[]);
-    let selected = if class.is_empty() { instance } else { class };
-    if selected.is_empty() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(selected).into_owned())
-}
-
-fn parse_net_wm_name(reply: Option<&GetPropertyReply>, utf8_string: Atom) -> Option<String> {
-    let reply = reply?;
-    if reply.type_ != utf8_string || reply.format != 8 {
-        return None;
-    }
-    String::from_utf8(reply.value.clone()).ok()
-}
-
-fn parse_wm_name(reply: Option<&GetPropertyReply>, utf8_string: Atom) -> Option<String> {
-    let reply = reply?;
-    if reply.format != 8 {
-        return None;
-    }
-    if reply.type_ == utf8_string {
-        String::from_utf8(reply.value.clone()).ok()
-    } else if reply.type_ == Atom::from(AtomEnum::STRING) {
-        Some(reply.value.iter().map(|&byte| byte as char).collect())
-    } else {
-        None
-    }
-}
-
-fn parse_client_pid(ids: &[ClientIdValue]) -> Option<u32> {
-    let local_pid = u32::from(ClientIdMask::LOCAL_CLIENT_PID);
-    ids.iter().find_map(|id| {
-        let mask = u32::from(id.spec.mask);
-        if mask & local_pid == 0 {
-            return None;
-        }
-        let index = (mask & (local_pid - 1)).count_ones() as usize;
-        id.value.get(index).copied().filter(|&pid| pid != 0)
-    })
-}
-
-fn query_client_pid(conn: &RustConnection, window: Window) -> Option<u32> {
-    let spec = [ClientIdSpec {
-        client: window,
-        mask: ClientIdMask::LOCAL_CLIENT_PID,
-    }];
-    let cookie = match conn.res_query_client_ids(&spec) {
-        Ok(cookie) => cookie,
-        Err(error) => {
-            debugln!("[decor] x11 QueryClientIds 0x{window:x}: {error}");
-            return None;
-        }
-    };
-    let reply = match cookie.reply() {
-        Ok(reply) => reply,
-        Err(ReplyError::X11Error(error)) => {
-            debugln!("[decor] x11 QueryClientIds 0x{window:x}: {error:?}");
-            return None;
-        }
-        Err(ReplyError::ConnectionError(error)) => {
-            debugln!("[decor] x11 QueryClientIds 0x{window:x}: {error}");
-            return None;
-        }
-    };
-    let pid = parse_client_pid(&reply.ids);
-    if pid.is_none() {
-        debugln!("[decor] x11 QueryClientIds 0x{window:x}: no local client pid");
-    }
-    pid
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -345,16 +251,12 @@ fn parse_backup(reply: Option<&GetPropertyReply>) -> BackupRead {
     if reply.type_ == 0 {
         return BackupRead::Absent;
     }
-    if reply.type_ != Atom::from(AtomEnum::CARDINAL)
-        || reply.format != 32
-        || reply.value.len() != 8 * 4
-    {
+    if reply.type_ != Atom::from(AtomEnum::CARDINAL) || reply.format != 32 {
         return BackupRead::Invalid;
     }
-    let mut words = [0; 8];
-    for (slot, chunk) in words.iter_mut().zip(reply.value.chunks_exact(4)) {
-        *slot = u32::from_ne_bytes(chunk.try_into().unwrap());
-    }
+    let Some(words) = parse_words::<8>(&reply.value) else {
+        return BackupRead::Invalid;
+    };
     match OriginalMotif::decode(&words) {
         Some(original) => BackupRead::Valid(original),
         None => BackupRead::Invalid,
@@ -412,6 +314,18 @@ fn read_root_children_raw(conn: &RustConnection, root: Window) -> Result<Vec<Win
         .map_err(|error| format!("X11 query_tree root: {error}"))?;
     let reply = reply_or_none(cookie.reply(), "query_tree root")?;
     Ok(reply.map(|reply| reply.children).unwrap_or_default())
+}
+
+fn transient_dependents(
+    snapshots: &BTreeMap<Window, WindowSnapshot>,
+    exclude: Option<Window>,
+) -> Vec<Window> {
+    snapshots
+        .iter()
+        .filter(|(_, snapshot)| snapshot.transient_target.is_some())
+        .map(|(&window, _)| window)
+        .filter(|window| Some(*window) != exclude)
+        .collect()
 }
 
 fn read_motif_raw(
@@ -489,7 +403,6 @@ impl X11Helper {
             clients: BTreeSet::new(),
             windows: BTreeMap::new(),
             snapshots: BTreeMap::new(),
-            tag_meta: BTreeMap::new(),
             publisher: TagPublisher::new(),
         };
         helper.sync_client_list()?;
@@ -510,117 +423,20 @@ impl X11Helper {
         read_motif_raw(&self.conn, &self.atoms, window)
     }
 
-    fn read_wm_class(&self, window: Window) -> Result<Option<String>, String> {
-        let reply = self.get_property(window, self.atoms.wm_class, AtomEnum::STRING.into())?;
-        Ok(parse_wm_class(reply.as_ref()))
-    }
-
-    fn read_title(&self, window: Window) -> Result<Option<String>, String> {
-        let net_reply =
-            self.get_property(window, self.atoms.net_wm_name, self.atoms.utf8_string)?;
-        if let Some(title) = parse_net_wm_name(net_reply.as_ref(), self.atoms.utf8_string) {
-            return Ok(Some(title));
-        }
-        let wm_reply = self.get_property(window, self.atoms.wm_name, AtomEnum::ANY.into())?;
-        Ok(parse_wm_name(wm_reply.as_ref(), self.atoms.utf8_string))
-    }
-
-    fn ensure_tag_metadata(
-        &mut self,
-        window: Window,
-        geometry: [i32; 4],
-    ) -> Result<Option<u32>, String> {
-        if let Some(metadata) = self.tag_meta.get_mut(&window) {
-            metadata.geometry = geometry;
-            return Ok(Some(metadata.pid));
-        }
-        let Some(pid) = query_client_pid(&self.conn, window) else {
-            return Ok(None);
-        };
-        let app_id = self.read_wm_class(window)?;
-        let title = self.read_title(window)?;
-        self.tag_meta.insert(
-            window,
-            TagMetadata {
-                pid,
-                app_id,
-                title,
-                geometry,
-            },
-        );
-        Ok(Some(pid))
-    }
-
-    fn refresh_tag_metadata(&mut self, window: Window, atom: Atom) -> Result<(), String> {
-        if !self.publisher.is_enabled() {
-            return Ok(());
-        }
-        if !matches!(self.windows.get(&window), Some(ManageState::TakenOver(_))) {
-            return Ok(());
-        }
-        if !self.tag_meta.contains_key(&window) {
-            debugln!("[decor] x11 tag metadata missing window=0x{window:x}");
-            return Ok(());
-        }
-        let changed = if atom == self.atoms.wm_class {
-            let app_id = self.read_wm_class(window)?;
-            self.tag_meta.get_mut(&window).is_some_and(|metadata| {
-                if metadata.app_id == app_id {
-                    false
-                } else {
-                    metadata.app_id = app_id;
-                    true
-                }
-            })
-        } else if atom == self.atoms.net_wm_name || atom == self.atoms.wm_name {
-            let title = self.read_title(window)?;
-            self.tag_meta.get_mut(&window).is_some_and(|metadata| {
-                if metadata.title == title {
-                    false
-                } else {
-                    metadata.title = title;
-                    true
-                }
-            })
-        } else {
-            false
-        };
-        if changed {
-            self.publish_tag_entry(window);
-        }
-        Ok(())
-    }
-
     fn publish_tag_entry(&self, window: Window) {
         if !self.publisher.is_enabled() {
             return;
         }
-        if !matches!(self.windows.get(&window), Some(ManageState::TakenOver(_))) {
+        if matches!(self.windows.get(&window), Some(ManageState::TakenOver(_))) {
+            self.publisher
+                .set_xid_entry(TAG_CLIENT_ID, u64::from(window), Some(logic::TAG_SSD));
+        } else {
             self.publisher.remove(TAG_CLIENT_ID, u64::from(window));
-            return;
         }
-        let Some(metadata) = self.tag_meta.get(&window) else {
-            self.publisher.remove(TAG_CLIENT_ID, u64::from(window));
-            return;
-        };
-        self.publisher.set_entry(
-            TAG_CLIENT_ID,
-            u64::from(window),
-            metadata.pid,
-            metadata.app_id.as_deref(),
-            metadata.title.as_deref(),
-            Some(metadata.geometry),
-            Some(logic::TAG_SSD),
-        );
-    }
-
-    fn clear_tag_state(&mut self, window: Window) {
-        self.tag_meta.remove(&window);
-        self.publisher.remove(TAG_CLIENT_ID, u64::from(window));
     }
 
     fn clear_window_state(&mut self, window: Window) {
-        self.clear_tag_state(window);
+        self.publisher.remove(TAG_CLIENT_ID, u64::from(window));
         self.snapshots.remove(&window);
     }
 
@@ -654,7 +470,7 @@ impl X11Helper {
         })
     }
 
-    fn snapshot(&self, window: Window) -> Result<Option<(WindowSnapshot, [i32; 4])>, String> {
+    fn snapshot(&self, window: Window) -> Result<Option<WindowSnapshot>, String> {
         let geometry_cookie = self
             .conn
             .get_geometry(window)
@@ -718,25 +534,17 @@ impl X11Helper {
             }
         }
         let window_type = logic::resolve_window_type(&recognized, has_transient_for, modal);
-        let geometry_rect = [
-            i32::from(geometry.x),
-            i32::from(geometry.y),
-            i32::from(geometry.width),
-            i32::from(geometry.height),
-        ];
 
-        Ok(Some((
-            WindowSnapshot {
-                window_type,
-                has_transient_for,
-                state_skip_taskbar,
-                motif: parse_motif(motif_reply.as_ref(), self.atoms.motif),
-                tag_is_ssd: parse_tag_is_ssd(tag_reply.as_ref()),
-                width: geometry.width.into(),
-                height: geometry.height.into(),
-            },
-            geometry_rect,
-        )))
+        Ok(Some(WindowSnapshot {
+            window_type,
+            has_transient_for,
+            transient_target: transient,
+            state_skip_taskbar,
+            motif: parse_motif(motif_reply.as_ref(), self.atoms.motif),
+            tag_is_ssd: parse_tag_is_ssd(tag_reply.as_ref()),
+            width: geometry.width.into(),
+            height: geometry.height.into(),
+        }))
     }
 
     fn apply_ops(&self, window: Window, ops: &[Op]) -> Result<(), String> {
@@ -745,6 +553,7 @@ impl X11Helper {
 
     fn sync_client_list(&mut self) -> Result<(), String> {
         let list = read_client_list_raw(&self.conn, self.root, &self.atoms)?;
+        let membership_changed = self.clients != list;
         self.clients = list.clone();
 
         let removed: Vec<Window> = self
@@ -756,9 +565,28 @@ impl X11Helper {
         for window in removed {
             self.unmanage_window(window)?;
         }
+        let dependents = if membership_changed {
+            transient_dependents(&self.snapshots, None)
+        } else {
+            Vec::new()
+        };
         for window in list {
             if !self.windows.contains_key(&window) {
                 self.add_window(window)?;
+            }
+        }
+        for window in dependents {
+            if self.windows.contains_key(&window) {
+                self.reconcile(window)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn reconcile_transient_dependents(&mut self, exclude: Option<Window>) -> Result<(), String> {
+        for window in transient_dependents(&self.snapshots, exclude) {
+            if self.windows.contains_key(&window) {
+                self.reconcile(window)?;
             }
         }
         Ok(())
@@ -823,14 +651,13 @@ impl X11Helper {
         let Some(&state) = self.windows.get(&window) else {
             return Ok(());
         };
-        let Some((snapshot, geometry)) = self.snapshot(window)? else {
+        let Some(snapshot) = self.snapshot(window)? else {
             self.windows.remove(&window);
             self.clear_window_state(window);
             return Ok(());
         };
-        self.snapshots
-            .insert(window, CachedSnapshot { snapshot, geometry });
-        self.apply_snapshot(window, state, snapshot, geometry)
+        self.snapshots.insert(window, snapshot);
+        self.apply_snapshot(window, state, snapshot)
     }
 
     fn apply_snapshot(
@@ -838,32 +665,8 @@ impl X11Helper {
         window: Window,
         state: ManageState,
         snapshot: WindowSnapshot,
-        geometry: [i32; 4],
     ) -> Result<(), String> {
         let transition = logic::decide(snapshot, state);
-        let channel_enabled = self.publisher.is_enabled();
-        if channel_enabled
-            && (matches!(state, ManageState::TakenOver(_))
-                || matches!(transition, Transition::Acquire(_)))
-        {
-            let pid = self.ensure_tag_metadata(window, geometry)?;
-            if !logic::pid_satisfies_channel(channel_enabled, pid) {
-                match state {
-                    ManageState::TakenOver(original) => {
-                        self.apply_ops(window, &logic::restore_ops(original, snapshot.motif))?;
-                        self.windows.insert(window, ManageState::Unmanaged);
-                        self.clear_tag_state(window);
-                        debugln!("[decor] x11 release window=0x{window:x} (no client pid)");
-                    }
-                    ManageState::Unmanaged => {
-                        self.clear_tag_state(window);
-                        debugln!("[decor] x11 skip window=0x{window:x} (no client pid)");
-                    }
-                }
-                connector_flush(&self.conn)?;
-                return Ok(());
-            }
-        }
         match transition {
             Transition::Ignore | Transition::Keep => {}
             Transition::Acquire(original) => {
@@ -892,15 +695,10 @@ impl X11Helper {
             Transition::Release(original) => {
                 self.apply_ops(window, &logic::release_ops(original))?;
                 self.windows.insert(window, ManageState::Unmanaged);
-                self.clear_tag_state(window);
                 debugln!("[decor] x11 release window=0x{window:x}");
             }
         }
-        if matches!(self.windows.get(&window), Some(ManageState::TakenOver(_))) {
-            self.publish_tag_entry(window);
-        } else {
-            self.publisher.remove(TAG_CLIENT_ID, u64::from(window));
-        }
+        self.publish_tag_entry(window);
         connector_flush(&self.conn)?;
         Ok(())
     }
@@ -910,41 +708,22 @@ impl X11Helper {
         let Some(&state) = self.windows.get(&window) else {
             return Ok(());
         };
-        let geometry = [
-            i32::from(event.x),
-            i32::from(event.y),
-            i32::from(event.width),
-            i32::from(event.height),
-        ];
+        if matches!(state, ManageState::TakenOver(_)) {
+            return Ok(());
+        }
         let Some(cached) = self.snapshots.get_mut(&window) else {
             return self.reconcile(window);
         };
-        let old_geometry = cached.geometry;
         let new_width = u32::from(event.width);
         let new_height = u32::from(event.height);
-        let size_changed =
-            cached.snapshot.width != new_width || cached.snapshot.height != new_height;
-        cached.snapshot.width = new_width;
-        cached.snapshot.height = new_height;
-        cached.geometry = geometry;
-        let snapshot = cached.snapshot;
-        match state {
-            ManageState::TakenOver(_) => {
-                if let Some(metadata) = self.tag_meta.get_mut(&window) {
-                    metadata.geometry = geometry;
-                }
-                if self.publisher.is_enabled() && geometry_affects_tag(old_geometry, geometry) {
-                    self.publish_tag_entry(window);
-                }
-                Ok(())
-            }
-            ManageState::Unmanaged => {
-                if !size_changed {
-                    return Ok(());
-                }
-                self.apply_snapshot(window, state, snapshot, geometry)
-            }
+        let size_changed = cached.width != new_width || cached.height != new_height;
+        cached.width = new_width;
+        cached.height = new_height;
+        let snapshot = *cached;
+        if !size_changed {
+            return Ok(());
         }
+        self.apply_snapshot(window, state, snapshot)
     }
 
     fn forget_window(&mut self, window: Window) {
@@ -962,18 +741,13 @@ impl X11Helper {
                     {
                         self.sync_client_list()?;
                     }
-                } else if event.atom == self.atoms.wm_class
-                    || event.atom == self.atoms.wm_name
-                    || event.atom == self.atoms.net_wm_name
-                {
-                    if self.publisher.is_enabled() {
-                        self.refresh_tag_metadata(event.window, event.atom)?;
-                    }
+                } else if event.atom == Atom::from(AtomEnum::WM_TRANSIENT_FOR) {
+                    self.reconcile(event.window)?;
+                    self.reconcile_transient_dependents(Some(event.window))?;
                 } else if event.atom == self.atoms.motif
                     || event.atom == self.atoms.tag
                     || event.atom == self.atoms.wm_type
                     || event.atom == self.atoms.wm_state
-                    || event.atom == Atom::from(AtomEnum::WM_TRANSIENT_FOR)
                 {
                     self.reconcile(event.window)?;
                 }
@@ -1027,6 +801,7 @@ impl X11Helper {
             .iter()
             .map(|(&window, &state)| (window, state))
             .collect();
+        let mut restores: Vec<(Window, [Op; 3])> = Vec::new();
         for (window, state) in windows {
             self.clear_window_state(window);
             if let ManageState::TakenOver(original) = state {
@@ -1037,14 +812,19 @@ impl X11Helper {
                         logic::release_ops(original)
                     }
                 };
-                if let Err(error) = self.apply_ops(window, &ops) {
-                    debugln!("[decor] x11 shutdown release 0x{window:x}: {error}");
-                } else {
-                    debugln!("[decor] x11 shutdown release window=0x{window:x}");
-                }
+                restores.push((window, ops));
             }
         }
+        // Drop every tag-channel entry before applying X11 restores so older
+        // Shell versions never publish a live tag for an already-restored frame.
         self.publisher.flush();
+        for (window, ops) in restores {
+            if let Err(error) = self.apply_ops(window, &ops) {
+                debugln!("[decor] x11 shutdown release 0x{window:x}: {error}");
+            } else {
+                debugln!("[decor] x11 shutdown release window=0x{window:x}");
+            }
+        }
         if let Err(error) = self.conn.flush() {
             debugln!("[decor] x11 shutdown flush: {error}");
         }
@@ -1242,99 +1022,26 @@ mod tests {
         );
     }
 
-    #[test]
-    fn wm_class_prefers_class_and_falls_back_to_instance() {
-        let string = Atom::from(AtomEnum::STRING);
-        let reply = |value: &[u8]| property_reply(string, 8, value.to_vec());
-        assert_eq!(
-            parse_wm_class(Some(&reply(b"x11-probe\0X11Probe\0"))),
-            Some("X11Probe".into())
-        );
-        assert_eq!(
-            parse_wm_class(Some(&reply(b"\0X11Probe\0"))),
-            Some("X11Probe".into())
-        );
-        assert_eq!(
-            parse_wm_class(Some(&reply(b"x11-probe\0\0"))),
-            Some("x11-probe".into())
-        );
-        assert_eq!(
-            parse_wm_class(Some(&reply(b"x11-probe"))),
-            Some("x11-probe".into())
-        );
-        assert_eq!(parse_wm_class(Some(&reply(b"\0\0"))), None);
-        assert_eq!(
-            parse_wm_class(Some(&property_reply(
-                Atom::from(AtomEnum::ATOM),
-                8,
-                b"x\0y\0".to_vec()
-            ))),
-            None
-        );
+    fn snapshot_with_transient(transient_target: Option<Window>) -> WindowSnapshot {
+        WindowSnapshot {
+            window_type: logic::WindowType::Normal,
+            has_transient_for: transient_target.is_some(),
+            transient_target,
+            state_skip_taskbar: false,
+            motif: None,
+            tag_is_ssd: false,
+            width: logic::MIN_WIDTH,
+            height: logic::MIN_HEIGHT,
+        }
     }
 
     #[test]
-    fn title_prefers_utf8_net_wm_name_then_wm_name() {
-        let utf8_string = Atom::from(100u32);
-        let string = Atom::from(AtomEnum::STRING);
-        let latin1 = property_reply(string, 8, vec![b'c', 0xe9]);
-        assert_eq!(parse_net_wm_name(Some(&latin1), utf8_string), None);
-        assert_eq!(parse_wm_name(Some(&latin1), utf8_string), Some("cé".into()));
-
-        let utf8 = property_reply(utf8_string, 8, "héllo".as_bytes().to_vec());
-        assert_eq!(
-            parse_net_wm_name(Some(&utf8), utf8_string),
-            Some("héllo".into())
-        );
-        assert_eq!(
-            parse_wm_name(Some(&utf8), utf8_string),
-            Some("héllo".into())
-        );
-        assert_eq!(
-            parse_net_wm_name(
-                Some(&property_reply(utf8_string, 8, vec![0xff])),
-                utf8_string
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn geometry_affects_tag_only_on_size_changes() {
-        let base = [10, 20, 320, 200];
-        assert!(!geometry_affects_tag(base, base));
-        assert!(!geometry_affects_tag(base, [50, 80, 320, 200]));
-        assert!(geometry_affects_tag(base, [10, 20, 321, 200]));
-        assert!(geometry_affects_tag(base, [10, 20, 320, 201]));
-        assert!(geometry_affects_tag(base, [50, 80, 400, 250]));
-    }
-
-    #[test]
-    fn client_pid_uses_local_mask_and_filters_zero_values() {
-        let id = |client, mask, value| ClientIdValue {
-            spec: ClientIdSpec { client, mask },
-            value,
-        };
-        assert_eq!(
-            parse_client_pid(&[id(0x200000, ClientIdMask::LOCAL_CLIENT_PID, vec![4321])]),
-            Some(4321)
-        );
-        assert_eq!(
-            parse_client_pid(&[id(
-                0x200000,
-                ClientIdMask::CLIENT_XID | ClientIdMask::LOCAL_CLIENT_PID,
-                vec![0x200001, 4321]
-            )]),
-            Some(4321),
-            "values follow the ascending set bits of the requested mask"
-        );
-        assert_eq!(
-            parse_client_pid(&[id(0x200000, ClientIdMask::LOCAL_CLIENT_PID, vec![0])]),
-            None
-        );
-        assert_eq!(
-            parse_client_pid(&[id(0x200000, ClientIdMask::CLIENT_XID, vec![4321])]),
-            None
-        );
+    fn transient_dependents_include_only_snapshots_with_a_raw_target() {
+        let mut snapshots = BTreeMap::new();
+        snapshots.insert(1, snapshot_with_transient(Some(10)));
+        snapshots.insert(2, snapshot_with_transient(None));
+        snapshots.insert(3, snapshot_with_transient(Some(20)));
+        assert_eq!(transient_dependents(&snapshots, None), vec![1, 3]);
+        assert_eq!(transient_dependents(&snapshots, Some(1)), vec![3]);
     }
 }

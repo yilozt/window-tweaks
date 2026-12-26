@@ -578,6 +578,7 @@ class RoundedContentEffect extends Clutter.Effect {
         const dy = place.densityY;
         const baseLeft = place.x1 - place.shiftX / dx;
         const baseTop = place.y1 - place.shiftY / dy;
+        const actor = this.get_actor();
         const layout = contentStripLayout({
             offsetX: this._offsetX,
             offsetY: this._offsetY,
@@ -589,6 +590,8 @@ class RoundedContentEffect extends Clutter.Effect {
             densityY: dy,
             baseLeft,
             baseTop,
+            actorWidth: actor?.width ?? 0,
+            actorHeight: actor?.height ?? 0,
         });
         if (!layout)
             return null;

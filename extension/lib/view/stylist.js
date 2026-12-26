@@ -727,6 +727,7 @@ export class Stylist {
         const contrast = state.themeMode === 'hc' ? null : chromeContrast(fg);
         this.setTitlebarContrast(view, contrast);
         if (capsule) {
+            view.setTitlebarBackdrop?.({visible: false});
             // The outer bar is only a transparent flex row holding the two
             // floating pills; each pill carries its own background, radius
             // and CSS edge/shadow.
@@ -760,6 +761,30 @@ export class Stylist {
             // match the window radius the content shader clips below. A
             // headerbar's own radius (a MacTahoe theme keeps it square, for
             // instance) belongs to an inner headerbar, not to the frame.
+            // When the radius is taller than the strip, CSS clamps it to the
+            // strip height; a clipped backdrop actor keeps the full radius.
+            const stripHeight = (state.height ?? 0) +
+                (state.titlebarOverlap ?? 0);
+            const topR0 = state.radii[0];
+            const topR1 = state.radii[1];
+            const stripWidth = Number.isFinite(state.titlebarWidth)
+                ? state.titlebarWidth : 0;
+            const clamped = !state.floatingBar && !state.flatTitlebar &&
+                (Math.max(topR0, topR1) > stripHeight ||
+                    (stripWidth > 0 && topR0 + topR1 > stripWidth));
+            const moveBg = clamped && Boolean(bg) && !partition &&
+                !overlayTitlebar &&
+                typeof view.setTitlebarBackdrop === 'function';
+            if (moveBg) {
+                view.setTitlebarBackdrop({
+                    visible: true,
+                    bg,
+                    radii: [topR0, topR1],
+                    height: stripHeight,
+                });
+            } else {
+                view.setTitlebarBackdrop?.({visible: false});
+            }
             const radius = state.floatingBar
                 ? `border-radius: ${Math.round(state.height / 2)}px;`
                 : state.flatTitlebar
@@ -768,7 +793,9 @@ export class Stylist {
                         `${state.radii[1]}px 0 0;`;
             const text = `spacing: ${controlSpacing(themeStyle)}px;` +
                 padding + radius +
-                (bg ? ` background-color: ${bg};` : '') +
+                (moveBg
+                    ? ' background-color: transparent;'
+                    : (bg ? ` background-color: ${bg};` : '')) +
                 (fg ? ` color: ${fg};` : '') +
                 // St's inset offset paints one extra pixel; a negative spread
                 // keeps the theme's headerbar border at its 1 px logical width.

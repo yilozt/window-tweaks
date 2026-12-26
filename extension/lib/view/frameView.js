@@ -131,6 +131,10 @@ export class FrameView {
         this.partitionLeft = null;
         this.partitionLine = null;
         this.partitionRight = null;
+        this.titlebarBackdrop = null;
+        this._titlebarBackdropStyle = '';
+        this._titlebarBackdropHeight = 0;
+        this._titlebarBackdropClip = null;
         this.capsuleLayer = null;
         this.titlePill = null;
         this.controlsPill = null;
@@ -283,6 +287,73 @@ export class FrameView {
         }
         this.partitionBg = bg;
         return bg;
+    }
+
+    /**
+     * Full-radius titlebar background for a short strip whose CSS
+     * border-radius would clamp to the strip height. The actor is taller
+     * than the strip and clipped to it, so its rounded corner keeps the
+     * window radius while the rest stays hidden behind the content.
+     */
+    ensureTitlebarBackdrop() {
+        if (this.titlebarBackdrop || this._destroyed)
+            return this.titlebarBackdrop;
+        if (!this.actor)
+            return null;
+        const backdrop = new St.Widget({
+            style_class: 'ssd-frame-titlebar-backdrop',
+            reactive: false,
+            visible: false,
+        });
+        if (this.titlebar)
+            this.actor.insert_child_below(backdrop, this.titlebar);
+        else
+            this.actor.add_child(backdrop);
+        this.titlebarBackdrop = backdrop;
+        return backdrop;
+    }
+
+    setTitlebarBackdrop({visible = false, bg = '', radii = null,
+        height = 0} = {}) {
+        if (!visible) {
+            if (this.titlebarBackdrop)
+                this.titlebarBackdrop.visible = false;
+            return;
+        }
+        const backdrop = this.ensureTitlebarBackdrop();
+        if (!backdrop)
+            return;
+        const r0 = Math.max(0, Number(radii?.[0]) || 0);
+        const r1 = Math.max(0, Number(radii?.[1]) || 0);
+        const style = `background-color: ${bg}; ` +
+            `border-radius: ${r0}px ${r1}px 0 0;`;
+        if (this._titlebarBackdropStyle !== style) {
+            this._titlebarBackdropStyle = style;
+            backdrop.set_style(style);
+        }
+        const actorHeight = Math.max(1, Math.ceil(height),
+            Math.ceil(r0), Math.ceil(r1));
+        if (this._titlebarBackdropHeight !== actorHeight) {
+            this._titlebarBackdropHeight = actorHeight;
+            this._titlebarBackdropClip = null;
+        }
+        backdrop.visible = true;
+    }
+
+    layoutTitlebarBackdrop(width, barHeight) {
+        const backdrop = this.titlebarBackdrop;
+        if (!backdrop?.visible)
+            return;
+        const clipHeight = Math.max(1,
+            Math.min(barHeight, this._titlebarBackdropHeight));
+        const clip = this._titlebarBackdropClip;
+        if (clip && clip[0] === width && clip[1] === clipHeight)
+            return;
+        this._titlebarBackdropClip = [width, clipHeight];
+        backdrop.set_position(0, 0);
+        backdrop.set_size(Math.max(1, width),
+            Math.max(1, this._titlebarBackdropHeight));
+        backdrop.set_clip(0, 0, Math.max(1, width), clipHeight);
     }
 
     /**
@@ -537,5 +608,9 @@ export class FrameView {
         this.partitionLeft = null;
         this.partitionLine = null;
         this.partitionRight = null;
+        this.titlebarBackdrop = null;
+        this._titlebarBackdropStyle = '';
+        this._titlebarBackdropHeight = 0;
+        this._titlebarBackdropClip = null;
     }
 }

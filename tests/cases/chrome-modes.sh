@@ -238,6 +238,49 @@ check 'the compact titlebar draws three centred drag dots inside it' \
     "dots=$COMPACT_DOTS"
 call "$HOOK.CaptureStage" "$STATE/chrome-border.png"
 
+# A corner radius taller than the 16 px strip must clip both the titlebar
+# and the client against the full outer rounded window, not the strip or
+# the client rectangle.
+"${GSETTINGS[@]}" set \
+    org.gnome.shell.extensions.window-tweaks corner-radius 32
+sleep 0.6
+CORNER_RADII=$(field 'next(("|".join(str(round(float(x))) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-default"), "")')
+CORNER_TITLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+CORNER_BACKDROP=$(field 'next(("visible=%s below=%s style=%s" % (f.get("titlebar_backdrop", {}).get("visible"), f.get("titlebar_backdrop", {}).get("below_titlebar"), f.get("titlebar_backdrop", {}).get("style", ""))) for f in d.get("frames", []) if f.get("title") == "probe-default")')
+check 'a tall corner radius clips the compact strip content' \
+    "$([ "$CORNER_RADII" = '32|32|32|32' ] &&
+        printf '%s' "$CORNER_TITLE" | grep -qF 'border-radius: 32px 32px 0 0' &&
+        printf '%s' "$CORNER_TITLE" | grep -qF 'background-color: transparent;' &&
+        printf '%s' "$CORNER_BACKDROP" | grep -qF 'visible=True below=True' &&
+        echo 1 || echo 0)" \
+    "radii=${CORNER_RADII:-none} titlebar=${CORNER_TITLE:-none} backdrop=${CORNER_BACKDROP:-none}"
+call "$HOOK.CaptureStage" "$STATE/chrome-border-radius.png"
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$((BX + BW / 2))" "$((BY - 8))"
+call "$HOOK.PointerButton" 1 true
+sleep 0.1
+call "$HOOK.PointerButton" 1 false
+wait_log_since "$LOG" "$MARK" 'compact popup .* open' 2 || true
+check 'clicking the compact dots opens the window-actions popup' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'compact popup .* open' && echo 1 || echo 0)"
+call "$HOOK.Key" 65307
+wait_log_since "$LOG" "$MARK" 'compact popup .* close' 2 || true
+check 'Escape closes the compact popup' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'compact popup .* close' && echo 1 || echo 0)"
+check 'the compact titlebar keeps the desktop outside the tall corner' \
+    "$(shot_check avoid "$STATE/chrome-border-radius.png" \
+        "$((BX + 8))" "$((BY - 8))" 122 31 31 24 && echo 1 || echo 0)" \
+    "pixel=$((BX + 8)),$((BY - 8))"
+check 'the compact corner clips the client outside the tall corner' \
+    "$(shot_check avoid "$STATE/chrome-border-radius.png" \
+        "$((BX + 2))" "$((BY + 4))" 36 52 71 24 && echo 1 || echo 0)" \
+    "pixel=$((BX + 2)),$((BY + 4))"
+"${GSETTINGS[@]}" reset \
+    org.gnome.shell.extensions.window-tweaks corner-radius
+sleep 0.6
+
 call "$HOOK.PointerMove" "$((BX + BW / 2))" "$((BY + 200))"
 sleep 0.4
 BORDER_STILL=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", [])), None)')

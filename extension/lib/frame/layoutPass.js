@@ -301,6 +301,7 @@ export class FrameLayoutPass {
                 view.titlebar.set_size(width, titlebarHeight);
             }
         }
+        view.layoutTitlebarBackdrop?.(width, titlebarHeight);
         frame.mode.layoutTitlebar?.(frame.modeContext,
             {width, height, titlebarHidden});
         frame.mode.apply(frame.modeContext);
@@ -314,11 +315,23 @@ export class FrameLayoutPass {
             // theme radius is logical, so it is not multiplied by the monitor
             // scale. The shader antialiases at the actor's resource scale.
             const texelScale = frame.clientActor.get_resource_scale() || 1;
-            // The titlebar hides the top corners; clip only the bottom ones.
-            // Compact modes have no fixed titlebar above the content, so all
-            // four corners are rounded; a window on the work-area bottom keeps
-            // a square bottom edge.
-            const radii = frame.effectRadii().map(value => Math.max(0, value));
+            // Reserved modes put a titlebar strip above the client. The outer
+            // rounded window starts at that strip, so a corner radius larger
+            // than the strip extends into the client and clips it there too.
+            const reservedBar = !decision.compactMode &&
+                !decision.titlebarOverlayActive && !overlay ?
+                frame.height : 0;
+            const windowRadii = frame.effectRadii()
+                .map(value => Math.max(0, value));
+            // Without a reserved strip the window starts at the client; with
+            // one, only a radius taller than the strip reaches the client.
+            const topClip = reservedBar > 0
+                ? Math.max(windowRadii[0], windowRadii[1]) > reservedBar
+                : windowRadii[0] > 0 || windowRadii[1] > 0;
+            const radii = topClip
+                ? windowRadii
+                : [0, 0, windowRadii[2], windowRadii[3]];
+            const clipBar = reservedBar > 0 && topClip ? reservedBar : 0;
             // A zero effective radius leaves nothing for the shader to mask,
             // so disable the effect to avoid its full-window buffer. Keep it
             // attached outside the square state so the rounded-content effect
@@ -336,9 +349,9 @@ export class FrameLayoutPass {
                 actorWidth: Math.max(1, buffer.width),
                 actorHeight: Math.max(1, buffer.height),
                 offsetX: Math.round(r.x - buffer.x),
-                offsetY: Math.round(r.y - buffer.y),
+                offsetY: Math.round(r.y - clipBar - buffer.y),
                 width,
-                height,
+                height: height + clipBar,
                 radii,
                 texelScale,
             });

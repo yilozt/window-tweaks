@@ -376,18 +376,18 @@ export class Frame {
         return this._titlebar.themeScale();
     }
 
-    /** Corner radii of the client content effect, in logical px. */
+    /**
+     * Corner radii of the client content effect, in logical px. Reserved
+     * modes clip against the outer frame rect, which includes the titlebar
+     * strip, so the top radii are part of the same rounded window.
+     */
     effectRadii() {
         if (this._square)
             return [0, 0, 0, 0];
         const radii = this._appearance.radii;
         const flush = this._geometry.flushBottom();
-        if (this._geometry.titlebarOverlayActive() ||
-            this._geometry.compactMode()) {
-            return [radii[0], radii[1],
-                flush ? 0 : radii[2], flush ? 0 : radii[3]];
-        }
-        return [0, 0, flush ? 0 : radii[2], flush ? 0 : radii[3]];
+        return [radii[0], radii[1],
+            flush ? 0 : radii[2], flush ? 0 : radii[3]];
     }
 
     /**

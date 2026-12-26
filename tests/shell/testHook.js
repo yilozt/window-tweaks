@@ -1034,6 +1034,19 @@ export class TestHook {
                     frame.titlebar_children = actor.get_children().map(child =>
                         child.get_style_class_name?.() ?? '');
                 }
+                if (hasStyleClass(actor,
+                    'ssd-frame-titlebar-backdrop')) {
+                    const siblings = actor.get_parent()?.get_children?.() ?? [];
+                    const titlebar = siblings.find(child =>
+                        hasStyleClass(child, 'ssd-frame-titlebar'));
+                    frame.titlebar_backdrop = {
+                        visible: Boolean(actor.visible),
+                        style: actor.get_style() ?? '',
+                        below_titlebar: Boolean(titlebar) &&
+                            siblings.indexOf(actor) <
+                                siblings.indexOf(titlebar),
+                    };
+                }
                 if (hasStyleClass(actor, 'ssd-frame-dots')) {
                     frame.dots_visible = Boolean(actor.visible);
                     frame.dots_x = Math.round(stageX);

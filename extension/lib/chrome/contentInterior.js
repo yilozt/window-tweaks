@@ -79,10 +79,14 @@ export function contentOutsideRects(originX, originY, scaleX, scaleY,
     const bottom = Math.ceil(originY + scaleY * actorHeight);
     // Shrink the interior to integer pixel bounds so the outside cover is
     // never smaller than the real exterior.
-    const innerLeft = Math.ceil(originX + scaleX * interior.x1);
-    const innerTop = Math.ceil(originY + scaleY * interior.y1);
-    const innerRight = Math.floor(originX + scaleX * interior.x2);
-    const innerBottom = Math.floor(originY + scaleY * interior.y2);
+    const innerLeft = Math.max(left,
+        Math.ceil(originX + scaleX * interior.x1));
+    const innerTop = Math.max(top,
+        Math.ceil(originY + scaleY * interior.y1));
+    const innerRight = Math.min(right,
+        Math.floor(originX + scaleX * interior.x2));
+    const innerBottom = Math.min(bottom,
+        Math.floor(originY + scaleY * interior.y2));
     const rects = [];
     const push = (x1, y1, x2, y2) => {
         if (x2 > x1 && y2 > y1)
@@ -122,6 +126,9 @@ export function contentOutsideRects(originX, originY, scaleX, scaleY,
  * @param {number} options.densityY - actor pixels to paint-target pixels.
  * @param {number} options.baseLeft - actor-local x of paint-target pixel 0.
  * @param {number} options.baseTop - actor-local y of paint-target pixel 0.
+ * @param {number} [options.actorWidth] - actor width, clamping the window
+ *   rectangle when it starts above or left of the actor.
+ * @param {number} [options.actorHeight] - actor height for the same clamp.
  * @returns {?{strips: Array<{id: string, x1: number, y1: number,
  *   x2: number, y2: number, widthPx: number, heightPx: number}>,
  *   direct: ?{x1: number, y1: number, x2: number, y2: number}}}
@@ -137,6 +144,8 @@ export function contentStripLayout({
     densityY = 0,
     baseLeft = 0,
     baseTop = 0,
+    actorWidth = 0,
+    actorHeight = 0,
 } = {}) {
     if (!(width > 0) || !(height > 0) ||
         !(densityX > 0) || !(densityY > 0) ||
@@ -145,10 +154,18 @@ export function contentStripLayout({
         return null;
     const px = value => (value - baseLeft) * densityX;
     const py = value => (value - baseTop) * densityY;
-    const outerX0 = Math.floor(px(offsetX)) - 1;
-    const outerY0 = Math.floor(py(offsetY)) - 1;
-    const outerX1 = Math.ceil(px(offsetX + width)) + 1;
-    const outerY1 = Math.ceil(py(offsetY + height)) + 1;
+    let outerX0 = Math.floor(px(offsetX)) - 1;
+    let outerY0 = Math.floor(py(offsetY)) - 1;
+    let outerX1 = Math.ceil(px(offsetX + width)) + 1;
+    let outerY1 = Math.ceil(py(offsetY + height)) + 1;
+    if (actorWidth > 0) {
+        outerX0 = Math.max(outerX0, Math.floor(px(0)));
+        outerX1 = Math.min(outerX1, Math.ceil(px(actorWidth)));
+    }
+    if (actorHeight > 0) {
+        outerY0 = Math.max(outerY0, Math.floor(py(0)));
+        outerY1 = Math.min(outerY1, Math.ceil(py(actorHeight)));
+    }
     if (outerX1 <= outerX0 || outerY1 <= outerY0)
         return null;
 

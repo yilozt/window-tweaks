@@ -22,6 +22,7 @@ use x11rb::{
     errors::ReplyError,
     protocol::{
         Event,
+        res::{ClientIdMask, ClientIdSpec, ClientIdValue, ConnectionExt as ResConnectionExt},
         xproto::{
             Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as XprotoConnectionExt,
             EventMask, GetPropertyReply, PropMode, Window,
@@ -34,9 +35,10 @@ use x11rb::{
 use self::logic::{
     ManageState, MotifHints, NetWmWindowType, Op, OriginalMotif, Transition, WindowSnapshot,
 };
-use crate::debugln;
+use crate::{debugln, tags::TagPublisher};
 
 const PROPERTY_LONG_LENGTH: u32 = 4096;
+const TAG_CLIENT_ID: u64 = 1;
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
@@ -72,6 +74,10 @@ struct Atoms {
     wm_state: Atom,
     wm_state_modal: Atom,
     wm_state_skip_taskbar: Atom,
+    wm_class: Atom,
+    wm_name: Atom,
+    net_wm_name: Atom,
+    utf8_string: Atom,
     type_normal: Atom,
     type_dialog: Atom,
     ineligible_types: Vec<Atom>,
@@ -115,11 +121,23 @@ impl Atoms {
             wm_state: intern(conn, "_NET_WM_STATE")?,
             wm_state_modal: intern(conn, "_NET_WM_STATE_MODAL")?,
             wm_state_skip_taskbar: intern(conn, "_NET_WM_STATE_SKIP_TASKBAR")?,
+            wm_class: Atom::from(AtomEnum::WM_CLASS),
+            wm_name: Atom::from(AtomEnum::WM_NAME),
+            net_wm_name: intern(conn, "_NET_WM_NAME")?,
+            utf8_string: intern(conn, "UTF8_STRING")?,
             type_normal: intern(conn, "_NET_WM_WINDOW_TYPE_NORMAL")?,
             type_dialog: intern(conn, "_NET_WM_WINDOW_TYPE_DIALOG")?,
             ineligible_types,
         })
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TagMetadata {
+    pid: u32,
+    app_id: Option<String>,
+    title: Option<String>,
+    geometry: [i32; 4],
 }
 
 struct X11Helper {
@@ -128,6 +146,8 @@ struct X11Helper {
     atoms: Atoms,
     clients: BTreeSet<Window>,
     windows: BTreeMap<Window, ManageState>,
+    tag_meta: BTreeMap<Window, TagMetadata>,
+    publisher: TagPublisher,
 }
 
 fn connect_display() -> Result<(RustConnection, usize), String> {
@@ -217,6 +237,85 @@ fn parse_tag_is_ssd(reply: Option<&GetPropertyReply>) -> bool {
         && reply.value == logic::TAG_SSD.as_bytes()
 }
 
+fn parse_wm_class(reply: Option<&GetPropertyReply>) -> Option<String> {
+    let reply = reply?;
+    if reply.type_ != Atom::from(AtomEnum::STRING) || reply.format != 8 {
+        return None;
+    }
+    let mut parts = reply.value.split(|&byte| byte == 0);
+    let instance = parts.next().unwrap_or(&[]);
+    let class = parts.next().unwrap_or(&[]);
+    let selected = if class.is_empty() { instance } else { class };
+    if selected.is_empty() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(selected).into_owned())
+}
+
+fn parse_net_wm_name(reply: Option<&GetPropertyReply>, utf8_string: Atom) -> Option<String> {
+    let reply = reply?;
+    if reply.type_ != utf8_string || reply.format != 8 {
+        return None;
+    }
+    String::from_utf8(reply.value.clone()).ok()
+}
+
+fn parse_wm_name(reply: Option<&GetPropertyReply>, utf8_string: Atom) -> Option<String> {
+    let reply = reply?;
+    if reply.format != 8 {
+        return None;
+    }
+    if reply.type_ == utf8_string {
+        String::from_utf8(reply.value.clone()).ok()
+    } else if reply.type_ == Atom::from(AtomEnum::STRING) {
+        Some(reply.value.iter().map(|&byte| byte as char).collect())
+    } else {
+        None
+    }
+}
+
+fn parse_client_pid(ids: &[ClientIdValue]) -> Option<u32> {
+    let local_pid = u32::from(ClientIdMask::LOCAL_CLIENT_PID);
+    ids.iter().find_map(|id| {
+        let mask = u32::from(id.spec.mask);
+        if mask & local_pid == 0 {
+            return None;
+        }
+        let index = (mask & (local_pid - 1)).count_ones() as usize;
+        id.value.get(index).copied().filter(|&pid| pid != 0)
+    })
+}
+
+fn query_client_pid(conn: &RustConnection, window: Window) -> Option<u32> {
+    let spec = [ClientIdSpec {
+        client: window,
+        mask: ClientIdMask::LOCAL_CLIENT_PID,
+    }];
+    let cookie = match conn.res_query_client_ids(&spec) {
+        Ok(cookie) => cookie,
+        Err(error) => {
+            debugln!("[decor] x11 QueryClientIds 0x{window:x}: {error}");
+            return None;
+        }
+    };
+    let reply = match cookie.reply() {
+        Ok(reply) => reply,
+        Err(ReplyError::X11Error(error)) => {
+            debugln!("[decor] x11 QueryClientIds 0x{window:x}: {error:?}");
+            return None;
+        }
+        Err(ReplyError::ConnectionError(error)) => {
+            debugln!("[decor] x11 QueryClientIds 0x{window:x}: {error}");
+            return None;
+        }
+    };
+    let pid = parse_client_pid(&reply.ids);
+    if pid.is_none() {
+        debugln!("[decor] x11 QueryClientIds 0x{window:x}: no local client pid");
+    }
+    pid
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum BackupRead {
     Absent,
@@ -284,6 +383,23 @@ fn read_client_list_raw(
     Ok(list)
 }
 
+fn read_root_children_raw(conn: &RustConnection, root: Window) -> Result<Vec<Window>, String> {
+    let cookie = conn
+        .query_tree(root)
+        .map_err(|error| format!("X11 query_tree root: {error}"))?;
+    let reply = reply_or_none(cookie.reply(), "query_tree root")?;
+    Ok(reply.map(|reply| reply.children).unwrap_or_default())
+}
+
+fn read_motif_raw(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+) -> Result<Option<MotifHints>, String> {
+    let reply = get_property_raw(conn, window, atoms.motif, atoms.motif)?;
+    Ok(parse_motif(reply.as_ref(), atoms.motif))
+}
+
 fn apply_ops_raw(
     conn: &RustConnection,
     atoms: &Atoms,
@@ -349,6 +465,8 @@ impl X11Helper {
             atoms,
             clients: BTreeSet::new(),
             windows: BTreeMap::new(),
+            tag_meta: BTreeMap::new(),
+            publisher: TagPublisher::new(),
         };
         helper.sync_client_list()?;
         connector_flush(&helper.conn)?;
@@ -365,8 +483,116 @@ impl X11Helper {
     }
 
     fn read_motif(&self, window: Window) -> Result<Option<MotifHints>, String> {
-        let reply = self.get_property(window, self.atoms.motif, self.atoms.motif)?;
-        Ok(parse_motif(reply.as_ref(), self.atoms.motif))
+        read_motif_raw(&self.conn, &self.atoms, window)
+    }
+
+    fn read_wm_class(&self, window: Window) -> Result<Option<String>, String> {
+        let reply = self.get_property(window, self.atoms.wm_class, AtomEnum::STRING.into())?;
+        Ok(parse_wm_class(reply.as_ref()))
+    }
+
+    fn read_title(&self, window: Window) -> Result<Option<String>, String> {
+        let net_reply =
+            self.get_property(window, self.atoms.net_wm_name, self.atoms.utf8_string)?;
+        if let Some(title) = parse_net_wm_name(net_reply.as_ref(), self.atoms.utf8_string) {
+            return Ok(Some(title));
+        }
+        let wm_reply = self.get_property(window, self.atoms.wm_name, AtomEnum::ANY.into())?;
+        Ok(parse_wm_name(wm_reply.as_ref(), self.atoms.utf8_string))
+    }
+
+    fn ensure_tag_metadata(
+        &mut self,
+        window: Window,
+        geometry: [i32; 4],
+    ) -> Result<Option<u32>, String> {
+        if let Some(metadata) = self.tag_meta.get_mut(&window) {
+            metadata.geometry = geometry;
+            return Ok(Some(metadata.pid));
+        }
+        let Some(pid) = query_client_pid(&self.conn, window) else {
+            return Ok(None);
+        };
+        let app_id = self.read_wm_class(window)?;
+        let title = self.read_title(window)?;
+        self.tag_meta.insert(
+            window,
+            TagMetadata {
+                pid,
+                app_id,
+                title,
+                geometry,
+            },
+        );
+        Ok(Some(pid))
+    }
+
+    fn refresh_tag_metadata(&mut self, window: Window, atom: Atom) -> Result<(), String> {
+        if !self.publisher.is_enabled() {
+            return Ok(());
+        }
+        if !matches!(self.windows.get(&window), Some(ManageState::TakenOver(_))) {
+            return Ok(());
+        }
+        if !self.tag_meta.contains_key(&window) {
+            debugln!("[decor] x11 tag metadata missing window=0x{window:x}");
+            return Ok(());
+        }
+        let changed = if atom == self.atoms.wm_class {
+            let app_id = self.read_wm_class(window)?;
+            self.tag_meta.get_mut(&window).is_some_and(|metadata| {
+                if metadata.app_id == app_id {
+                    false
+                } else {
+                    metadata.app_id = app_id;
+                    true
+                }
+            })
+        } else if atom == self.atoms.net_wm_name || atom == self.atoms.wm_name {
+            let title = self.read_title(window)?;
+            self.tag_meta.get_mut(&window).is_some_and(|metadata| {
+                if metadata.title == title {
+                    false
+                } else {
+                    metadata.title = title;
+                    true
+                }
+            })
+        } else {
+            false
+        };
+        if changed {
+            self.publish_tag_entry(window);
+        }
+        Ok(())
+    }
+
+    fn publish_tag_entry(&self, window: Window) {
+        if !self.publisher.is_enabled() {
+            return;
+        }
+        if !matches!(self.windows.get(&window), Some(ManageState::TakenOver(_))) {
+            self.publisher.remove(TAG_CLIENT_ID, u64::from(window));
+            return;
+        }
+        let Some(metadata) = self.tag_meta.get(&window) else {
+            self.publisher.remove(TAG_CLIENT_ID, u64::from(window));
+            return;
+        };
+        self.publisher.set_entry(
+            TAG_CLIENT_ID,
+            u64::from(window),
+            metadata.pid,
+            metadata.app_id.as_deref(),
+            metadata.title.as_deref(),
+            Some(metadata.geometry),
+            Some(logic::TAG_SSD),
+        );
+    }
+
+    fn clear_tag_state(&mut self, window: Window) {
+        self.tag_meta.remove(&window);
+        self.publisher.remove(TAG_CLIENT_ID, u64::from(window));
     }
 
     fn read_transient(&self, window: Window) -> Result<Option<Window>, String> {
@@ -399,7 +625,7 @@ impl X11Helper {
         })
     }
 
-    fn snapshot(&self, window: Window) -> Result<Option<WindowSnapshot>, String> {
+    fn snapshot(&self, window: Window) -> Result<Option<(WindowSnapshot, [i32; 4])>, String> {
         let geometry_cookie = self
             .conn
             .get_geometry(window)
@@ -440,16 +666,25 @@ impl X11Helper {
             }
         }
         let window_type = logic::resolve_window_type(&recognized, has_transient_for, modal);
+        let geometry_rect = [
+            i32::from(geometry.x),
+            i32::from(geometry.y),
+            i32::from(geometry.width),
+            i32::from(geometry.height),
+        ];
 
-        Ok(Some(WindowSnapshot {
-            window_type,
-            has_transient_for,
-            state_skip_taskbar,
-            motif: parse_motif(motif_reply.as_ref(), self.atoms.motif),
-            tag_is_ssd: parse_tag_is_ssd(tag_reply.as_ref()),
-            width: geometry.width.into(),
-            height: geometry.height.into(),
-        }))
+        Ok(Some((
+            WindowSnapshot {
+                window_type,
+                has_transient_for,
+                state_skip_taskbar,
+                motif: parse_motif(motif_reply.as_ref(), self.atoms.motif),
+                tag_is_ssd: parse_tag_is_ssd(tag_reply.as_ref()),
+                width: geometry.width.into(),
+                height: geometry.height.into(),
+            },
+            geometry_rect,
+        )))
     }
 
     fn apply_ops(&self, window: Window, ops: &[Op]) -> Result<(), String> {
@@ -481,14 +716,10 @@ impl X11Helper {
         let Some(state) = self.windows.remove(&window) else {
             return Ok(());
         };
+        self.clear_tag_state(window);
         if let ManageState::TakenOver(original) = state {
             let current = self.read_motif(window)?;
-            let intent = if current == Some(original.forced_hints()) {
-                original
-            } else {
-                OriginalMotif { hints: current }
-            };
-            self.apply_ops(window, &logic::release_ops(intent))?;
+            self.apply_ops(window, &logic::restore_ops(original, current))?;
             debugln!("[decor] x11 release unmanaged window=0x{window:x}");
             connector_flush(&self.conn)?;
         }
@@ -527,7 +758,8 @@ impl X11Helper {
             }
         };
         if cleanup {
-            self.apply_ops(window, &logic::invalid_backup_cleanup_ops())?;
+            let current = self.read_motif(window)?;
+            self.apply_ops(window, &logic::invalid_backup_cleanup_ops(current))?;
             connector_flush(&self.conn)?;
         }
 
@@ -539,11 +771,36 @@ impl X11Helper {
         let Some(&state) = self.windows.get(&window) else {
             return Ok(());
         };
-        let Some(snapshot) = self.snapshot(window)? else {
+        let Some((snapshot, geometry)) = self.snapshot(window)? else {
             self.windows.remove(&window);
+            self.clear_tag_state(window);
             return Ok(());
         };
-        match logic::decide(snapshot, state) {
+        let transition = logic::decide(snapshot, state);
+        let channel_enabled = self.publisher.is_enabled();
+        if channel_enabled
+            && (matches!(state, ManageState::TakenOver(_))
+                || matches!(transition, Transition::Acquire(_)))
+        {
+            let pid = self.ensure_tag_metadata(window, geometry)?;
+            if !logic::pid_satisfies_channel(channel_enabled, pid) {
+                match state {
+                    ManageState::TakenOver(original) => {
+                        self.apply_ops(window, &logic::restore_ops(original, snapshot.motif))?;
+                        self.windows.insert(window, ManageState::Unmanaged);
+                        self.clear_tag_state(window);
+                        debugln!("[decor] x11 release window=0x{window:x} (no client pid)");
+                    }
+                    ManageState::Unmanaged => {
+                        self.clear_tag_state(window);
+                        debugln!("[decor] x11 skip window=0x{window:x} (no client pid)");
+                    }
+                }
+                connector_flush(&self.conn)?;
+                return Ok(());
+            }
+        }
+        match transition {
             Transition::Ignore | Transition::Keep => {}
             Transition::Acquire(original) => {
                 self.apply_ops(window, &logic::acquire_ops(original))?;
@@ -571,8 +828,14 @@ impl X11Helper {
             Transition::Release(original) => {
                 self.apply_ops(window, &logic::release_ops(original))?;
                 self.windows.insert(window, ManageState::Unmanaged);
+                self.clear_tag_state(window);
                 debugln!("[decor] x11 release window=0x{window:x}");
             }
+        }
+        if matches!(self.windows.get(&window), Some(ManageState::TakenOver(_))) {
+            self.publish_tag_entry(window);
+        } else {
+            self.publisher.remove(TAG_CLIENT_ID, u64::from(window));
         }
         connector_flush(&self.conn)?;
         Ok(())
@@ -581,6 +844,7 @@ impl X11Helper {
     fn forget_window(&mut self, window: Window) {
         self.windows.remove(&window);
         self.clients.remove(&window);
+        self.clear_tag_state(window);
     }
 
     fn handle_event(&mut self, event: Event) -> Result<(), String> {
@@ -591,6 +855,13 @@ impl X11Helper {
                         || event.atom == self.atoms.client_list_stacking
                     {
                         self.sync_client_list()?;
+                    }
+                } else if event.atom == self.atoms.wm_class
+                    || event.atom == self.atoms.wm_name
+                    || event.atom == self.atoms.net_wm_name
+                {
+                    if self.publisher.is_enabled() {
+                        self.refresh_tag_metadata(event.window, event.atom)?;
                     }
                 } else if event.atom == self.atoms.motif
                     || event.atom == self.atoms.tag
@@ -647,15 +918,29 @@ impl X11Helper {
     }
 
     fn shutdown(&mut self) {
-        for (&window, state) in &self.windows {
-            if let ManageState::TakenOver(original) = *state {
-                if let Err(error) = self.apply_ops(window, &logic::release_ops(original)) {
+        let windows: Vec<(Window, ManageState)> = self
+            .windows
+            .iter()
+            .map(|(&window, &state)| (window, state))
+            .collect();
+        for (window, state) in windows {
+            self.clear_tag_state(window);
+            if let ManageState::TakenOver(original) = state {
+                let ops = match self.read_motif(window) {
+                    Ok(current) => logic::restore_ops(original, current),
+                    Err(error) => {
+                        debugln!("[decor] x11 shutdown read motif 0x{window:x}: {error}");
+                        logic::release_ops(original)
+                    }
+                };
+                if let Err(error) = self.apply_ops(window, &ops) {
                     debugln!("[decor] x11 shutdown release 0x{window:x}: {error}");
                 } else {
                     debugln!("[decor] x11 shutdown release window=0x{window:x}");
                 }
             }
         }
+        self.publisher.flush();
         if let Err(error) = self.conn.flush() {
             debugln!("[decor] x11 shutdown flush: {error}");
         }
@@ -669,25 +954,30 @@ fn connector_flush(conn: &RustConnection) -> Result<(), String> {
 
 fn restore_window(conn: &RustConnection, atoms: &Atoms, window: Window) -> Result<(), String> {
     let backup_reply = get_property_raw(conn, window, atoms.backup, AtomEnum::ANY.into())?;
-    let ops = match parse_backup(backup_reply.as_ref()) {
-        BackupRead::Absent => return Ok(()),
+    match parse_backup(backup_reply.as_ref()) {
+        BackupRead::Absent => Ok(()),
         BackupRead::Valid(original) => {
+            let current = read_motif_raw(conn, atoms, window)?;
             debugln!("[decor] x11 restore window=0x{window:x}");
-            logic::release_ops(original)
+            let ops = logic::restore_ops(original, current);
+            apply_ops_raw(conn, atoms, window, &ops)
         }
         BackupRead::Invalid => {
+            let current = read_motif_raw(conn, atoms, window)?;
             debugln!("[decor] x11 invalid backup restore window=0x{window:x}");
-            logic::invalid_backup_cleanup_ops()
+            let ops = logic::invalid_backup_cleanup_ops(current);
+            apply_ops_raw(conn, atoms, window, &ops)
         }
-    };
-    apply_ops_raw(conn, atoms, window, &ops)
+    }
 }
 
 pub(crate) fn restore() -> Result<(), String> {
     let (conn, screen_num) = connect_display()?;
     let root = root_for_screen(&conn, screen_num)?;
     let atoms = Atoms::load(&conn)?;
-    for window in read_client_list_raw(&conn, root, &atoms)? {
+    let mut targets = read_client_list_raw(&conn, root, &atoms)?;
+    targets.extend(read_root_children_raw(&conn, root)?);
+    for window in targets {
         restore_window(&conn, &atoms, window)?;
     }
     connector_flush(&conn)?;
@@ -703,6 +993,7 @@ pub(crate) fn run() -> Result<(), String> {
     }
     let mut helper = X11Helper::new(conn, screen_num)?;
     let fd = helper.conn.stream().as_raw_fd();
+    let mut channel_broken = false;
 
     while !SHUTDOWN.load(Ordering::Relaxed) {
         while !SHUTDOWN.load(Ordering::Relaxed) {
@@ -716,6 +1007,10 @@ pub(crate) fn run() -> Result<(), String> {
             helper.handle_event(event)?;
         }
         if SHUTDOWN.load(Ordering::Relaxed) {
+            break;
+        }
+        if helper.publisher.is_broken() {
+            channel_broken = true;
             break;
         }
         connector_flush(&helper.conn)?;
@@ -744,6 +1039,9 @@ pub(crate) fn run() -> Result<(), String> {
     }
 
     helper.shutdown();
+    if channel_broken || helper.publisher.is_broken() {
+        return Err("X11 tag channel closed".into());
+    }
     Ok(())
 }
 
@@ -837,6 +1135,92 @@ mod tests {
                 words_bytes(&original.encode()),
             ))),
             BackupRead::Valid(original)
+        );
+    }
+
+    #[test]
+    fn wm_class_prefers_class_and_falls_back_to_instance() {
+        let string = Atom::from(AtomEnum::STRING);
+        let reply = |value: &[u8]| property_reply(string, 8, value.to_vec());
+        assert_eq!(
+            parse_wm_class(Some(&reply(b"x11-probe\0X11Probe\0"))),
+            Some("X11Probe".into())
+        );
+        assert_eq!(
+            parse_wm_class(Some(&reply(b"\0X11Probe\0"))),
+            Some("X11Probe".into())
+        );
+        assert_eq!(
+            parse_wm_class(Some(&reply(b"x11-probe\0\0"))),
+            Some("x11-probe".into())
+        );
+        assert_eq!(
+            parse_wm_class(Some(&reply(b"x11-probe"))),
+            Some("x11-probe".into())
+        );
+        assert_eq!(parse_wm_class(Some(&reply(b"\0\0"))), None);
+        assert_eq!(
+            parse_wm_class(Some(&property_reply(
+                Atom::from(AtomEnum::ATOM),
+                8,
+                b"x\0y\0".to_vec()
+            ))),
+            None
+        );
+    }
+
+    #[test]
+    fn title_prefers_utf8_net_wm_name_then_wm_name() {
+        let utf8_string = Atom::from(100u32);
+        let string = Atom::from(AtomEnum::STRING);
+        let latin1 = property_reply(string, 8, vec![b'c', 0xe9]);
+        assert_eq!(parse_net_wm_name(Some(&latin1), utf8_string), None);
+        assert_eq!(parse_wm_name(Some(&latin1), utf8_string), Some("cé".into()));
+
+        let utf8 = property_reply(utf8_string, 8, "héllo".as_bytes().to_vec());
+        assert_eq!(
+            parse_net_wm_name(Some(&utf8), utf8_string),
+            Some("héllo".into())
+        );
+        assert_eq!(
+            parse_wm_name(Some(&utf8), utf8_string),
+            Some("héllo".into())
+        );
+        assert_eq!(
+            parse_net_wm_name(
+                Some(&property_reply(utf8_string, 8, vec![0xff])),
+                utf8_string
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn client_pid_uses_local_mask_and_filters_zero_values() {
+        let id = |client, mask, value| ClientIdValue {
+            spec: ClientIdSpec { client, mask },
+            value,
+        };
+        assert_eq!(
+            parse_client_pid(&[id(0x200000, ClientIdMask::LOCAL_CLIENT_PID, vec![4321])]),
+            Some(4321)
+        );
+        assert_eq!(
+            parse_client_pid(&[id(
+                0x200000,
+                ClientIdMask::CLIENT_XID | ClientIdMask::LOCAL_CLIENT_PID,
+                vec![0x200001, 4321]
+            )]),
+            Some(4321),
+            "values follow the ascending set bits of the requested mask"
+        );
+        assert_eq!(
+            parse_client_pid(&[id(0x200000, ClientIdMask::LOCAL_CLIENT_PID, vec![0])]),
+            None
+        );
+        assert_eq!(
+            parse_client_pid(&[id(0x200000, ClientIdMask::CLIENT_XID, vec![4321])]),
+            None
         );
     }
 }

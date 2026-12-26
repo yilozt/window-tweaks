@@ -56,6 +56,10 @@ impl MotifHints {
         Self(words)
     }
 
+    pub(crate) fn has_forced_marker(self) -> bool {
+        self.0[0] & MWM_HINTS_FORCED_MARKER != 0
+    }
+
     fn forced_absent() -> Self {
         Self([MWM_HINTS_DECORATIONS | MWM_HINTS_FORCED_MARKER, 0, 0, 0, 0])
     }
@@ -141,10 +145,12 @@ pub(crate) fn resolve_window_type(
     }
 }
 
-/// Mutter writes `_NET_WM_STATE_SKIP_TASKBAR` on transient dialogs itself, so
-/// a resolving transient parent overrides that state for dialog types.
-/// Normal windows honor the hint, non-transient dialogs honor an explicit
-/// hint, and non-decorated window types remain skipped.
+/// Mutter writes `_NET_WM_STATE_SKIP_TASKBAR` on transient dialogs itself (and
+/// ignores application skip-taskbar hints on dialog types in
+/// `meta_window_recalc_skip_features`), so a resolving transient parent
+/// overrides that state for dialog types. Normal windows honor the hint, a
+/// parentless dialog's explicit hint is treated as client intent and stays
+/// skipped, and non-decorated window types remain skipped.
 pub(crate) fn is_skip_taskbar(
     window_type: WindowType,
     has_transient_for: bool,
@@ -152,9 +158,7 @@ pub(crate) fn is_skip_taskbar(
 ) -> bool {
     match window_type {
         WindowType::Normal => state_skip_taskbar,
-        WindowType::Dialog | WindowType::ModalDialog => {
-            state_skip_taskbar && !has_transient_for
-        }
+        WindowType::Dialog | WindowType::ModalDialog => state_skip_taskbar && !has_transient_for,
         WindowType::Other => true,
     }
 }
@@ -312,8 +316,39 @@ pub(crate) fn release_ops(original: OriginalMotif) -> [Op; 3] {
     [Op::DeleteTag, restore, Op::DeleteBackup]
 }
 
-pub(crate) fn invalid_backup_cleanup_ops() -> [Op; 3] {
-    [Op::DeleteTag, Op::DeleteMotif, Op::DeleteBackup]
+/// Restores a backed-up window without overwriting a client-authored Motif
+/// value written while the helper was not managing it. Only helper-forced
+/// hints (marked with `MWM_HINTS_FORCED_MARKER`) restore the backup; any
+/// unmarked value is the client's current intent.
+pub(crate) fn restore_ops(original: OriginalMotif, current: Option<MotifHints>) -> [Op; 3] {
+    let helper_forced =
+        current.is_some_and(|hints| hints == original.forced_hints() || hints.has_forced_marker());
+    let intent = if helper_forced {
+        original
+    } else {
+        OriginalMotif { hints: current }
+    };
+    release_ops(intent)
+}
+
+/// Cleans up a malformed backup. The tag and backup always go; the Motif
+/// hints are only deleted when they still carry the helper's forced marker,
+/// otherwise a client-authored value is preserved.
+pub(crate) fn invalid_backup_cleanup_ops(current: Option<MotifHints>) -> Vec<Op> {
+    let mut ops = Vec::with_capacity(3);
+    ops.push(Op::DeleteTag);
+    if current.is_some_and(MotifHints::has_forced_marker) {
+        ops.push(Op::DeleteMotif);
+    }
+    ops.push(Op::DeleteBackup);
+    ops
+}
+
+/// The fallback tag channel matches X11 windows by the X-Resource client PID;
+/// without a channel no PID is required. A missing or zero PID means the
+/// helper must leave an unmanaged window alone and release a taken-over one.
+pub(crate) fn pid_satisfies_channel(publisher_enabled: bool, pid: Option<u32>) -> bool {
+    !publisher_enabled || pid.is_some_and(|pid| pid != 0)
 }
 
 #[cfg(test)]
@@ -459,15 +494,17 @@ mod tests {
     }
 
     #[test]
-    fn skip_taskbar_uses_explicit_hint_for_dialogs_and_normal() {
+    fn skip_taskbar_honors_explicit_hints_except_resolving_transient_dialogs() {
         assert!(is_skip_taskbar(WindowType::Normal, false, true));
         assert!(!is_skip_taskbar(WindowType::Normal, true, false));
         assert!(!is_skip_taskbar(WindowType::Dialog, true, false));
         assert!(!is_skip_taskbar(WindowType::ModalDialog, true, false));
-        // Mutter marks transient dialogs skip-taskbar; the resolving parent
-        // still makes them eligible.
+        // Mutter marks transient dialogs skip-taskbar itself; the resolving
+        // parent still makes them eligible.
         assert!(!is_skip_taskbar(WindowType::Dialog, true, true));
         assert!(!is_skip_taskbar(WindowType::ModalDialog, true, true));
+        // A parentless dialog's skip hint is client intent under the documented
+        // contract (Mutter ignores application skip hints on dialog types).
         assert!(is_skip_taskbar(WindowType::Dialog, false, true));
         assert!(is_skip_taskbar(WindowType::ModalDialog, false, true));
         assert!(is_skip_taskbar(WindowType::Other, false, false));
@@ -589,10 +626,27 @@ mod tests {
             })
         );
 
+        let mut transient_skip_modal = window_snapshot(WindowType::ModalDialog);
+        transient_skip_modal.has_transient_for = true;
+        transient_skip_modal.state_skip_taskbar = true;
+        assert_eq!(
+            decide(transient_skip_modal, ManageState::Unmanaged),
+            Transition::Acquire(OriginalMotif {
+                hints: Some(decorated_hints())
+            })
+        );
+
         let mut skipped_dialog = window_snapshot(WindowType::Dialog);
         skipped_dialog.state_skip_taskbar = true;
         assert_eq!(
             decide(skipped_dialog, ManageState::Unmanaged),
+            Transition::Ignore
+        );
+
+        let mut skipped_modal = window_snapshot(WindowType::ModalDialog);
+        skipped_modal.state_skip_taskbar = true;
+        assert_eq!(
+            decide(skipped_modal, ManageState::Unmanaged),
             Transition::Ignore
         );
 
@@ -752,10 +806,72 @@ mod tests {
     }
 
     #[test]
-    fn invalid_backup_cleanup_restores_safe_default_in_order() {
+    fn invalid_backup_cleanup_only_deletes_forced_marker_hints() {
+        let forced = OriginalMotif::absent().forced_hints();
+        let unmarked = decorated_hints();
         assert_eq!(
-            invalid_backup_cleanup_ops(),
-            [Op::DeleteTag, Op::DeleteMotif, Op::DeleteBackup]
+            invalid_backup_cleanup_ops(Some(forced)),
+            vec![Op::DeleteTag, Op::DeleteMotif, Op::DeleteBackup]
+        );
+        assert_eq!(
+            invalid_backup_cleanup_ops(Some(unmarked)),
+            vec![Op::DeleteTag, Op::DeleteBackup]
+        );
+        assert_eq!(
+            invalid_backup_cleanup_ops(None),
+            vec![Op::DeleteTag, Op::DeleteBackup]
+        );
+    }
+
+    #[test]
+    fn tag_channel_requires_a_nonzero_client_pid() {
+        assert!(pid_satisfies_channel(false, None));
+        assert!(pid_satisfies_channel(false, Some(0)));
+        assert!(pid_satisfies_channel(false, Some(42)));
+        assert!(!pid_satisfies_channel(true, None));
+        assert!(!pid_satisfies_channel(true, Some(0)));
+        assert!(pid_satisfies_channel(true, Some(42)));
+    }
+
+    #[test]
+    fn restore_preserves_client_intent_unless_hints_are_helper_forced() {
+        let original = OriginalMotif {
+            hints: Some(decorated_hints()),
+        };
+        let forced = original.forced_hints();
+        assert_eq!(restore_ops(original, Some(forced)), release_ops(original));
+        assert_eq!(
+            restore_ops(original, Some(OriginalMotif::absent().forced_hints())),
+            release_ops(original),
+            "any helper marker means the helper forced the current value"
+        );
+
+        let client_change = MotifHints([1, 0b1, 0b111, 0, 0]);
+        assert_eq!(
+            restore_ops(original, Some(client_change)),
+            release_ops(OriginalMotif {
+                hints: Some(client_change)
+            })
+        );
+        assert_eq!(
+            restore_ops(original, None),
+            release_ops(OriginalMotif::absent())
+        );
+
+        let absent_original = OriginalMotif::absent();
+        assert_eq!(
+            restore_ops(absent_original, Some(absent_original.forced_hints())),
+            release_ops(absent_original)
+        );
+        assert_eq!(
+            restore_ops(absent_original, Some(client_change)),
+            release_ops(OriginalMotif {
+                hints: Some(client_change)
+            })
+        );
+        assert_eq!(
+            restore_ops(absent_original, None),
+            release_ops(absent_original)
         );
     }
 

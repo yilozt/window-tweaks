@@ -20,3 +20,4 @@ version = "0.2.13"
 [dependencies.x11rb]
 version = "0.13"
 default-features = false
+features = ["res"]

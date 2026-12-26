@@ -17,12 +17,14 @@ use std::{
     env,
     fs::File,
     io::Write,
-    os::fd::FromRawFd,
+    os::fd::{AsRawFd, FromRawFd},
     sync::{
         Arc, Mutex,
-        mpsc::{self, Receiver, SyncSender},
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     },
     thread,
+    time::Duration,
 };
 
 use crate::debugln;
@@ -52,6 +54,8 @@ struct Inner {
 pub(crate) struct TagPublisher {
     inner: Arc<Mutex<Inner>>,
     notify: Option<SyncSender<()>>,
+    waiters: Arc<Mutex<Vec<SyncSender<()>>>>,
+    broken: Arc<AtomicBool>,
     enabled: bool,
 }
 
@@ -71,6 +75,8 @@ impl TagPublisher {
         Self {
             inner: Arc::new(Mutex::new(Inner::default())),
             notify: None,
+            waiters: Arc::new(Mutex::new(Vec::new())),
+            broken: Arc::new(AtomicBool::new(false)),
             enabled: false,
         }
     }
@@ -81,11 +87,39 @@ impl TagPublisher {
             return publisher;
         };
         let inner = publisher.inner.clone();
-        if let Some(notify) = spawn_writer(fd, std::process::id(), inner) {
+        let waiters = publisher.waiters.clone();
+        let broken = publisher.broken.clone();
+        if let Some(notify) = spawn_writer(fd, std::process::id(), inner, waiters, broken) {
             publisher.notify = Some(notify);
             publisher.enabled = true;
+        } else {
+            publisher.broken.store(true, Ordering::Release);
         }
         publisher
+    }
+
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub(crate) fn is_broken(&self) -> bool {
+        self.broken.load(Ordering::Acquire)
+    }
+
+    /// Waits briefly for queued frames to be written. Used only for graceful
+    /// shutdown so removals reach the extension before the process exits; a
+    /// blocked or closed channel must never stall the caller indefinitely.
+    pub(crate) fn flush(&self) {
+        if !self.enabled || self.is_broken() {
+            return;
+        }
+        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+        self.waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(ack_tx);
+        self.notify();
+        let _ = ack_rx.recv_timeout(std::time::Duration::from_millis(200));
     }
 
     pub(crate) fn client_guard(&self, client: u64) -> ClientGuard {
@@ -182,14 +216,20 @@ impl Drop for ClientGuard {
     }
 }
 
-fn spawn_writer(fd: i32, proxy_pid: u32, inner: Arc<Mutex<Inner>>) -> Option<SyncSender<()>> {
+fn spawn_writer(
+    fd: i32,
+    proxy_pid: u32,
+    inner: Arc<Mutex<Inner>>,
+    waiters: Arc<Mutex<Vec<SyncSender<()>>>>,
+    broken: Arc<AtomicBool>,
+) -> Option<SyncSender<()>> {
     let (tx, rx) = mpsc::sync_channel::<()>(1);
     // The supervisor transfers ownership of the connected socket to this
     // process; the writer thread closes it when the channel breaks.
     let file = unsafe { File::from_raw_fd(fd) };
     let spawned = thread::Builder::new()
         .name("tag-writer".into())
-        .spawn(move || writer_loop(file, proxy_pid, inner, rx));
+        .spawn(move || writer_loop(file, proxy_pid, inner, waiters, broken, rx));
     match spawned {
         Ok(_) => Some(tx),
         Err(error) => {
@@ -199,10 +239,58 @@ fn spawn_writer(fd: i32, proxy_pid: u32, inner: Arc<Mutex<Inner>>) -> Option<Syn
     }
 }
 
-fn writer_loop(mut file: File, proxy_pid: u32, inner: Arc<Mutex<Inner>>, rx: Receiver<()>) {
+fn take_waiters(waiters: &Mutex<Vec<SyncSender<()>>>) -> Vec<SyncSender<()>> {
+    waiters
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain(..)
+        .collect()
+}
+
+fn acknowledge_waiters(pending: Vec<SyncSender<()>>) {
+    for waiter in pending {
+        let _ = waiter.send(());
+    }
+}
+
+fn socket_closed(file: &File) -> bool {
+    let mut pollfd = uapi::c::pollfd {
+        fd: file.as_raw_fd(),
+        events: 0,
+        revents: 0,
+    };
+    match uapi::poll(std::slice::from_mut(&mut pollfd), 0) {
+        Ok(_) => pollfd.revents & (uapi::c::POLLHUP | uapi::c::POLLERR | uapi::c::POLLNVAL) != 0,
+        Err(error) => error != uapi::Errno(uapi::c::EINTR),
+    }
+}
+
+fn writer_loop(
+    mut file: File,
+    proxy_pid: u32,
+    inner: Arc<Mutex<Inner>>,
+    waiters: Arc<Mutex<Vec<SyncSender<()>>>>,
+    broken: Arc<AtomicBool>,
+    rx: Receiver<()>,
+) {
     let mut last: Option<BTreeMap<(u64, u64), Entry>> = None;
-    while rx.recv().is_ok() {
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) => {
+                if socket_closed(&file) {
+                    broken.store(true, Ordering::Release);
+                    break;
+                }
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
         while rx.try_recv().is_ok() {}
+        // Only waiters registered before this snapshot are acknowledged after
+        // the frame is written; a flush arriving during the write is handled
+        // by the next notification iteration.
+        let pending_waiters = take_waiters(&waiters);
         let current = inner
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -211,10 +299,11 @@ fn writer_loop(mut file: File, proxy_pid: u32, inner: Arc<Mutex<Inner>>, rx: Rec
         let frame = match &last {
             None => {
                 if current.is_empty() {
+                    acknowledge_waiters(pending_waiters);
                     continue;
                 }
                 let entries: Vec<Entry> = current.values().cloned().collect();
-                serialize_frame(proxy_pid, true, &entries, &[])
+                Some(serialize_frame(proxy_pid, true, &entries, &[]))
             }
             Some(previous) => {
                 let removed: Vec<(u64, u64)> = previous
@@ -228,17 +317,22 @@ fn writer_loop(mut file: File, proxy_pid: u32, inner: Arc<Mutex<Inner>>, rx: Rec
                     .map(|(_, entry)| entry.clone())
                     .collect();
                 if changed.is_empty() && removed.is_empty() {
+                    acknowledge_waiters(pending_waiters);
                     continue;
                 }
-                serialize_frame(proxy_pid, false, &changed, &removed)
+                Some(serialize_frame(proxy_pid, false, &changed, &removed))
             }
         };
-        if file.write_all(frame.as_bytes()).is_err() {
-            // The extension went away or the socket was closed: stop the
-            // writer without disturbing any client connection.
+        if let Some(frame) = frame
+            && file.write_all(frame.as_bytes()).is_err()
+        {
+            // The extension went away or the socket was closed: record the
+            // failure so channel users can restore and exit.
+            broken.store(true, Ordering::Release);
             break;
         }
         last = Some(current);
+        acknowledge_waiters(pending_waiters);
     }
 }
 
@@ -392,6 +486,49 @@ mod tests {
         assert!(second.contains("\"removed\":[[2,3]]"));
         drop(publisher);
         assert!(lines.next().is_none());
+    }
+
+    #[test]
+    fn flush_waits_for_pending_entry_and_removal_frames() {
+        let (reader, writer) = UnixStream::pair().unwrap();
+        reader
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let publisher = TagPublisher::from_fd(Some(writer.into_raw_fd()));
+        let mut lines = BufReader::new(reader).lines();
+        publisher.set_entry(
+            2,
+            3,
+            42,
+            Some("org.example.App"),
+            Some("Example"),
+            Some([0, 0, 100, 100]),
+            Some("ssd-frame:ssd"),
+        );
+        publisher.flush();
+        let first = lines.next().unwrap().unwrap();
+        assert!(first.contains("\"full\":true"));
+        assert!(first.contains("\"pid\":42"));
+        publisher.remove(2, 3);
+        publisher.flush();
+        let second = lines.next().unwrap().unwrap();
+        assert!(second.contains("\"removed\":[[2,3]]"));
+        drop(publisher);
+        assert!(lines.next().is_none());
+    }
+
+    #[test]
+    fn writer_marks_publisher_broken_when_socket_closes() {
+        assert!(!TagPublisher::disabled().is_broken());
+        let (reader, writer) = UnixStream::pair().unwrap();
+        let publisher = TagPublisher::from_fd(Some(writer.into_raw_fd()));
+        assert!(!publisher.is_broken());
+        drop(reader);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !publisher.is_broken() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(publisher.is_broken());
     }
 
     #[test]

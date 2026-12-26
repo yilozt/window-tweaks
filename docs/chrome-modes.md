@@ -105,7 +105,8 @@ The `app-rules` setting is a JSON list matched against `wm_class`, instance and
 application ids. Each entry can:
 
 - override the chrome mode for one application;
-- use `full` to follow the global mode or `none` to drop chrome entirely;
+- use `full` to follow the global mode or `none` to drop all Shell chrome for
+  that application, also suppressing CSD rounding and the CSD theme shadow;
 - set `colors: false` to keep the theme titlebar colours when colour sampling
   is enabled globally.
 

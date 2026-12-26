@@ -125,6 +125,8 @@ with the reason.
 | `track_pid PID [MODE]` | Register an already-running external pid (`proc` default or `group`) for cleanup. |
 | `stop_spawned PID` | Stop one registered child/group and forget it. |
 | `cleanup_spawned` | Stop every registered child; called by the fixture EXIT/INT/TERM/HUP trap. |
+| `x11_helper_pids` | Print one pid per line for live X11 decoration helper processes owned by the current private Shell runtime (narrowed by `SSD_FRAME_TEST_ID` when set); disabled or restarted helpers and one-shot `--x11-restore` are excluded. |
+| `x11_helper_pid` | Print the first pid from `x11_helper_pids`, if any. |
 | `proxy_pid [DISPLAY]` | Print the pid of the proxy listening on DISPLAY in `$XDG_RUNTIME_DIR`, if any. |
 
 Use named variables (`PHOTO_PROXY_PID`, `CSD_W2W_PID`, ...) or the returned
@@ -134,8 +136,8 @@ hand-roll a second `stop_all` list.
 ## Private Shell fixture (`tests/lib/shell-fixture.sh`)
 
 `fixture_init PREFIX` initializes paths (`HERE`, `ROOT`, `RUN_SHELL`,
-`PROBE`, `CLIENT`, `EXT_UUID`, `HOOK`, `HOOK_PATH`), shell-version constants
-(`SHELL_MAJOR`, `HAS_EXTERNAL_CONSTRAINT`, `ADW_DEFAULT_RADIUS`,
+`PROBE`, `CLIENT`, `X11_PROBE`, `EXT_UUID`, `HOOK`, `HOOK_PATH`), shell-version
+constants (`SHELL_MAJOR`, `HAS_EXTERNAL_CONSTRAINT`, `ADW_DEFAULT_RADIUS`,
 `ADW_DEFAULT_LAYERS`, `ADW_SHADE_PATTERN`, `CSD_SHADOW_LAYERS`), captures the
 caller's display environment into `BASE_ENV`, selects the state dir and
 installs the cleanup trap. `SSD_FRAME_TEST_NAME` / `SSD_FRAME_TEST_SIZE` are
@@ -148,6 +150,9 @@ honored.
   globals.
 - `fixture_build` builds (or validates `SSD_DECORATION_BIN` for) the proxy and
   validates the GJS GTK test client.
+- `fixture_build_x11_probe` builds `target/probe/x11-probe` through
+  `tests/build-x11-probe.sh` or validates an executable
+  `SSD_FRAME_TEST_X11_PROBE`; required by the `xwayland` case.
 - `fixture_write_theme` writes the shared `gtk-4.0/{gtk,palette}.css` fixture
   and copies libadwaita to `$STATE/libadwaita.css` (`ADW_CSS`).
 - `fixture_start_shell` starts one registered private shell. Options:
@@ -212,7 +217,8 @@ Hook methods (as declared in `tests/shell/testHook.js`):
 - compositor: `Warmup`, `SwitchWorkspace`, `SetOverview`, `SetLocked`,
   `SetTextDirection`
 - capture/probes: `CaptureStage`, `CaptureWindow`, `StartFrameProbe`,
-  `StopFrameProbe`, `StartAlignmentProbe`, `StopAlignmentProbe`
+  `StopFrameProbe`, `StartAlignmentProbe`, `StopAlignmentProbe`,
+  `StartFrameIdentityProbe`, `StopFrameIdentityProbe`
 - process launch: `Spawn COMMAND`
 
 Common query examples:
@@ -250,6 +256,7 @@ Environment variables used by the tests:
 | `SSD_FRAME_TEST_STATE` | Override the state directory. |
 | `SSD_DECORATION_BIN` | Use an existing proxy binary instead of building/copying. |
 | `SSD_FRAME_TEST_CLIENT` | Use an existing test client executable (default: `tests/clients/test-client.gjs`). |
+| `SSD_FRAME_TEST_X11_PROBE` | Use an existing X11 probe executable instead of building `target/probe/x11-probe` (`tests/build-x11-probe.sh`). |
 | `CARGO`, `CC` | Build tool overrides. |
 | `TMPDIR` | Parent directory for default state/artifact directories. |
 | `SSD_FRAME_TEST_HOOK=1` | Enable the test hook extension. |

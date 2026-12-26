@@ -177,7 +177,9 @@ overrides the radius for these windows and follows `corner-radius` when reset,
 and `csd-theme-shadow` controls whether the theme shadow and outline replace
 the window's own shadow. Maximized, tiled, quarter-tiled and fullscreen windows
 remain square. On GNOME Shell 46–51, a window that leaves SSD framing for CSD
-at runtime is picked up by the CSD rounder again.
+at runtime is picked up by the CSD rounder again. An app rule with
+`chrome: none` suppresses CSD rounding and the theme shadow for that
+application.
 
 ## Accent and high contrast
 

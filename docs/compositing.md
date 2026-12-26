@@ -86,7 +86,7 @@ actor and title label, no full actor tree, effect or geometry. When the mode
 turns on, the frame builds the transparent hover titlebar, controls and resize
 handles on demand while the CSD rounding shader keeps the corners and theme
 shadow. The dormant frame is destroyed when the window closes, gets an SSD
-frame, or gets a rule that drops chrome.
+frame, or gets a `chrome: none` app rule.
 
 ## Fullscreen and scanout
 

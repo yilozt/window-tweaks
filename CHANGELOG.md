@@ -45,6 +45,8 @@
 - Takes over transient X11 dialogs while `x11-decorations` is enabled and a
   live helper is available so they get the same Shell frame as other decorated
   windows.
+- Extends `chrome: none` app rules to CSD windows: the rule suppresses CSD
+  rounding and the theme shadow in addition to the Shell frame.
 
 ## Version 5
 

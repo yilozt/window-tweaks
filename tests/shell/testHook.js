@@ -445,6 +445,7 @@ function chromeInfo(chrome) {
         outline_width: state?.outlineWidth ?? 0,
         outline_color: [...outline],
         outline_css: outlineCss,
+        corner_style: state?.cornerStyle ?? 'round',
         radii: [...radii],
         pads: chrome.pads ? {...chrome.pads} : null,
         frame: chrome.frameRect ? {...chrome.frameRect} : null,
@@ -736,6 +737,7 @@ export class TestHook {
                         return null;
                     return {
                         enabled: Boolean(effect.enabled),
+                        corner_style: effect._cornerStyle ?? 'round',
                         buffers: effect._buffers?.length ?? 0,
                         strips: (effect._buffers ?? []).reduce(
                             (count, buffer) =>

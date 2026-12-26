@@ -26,6 +26,15 @@
       <summary>Window corner radius</summary>
       <description>Overrides the theme and ~/.config/gtk-4.0/gtk.css corner radius when explicitly set; when unset the theme radius is followed.</description>
     </key>
+    <key name="corner-shape" type="s">
+      <default>'round'</default>
+      <choices>
+        <choice value="round"/>
+        <choice value="squircle"/>
+      </choices>
+      <summary>Window corner shape</summary>
+      <description>Shape of the window corners. Round uses circular arcs like the theme; squircle uses a superellipse similar to Apple's continuous corners.</description>
+    </key>
     <key name="show-icon" type="b">
       <default>true</default>
       <summary>Show the window icon</summary>

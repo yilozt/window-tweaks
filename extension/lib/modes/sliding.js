@@ -245,6 +245,7 @@ export class SlidingMode extends ChromeMode {
         const texelScale = view.clientActor?.get_resource_scale?.() || 1;
         const width = Math.max(1, Math.round(view.actor.width ?? 1));
         const height = Math.max(1, Math.round(view.actor.height ?? 1));
+        this._slideClip.setCornerStyle?.(ctx.cornerStyle);
         this._slideClip.updateWindow(width, height, 0, 0, width, height,
             radii, texelScale);
         this._slideClip.enabled = true;

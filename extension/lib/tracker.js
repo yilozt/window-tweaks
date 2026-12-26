@@ -17,6 +17,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {normalizeCornerStyle} from './core/cornerStyle.js';
 import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
     from './core/defaults.js';
 import {TAG_SSD} from './core/tags.js';
@@ -104,6 +105,7 @@ export class FrameTracker {
             height: DEFAULT_TITLEBAR_HEIGHT,
             radius: DEFAULT_CORNER_RADIUS,
             radiusOverride: false,
+            cornerStyle: 'round',
             showIcon: true,
             showTitle: true,
             autoColors: false,
@@ -163,6 +165,7 @@ export class FrameTracker {
             height: this._context.effectiveHeight(),
             radius: this._context.effectiveRadius(),
             radiusOverride: this._context.hasRadiusOverride(),
+            cornerStyle: this._context.effectiveCornerStyle(),
             chromeMode: 'hover-transparent',
             csdChrome: true,
             autoColors: false,
@@ -207,6 +210,8 @@ export class FrameTracker {
             height: this._context.effectiveHeight(),
             radius: this._context.effectiveRadius(),
             radiusOverride: this._context.hasRadiusOverride(),
+            cornerStyle: normalizeCornerStyle(
+                this._settings.get_string('corner-shape')),
             showIcon: this._settings.get_boolean('show-icon'),
             showTitle: this._settings.get_boolean('show-title'),
             autoColors: this._settings.get_boolean('auto-colors'),
@@ -279,6 +284,7 @@ export class FrameTracker {
                 height: this._config.height,
                 radius: this._config.radius,
                 radiusOverride: this._config.radiusOverride,
+                cornerStyle: this._config.cornerStyle,
                 showIcon: this._config.showIcon,
                 showTitle: this._config.showTitle,
                 autoColors: false,
@@ -344,6 +350,7 @@ export class FrameTracker {
             () => this._onX11DecorationsStateChanged());
         this._config.radius = this._context.effectiveRadius();
         this._config.radiusOverride = this._context.hasRadiusOverride();
+        this._config.cornerStyle = this._context.effectiveCornerStyle();
         this._context.setConfig(this._config);
 
         const monitorManager = global.backend.get_monitor_manager();
@@ -721,6 +728,7 @@ export class FrameTracker {
             height: this._context.effectiveHeight(),
             radius: this._context.effectiveRadius(),
             radiusOverride: this._context.hasRadiusOverride(),
+            cornerStyle: this._context.effectiveCornerStyle(),
             chromeMode: this._chromeModeFor(win),
             autoColors: this._config.autoColors && rule?.colors !== false,
             systemStyle: theme?.systemStyle ?? null,

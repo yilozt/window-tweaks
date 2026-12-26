@@ -75,9 +75,11 @@ export class FrameConfiguration {
         const frame = this._frame;
         if (frame.destroyed)
             return;
-        const {height, radius, radiusOverride, showIcon, showTitle} = settings;
+        const {height, radius, radiusOverride, cornerStyle, showIcon,
+            showTitle} = settings;
         const styleDirty = frame.appearance.applyStyleUpdateInputs({
             systemStyle, baseStyle, userStyle, radius, radiusOverride,
+            cornerStyle,
         });
         const barContentChanged =
             this.updateBarContentSettings({showIcon, showTitle});
@@ -89,8 +91,8 @@ export class FrameConfiguration {
             frame.requestLayout();
     }
 
-    setSettings({height, radius, radiusOverride, showIcon, showTitle,
-        chromeMode, autoColors}) {
+    setSettings({height, radius, radiusOverride, cornerStyle, showIcon,
+        showTitle, chromeMode, autoColors}) {
         const frame = this._frame;
         if (frame.destroyed)
             return;
@@ -103,11 +105,17 @@ export class FrameConfiguration {
         const currentOverride = appearance.radiusOverride;
         const nextOverride = radiusOverride === undefined
             ? currentOverride : Boolean(radiusOverride);
+        let appearanceDirty = false;
         if ((radius !== undefined && radius !== currentRadius) ||
             nextOverride !== currentOverride) {
             appearance.setRadiusSettings(radius ?? currentRadius, nextOverride);
-            appearance.applyUserStyle(appearance.userStyle);
+            appearanceDirty = true;
         }
+        if (cornerStyle !== undefined &&
+            appearance.setCornerStyle(cornerStyle))
+            appearanceDirty = true;
+        if (appearanceDirty)
+            appearance.applyUserStyle(appearance.userStyle);
         const barContentChanged =
             this.updateBarContentSettings({showIcon, showTitle});
         if (this.syncBarContentChange(barContentChanged))

@@ -18,6 +18,7 @@ import Graphene from 'gi://Graphene';
 import Mtk from 'gi://Mtk';
 
 import {getCoglContext} from '../compat/shell.js';
+import {normalizeCornerStyle} from '../core/cornerStyle.js';
 import {debugLog} from '../infra/log.js';
 
 import {
@@ -70,9 +71,10 @@ function sameLayoutPlace(a, b) {
 
 export const RoundedContentEffect = GObject.registerClass(
 class RoundedContentEffect extends Clutter.Effect {
-    constructor() {
+    constructor(cornerStyle = 'round') {
         super();
-        this._snippet = newContentSnippet();
+        this._cornerStyle = normalizeCornerStyle(cornerStyle);
+        this._snippet = newContentSnippet(this._cornerStyle);
         this._uniforms = new Map();
         this._windowSet = false;
         this._actorWidth = 0;
@@ -108,6 +110,21 @@ class RoundedContentEffect extends Clutter.Effect {
         this._highDamageAt = 0;
         // Geometry updates suppress the full-window route until a resize settles.
         this._geometryChanged = 0;
+    }
+
+    /**
+     * Switch the mask corner shape. Cached strip buffers contain pixels
+     * masked with the old shader, so drop them before the next paint.
+     */
+    setCornerStyle(cornerStyle) {
+        const style = normalizeCornerStyle(cornerStyle);
+        if (style === this._cornerStyle)
+            return false;
+        this._cornerStyle = style;
+        this._snippet = newContentSnippet(style);
+        this._release();
+        this.queue_repaint();
+        return true;
     }
 
     /**

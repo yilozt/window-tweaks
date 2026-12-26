@@ -726,6 +726,10 @@ export class Stylist {
         // keep the CSS palette there.
         const contrast = state.themeMode === 'hc' ? null : chromeContrast(fg);
         this.setTitlebarContrast(view, contrast);
+        // The squircle mask effect clips the titlebar background in layout,
+        // so its CSS background cannot keep a circular radius underneath.
+        const squircleClip = state.cornerStyle === 'squircle' &&
+            !state.floatingBar && !state.flatTitlebar && !overlayTitlebar;
         if (capsule) {
             view.setTitlebarBackdrop?.({visible: false});
             // The outer bar is only a transparent flex row holding the two
@@ -781,13 +785,14 @@ export class Stylist {
                     bg,
                     radii: [topR0, topR1],
                     height: stripHeight,
+                    flatCorners: squircleClip,
                 });
             } else {
                 view.setTitlebarBackdrop?.({visible: false});
             }
             const radius = state.floatingBar
                 ? `border-radius: ${Math.round(state.height / 2)}px;`
-                : state.flatTitlebar
+                : state.flatTitlebar || squircleClip
                     ? 'border-radius: 0;'
                     : `border-radius: ${state.radii[0]}px ` +
                         `${state.radii[1]}px 0 0;`;
@@ -1012,6 +1017,7 @@ export class Stylist {
             const layers = this._parseShadow(sampledShadow ?? shadowText);
             chromeState = {
                 active: true,
+                cornerStyle: state.cornerStyle,
                 radii: [
                     radii[0] + compactBorder, radii[1] + compactBorder,
                     radii[2] + compactBorder, radii[3] + compactBorder,
@@ -1025,6 +1031,7 @@ export class Stylist {
         } else if (state.overlay) {
             chromeState = {
                 active: false,
+                cornerStyle: state.cornerStyle,
                 radii,
                 outlineColor: [0, 0, 0, 0],
                 outlineCss: '',
@@ -1047,6 +1054,7 @@ export class Stylist {
                 : outlineWidth;
             chromeState = {
                 active: Boolean(parsed || layers.length),
+                cornerStyle: state.cornerStyle,
                 radii,
                 outlineColor: shader,
                 outlineCss: borderColor ?? '',

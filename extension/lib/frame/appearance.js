@@ -7,6 +7,7 @@
 
 import St from 'gi://St';
 
+import {normalizeCornerStyle} from '../core/cornerStyle.js';
 import {debugLog} from '../infra/log.js';
 import {mergeChromeStyles} from '../style/userStyle.js';
 import {Stylist} from '../view/stylist.js';
@@ -17,6 +18,7 @@ export class FrameAppearance {
         isDialog = false,
         settingsRadius = 0,
         radiusOverride = false,
+        cornerStyle = 'round',
         baseStyle = null,
         systemStyle = null,
         getView,
@@ -46,6 +48,7 @@ export class FrameAppearance {
         this._themeStyleDirty = false;
         this._settingsRadius = settingsRadius;
         this._radiusOverride = Boolean(radiusOverride);
+        this._cornerStyle = normalizeCornerStyle(cornerStyle);
         this._radius = settingsRadius;
         this._radii = [settingsRadius, settingsRadius,
             settingsRadius, settingsRadius];
@@ -79,6 +82,18 @@ export class FrameAppearance {
 
     get radiusOverride() {
         return this._radiusOverride;
+    }
+
+    get cornerStyle() {
+        return this._cornerStyle;
+    }
+
+    setCornerStyle(cornerStyle) {
+        const style = normalizeCornerStyle(cornerStyle);
+        if (style === this._cornerStyle)
+            return false;
+        this._cornerStyle = style;
+        return true;
     }
 
     get userStyle() {
@@ -146,6 +161,7 @@ export class FrameAppearance {
             systemStyle: this._systemStyle,
             radius: this._radius,
             radii: this._radii,
+            cornerStyle: this._cornerStyle,
             shadow: this._shadow,
             backdropShadow: this._backdropShadow,
             contrastShadow: this._contrastShadow,
@@ -277,7 +293,7 @@ export class FrameAppearance {
      * content update in one pass.
      */
     applyStyleUpdateInputs({systemStyle, baseStyle, userStyle,
-        radius, radiusOverride} = {}) {
+        radius, radiusOverride, cornerStyle} = {}) {
         if (this._isDestroyed())
             return false;
         let styleDirty = this._themeStyleDirty;
@@ -303,6 +319,11 @@ export class FrameAppearance {
         if (radiusOverride !== undefined &&
             radiusOverride !== this._radiusOverride) {
             this._radiusOverride = Boolean(radiusOverride);
+            styleDirty = true;
+        }
+        if (cornerStyle !== undefined &&
+            normalizeCornerStyle(cornerStyle) !== this._cornerStyle) {
+            this._cornerStyle = normalizeCornerStyle(cornerStyle);
             styleDirty = true;
         }
         return styleDirty;

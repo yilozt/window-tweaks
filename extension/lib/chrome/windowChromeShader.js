@@ -3,15 +3,57 @@
 // No GI imports: plain gjs tests load this module to validate every uniform
 // declaration and the scalar/direct rewrite against the real shader sources.
 
+import {CORNER_STYLES} from '../core/cornerStyle.js';
+
 export const MAX_SHADOW_LAYERS = 8;
 
-const SHADOW_HELPERS = `
+const SHAPE_HELPERS = {
+    round: `
+float cornerDistance(vec2 p, vec2 halfSize, float r) {
+    return sdRoundRect(p, halfSize, r);
+}
+`,
+    squircle: `
+// Superellipse (squircle) corner inside the same r x r corner box as the
+// circular rounding. See decorationShader.js for the distance derivation.
+float sdSquircleRect(vec2 p, vec2 halfSize, float r) {
+    vec2 q = abs(p) - halfSize + r;
+    if (r <= 0.0 || q.x <= 0.0 || q.y <= 0.0)
+        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+    vec2 u = q / r;
+    vec2 u2 = u * u;
+    vec2 u4 = u2 * u2;
+    float sum = u4.x + u4.y;
+    float root2 = sqrt(sum);
+    float root4 = sqrt(root2);
+    vec2 u6 = u4 * u2;
+    float invG = inversesqrt(max(u6.x + u6.y, 1e-12));
+    return r * (root4 - 1.0) * root4 * root2 * invG;
+}
+
+float cornerDistance(vec2 p, vec2 halfSize, float r) {
+    return sdSquircleRect(p, halfSize, r);
+}
+`,
+};
+
+const CORNER_ARCS = {
+    round: `
+        float x = qr * (1.0 - sqrt(max(1.0 - t * t, 0.0)));`,
+    squircle: `
+        float t2 = t * t;
+        float t4 = t2 * t2;
+        float x = qr * (1.0 - sqrt(sqrt(max(1.0 - t4, 0.0))));`,
+};
+
+function shadowHelpers(style) {
+    return `
 // GTK's box shadow, from gsk/gpu/shaders/gskgpuboxshadow.glsl (LGPL-2.1-or-later).
 
 // Abramowitz and Stegun 7.1.27.
-vec2 erfApprox(vec2 x) {
-    vec2 s = sign(x);
-    vec2 a = abs(x);
+float erfApprox1(float x) {
+    float s = sign(x);
+    float a = abs(x);
     x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
     x *= x;
     return s - s / (x * x);
@@ -19,7 +61,8 @@ vec2 erfApprox(vec2 x) {
 
 // x is pre-scaled by 1 / (sigma * sqrt(2)).
 float erfRange(vec2 x) {
-    vec2 fromTo = 0.5 - 0.5 * erfApprox(x);
+    vec2 values = vec2(erfApprox1(x.x), erfApprox1(x.y));
+    vec2 fromTo = 0.5 - 0.5 * values;
     return fromTo.y - fromTo.x;
 }
 
@@ -34,14 +77,16 @@ float blurCornerInBounds(vec2 q, float qr) {
         return 0.0;
     if (min(q.x, q.y) <= -2.95 || max(q.x, q.y) - qr >= 2.95)
         return 0.0;
+    float invQr = 1.0 / qr;
     float start = max(q.y - 3.0, 0.0);
     float step = (min(q.y + 3.0, qr) - start) / 7.0;
+    float lower = 0.5 * erfApprox1(-q.x * INV_SQRT_2);
     float result = 0.0;
     for (int i = 0; i < 8; i++) {
         float y = start + float(i) * step;
-        float t = (qr - y) / qr;
-        float x = qr - qr * sqrt(max(1.0 - t * t, 0.0));
-        result -= exp(-0.5 * (q.y - y) * (q.y - y)) * INV_SQRT_2PI * erfRange(vec2(-q.x, x - q.x) * INV_SQRT_2);
+        float t = clamp((qr - y) * invQr, 0.0, 1.0);${CORNER_ARCS[style]}
+        float upper = 0.5 * erfApprox1((x - q.x) * INV_SQRT_2);
+        result -= exp(-0.5 * (q.y - y) * (q.y - y)) * INV_SQRT_2PI * (lower - upper);
     }
     return step * result;
 }
@@ -51,7 +96,7 @@ float shadowLayer(vec2 p, vec2 halfSize, float spread, float sigma) {
     vec2 h = halfSize + spread;
     vec4 corners = max(radii + sign(radii) * spread, 0.0);
     if (sigma == 0.0)
-        return coverage(sdRoundRect(p, h, min(cornerRadius(corners, p), min(h.x, h.y))));
+        return coverage(cornerDistance(p, h, min(cornerRadius(corners, p), min(h.x, h.y))));
 
     // The blur support ends a few sigmas outside the spread rectangle. Most
     // ring-strip fragments are beyond this for several of the theme's shadow
@@ -63,8 +108,16 @@ float shadowLayer(vec2 p, vec2 halfSize, float spread, float sigma) {
 
     float invSigma = 1.0 / sigma;
     float invScale = invSigma * INV_SQRT_2;
-    float shadow = erfRange(vec2(-h.x - p.x, h.x - p.x) * invScale) *
-        erfRange(vec2(-h.y - p.y, h.y - p.y) * invScale);
+    // Each axis factor is -1 once the point is more than 4 sigma inside both
+    // edges; straight ring strips would otherwise evaluate both erf pairs for
+    // every layer.
+    float shadowX = -1.0;
+    if (p.x <= -h.x + reach || p.x >= h.x - reach)
+        shadowX = erfRange(vec2(-h.x - p.x, h.x - p.x) * invScale);
+    float shadowY = -1.0;
+    if (p.y <= -h.y + reach || p.y >= h.y - reach)
+        shadowY = erfRange(vec2(-h.y - p.y, h.y - p.y) * invScale);
+    float shadow = shadowX * shadowY;
     vec2 qBase = p * invSigma;
     vec2 qHalf = h * invSigma;
     // Square corners have qr == 0 and need no integration at all.
@@ -85,6 +138,7 @@ float shadowLayer(vec2 p, vec2 halfSize, float spread, float sigma) {
     return shadow;
 }
 `;
+}
 
 function buildShadowFunction(layerCount) {
     const layers = [];
@@ -92,8 +146,6 @@ function buildShadowFunction(layerCount) {
         layers.push(`    {
         vec4 shape${i} = shadowShape${i};
         vec4 color${i} = shadowColor${i};
-        if (color${i}.a == 0.0)
-            return result;
         float a${i} = color${i}.a * shadowLayer(p - shape${i}.xy, halfSize, shape${i}.z, shape${i}.w);
         result = vec4(color${i}.rgb * a${i}, a${i}) + result * (1.0 - a${i});
     }`);
@@ -108,7 +160,7 @@ ${layers.join('\n')}
 `;
 }
 
-function buildShader(layerCount) {
+function buildShader(layerCount, style) {
     const uniforms = [];
     for (let i = 0; i < layerCount; i++) {
         uniforms.push(`uniform vec4 shadowShape${i};`);
@@ -140,7 +192,7 @@ float sdRoundRect(vec2 p, vec2 halfSize, float r) {
     vec2 q = abs(p) - halfSize + r;
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
 }
-${layerCount > 0 ? SHADOW_HELPERS + buildShadowFunction(layerCount) : ''}`;
+${SHAPE_HELPERS[style]}${layerCount > 0 ? shadowHelpers(style) + buildShadowFunction(layerCount) : ''}`;
 
     const shadowPass = layerCount > 0 ? `if (shadowOpacity > 0.0 && inside < 1.0) {
     // Shadow only outside the rounded window; fully interior fragments skip
@@ -155,7 +207,7 @@ vec2 actorPixel = cogl_tex_coord0_in.xy * actorSize;
 vec2 p = actorPixel - windowOffset - windowSize * 0.5;
 vec2 halfSize = windowSize * 0.5;
 float r = min(cornerRadius(radii, p), min(halfSize.x, halfSize.y));
-float d = sdRoundRect(p, halfSize, r);
+float d = cornerDistance(p, halfSize, r);
 float inside = clamp(coverage(d), 0.0, 1.0);
 
 vec4 result = vec4(0.0);
@@ -171,7 +223,8 @@ cogl_color_out = result * paintOpacity;
 
 // One shader source per active layer count; count == 0 has no shadow
 // uniforms or shadow function at all, and count == N only samples N slots.
-/** One compiled source per shadow layer count, 0 through MAX_SHADOW_LAYERS. */
-export const WINDOW_CHROME_SHADERS = Array.from(
-    {length: MAX_SHADOW_LAYERS + 1},
-    (_, count) => buildShader(count));
+/** One compiled source per (corner style, shadow layer count). */
+export const WINDOW_CHROME_SHADERS = Object.freeze(Object.fromEntries(
+    CORNER_STYLES.map(style => [style, Object.freeze(Array.from(
+        {length: MAX_SHADOW_LAYERS + 1},
+        (_, count) => buildShader(count, style)))])));

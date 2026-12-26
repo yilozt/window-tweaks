@@ -92,10 +92,21 @@ and resampling at fractional scales, so the analytic path stays in one pass for
 every Shell version. Transparent layers are dropped, and the shader supports
 the theme's shadow layer count through uniform slots. Fully interior fragments
 skip shadow evaluation, each layer is skipped outside its blur support box,
-square corners skip the corner integration, and the per-layer blur scale is
-computed once instead of dividing per corner. Strips outside Clutter's redraw
-clip (in Stage coordinates) are not submitted. Tiled
-and edge-aligned windows use flat edges where appropriate.
+an axis already more than four sigma inside both edges skips its error-function
+pair, square corners skip the corner integration, and the per-layer blur scale
+is computed once instead of dividing per corner. The corner integration hoists
+its constant error term and radius reciprocal out of the eight-sample loop.
+Strips outside Clutter's redraw clip (in Stage coordinates) are not submitted.
+Tiled and edge-aligned windows use flat edges where appropriate.
+
+The corner-shape setting compiles two analytic template families from the same
+sources: round (circular arcs, the default) and squircle (an `n=4` superellipse
+in the same corner box, using two square roots for its boundary and a
+first-order implicit signed distance for antialiasing). The blurred shadow's
+corner correction integrates the same superellipse arc, so the shadow, outline
+and content mask follow one shape without a new pass. Templates are cached per
+Cogl context, corner shape and shadow layer count; switching shape invalidates
+only the pipeline and cached content strips, not the actor geometry.
 
 State and geometry updates compare fields directly instead of serializing
 temporary keys. The effect reuses one preallocated `Clutter.ActorBox` per ring
@@ -142,7 +153,11 @@ Corners are antialiased at the paint density. A new target density reuses the
 sharper cached strips and queues a follow-up paint that allocates its buffer
 once the place settles, so scale animations do not churn buffers and a static
 window still sharpens its cached strips. The top corners stay square while a
-reserved titlebar sits above them; compact modes round all four corners.
+reserved titlebar sits above them; compact modes round all four corners. In
+squircle mode the reserved titlebar background is masked with the same corner
+shader, because St's CSS `border-radius` only draws circular corners; floating
+capsule pills and transparent overlay bars keep their own styling. Switching
+the shape drops strip buffers baked with the previous mask before repainting.
 
 Fullscreen, maximized and natively tiled windows drop the content effect and
 stay square. Maximized, natively tiled and fullscreen states use the theme's

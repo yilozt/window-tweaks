@@ -20,13 +20,15 @@ import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
 
+import {normalizeCornerStyle} from '../core/cornerStyle.js';
 import {createSnippet} from '../compat/render.js';
 
-import {DECORATION_SHADER} from './decorationShader.js';
+import {DECORATION_SHADERS} from './decorationShader.js';
 
 /** The fragment snippet the rounded content mask draws with. */
-export function newContentSnippet() {
-    return createSnippet(DECORATION_SHADER);
+export function newContentSnippet(cornerStyle) {
+    return createSnippet(
+        DECORATION_SHADERS[normalizeCornerStyle(cornerStyle)]);
 }
 
 /**

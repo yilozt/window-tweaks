@@ -57,6 +57,10 @@
 - Restores the normal window size when a tiled or maximized window is dragged
   out of its slot, including clients such as Chromium that keep the tiled size.
 - Fixes repeated rustup target installs when the target is already present.
+- Adds an optional squircle (`n=4` superellipse) window corner shape for frames,
+  shadows and CSD rounding, with style-aware shader template caching.
+- Skips saturated shadow error-function axes and hoists invariants out of the
+  shadow corner integration.
 
 ## Version 4
 

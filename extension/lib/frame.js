@@ -14,6 +14,7 @@ import {DragController} from './behavior/dragController.js';
 import {FrameFollow} from './frame/follow.js';
 import {HoverController} from './behavior/hoverController.js';
 import {ResizeController} from './behavior/resizeController.js';
+import {normalizeCornerStyle} from './core/cornerStyle.js';
 import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
     from './core/defaults.js';
 import {DecorationLayers} from './frame/layers.js';
@@ -83,6 +84,7 @@ export class Frame {
         this._follow = new FrameFollow(this);
         this._baseHeight = options.height ?? DEFAULT_TITLEBAR_HEIGHT;
         this._scale = this._geometry.monitorScale();
+        this._cornerStyle = normalizeCornerStyle(options.cornerStyle);
         this.height = Math.round(this.logicalBarHeight());
         this._showIcon = options.showIcon ?? true;
         this._showTitle = options.showTitle ?? true;
@@ -259,6 +261,10 @@ export class Frame {
         return this._appearance.radii;
     }
 
+    get cornerStyle() {
+        return this._appearance?.cornerStyle ?? this._cornerStyle;
+    }
+
     get styleVersion() {
         return this._appearance.styleVersion;
     }
@@ -311,6 +317,7 @@ export class Frame {
             chromeMode: this._chromeMode,
             height: this._baseHeight,
             radius: this._appearance.settingsRadius,
+            cornerStyle: this.cornerStyle,
             showIcon: this._showIcon,
             showTitle: this._showTitle,
             autoColors: this._autoColors,
@@ -1131,6 +1138,7 @@ export class Frame {
             isDialog: this._isDialog,
             settingsRadius: options.radius ?? CORNER_RADIUS,
             radiusOverride: Boolean(options.radiusOverride),
+            cornerStyle: options.cornerStyle,
             baseStyle: options.baseStyle ?? null,
             systemStyle: options.systemStyle ?? null,
             getView: () => this._view,

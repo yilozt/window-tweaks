@@ -38,7 +38,8 @@ import {
     stripRefreshPlan,
 } from '../extension/lib/chrome/contentInterior.js';
 import {parseAccelerator} from '../extension/lib/compat/keyboardPure.js';
-import {DECORATION_SHADER} from '../extension/lib/chrome/decorationShader.js';
+import {CORNER_STYLES} from '../extension/lib/core/cornerStyle.js';
+import {DECORATION_SHADERS} from '../extension/lib/chrome/decorationShader.js';
 import {
     MAX_SHADOW_LAYERS,
     WINDOW_CHROME_SHADERS,
@@ -302,14 +303,17 @@ float helper(vec2 p) {
         }
     };
 
-    checkShaderSource('decoration shader', DECORATION_SHADER, [
-        ['actorSize', 2],
-        ['windowOffset', 2],
-        ['windowSize', 2],
-        ['radii', 4],
-        ['fboMap', 4],
-        ['texelScale', 1],
-    ]);
+    for (const style of CORNER_STYLES) {
+        checkShaderSource(`decoration shader[${style}]`,
+            DECORATION_SHADERS[style], [
+                ['actorSize', 2],
+                ['windowOffset', 2],
+                ['windowSize', 2],
+                ['radii', 4],
+                ['fboMap', 4],
+                ['texelScale', 1],
+            ]);
+    }
     checkShaderSource('top strip column shader', TOP_STRIP_COLUMN_SHADER, [
         ['sourceSize', 2],
         ['outputSize', 2],
@@ -319,24 +323,26 @@ float helper(vec2 p) {
         ['trimRect', 4],
         ['gridSize', 2],
     ]);
-    for (let count = 0; count <= MAX_SHADOW_LAYERS; count++) {
-        const expected = [
-            ['actorSize', 2],
-            ['windowOffset', 2],
-            ['windowSize', 2],
-            ['radii', 4],
-            ['texelScale', 1],
-            ['paintOpacity', 1],
-            ['shadowOpacity', 1],
-            ['outlineColor', 4],
-            ['outlineWidth', 1],
-        ];
-        for (let i = 0; i < count; i++) {
-            expected.push([`shadowShape${i}`, 4]);
-            expected.push([`shadowColor${i}`, 4]);
+    for (const style of CORNER_STYLES) {
+        for (let count = 0; count <= MAX_SHADOW_LAYERS; count++) {
+            const expected = [
+                ['actorSize', 2],
+                ['windowOffset', 2],
+                ['windowSize', 2],
+                ['radii', 4],
+                ['texelScale', 1],
+                ['paintOpacity', 1],
+                ['shadowOpacity', 1],
+                ['outlineColor', 4],
+                ['outlineWidth', 1],
+            ];
+            for (let i = 0; i < count; i++) {
+                expected.push([`shadowShape${i}`, 4]);
+                expected.push([`shadowColor${i}`, 4]);
+            }
+            checkShaderSource(`window chrome shader[${style}][${count}]`,
+                WINDOW_CHROME_SHADERS[style][count], expected);
         }
-        checkShaderSource(`window chrome shader[${count}]`,
-            WINDOW_CHROME_SHADERS[count], expected);
     }
 }
 
@@ -860,30 +866,49 @@ float helper(vec2 p) {
         'empty strip layout refreshes nothing');
 }
 
-// Shader early-outs: interior fragments skip the analytic shadow and each
-// layer pre-scales by 1/sigma once instead of dividing per corner.
-for (let count = 0; count <= MAX_SHADOW_LAYERS; count++) {
-    const source = WINDOW_CHROME_SHADERS[count];
-    const code = source.code.replace(/\/\/.*$/gm, '');
-    const declarations = source.declarations.replace(/\/\/.*$/gm, '');
-    if (count === 0) {
-        assert(!/\bshadow\s*\(/.test(code),
-            'no-shadow shader has no shadow pass');
-        continue;
+// Shader early-outs and loop-invariant hoists: interior fragments skip the
+// analytic shadow, each layer pre-scales by 1/sigma once and skips the
+// saturated erf axis, and the corner loop hoists its constant erf term and
+// radius division.
+for (const style of CORNER_STYLES) {
+    for (let count = 0; count <= MAX_SHADOW_LAYERS; count++) {
+        const source = WINDOW_CHROME_SHADERS[style][count];
+        const code = source.code.replace(/\/\/.*$/gm, '');
+        const declarations = source.declarations.replace(/\/\/.*$/gm, '');
+        const label = `window chrome shader[${style}][${count}]`;
+        if (count === 0) {
+            assert(!/\bshadow\s*\(/.test(code),
+                `${label} has no shadow pass`);
+            continue;
+        }
+        assert(/inside\s*<\s*1\.0/.test(code),
+            `${label} skips interior shadow`);
+        assert(/float\s+invSigma\s*=\s*1\.0\s*\/\s*sigma\s*;/.test(declarations),
+            `${label} pre-scales by sigma`);
+        assert(!/\/\s*sigma\b/.test(declarations
+            .replace(/float\s+invSigma\s*=\s*1\.0\s*\/\s*sigma\s*;/, '')),
+        `${label} has no per-corner sigma division`);
+        assert(/shadowX\s*=\s*-1\.0/.test(declarations) &&
+            /shadowY\s*=\s*-1\.0/.test(declarations),
+        `${label} skips saturated shadow axes`);
+        assert(/float\s+invQr\s*=\s*1\.0\s*\/\s*qr\s*;/.test(declarations) &&
+            /float\s+lower\s*=\s*0\.5\s*\*\s*erfApprox1/.test(declarations) &&
+            !/erfRange/.test((declarations.match(
+                /for \(int i = 0; i < 8; i\+\+\) \{[\s\S]*?\n    \}/) ??
+                [''])[0]),
+        `${label} hoists corner loop invariants`);
+        for (const corner of ['x', 'y', 'z', 'w'])
+            assert(new RegExp(`if\\s*\\(\\s*corners\\.${corner}\\s*>\\s*0\\.0\\s*\\)`)
+                .test(declarations),
+            `${label} skips square corner ${corner}`);
+        assert(/INV_SQRT_2PI/.test(declarations),
+            `${label} folds constants`);
+        if (style === 'squircle') {
+            assert(/sdSquircleRect/.test(declarations) &&
+                /sqrt\(sqrt\(max\(1\.0 - t4/.test(declarations),
+            `${label} uses the superellipse corner and arc`);
+        }
     }
-    assert(/inside\s*<\s*1\.0/.test(code),
-        `window chrome shader[${count}] skips interior shadow`);
-    assert(/float\s+invSigma\s*=\s*1\.0\s*\/\s*sigma\s*;/.test(declarations),
-        `window chrome shader[${count}] pre-scales by sigma`);
-    assert(!/\/\s*sigma\b/.test(declarations
-        .replace(/float\s+invSigma\s*=\s*1\.0\s*\/\s*sigma\s*;/, '')),
-    `window chrome shader[${count}] has no per-corner division`);
-    for (const corner of ['x', 'y', 'z', 'w'])
-        assert(new RegExp(`if\\s*\\(\\s*corners\\.${corner}\\s*>\\s*0\\.0\\s*\\)`)
-            .test(declarations),
-        `window chrome shader[${count}] skips square corner ${corner}`);
-    assert(/INV_SQRT_2PI/.test(declarations),
-        `window chrome shader[${count}] folds constants`);
 }
 
 // Multi-instance shadow uniforms keep distinct names per layer.

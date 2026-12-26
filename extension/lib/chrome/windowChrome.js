@@ -19,6 +19,7 @@ import St from 'gi://St';
 
 import {createSnippet} from '../compat/render.js';
 import {getCoglContext} from '../compat/shell.js';
+import {normalizeCornerStyle} from '../core/cornerStyle.js';
 import {shadowLayers} from '../style/adwaitaSyntax.js';
 
 import {buildChromeStrips} from './chromeStrips.js';
@@ -142,24 +143,26 @@ function getTemplateCache(context) {
         return cache;
     if (templateCaches.size >= MAX_CACHED_CONTEXTS) {
         const [oldContext, oldCache] = templateCaches.entries().next().value;
-        oldCache.entries.fill(null);
+        oldCache.entries.clear();
         oldCache.texture = null;
         templateCaches.delete(oldContext);
     }
     cache = {
         context,
         texture: null,
-        entries: new Array(MAX_SHADOW_LAYERS + 1).fill(null),
+        entries: new Map(),
     };
     templateCaches.set(context, cache);
     return cache;
 }
 
-function ensureTemplate(context, layerCount) {
+function ensureTemplate(context, cornerStyle, layerCount) {
+    const style = normalizeCornerStyle(cornerStyle);
     const count = Math.min(MAX_SHADOW_LAYERS, Math.max(0,
         Math.trunc(Number(layerCount) || 0)));
     const cache = getTemplateCache(context);
-    let entry = cache.entries[count];
+    const key = `${style}:${count}`;
+    let entry = cache.entries.get(key);
     if (entry)
         return entry;
     if (!cache.texture) {
@@ -167,14 +170,14 @@ function ensureTemplate(context, layerCount) {
         cache.texture = Cogl.Texture2D.new_from_data(context, 1, 1,
             Cogl.PixelFormat.RGBA_8888, 4, pixels);
     }
-    const {declarations, code} = WINDOW_CHROME_SHADERS[count];
+    const {declarations, code} = WINDOW_CHROME_SHADERS[style][count];
     const snippet = createSnippet({declarations, code});
     const template = snippet.createPipeline(context);
     template.set_layer_filters(0, Cogl.PipelineFilter.NEAREST,
         Cogl.PipelineFilter.NEAREST);
     template.set_layer_texture(0, cache.texture);
     entry = {context, template, texture: cache.texture, snippet};
-    cache.entries[count] = entry;
+    cache.entries.set(key, entry);
     return entry;
 }
 
@@ -203,7 +206,9 @@ class ChromeEffect extends Clutter.Effect {
         this._pipeline = null;
         this._pipelineContext = null;
         this._pipelineLayerCount = -1;
+        this._pipelineCornerStyle = null;
         this._layerCount = 0;
+        this._cornerStyle = 'round';
         this._strips = [];
         this._boxes = [];
         this._lastOpacity = -1;
@@ -225,12 +230,21 @@ class ChromeEffect extends Clutter.Effect {
         this._invalidatePipeline();
     }
 
+    setCornerStyle(cornerStyle) {
+        const style = normalizeCornerStyle(cornerStyle);
+        if (style === this._cornerStyle)
+            return;
+        this._cornerStyle = style;
+        this._invalidatePipeline();
+    }
+
     _invalidatePipeline() {
         this._pipeline = null;
         this._template = null;
         this._snippet = null;
         this._pipelineContext = null;
         this._pipelineLayerCount = -1;
+        this._pipelineCornerStyle = null;
         this._lastOpacity = -1;
     }
 
@@ -277,21 +291,25 @@ class ChromeEffect extends Clutter.Effect {
 
     _ensurePipeline(actor) {
         const count = this._layerCount;
+        const style = this._cornerStyle;
         // The cached pipeline is invalidated on vfunc_set_actor() and on a
-        // layer-count change, so the fast path needs no GI context query on
-        // every paint.
-        if (this._pipeline && this._pipelineLayerCount === count)
+        // layer-count or corner-style change, so the fast path needs no GI
+        // context query on every paint.
+        if (this._pipeline && this._pipelineLayerCount === count &&
+            this._pipelineCornerStyle === style)
             return;
         const context = getCoglContext(actor);
         if (this._pipeline && this._pipelineContext === context &&
-            this._pipelineLayerCount === count)
+            this._pipelineLayerCount === count &&
+            this._pipelineCornerStyle === style)
             return;
-        const shared = ensureTemplate(context, count);
+        const shared = ensureTemplate(context, style, count);
         this._template = shared.template;
         this._snippet = shared.snippet;
         this._pipeline = shared.template.copy();
         this._pipelineContext = context;
         this._pipelineLayerCount = count;
+        this._pipelineCornerStyle = style;
         for (const [name, values] of this._uniforms)
             this._upload(this._pipeline, name, values);
         this._lastOpacity = -1;
@@ -398,6 +416,9 @@ export class WindowChrome {
         const old = this.state;
         if (!old)
             return false;
+        const cornerStyle = normalizeCornerStyle(state.cornerStyle);
+        if (old.cornerStyle !== cornerStyle)
+            return false;
         const rawRadii = state.radii;
         for (let i = 0; i < 4; i++) {
             const value = Math.max(0, Number(rawRadii?.[i] ?? 0) || 0);
@@ -483,6 +504,7 @@ export class WindowChrome {
             layers.length > 0);
         return {
             active,
+            cornerStyle: normalizeCornerStyle(state.cornerStyle),
             radii,
             outlineColor,
             outlineCss: state.outlineCss ?? '',
@@ -518,6 +540,7 @@ export class WindowChrome {
         const effect = this.effect;
         const count = state.layers.length;
         effect.setShadowLayerCount(count);
+        effect.setCornerStyle(state.cornerStyle);
         effect.setUniform('radii', state.radii);
         effect.setUniform('outlineColor', state.outlineColor);
         effect.setUniform('outlineWidth', [state.outlineWidth]);

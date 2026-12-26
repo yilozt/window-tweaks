@@ -4,6 +4,7 @@
 // lifecycle and follows the tracker events for settings, style reloads and
 // frame syncs.
 
+import {normalizeCornerStyle} from '../../core/cornerStyle.js';
 import {Feature} from '../feature.js';
 import {CsdRounder} from './rounder.js';
 
@@ -53,7 +54,11 @@ export class CsdRounderFeature extends Feature {
             radius = settings.get_int('csd-corner-radius');
         else if (settings.get_user_value('corner-radius') !== null)
             radius = settings.get_int('corner-radius');
-        return rounder.applySettings({enabled, themeShadow, cornerRadius: radius});
+        const cornerStyle = normalizeCornerStyle(
+            settings.get_string('corner-shape'));
+        return rounder.applySettings({
+            enabled, themeShadow, cornerRadius: radius, cornerStyle,
+        });
     }
 
     onWindowAdded(win, _frame) {

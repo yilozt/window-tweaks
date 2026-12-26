@@ -49,9 +49,10 @@ function find(widget, name) {
 
 const settings = new Gio.Settings({schema_id: SCHEMA_ID});
 const RESET_KEYS = ['chrome-mode', 'titlebar-height', 'corner-radius',
-    'show-icon', 'show-title', 'auto-colors', 'resample-colors',
-    'round-csd-windows', 'csd-theme-shadow', 'csd-corner-radius',
-    'route-launches', 'x11-decorations', 'debug-logging'];
+    'corner-shape', 'show-icon', 'show-title', 'auto-colors',
+    'resample-colors', 'round-csd-windows', 'csd-theme-shadow',
+    'csd-corner-radius', 'route-launches', 'x11-decorations',
+    'debug-logging'];
 for (const key of RESET_KEYS)
     settings.reset(key);
 settings.set_string('app-rules',
@@ -282,6 +283,30 @@ check('turning inheritance back on drops the radius override',
     radiusDetail?.visible === false);
 check('the preview returns to the system radius',
     preview?.getMetrics?.().radius === 15);
+
+const shapeRow = find(window, 'ssd-prefs-corner-shape');
+check('the window has a corner shape selector', shapeRow !== null);
+check('the corner shape starts on round', shapeRow?.selected === 0 &&
+    settings.get_string('corner-shape') === 'round');
+const squirclePreview = renderPreview('always', false,
+    {titlebarHeight: 37, radius: 15, cornerStyle: 'squircle'});
+check('the preview draws the squircle shape differently',
+    checksum(squirclePreview) !== checksum(alwaysShot));
+shapeRow.selected = 1;
+check('choosing squircle writes the setting',
+    settings.get_string('corner-shape') === 'squircle');
+check('the preview follows the corner shape',
+    preview?.getMetrics?.().cornerStyle === 'squircle');
+check('the CSD preview follows the corner shape',
+    find(window, 'ssd-prefs-csd-preview')?.getOptions?.()
+        .cornerStyle === 'squircle');
+const squircleCsd = renderCsd({radius: 15, shadow: true, enabled: true,
+    cornerStyle: 'squircle'});
+check('the CSD preview draws the squircle shape differently',
+    checksum(squircleCsd) !== checksum(csdRounded));
+shapeRow.selected = 0;
+check('switching back to round writes the setting',
+    settings.get_string('corner-shape') === 'round');
 
 const showIcon = find(window, 'ssd-prefs-show-icon');
 check('the icon switch mirrors the setting', showIcon?.active === true);

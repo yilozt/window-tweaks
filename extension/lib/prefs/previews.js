@@ -192,7 +192,48 @@ function drawPreviewStage(cr, width, height, palette) {
     cr.stroke();
 }
 
-function roundedPath(cr, x, y, width, height, radii) {
+function squircleCorner(cr, ox, oy, sx, sy, radius, from, to) {
+    const steps = 8;
+    for (let i = 1; i <= steps; i++) {
+        const theta = from + (to - from) * (i / steps);
+        const dx = radius * (1 - Math.sqrt(Math.max(0, Math.cos(theta))));
+        const dy = radius * (1 - Math.sqrt(Math.max(0, Math.sin(theta))));
+        cr.lineTo(ox + sx * dx, oy + sy * dy);
+    }
+}
+
+function squirclePath(cr, x, y, width, height, radii) {
+    const [tl, tr, br, bl] = Array.isArray(radii)
+        ? radii
+        : [radii, radii, radii, radii];
+    const limit = Math.min(width, height) / 2;
+    const a = Math.min(Math.max(tl, 0), limit);
+    const b = Math.min(Math.max(tr, 0), limit);
+    const c = Math.min(Math.max(br, 0), limit);
+    const d = Math.min(Math.max(bl, 0), limit);
+    const halfPi = Math.PI / 2;
+    cr.newSubPath();
+    cr.moveTo(x + a, y);
+    cr.lineTo(x + width - b, y);
+    if (b > 0)
+        squircleCorner(cr, x + width, y, -1, 1, b, halfPi, 0);
+    cr.lineTo(x + width, y + height - c);
+    if (c > 0)
+        squircleCorner(cr, x + width, y + height, -1, -1, c, 0, halfPi);
+    cr.lineTo(x + d, y + height);
+    if (d > 0)
+        squircleCorner(cr, x, y + height, 1, -1, d, halfPi, 0);
+    cr.lineTo(x, y + a);
+    if (a > 0)
+        squircleCorner(cr, x, y, 1, 1, a, 0, halfPi);
+    cr.closePath();
+}
+
+function roundedPath(cr, x, y, width, height, radii, shape = 'round') {
+    if (shape === 'squircle') {
+        squirclePath(cr, x, y, width, height, radii);
+        return;
+    }
     const [tl, tr, br, bl] = Array.isArray(radii)
         ? radii
         : [radii, radii, radii, radii];
@@ -255,6 +296,7 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
     palette ??= PREVIEW_PALETTES[dark ? 'dark' : 'light'];
     const showIcon = metrics.showIcon !== false;
     const showTitle = metrics.showTitle !== false;
+    const cornerShape = metrics.cornerStyle === 'squircle' ? 'squircle' : 'round';
     drawPreviewStage(cr, width, height, palette);
 
     const winWidth = Math.round(width * 0.87);
@@ -274,12 +316,12 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
     cr.save();
     setColour(cr, palette.shadow);
     roundedPath(cr, x + 1, y + 5, winWidth, winHeight,
-        [radius + 1, radius + 1, radius + 1, radius + 1]);
+        [radius + 1, radius + 1, radius + 1, radius + 1], cornerShape);
     cr.fill();
     cr.restore();
 
     setColour(cr, palette.content);
-    roundedPath(cr, x, y, winWidth, winHeight, bodyRadii);
+    roundedPath(cr, x, y, winWidth, winHeight, bodyRadii, cornerShape);
     cr.fill();
 
     const contentTop = mode === 'always' || mode === 'border'
@@ -300,7 +342,7 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
 
     const drawTitlebar = (barY, barRadius, barH = barHeight) => {
         cr.save();
-        roundedPath(cr, x, barY, winWidth, barH, barRadius);
+        roundedPath(cr, x, barY, winWidth, barH, barRadius, cornerShape);
         cr.clip();
         setColour(cr, palette.titlebar);
         cr.rectangle(x, barY, winWidth, barH);
@@ -405,7 +447,7 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
     } else if (mode === 'sliding') {
         const barY = y - Math.round(barHeight * 0.4);
         cr.save();
-        roundedPath(cr, x, y, winWidth, winHeight, bodyRadii);
+        roundedPath(cr, x, y, winWidth, winHeight, bodyRadii, cornerShape);
         cr.clip();
         drawTitlebar(barY, [radius, radius, 0, 0]);
         drawTitlebarContent(x, barY, winWidth);
@@ -422,7 +464,7 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
     setColour(cr, palette.outline);
     cr.setLineWidth(1);
     roundedPath(cr, x + 0.5, y + 0.5, winWidth - 1, winHeight - 1,
-        bodyRadii.map(value => Math.max(0, value - 0.5)));
+        bodyRadii.map(value => Math.max(0, value - 0.5)), cornerShape);
     cr.stroke();
 }
 
@@ -445,6 +487,8 @@ class ChromeModePreview extends Gtk.DrawingArea {
         this._metrics = {
             titlebarHeight: clamp(metrics.titlebarHeight ?? 37, 0, 64),
             radius: clamp(metrics.radius ?? 15, 0, 32),
+            cornerStyle: metrics.cornerStyle === 'squircle'
+                ? 'squircle' : 'round',
         };
         this._content = {
             showIcon: metrics.showIcon !== false,
@@ -480,9 +524,12 @@ class ChromeModePreview extends Gtk.DrawingArea {
         const next = {
             titlebarHeight: clamp(metrics.titlebarHeight ?? 37, 0, 64),
             radius: clamp(metrics.radius ?? 15, 0, 32),
+            cornerStyle: metrics.cornerStyle === 'squircle'
+                ? 'squircle' : 'round',
         };
         if (next.titlebarHeight === this._metrics.titlebarHeight &&
-            next.radius === this._metrics.radius)
+            next.radius === this._metrics.radius &&
+            next.cornerStyle === this._metrics.cornerStyle)
             return;
         this._metrics = next;
         this.queue_draw();
@@ -517,7 +564,9 @@ class ChromeModePreview extends Gtk.DrawingArea {
  * rounding is off. Pure so tests can render it offscreen.
  */
 export function drawCsdPreview(cr, width, height, options = {}) {
-    const {radius = 15, shadow = true, enabled = true, dark = false} = options;
+    const {radius = 15, shadow = true, enabled = true, dark = false,
+        cornerStyle = 'round'} = options;
+    const cornerShape = cornerStyle === 'squircle' ? 'squircle' : 'round';
     const palette = options.palette ?? PREVIEW_PALETTES[dark ? 'dark' : 'light'];
     drawPreviewStage(cr, width, height, palette);
     const winWidth = Math.round(Math.max(120, Math.min(width - 64, 300)));
@@ -533,18 +582,18 @@ export function drawCsdPreview(cr, width, height, options = {}) {
         cr.save();
         setColour(cr, palette.shadow);
         roundedPath(cr, x + 1, y + 7, winWidth, winHeight,
-            [r + 1, r + 1, r + 1, r + 1]);
+            [r + 1, r + 1, r + 1, r + 1], cornerShape);
         cr.fill();
         cr.restore();
     }
 
     setColour(cr, palette.content);
-    roundedPath(cr, x, y, winWidth, winHeight, radii);
+    roundedPath(cr, x, y, winWidth, winHeight, radii, cornerShape);
     cr.fill();
 
     const barHeight = Math.min(32, Math.round(winHeight * 0.25));
     cr.save();
-    roundedPath(cr, x, y, winWidth, winHeight, radii);
+    roundedPath(cr, x, y, winWidth, winHeight, radii, cornerShape);
     cr.clip();
     setColour(cr, palette.titlebar);
     cr.rectangle(x, y, winWidth, barHeight);
@@ -579,7 +628,7 @@ export function drawCsdPreview(cr, width, height, options = {}) {
     setColour(cr, palette.outline);
     cr.setLineWidth(1.2);
     roundedPath(cr, x + 0.6, y + 0.6, winWidth - 1.2, winHeight - 1.2,
-        radii.map(value => Math.max(0, value - 0.6)));
+        radii.map(value => Math.max(0, value - 0.6)), cornerShape);
     cr.stroke();
 }
 
@@ -597,6 +646,8 @@ class CsdPreview extends Gtk.DrawingArea {
             radius: clamp(options.radius ?? 15, 0, 32),
             shadow: options.shadow !== false,
             enabled: options.enabled !== false,
+            cornerStyle: options.cornerStyle === 'squircle'
+                ? 'squircle' : 'round',
         };
         this.set_draw_func((area, cr, width, height) => {
             drawCsdPreview(cr, width, height, {
@@ -615,10 +666,14 @@ class CsdPreview extends Gtk.DrawingArea {
                 ? Boolean(options.shadow) : this._options.shadow,
             enabled: options.enabled !== undefined
                 ? Boolean(options.enabled) : this._options.enabled,
+            cornerStyle: options.cornerStyle !== undefined
+                ? (options.cornerStyle === 'squircle' ? 'squircle' : 'round')
+                : this._options.cornerStyle,
         };
         if (next.radius === this._options.radius &&
             next.shadow === this._options.shadow &&
-            next.enabled === this._options.enabled)
+            next.enabled === this._options.enabled &&
+            next.cornerStyle === this._options.cornerStyle)
             return;
         this._options = next;
         this.queue_draw();

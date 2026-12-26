@@ -301,11 +301,42 @@ export class FrameLayoutPass {
                 view.titlebar.set_size(width, titlebarHeight);
             }
         }
-        view.layoutTitlebarBackdrop?.(width, titlebarHeight);
+        const backdropInfo = view.layoutTitlebarBackdrop?.(
+            width, titlebarHeight);
         frame.mode.layoutTitlebar?.(frame.modeContext,
             {width, height, titlebarHidden});
         frame.mode.apply(frame.modeContext);
         appearance.layoutPartition();
+
+        // The squircle titlebar background is masked by the content shader;
+        // the circular path keeps the plain CSS radius.
+        const topRadii = frame.effectRadii();
+        const clipTitlebar = frame.cornerStyle === 'squircle' &&
+            !decision.capsuleMode && !decision.floatingBar &&
+            !decision.flatTitlebar && !decision.titlebarOverlayActive &&
+            (topRadii[0] > 0 || topRadii[1] > 0);
+        let clipActor = null;
+        let clipWidth = width;
+        let clipHeight = titlebarHeight;
+        if (clipTitlebar) {
+            if (view.partitionBg?.visible) {
+                clipActor = view.partitionBg;
+            } else if (view.titlebarBackdrop?.visible && backdropInfo) {
+                clipActor = view.titlebarBackdrop;
+                clipWidth = backdropInfo.width;
+                clipHeight = backdropInfo.height;
+            } else if (view.titlebar?.visible) {
+                clipActor = view.titlebar;
+            }
+        }
+        view.setTitlebarCornerClip?.({
+            actor: clipActor,
+            width: clipWidth,
+            height: clipHeight,
+            radii: [topRadii[0], topRadii[1], 0, 0],
+            texelScale: frame.clientActor.get_resource_scale() || 1,
+            cornerStyle: frame.cornerStyle,
+        });
         if (!view.resizeLayer)
             view.ensureResizeLayer?.();
         frame.resizeController.layout();
@@ -354,6 +385,7 @@ export class FrameLayoutPass {
                 height: height + clipBar,
                 radii,
                 texelScale,
+                cornerStyle: frame.cornerStyle,
             });
             if (attachChanged) {
                 debugLog(`[window-tweaks] effect ${frame.win.get_id()} ` +

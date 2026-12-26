@@ -18,6 +18,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {isQuarterTiledRect} from '../../core/geometry.js';
 import {stateKey} from '../../core/stateKey.js';
+import {normalizeCornerStyle} from '../../core/cornerStyle.js';
 import {readNativeWindowTag} from '../../compat/tags.js';
 import {isWindowMaximized} from '../../compat/window.js';
 import {CloneSourceGroup} from '../../chrome/cloneSource.js';
@@ -127,6 +128,7 @@ export class CsdRounder {
         this._settings = settings;
         this._enabled = true;
         this._cornerRadius = null;
+        this._cornerStyle = 'round';
         this._drawShadow = true;
         this._logicalRadii = [DEFAULT_RADIUS, DEFAULT_RADIUS, DEFAULT_RADIUS,
             DEFAULT_RADIUS];
@@ -187,18 +189,22 @@ export class CsdRounder {
      */
     applySettings({enabled = this._enabled,
         themeShadow = this._drawShadow,
-        cornerRadius = this._cornerRadius} = {}) {
+        cornerRadius = this._cornerRadius,
+        cornerStyle = this._cornerStyle} = {}) {
         const nextEnabled = Boolean(enabled);
         const nextShadow = Boolean(themeShadow);
         const nextRadius = normalizeCornerRadius(cornerRadius);
+        const nextStyle = normalizeCornerStyle(cornerStyle);
         const changed = nextEnabled !== this._enabled ||
             nextShadow !== this._drawShadow ||
-            nextRadius !== this._cornerRadius;
+            nextRadius !== this._cornerRadius ||
+            nextStyle !== this._cornerStyle;
         if (!changed)
             return false;
         this._enabled = nextEnabled;
         this._drawShadow = nextShadow;
         this._cornerRadius = nextRadius;
+        this._cornerStyle = nextStyle;
         this._syncAll();
         return true;
     }
@@ -671,6 +677,7 @@ export class CsdRounder {
             record.surface?.hasEffect ? 1 : 0,
             record.surface?.hasChrome ? 1 : 0,
             record.toolkit ?? '',
+            this._cornerStyle,
         ]);
         const geometry = record.geometry;
         if (record.syncSignature === signature && geometry &&
@@ -697,7 +704,8 @@ export class CsdRounder {
             geometry.texelScale !== texelScale;
         const contentState = record.contentState;
         const contentChanged = effectCreated || localChanged || !contentState ||
-            !sameValues(contentState.radii, radii);
+            !sameValues(contentState.radii, radii) ||
+            contentState.cornerStyle !== this._cornerStyle;
         if (contentChanged) {
             // A zero radius still masks the frame as a square through the
             // shader, clipping the application's own square shadow margin.
@@ -717,8 +725,12 @@ export class CsdRounder {
                 radii,
                 texelScale,
                 clip,
+                cornerStyle: this._cornerStyle,
             });
-            record.contentState = {radii: [...radii]};
+            record.contentState = {
+                radii: [...radii],
+                cornerStyle: this._cornerStyle,
+            };
         }
 
         // One chrome actor above the window carries the theme shadow and
@@ -740,10 +752,12 @@ export class CsdRounder {
         const stateChanged = !hadChrome || !chromeState ||
             chromeState.lookKey !== look.key ||
             chromeState.drawShadow !== this._drawShadow ||
-            !sameValues(chromeState.radii, radii);
+            !sameValues(chromeState.radii, radii) ||
+            chromeState.cornerStyle !== this._cornerStyle;
         if (stateChanged || needLayout) {
             surface.updateChrome(stateChanged ? {
                 active: true,
+                cornerStyle: this._cornerStyle,
                 radii,
                 outlineColor: look.outlineColor,
                 outlineCss: look.outlineCss,
@@ -758,6 +772,7 @@ export class CsdRounder {
                     lookKey: look.key,
                     drawShadow: this._drawShadow,
                     radii: [...radii],
+                    cornerStyle: this._cornerStyle,
                 };
             }
         }

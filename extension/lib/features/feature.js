@@ -19,6 +19,7 @@
 // Features never receive the tracker's raw window/frame maps.
 
 import {DEFAULT_CORNER_RADIUS} from '../core/defaults.js';
+import {normalizeCornerStyle} from '../core/cornerStyle.js';
 import {readNativeWindowTag} from '../compat/tags.js';
 import {FeatureServices} from './contracts.js';
 
@@ -323,5 +324,11 @@ export class TrackerContext {
         const theme = this.getService('theme');
         return theme?.userStyle?.radius ?? theme?.systemStyle?.radius ??
             this.settings.get_int('corner-radius');
+    }
+
+    /** The user's window corner shape setting. */
+    effectiveCornerStyle() {
+        return normalizeCornerStyle(
+            this.settings?.get_string('corner-shape'));
     }
 }

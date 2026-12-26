@@ -128,6 +128,34 @@ check 'resetting the corner radius returns to the gtk.css radius' \
         echo 1 || echo 0)" \
     "radii=${CSS_RADII:-none} titlebar=${CSS_TITLE:-none}"
 
+echo "== corner shape =="
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks \
+    corner-shape squircle
+sleep 0.7
+SHAPE_CHROME=$(field 'next(f.get("chrome", {}).get("corner_style") for f in d.get("frames", []) if f.get("title") == "probe-default")')
+SHAPE_EFFECT=$(field 'next(w.get("effect_state", {}).get("corner_style") for w in d.get("windows", []) if w.get("title") == "probe-default")')
+SHAPE_TITLE=$(field 'next(f.get("titlebar_style", "") for f in d.get("frames", []) if f.get("title") == "probe-default")')
+check 'the corner shape reaches the chrome shader' \
+    "$([ "$SHAPE_CHROME" = squircle ] && echo 1 || echo 0)" \
+    "chrome=${SHAPE_CHROME:-none}"
+check 'the corner shape reaches the content shader' \
+    "$([ "$SHAPE_EFFECT" = squircle ] && echo 1 || echo 0)" \
+    "effect=${SHAPE_EFFECT:-none}"
+check 'the squircle titlebar drops its circular CSS radius' \
+    "$(printf '%s' "$SHAPE_TITLE" | grep -qF 'border-radius: 0;' && echo 1 || echo 0)" \
+    "titlebar=${SHAPE_TITLE:-none}"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks \
+    corner-shape round
+sleep 0.7
+ROUND_CHROME=$(field 'next(f.get("chrome", {}).get("corner_style") for f in d.get("frames", []) if f.get("title") == "probe-default")')
+ROUND_EFFECT=$(field 'next(w.get("effect_state", {}).get("corner_style") for w in d.get("windows", []) if w.get("title") == "probe-default")')
+ROUND_TITLE=$(field 'next(f.get("titlebar_style", "") for f in d.get("frames", []) if f.get("title") == "probe-default")')
+check 'switching the corner shape back restores round shaders' \
+    "$([ "$ROUND_CHROME" = round ] && [ "$ROUND_EFFECT" = round ] &&
+        printf '%s' "$ROUND_TITLE" | grep -qF 'border-radius: 4px 6px 0 0' &&
+        echo 1 || echo 0)" \
+    "chrome=${ROUND_CHROME:-none} effect=${ROUND_EFFECT:-none} titlebar=${ROUND_TITLE:-none}"
+
 echo "== decoration layout =="
 MARK=$(wc -l < "$LOG")
 gsettings set org.gnome.desktop.wm.preferences button-layout \

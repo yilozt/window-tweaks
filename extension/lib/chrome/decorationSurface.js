@@ -99,9 +99,11 @@ export class DecorationSurface {
      */
     updateContent({attached = true, enabled = true, actorWidth, actorHeight,
         offsetX, offsetY, width, height, radii, texelScale,
-        clip = null} = {}) {
+        clip = null, cornerStyle} = {}) {
         if (!this._effect)
             return false;
+        if (cornerStyle !== undefined)
+            this._effect.setCornerStyle?.(cornerStyle);
         if (attached) {
             this._effect.updateWindow(actorWidth, actorHeight, offsetX,
                 offsetY, width, height, radii, texelScale);

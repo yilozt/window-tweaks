@@ -264,6 +264,7 @@ export class StyleWatcherFeature extends Feature {
             height: ctx.effectiveHeight(),
             radius: ctx.effectiveRadius(),
             radiusOverride: ctx.hasRadiusOverride(),
+            cornerStyle: ctx.effectiveCornerStyle(),
         };
         const theme = this._theme;
         for (const frame of ctx.allFrames()) {

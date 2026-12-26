@@ -75,6 +75,9 @@ export function createModeContext(frame) {
         get radii() {
             return frame.radii;
         },
+        get cornerStyle() {
+            return frame.cornerStyle;
+        },
         get animationsEnabled() {
             return frame.animationsEnabled;
         },
@@ -94,7 +97,7 @@ export function createModeContext(frame) {
             return frame.themeScale;
         },
         createRoundedEffect() {
-            return new RoundedContentEffect();
+            return new RoundedContentEffect(frame.cornerStyle);
         },
         applyTitlebarStyle() {
             if (!frame.destroyed)

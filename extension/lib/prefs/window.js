@@ -162,6 +162,34 @@ function buildInheritSlider({
     return {switchRow, detailRow, scale, apply};
 }
 
+function buildCornerShapeRow({settings, group, cleanup}) {
+    const row = new Adw.ComboRow({
+        title: _('Corner shape'),
+        subtitle: _('Squircle uses continuous superellipse corners ' +
+            'like macOS and iOS'),
+        model: Gtk.StringList.new([_('Round'), _('Squircle')]),
+    });
+    row.set_name('ssd-prefs-corner-shape');
+    let syncing = false;
+    const apply = () => {
+        syncing = true;
+        row.selected = settings.get_string('corner-shape') === 'squircle'
+            ? 1 : 0;
+        syncing = false;
+    };
+    row.connect('notify::selected', () => {
+        if (syncing)
+            return;
+        settings.set_string('corner-shape',
+            row.selected === 1 ? 'squircle' : 'round');
+    });
+    const changedId = settings.connect('changed::corner-shape', apply);
+    cleanup.push(() => settings.disconnect(changedId));
+    apply();
+    group.add(row);
+    return row;
+}
+
 function buildModeSelector({initialMode, preview, settings, cleanup}) {
     const row = new Adw.PreferencesRow({
         activatable: false,
@@ -373,6 +401,7 @@ export function buildPreferencesWindow(window, settings) {
         styleManager.get_dark(), {
             titlebarHeight: settings.get_int('titlebar-height'),
             radius: settings.get_int('corner-radius'),
+            cornerStyle: settings.get_string('corner-shape'),
             showIcon: settings.get_boolean('show-icon'),
             showTitle: settings.get_boolean('show-title'),
         });
@@ -388,8 +417,9 @@ export function buildPreferencesWindow(window, settings) {
     const metricsSignal = () => preview.setMetrics({
         titlebarHeight: settings.get_int('titlebar-height'),
         radius: settings.get_int('corner-radius'),
+        cornerStyle: settings.get_string('corner-shape'),
     });
-    for (const key of ['titlebar-height', 'corner-radius']) {
+    for (const key of ['titlebar-height', 'corner-radius', 'corner-shape']) {
         const id = settings.connect(`changed::${key}`, metricsSignal);
         cleanup.push(() => settings.disconnect(id));
     }
@@ -440,6 +470,7 @@ export function buildPreferencesWindow(window, settings) {
         fallback: 15,
         cleanup,
     });
+    buildCornerShapeRow({settings, group: sizeGroup, cleanup});
     windowPage.add(sizeGroup);
 
     const titlebarGroup = new Adw.PreferencesGroup({title: _('Titlebar')});
@@ -529,10 +560,11 @@ export function buildPreferencesWindow(window, settings) {
             radius,
             shadow: settings.get_boolean('csd-theme-shadow'),
             enabled: settings.get_boolean('round-csd-windows'),
+            cornerStyle: settings.get_string('corner-shape'),
         });
     };
     for (const key of ['round-csd-windows', 'csd-theme-shadow',
-        'corner-radius', 'csd-corner-radius']) {
+        'corner-radius', 'csd-corner-radius', 'corner-shape']) {
         const id = settings.connect(`changed::${key}`, updateCsdPreview);
         cleanup.push(() => settings.disconnect(id));
     }

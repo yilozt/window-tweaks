@@ -19,6 +19,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {setActorCursor} from '../behavior/cursor.js';
 import {boxLayout} from '../compat/layout.js';
 import {damageActor} from '../chrome/redraw.js';
+import {RoundedContentEffect} from '../chrome/sharpContentEffect.js';
 import {WindowChrome} from '../chrome/windowChrome.js';
 import {WindowControl} from './windowControl.js';
 
@@ -135,6 +136,8 @@ export class FrameView {
         this._titlebarBackdropStyle = '';
         this._titlebarBackdropHeight = 0;
         this._titlebarBackdropClip = null;
+        this._cornerClipActor = null;
+        this._cornerClipEffect = null;
         this.capsuleLayer = null;
         this.titlePill = null;
         this.controlsPill = null;
@@ -314,7 +317,7 @@ export class FrameView {
     }
 
     setTitlebarBackdrop({visible = false, bg = '', radii = null,
-        height = 0} = {}) {
+        height = 0, flatCorners = false} = {}) {
         if (!visible) {
             if (this.titlebarBackdrop)
                 this.titlebarBackdrop.visible = false;
@@ -325,8 +328,9 @@ export class FrameView {
             return;
         const r0 = Math.max(0, Number(radii?.[0]) || 0);
         const r1 = Math.max(0, Number(radii?.[1]) || 0);
+        const radius = flatCorners ? '0' : `${r0}px ${r1}px 0 0`;
         const style = `background-color: ${bg}; ` +
-            `border-radius: ${r0}px ${r1}px 0 0;`;
+            `border-radius: ${radius};`;
         if (this._titlebarBackdropStyle !== style) {
             this._titlebarBackdropStyle = style;
             backdrop.set_style(style);
@@ -343,17 +347,64 @@ export class FrameView {
     layoutTitlebarBackdrop(width, barHeight) {
         const backdrop = this.titlebarBackdrop;
         if (!backdrop?.visible)
-            return;
+            return null;
         const clipHeight = Math.max(1,
             Math.min(barHeight, this._titlebarBackdropHeight));
+        const result = {
+            width: Math.max(1, width),
+            height: Math.max(1, this._titlebarBackdropHeight),
+            clipHeight,
+        };
         const clip = this._titlebarBackdropClip;
         if (clip && clip[0] === width && clip[1] === clipHeight)
-            return;
+            return result;
         this._titlebarBackdropClip = [width, clipHeight];
         backdrop.set_position(0, 0);
-        backdrop.set_size(Math.max(1, width),
-            Math.max(1, this._titlebarBackdropHeight));
-        backdrop.set_clip(0, 0, Math.max(1, width), clipHeight);
+        backdrop.set_size(result.width, result.height);
+        backdrop.set_clip(0, 0, result.width, clipHeight);
+        return result;
+    }
+
+    /**
+     * Mask a titlebar background actor with the window's top corner shape.
+     * Only used for squircle corners; the circular path stays pure CSS.
+     */
+    setTitlebarCornerClip({actor = null, width = 1, height = 1,
+        radii = [0, 0, 0, 0], texelScale = 1, cornerStyle = 'round'} = {}) {
+        if (this._cornerClipActor &&
+            (this._cornerClipActor !== actor || !actor)) {
+            try {
+                this._cornerClipActor.remove_effect(this._cornerClipEffect);
+            } catch (_e) {
+                // actor already destroyed
+            }
+            this._cornerClipActor = null;
+            this._cornerClipEffect = null;
+        }
+        if (!actor || !radii || (radii[0] <= 0 && radii[1] <= 0))
+            return;
+        if (!this._cornerClipEffect) {
+            const effect = new RoundedContentEffect(cornerStyle);
+            try {
+                actor.add_effect(effect);
+            } catch (_e) {
+                return;
+            }
+            this._cornerClipActor = actor;
+            this._cornerClipEffect = effect;
+        } else {
+            this._cornerClipEffect.setCornerStyle?.(cornerStyle);
+        }
+        const w = Math.max(1, Math.round(width));
+        const h = Math.max(1, Math.round(height));
+        this._cornerClipEffect.updateWindow(w, h, 0, 0, w, h, radii,
+            texelScale);
+    }
+
+    _clearTitlebarCornerClip() {
+        this.setTitlebarCornerClip({actor: null});
+        this._cornerClipActor = null;
+        this._cornerClipEffect = null;
     }
 
     /**
@@ -572,6 +623,7 @@ export class FrameView {
         if (this._destroyed)
             return;
         this._destroyed = true;
+        this._clearTitlebarCornerClip();
         this.destroyResizeLayer();
         this.chrome?.destroy();
         this.chrome = null;
@@ -612,5 +664,7 @@ export class FrameView {
         this._titlebarBackdropStyle = '';
         this._titlebarBackdropHeight = 0;
         this._titlebarBackdropClip = null;
+        this._cornerClipActor = null;
+        this._cornerClipEffect = null;
     }
 }

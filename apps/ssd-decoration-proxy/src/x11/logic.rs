@@ -27,20 +27,15 @@ pub(crate) const MWM_HINTS_FORCED_MARKER: u32 = 1 << 31;
 const BACKUP_MAGIC: u32 = 0x5754_4d46; // "WTMF"
 const BACKUP_VERSION: u32 = 1;
 const BACKUP_LEN: usize = 8;
+const MAX_TRANSIENT_DEPTH: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MotifHints([u32; 5]);
 
 impl MotifHints {
     pub(crate) fn from_words(words: &[u32]) -> Option<Self> {
-        if words.is_empty() {
-            return None;
-        }
-        let mut values = [0; 5];
-        for (dst, src) in values.iter_mut().zip(words) {
-            *dst = *src;
-        }
-        Some(Self(values))
+        let words: [u32; 5] = words.try_into().ok()?;
+        Some(Self(words))
     }
 
     pub(crate) fn words(self) -> [u32; 5] {
@@ -146,9 +141,10 @@ pub(crate) fn resolve_window_type(
     }
 }
 
-/// Mirrors `meta_window_recalc_skip_features`: dialogs ignore the
-/// `_NET_WM_STATE_SKIP_TASKBAR` hint and are skipped only with a real
-/// transient parent, while normal windows honor the hint.
+/// Mutter writes `_NET_WM_STATE_SKIP_TASKBAR` on transient dialogs itself, so
+/// a resolving transient parent overrides that state for dialog types.
+/// Normal windows honor the hint, non-transient dialogs honor an explicit
+/// hint, and non-decorated window types remain skipped.
 pub(crate) fn is_skip_taskbar(
     window_type: WindowType,
     has_transient_for: bool,
@@ -156,9 +152,42 @@ pub(crate) fn is_skip_taskbar(
 ) -> bool {
     match window_type {
         WindowType::Normal => state_skip_taskbar,
-        WindowType::Dialog | WindowType::ModalDialog => has_transient_for,
+        WindowType::Dialog | WindowType::ModalDialog => {
+            state_skip_taskbar && !has_transient_for
+        }
         WindowType::Other => true,
     }
+}
+
+/// Returns false when a transient chain loops back to `window`, revisits a
+/// window, or exceeds `MAX_TRANSIENT_DEPTH`.
+pub(crate) fn transient_chain_valid(
+    window: u32,
+    target: u32,
+    root: u32,
+    mut read_parent: impl FnMut(u32) -> Result<Option<u32>, String>,
+) -> Result<bool, String> {
+    if target == 0 || target == root || target == window {
+        return Ok(false);
+    }
+    let mut visited = [0u32; MAX_TRANSIENT_DEPTH];
+    let mut visited_len = 0;
+    let mut current = target;
+    for _ in 0..MAX_TRANSIENT_DEPTH {
+        if current == 0 || current == root {
+            return Ok(true);
+        }
+        if current == window || visited[..visited_len].contains(&current) {
+            return Ok(false);
+        }
+        visited[visited_len] = current;
+        visited_len += 1;
+        let Some(parent) = read_parent(current)? else {
+            return Ok(true);
+        };
+        current = parent;
+    }
+    Ok(false)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -283,6 +312,10 @@ pub(crate) fn release_ops(original: OriginalMotif) -> [Op; 3] {
     [Op::DeleteTag, restore, Op::DeleteBackup]
 }
 
+pub(crate) fn invalid_backup_cleanup_ops() -> [Op; 3] {
+    [Op::DeleteTag, Op::DeleteMotif, Op::DeleteBackup]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,6 +336,14 @@ mod tests {
             width: 120,
             height: 80,
         }
+    }
+
+    #[test]
+    fn motif_hints_require_exactly_five_words() {
+        assert_eq!(MotifHints::from_words(&[]), None);
+        assert_eq!(MotifHints::from_words(&[1, 2, 3, 4]), None);
+        assert!(MotifHints::from_words(&[1, 2, 3, 4, 5]).is_some());
+        assert_eq!(MotifHints::from_words(&[1, 2, 3, 4, 5, 6]), None);
     }
 
     #[test]
@@ -418,14 +459,50 @@ mod tests {
     }
 
     #[test]
-    fn skip_taskbar_mirrors_mutter_dialog_and_hint_rules() {
+    fn skip_taskbar_uses_explicit_hint_for_dialogs_and_normal() {
         assert!(is_skip_taskbar(WindowType::Normal, false, true));
         assert!(!is_skip_taskbar(WindowType::Normal, true, false));
-        assert!(is_skip_taskbar(WindowType::Dialog, true, false));
-        assert!(is_skip_taskbar(WindowType::ModalDialog, true, false));
-        assert!(!is_skip_taskbar(WindowType::Dialog, false, true));
-        assert!(!is_skip_taskbar(WindowType::ModalDialog, false, true));
+        assert!(!is_skip_taskbar(WindowType::Dialog, true, false));
+        assert!(!is_skip_taskbar(WindowType::ModalDialog, true, false));
+        // Mutter marks transient dialogs skip-taskbar; the resolving parent
+        // still makes them eligible.
+        assert!(!is_skip_taskbar(WindowType::Dialog, true, true));
+        assert!(!is_skip_taskbar(WindowType::ModalDialog, true, true));
+        assert!(is_skip_taskbar(WindowType::Dialog, false, true));
+        assert!(is_skip_taskbar(WindowType::ModalDialog, false, true));
         assert!(is_skip_taskbar(WindowType::Other, false, false));
+    }
+
+    #[test]
+    fn transient_cycle_is_rejected() {
+        assert_eq!(
+            transient_chain_valid(1, 2, 0, |window| match window {
+                2 => Ok(Some(3)),
+                3 => Ok(Some(2)),
+                _ => Ok(None),
+            }),
+            Ok(false)
+        );
+        assert_eq!(
+            transient_chain_valid(1, 2, 0, |window| match window {
+                2 => Ok(Some(3)),
+                3 => Ok(Some(1)),
+                _ => Ok(None),
+            }),
+            Ok(false)
+        );
+        assert_eq!(
+            transient_chain_valid(1, 2, 0, |window| match window {
+                2 => Ok(Some(3)),
+                3 => Ok(None),
+                _ => Ok(None),
+            }),
+            Ok(true)
+        );
+        assert_eq!(
+            transient_chain_valid(1, 2, 0, |window| Ok(Some(window + 1))),
+            Ok(false)
+        );
     }
 
     #[test]
@@ -479,6 +556,43 @@ mod tests {
         transient_dialog.has_transient_for = true;
         assert_eq!(
             decide(transient_dialog, ManageState::Unmanaged),
+            Transition::Acquire(OriginalMotif {
+                hints: Some(decorated_hints())
+            })
+        );
+
+        let mut transient_modal = window_snapshot(WindowType::ModalDialog);
+        transient_modal.has_transient_for = true;
+        assert_eq!(
+            decide(transient_modal, ManageState::Unmanaged),
+            Transition::Acquire(OriginalMotif {
+                hints: Some(decorated_hints())
+            })
+        );
+
+        let mut transient_normal = window_snapshot(WindowType::Normal);
+        transient_normal.has_transient_for = true;
+        assert_eq!(
+            decide(transient_normal, ManageState::Unmanaged),
+            Transition::Acquire(OriginalMotif {
+                hints: Some(decorated_hints())
+            })
+        );
+
+        let mut transient_skip_dialog = window_snapshot(WindowType::Dialog);
+        transient_skip_dialog.has_transient_for = true;
+        transient_skip_dialog.state_skip_taskbar = true;
+        assert_eq!(
+            decide(transient_skip_dialog, ManageState::Unmanaged),
+            Transition::Acquire(OriginalMotif {
+                hints: Some(decorated_hints())
+            })
+        );
+
+        let mut skipped_dialog = window_snapshot(WindowType::Dialog);
+        skipped_dialog.state_skip_taskbar = true;
+        assert_eq!(
+            decide(skipped_dialog, ManageState::Unmanaged),
             Transition::Ignore
         );
 
@@ -634,6 +748,14 @@ mod tests {
         assert_eq!(
             decide(snapshot, ManageState::TakenOver(original)),
             Transition::Release(original)
+        );
+    }
+
+    #[test]
+    fn invalid_backup_cleanup_restores_safe_default_in_order() {
+        assert_eq!(
+            invalid_backup_cleanup_ops(),
+            [Op::DeleteTag, Op::DeleteMotif, Op::DeleteBackup]
         );
     }
 

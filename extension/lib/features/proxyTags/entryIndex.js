@@ -2,13 +2,14 @@
 //
 // Full channel frames replace one owner's entry set; incremental frames apply
 // only their changed entries and removals, touching only the affected
-// match-PID index buckets. This module has no GI imports so contract tests can
-// exercise incremental updates, full replacement and owner disconnect directly.
+// namespaced match-key buckets (`xid:<id>` / `pid:<id>`) without scanning the
+// owner. This module has no GI imports so contract tests can exercise
+// incremental updates, full replacement and owner disconnect directly.
 
 import {
     compareProxyTagEntries,
     diffProxyTagEntries,
-    proxyTagEntryMatchPid,
+    proxyTagEntryMatchKeys,
     proxyTagEntryOwnerPid,
     sameProxyTagEntry,
 } from '../../core/tagMatcher.js';
@@ -28,38 +29,40 @@ function globalEntryKey(ownerPid, entry) {
 export class ProxyTagIndex {
     constructor() {
         this._owners = new Map();
-        this._byMatchPid = new Map();
+        this._byMatchKey = new Map();
     }
 
     clear() {
         this._owners.clear();
-        this._byMatchPid.clear();
+        this._byMatchKey.clear();
     }
 
     _addEntry(ownerPid, entry) {
-        const pid = proxyTagEntryMatchPid(entry);
-        if (!pid)
-            return 0;
-        let byKey = this._byMatchPid.get(pid);
-        if (!byKey) {
-            byKey = new Map();
-            this._byMatchPid.set(pid, byKey);
+        const keys = proxyTagEntryMatchKeys(entry);
+        const globalKey = globalEntryKey(ownerPid, entry);
+        for (const key of keys) {
+            let byKey = this._byMatchKey.get(key);
+            if (!byKey) {
+                byKey = new Map();
+                this._byMatchKey.set(key, byKey);
+            }
+            byKey.set(globalKey, entry);
         }
-        byKey.set(globalEntryKey(ownerPid, entry), entry);
-        return pid;
+        return keys;
     }
 
     _removeEntry(ownerPid, entry) {
-        const pid = proxyTagEntryMatchPid(entry);
-        if (!pid)
-            return 0;
-        const byKey = this._byMatchPid.get(pid);
-        if (!byKey)
-            return pid;
-        byKey.delete(globalEntryKey(ownerPid, entry));
-        if (byKey.size === 0)
-            this._byMatchPid.delete(pid);
-        return pid;
+        const keys = proxyTagEntryMatchKeys(entry);
+        const globalKey = globalEntryKey(ownerPid, entry);
+        for (const key of keys) {
+            const byKey = this._byMatchKey.get(key);
+            if (!byKey)
+                continue;
+            byKey.delete(globalKey);
+            if (byKey.size === 0)
+                this._byMatchKey.delete(key);
+        }
+        return keys;
     }
 
     /** Load a full snapshot of every owner's entries. */
@@ -88,15 +91,14 @@ export class ProxyTagIndex {
     /**
      * Apply an incremental frame's entries/removals for one owner. Entries
      * apply before removals, matching ProxyTagCache overlap semantics (a key
-     * present in both ends removed). Returns only the match PIDs whose
-     * indexed entries changed.
+     * present in both ends removed). Returns only the namespaced match keys
+     * whose indexed entries changed.
      */
     applyDelta(ownerPid, entries = [], removed = []) {
         const affected = new Set();
         const affect = entry => {
-            const pid = proxyTagEntryMatchPid(entry);
-            if (pid)
-                affected.add(pid);
+            for (const key of proxyTagEntryMatchKeys(entry))
+                affected.add(key);
         };
         let ownerMap = this._owners.get(ownerPid);
         for (const entry of Array.isArray(entries) ? entries : []) {
@@ -111,26 +113,11 @@ export class ProxyTagIndex {
             if (previous && sameProxyTagEntry(previous, entry))
                 continue;
             if (previous) {
-                const oldPid = proxyTagEntryMatchPid(previous);
-                const newPid = proxyTagEntryMatchPid(entry);
-                if (oldPid !== newPid) {
-                    if (oldPid) {
-                        affect(previous);
-                        this._removeEntry(ownerPid, previous);
-                    }
-                    if (newPid) {
-                        affect(entry);
-                        this._addEntry(ownerPid, entry);
-                    }
-                } else if (newPid) {
-                    affect(entry);
-                    this._addEntry(ownerPid, entry);
-                }
-            } else {
-                const pid = this._addEntry(ownerPid, entry);
-                if (pid)
-                    affected.add(pid);
+                affect(previous);
+                this._removeEntry(ownerPid, previous);
             }
+            for (const matchKey of this._addEntry(ownerPid, entry))
+                affected.add(matchKey);
             ownerMap.set(key, entry);
         }
         for (const item of Array.isArray(removed) ? removed : []) {
@@ -151,8 +138,8 @@ export class ProxyTagIndex {
 
     /**
      * Replace one owner's full entry set (full frame or disconnect with an
-     * empty list). Returns the match PIDs affected by added/removed/changed
-     * entries.
+     * empty list). Returns the namespaced match keys affected by
+     * added/removed/changed entries.
      */
     replaceOwner(ownerPid, entries = []) {
         const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
@@ -169,20 +156,12 @@ export class ProxyTagIndex {
         for (const entry of diff.removed)
             this._removeEntry(ownerPid, entry);
         for (const {previous: oldEntry, next: newEntry} of diff.changed) {
-            const oldPid = proxyTagEntryMatchPid(oldEntry);
-            const newPid = proxyTagEntryMatchPid(newEntry);
-            if (oldPid !== newPid) {
-                if (oldPid)
-                    this._removeEntry(ownerPid, oldEntry);
-                if (newPid)
-                    this._addEntry(ownerPid, newEntry);
-            } else if (newPid) {
-                this._addEntry(ownerPid, newEntry);
-            }
+            this._removeEntry(ownerPid, oldEntry);
+            this._addEntry(ownerPid, newEntry);
         }
         for (const entry of diff.added)
             this._addEntry(ownerPid, entry);
-        return diff.affectedPids;
+        return diff.affectedKeys;
     }
 
     /** Drop every entry owned by a disconnected channel. */
@@ -190,9 +169,9 @@ export class ProxyTagIndex {
         return this.replaceOwner(ownerPid, []);
     }
 
-    /** Entries for one match PID in deterministic tie-break order. */
-    entriesForMatchPid(pid) {
-        const byKey = this._byMatchPid.get(pid);
+    /** Entries for one namespaced match key in deterministic order. */
+    entriesForMatchKey(matchKey) {
+        const byKey = this._byMatchKey.get(matchKey);
         if (!byKey || byKey.size === 0)
             return [];
         return [...byKey.values()].sort(compareProxyTagEntries);

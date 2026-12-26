@@ -1,11 +1,11 @@
-// GNOME Shell 46-48 proxy window-tag channel.
+// GNOME Shell 46-48 proxy/X11-helper window-tag channel.
 //
 // The extension passes a connected descriptor (`SSD_FRAME_TAG_FD=3`) to the
-// decoration proxy when it starts it. The proxy writes newline-delimited JSON
-// frames with the live tag entries; this module reads them, caches the latest
-// entries per proxy PID and notifies subscribers. The channel and its cache
-// live at module scope so they survive an extension disable/enable while the
-// proxy stays alive; a proxy restart rebuilds both.
+// decoration proxy and X11 helper when it starts them. They write
+// newline-delimited JSON frames with the live tag entries; this module reads
+// them, caches the latest entries per proxy PID and notifies subscribers. The
+// channel and its cache live at module scope so they survive an extension
+// disable/enable while the proxy/helper stays alive; a restart rebuilds both.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -165,7 +165,7 @@ export function createTagChannelPair() {
 class TagChannel {
     constructor(readFd, proxyPid, {matchBy = 'proxy'} = {}) {
         this._proxyPid = Number(proxyPid) || 0;
-        this._matchBy = matchBy === 'client' ? 'client' : 'proxy';
+        this._matchBy = matchBy === 'xid' ? 'xid' : 'proxy';
         this._proxyPids = new Set();
         this._cache = new ProxyTagCache();
         this._stream = null;
@@ -276,8 +276,8 @@ class TagChannel {
 
 /**
  * Attach the read end of a newly spawned proxy or X11 helper tag channel.
- * `matchBy: 'client'` entries carry their client PID as `matchPid`; the
- * default keeps the Wayland proxy's owner-PID matching.
+ * `matchBy: 'xid'` entries carry their X11 XID as `matchXid`; the default
+ * keeps the Wayland proxy's owner-PID matching.
  */
 export function attachTagChannel(readFd, proxyPid, {matchBy = 'proxy'} = {}) {
     const channel = new TagChannel(readFd, proxyPid, {matchBy});

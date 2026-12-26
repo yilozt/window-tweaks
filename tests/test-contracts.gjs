@@ -20,7 +20,7 @@ import {
     diffProxyTagEntries,
     matchProxyTags,
     parseProxyTagFrame,
-    proxyTagEntryMatchPid,
+    proxyTagEntryMatchKeys,
     sameProxyTagEntry,
 } from '../extension/lib/core/tagMatcher.js';
 import {ProxyTagIndex}
@@ -193,7 +193,7 @@ function throws(fn, pattern, label) {
         'Shell 52 is outside the supported takeover range');
 }
 
-// Mixed Wayland-proxy and X11-helper tag entries match by their own identity.
+// Channel parsing modes: proxy requires a PID; XID requires a positive win.
 {
     const proxyFrame = parseProxyTagFrame(JSON.stringify({
         version: 1,
@@ -209,87 +209,386 @@ function throws(fn, pattern, label) {
             tag: 'ssd-frame:ssd',
         }],
     }));
-    const clientFrame = parseProxyTagFrame(JSON.stringify({
+    check(proxyFrame.entries.length, 1, 'proxy entry with pid parses');
+    check('matchXid' in proxyFrame.entries[0], false,
+        'proxy-mode entry has no matchXid');
+    check('matchPid' in proxyFrame.entries[0], false,
+        'proxy-mode entry has no legacy matchPid');
+    check(proxyFrame.entries[0].pid, 900, 'proxy entry keeps its client pid');
+
+    const proxyNoPid = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 600,
+        full: true,
+        entries: [{client: 2, win: 7, tag: 'ssd-frame:ssd'}],
+    }));
+    check(proxyNoPid.entries.length, 0,
+        'proxy entry without pid is rejected');
+
+    const xidFrame = parseProxyTagFrame(JSON.stringify({
         version: 1,
         proxy_pid: 610,
         full: true,
         entries: [{
             client: 3,
-            win: 8,
+            win: 0x111,
+            app_id: 'org.example.App',
+            title: 'X11',
+            geometry: [0, 0, 320, 220],
+            tag: 'ssd-frame:ssd',
+        }, {
+            client: 4,
+            win: 0x222,
+            pid: 0,
+            tag: 'ssd-frame:none',
+        }],
+    }), {matchBy: 'xid'});
+    check(xidFrame.entries.length, 2, 'xid entries parse with pid 0/absent');
+    check(xidFrame.entries[0].pid, 0, 'missing pid normalizes to 0');
+    check(xidFrame.entries[0].matchXid, 0x111,
+        'xid entry carries its window XID');
+    check(xidFrame.entries[1].matchXid, 0x222,
+        'explicit zero pid is accepted in xid mode');
+
+    const xidNoWin = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 610,
+        full: true,
+        entries: [{client: 3, win: 0, pid: 900, tag: 'ssd-frame:ssd'}],
+    }), {matchBy: 'xid'});
+    check(xidNoWin.entries.length, 0,
+        'xid entry without a positive win is rejected');
+}
+
+// XID exact matching is authoritative; Wayland proxy entries match by PID.
+{
+    const proxyFrame = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 600,
+        full: true,
+        entries: [{
+            client: 2,
+            win: 7,
+            pid: 900,
+            app_id: 'org.example.App',
+            title: 'Shared',
+            geometry: [0, 0, 320, 220],
+            tag: 'ssd-frame:ssd',
+        }],
+    }));
+    const xidFrame = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 610,
+        full: true,
+        entries: [{
+            client: 3,
+            win: 0x308,
             pid: 910,
             app_id: 'org.example.App',
             title: 'Shared',
             geometry: [0, 0, 320, 220],
             tag: 'ssd-frame:csd',
         }],
-    }), {matchBy: 'client'});
-    check('matchPid' in proxyFrame.entries[0], false,
-        'default proxy frame keeps the legacy entry shape');
-    check(proxyFrame.entries[0].proxyPid, 600,
-        'default proxy entry keeps its proxy pid');
-    check(clientFrame.entries[0].proxyPid, 610,
-        'client entry keeps the helper proxy pid');
-    check(clientFrame.entries[0].matchPid, 910,
-        'client entry carries its X11 client match pid');
-
+    }), {matchBy: 'xid'});
     const matched = matchProxyTags(
-        [...proxyFrame.entries, ...clientFrame.entries],
+        [...proxyFrame.entries, ...xidFrame.entries],
         [
             {key: 'wayland', order: 1, pid: 600,
                 appIds: ['org.example.app'], title: 'Shared',
                 width: 320, height: 220},
-            {key: 'x11', order: 2, pid: 910,
+            {key: 'x11', order: 2, pid: 910, xid: 0x308,
                 appIds: ['org.example.app'], title: 'Shared',
                 width: 320, height: 220},
         ]);
     check(matched.get('wayland'), 'ssd-frame:ssd',
         'Wayland proxy entry matches the proxy pid');
     check(matched.get('x11'), 'ssd-frame:csd',
-        'X11 helper entry matches the client pid');
-    check(matched.size, 2, 'mixed entries match their own windows');
+        'XID entry matches the window XID');
+    check(matched.size, 2, 'mixed proxy and XID entries match once each');
 
-    const sameRaw = {
+    const xidAuthoritative = parseProxyTagFrame(JSON.stringify({
         version: 1,
-        proxy_pid: 777,
+        proxy_pid: 610,
         full: true,
         entries: [{
-            client: 1,
-            win: 2,
-            pid: 700,
-            app_id: '',
-            title: '',
-            geometry: null,
+            client: 3,
+            win: 0x111,
+            app_id: 'org.other',
+            title: 'Different',
+            geometry: [0, 0, 100, 100],
             tag: 'ssd-frame:ssd',
         }],
-    };
-    const cache = new ProxyTagCache();
-    const clientSame = parseProxyTagFrame(JSON.stringify(sameRaw),
-        {matchBy: 'client'});
-    check(cache.applyFrame(clientSame), true,
-        'cache accepts a client-matched entry');
-    check(cache.applyFrame(parseProxyTagFrame(JSON.stringify(sameRaw))), true,
-        'cache detects a match identity change');
-    check('matchPid' in cache.entriesFor(777)[0], false,
-        'proxy-matched cache entry drops matchPid');
+    }), {matchBy: 'xid'}).entries[0];
+    const xidWindow = {key: 'w', order: 1, pid: 900, xid: 0x111,
+        appIds: ['org.example.app'], title: 'Shared',
+        width: 320, height: 220};
+    check(matchProxyTags([xidAuthoritative], [xidWindow]).get('w'),
+        'ssd-frame:ssd',
+        'exact XID ignores app_id, title and geometry differences');
 
-    const multi = new ProxyTagCache();
-    check(multi.applyFrame(proxyFrame), true,
-        'multi cache adds proxy channel');
-    check(multi.applyFrame(clientFrame), true,
-        'multi cache adds X11 channel');
-    check(multi.entriesFor(600).length, 1, 'proxy channel entries kept');
-    check(multi.entriesFor(610).length, 1, 'X11 channel entries kept');
-    check(multi.snapshot().length, 2, 'snapshot aggregates both channels');
-    check(multi.removeProxy(610), true, 'X11 channel disconnect removes proxy');
-    check(multi.entriesFor(600).length, 1,
-        'proxy channel survives the X11 disconnect');
-    check(multi.entriesFor(610).length, 0, 'closed X11 entries are gone');
+    const mismatchXid = {...xidWindow, xid: 0x222};
+    check(matchProxyTags([xidAuthoritative], [mismatchXid]).size, 0,
+        'mismatched XID with the same PID does not match');
+
+    const siblingWindow = {...xidWindow, key: 'sibling', xid: 0x222,
+        order: 2};
+    check(matchProxyTags([xidAuthoritative], [siblingWindow]).size, 0,
+        'same-PID sibling with another XID is not matched');
+
+    const proxyForPid = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 900,
+        full: true,
+        entries: [{
+            client: 2,
+            win: 7,
+            pid: 500,
+            app_id: 'org.example.App',
+            title: 'Shared',
+            geometry: [0, 0, 320, 220],
+            tag: 'ssd-frame:csd',
+        }],
+    })).entries[0];
+    check(matchProxyTags([proxyForPid], [xidWindow]).get('w'),
+        'ssd-frame:csd', 'proxy entry alone matches the proxy PID');
+    check(matchProxyTags([proxyForPid, xidAuthoritative], [xidWindow])
+        .get('w'), 'ssd-frame:ssd', 'XID match takes precedence over PID');
+
+    const proxyWithWin = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 600,
+        full: true,
+        entries: [{
+            client: 2,
+            win: 0x111,
+            pid: 500,
+            app_id: 'org.example.App',
+            title: 'Shared',
+            geometry: [0, 0, 320, 220],
+            tag: 'ssd-frame:ssd',
+        }],
+    })).entries[0];
+    check(matchProxyTags([proxyWithWin], [
+        {...xidWindow, pid: 777},
+    ]).size, 0, "Wayland entry 'win' does not match by XID");
 }
 
-// Owner entry diffing only reports changed records and their match PIDs.
+// Unavailable-XID fallback uses conservative PID identity rules only.
 {
-    const entry = (proxyPid, client, win, pid, tag, matchBy = null) => {
+    const withPid = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 610,
+        full: true,
+        entries: [{
+            client: 3,
+            win: 0x111,
+            pid: 900,
+            app_id: 'org.example.App',
+            title: 'Old Title',
+            geometry: [0, 0, 320, 220],
+            tag: 'ssd-frame:ssd',
+        }],
+    }), {matchBy: 'xid'}).entries[0];
+    const noPid = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 610,
+        full: true,
+        entries: [{
+            client: 3,
+            win: 0x111,
+            app_id: 'org.example.App',
+            title: 'Old Title',
+            geometry: [0, 0, 320, 220],
+            tag: 'ssd-frame:ssd',
+        }],
+    }), {matchBy: 'xid'}).entries[0];
+    const noXidWindow = {key: 'old', order: 1, pid: 900, xid: 0,
+        appIds: ['org.example.app'], title: 'Old Title',
+        width: 320, height: 220};
+    check(matchProxyTags([withPid], [noXidWindow]).get('old'),
+        'ssd-frame:ssd', 'xid=0 window uses conservative PID fallback');
+    check(matchProxyTags([withPid], [
+        {...noXidWindow, xid: undefined, title: 'New Title'},
+    ]).get('old'), 'ssd-frame:ssd',
+    'undefined XID falls back on matching app_id after title change');
+    check(matchProxyTags([withPid], [
+        {...noXidWindow, xid: Number.NaN, appIds: ['org.other']},
+    ]).get('old'), 'ssd-frame:ssd',
+    'NaN XID falls back on matching title after class change');
+    check(matchProxyTags([noPid], [noXidWindow]).size, 0,
+        'XID entry without PID cannot match a xid=0 window');
+
+    const geometryOnly = {key: 'geom-only', order: 2, pid: 900, xid: 0,
+        appIds: ['org.other'], title: 'Different', width: 320, height: 220};
+    check(matchProxyTags([withPid], [geometryOnly]).size, 0,
+        'xid=0 geometry-only sibling is rejected');
+    check(matchProxyTags([withPid], [
+        {...noXidWindow, isX11: false},
+    ]).size, 0, 'non-X11 xid=0 window does not use XID fallback');
+
+    const ambiguousA = {...noXidWindow, key: 'A', order: 1};
+    const ambiguousB = {...noXidWindow, key: 'B', order: 2};
+    check(matchProxyTags([withPid], [ambiguousA, ambiguousB]).size, 0,
+        'ambiguous xid=0 same-PID fallback is skipped');
+
+    const xidBad = {...noXidWindow, key: 'bad', pid: 901,
+        xid: Number.NaN};
+    check(matchProxyTags([withPid], [xidBad]).size, 0,
+        'NaN XID is never treated as an XID match');
+}
+
+// Deterministic ordering retains Wayland proxy tie-breaks across updates.
+{
+    const makeEntries = (title, width) => {
         const frame = parseProxyTagFrame(JSON.stringify({
+            version: 1,
+            proxy_pid: 600,
+            full: true,
+            entries: [
+                {client: 1, win: 1, pid: 800, app_id: 'app',
+                    title, geometry: [0, 0, width, 200],
+                    tag: 'ssd-frame:ssd'},
+                {client: 1, win: 2, pid: 800, app_id: 'app',
+                    title, geometry: [0, 0, width, 200],
+                    tag: 'ssd-frame:csd'},
+            ],
+        }));
+        return frame.entries;
+    };
+    const windows = (title, width) => [
+        {key: 'w1', order: 1, pid: 600, appIds: ['app'],
+            title, width, height: 200},
+        {key: 'w2', order: 2, pid: 600, appIds: ['app'],
+            title, width, height: 200},
+    ];
+    const initial = matchProxyTags(makeEntries('Same', 320),
+        windows('Same', 320));
+    check(initial.get('w1'), 'ssd-frame:ssd',
+        'initial proxy tie assigns the first sorted entry');
+    check(initial.get('w2'), 'ssd-frame:csd',
+        'initial proxy tie assigns the second sorted entry');
+
+    const updated = makeEntries('Renamed', 400);
+    const after = matchProxyTags([updated[1], updated[0]],
+        windows('Renamed', 400));
+    check(after.get('w1'), 'ssd-frame:ssd',
+        'repeated Wayland update keeps the first window tag');
+    check(after.get('w2'), 'ssd-frame:csd',
+        'repeated Wayland update keeps the second window tag');
+}
+
+// Owner entry diffing reports namespaced match keys, not overloaded PIDs.
+{
+    const proxyEntry = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 600,
+        full: true,
+        entries: [{
+            client: 2,
+            win: 7,
+            pid: 900,
+            app_id: 'org.example.App',
+            title: 'Example',
+            geometry: [0, 0, 320, 220],
+            tag: 'ssd-frame:ssd',
+        }],
+    })).entries[0];
+    const proxySame = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 600,
+        full: true,
+        entries: [{
+            client: 2,
+            win: 7,
+            pid: 900,
+            app_id: 'org.example.App',
+            title: 'Example',
+            geometry: [0, 0, 320, 220],
+            tag: 'ssd-frame:ssd',
+        }],
+    })).entries[0];
+    const proxyChanged = {...proxySame, tag: 'ssd-frame:none'};
+    const xidEntry = (win, pid, tag = 'ssd-frame:ssd') =>
+        parseProxyTagFrame(JSON.stringify({
+            version: 1,
+            proxy_pid: 610,
+            full: true,
+            entries: [{
+                client: 3,
+                win,
+                pid,
+                app_id: 'org.example.App',
+                title: 'Example',
+                geometry: [0, 0, 320, 220],
+                tag,
+            }],
+        }), {matchBy: 'xid'}).entries[0];
+    const xid = xidEntry(0x111, 910);
+    const xidSame = xidEntry(0x111, 910);
+    const xidPidChange = xidEntry(0x111, 912);
+    const xidOther = xidEntry(0x222, 911);
+
+    check(proxyTagEntryMatchKeys(proxyEntry).join(','), 'pid:600',
+        'proxy entry exposes its proxy PID key');
+    check(proxyTagEntryMatchKeys(xid).join(','), 'xid:273,pid:910',
+        'xid entry exposes XID and fallback PID keys');
+    check(proxyTagEntryMatchKeys(xidEntry(0x333, 0)).join(','),
+        'xid:819', 'xid entry without PID exposes only its XID key');
+    check(sameProxyTagEntry(proxyEntry, proxySame), true,
+        'identical proxy entries compare equal');
+    check(sameProxyTagEntry(xid, xidSame), true,
+        'identical XID entries compare equal');
+    check(sameProxyTagEntry(xid, {...xid, matchXid: 0x999}), false,
+        'matchXid participates in entry equality');
+
+    const unchanged = diffProxyTagEntries([proxyEntry, xid],
+        [proxySame, xid]);
+    check(unchanged.affectedKeys.length, 0,
+        'unchanged entries affect no match key');
+    check(unchanged.changed.length, 0, 'unchanged entries have no diff');
+
+    const mixed = diffProxyTagEntries([proxyEntry, xid],
+        [proxyChanged, xid]);
+    check(mixed.affectedKeys.join(','), 'pid:600',
+        'changed proxy entry affects only its PID key');
+    check(mixed.changed.length, 1, 'proxy change reports one diff');
+
+    const changedXid = diffProxyTagEntries([xid], [
+        xidEntry(0x111, 910, 'ssd-frame:csd'),
+    ]);
+    check(changedXid.affectedKeys.includes('xid:273'), true,
+        'changed XID entry affects its XID key');
+    check(changedXid.affectedKeys.includes('pid:910'), true,
+        'changed XID entry affects its fallback PID key');
+    check(changedXid.affectedKeys.length, 2,
+        'changed XID entry reports exactly its two keys');
+
+    const pidChange = diffProxyTagEntries([xid], [xidPidChange]);
+    check(pidChange.affectedKeys.includes('xid:273'), true,
+        'PID change keeps the XID key affected');
+    check(pidChange.affectedKeys.includes('pid:910') &&
+        pidChange.affectedKeys.includes('pid:912'), true,
+        'PID change affects old and new fallback PID keys');
+
+    const removed = diffProxyTagEntries([xid, xidOther], [xidOther]);
+    check(removed.removed.length, 1, 'removed XID entry reported');
+    check(removed.affectedKeys.sort().join(','), 'pid:910,xid:273',
+        'removed XID entry reports its namespaced keys');
+    const added = diffProxyTagEntries([xidOther], [xid, xidOther]);
+    check(added.added.length, 1, 'added XID entry reported');
+    check(added.affectedKeys.sort().join(','), 'pid:910,xid:273',
+        'added XID entry reports its namespaced keys');
+    const cleared = diffProxyTagEntries([xid], []);
+    check(cleared.removed.length, 1, 'clearing owner removes entry');
+    check(cleared.affectedKeys.sort().join(','), 'pid:910,xid:273',
+        'cleared owner reports entry keys');
+}
+
+// Pure owner index handles incremental XID updates, full replacement and
+// owner disconnect with namespaced keys.
+{
+    const make = (proxyPid, client, win, pid, tag, xidMode = false) =>
+        parseProxyTagFrame(JSON.stringify({
             version: 1,
             proxy_pid: proxyPid,
             full: true,
@@ -302,284 +601,84 @@ function throws(fn, pattern, label) {
                 geometry: [0, 0, 320, 220],
                 tag,
             }],
-        }), matchBy ? {matchBy} : {});
-        return frame.entries[0];
-    };
-    const wayland = entry(600, 2, 7, 900, 'ssd-frame:ssd');
-    const waylandSame = entry(600, 2, 7, 900, 'ssd-frame:ssd');
-    const waylandChanged = entry(600, 2, 7, 900, 'ssd-frame:none');
-    const x11 = entry(610, 3, 8, 910, 'ssd-frame:ssd', 'client');
-    const x11Other = entry(610, 3, 9, 911, 'ssd-frame:ssd', 'client');
-    const x11PidChanged = entry(610, 3, 8, 912, 'ssd-frame:ssd', 'client');
-
-    check(proxyTagEntryMatchPid(wayland), 600,
-        'Wayland entry matches by proxy pid');
-    check(proxyTagEntryMatchPid(x11), 910,
-        'X11 entry matches by client pid');
-    check(sameProxyTagEntry(wayland, waylandSame), true,
-        'identical entries compare equal');
-    check(sameProxyTagEntry(wayland, {...wayland, matchPid: 900}), false,
-        'match pid participates in entry equality');
-
-    const unchanged = diffProxyTagEntries([wayland, x11],
-        [waylandSame, x11]);
-    check(unchanged.affectedPids.length, 0,
-        'unchanged entries affect no match pid');
-    check(unchanged.changed.length, 0, 'unchanged entries have no diff');
-    check(unchanged.added.length + unchanged.removed.length, 0,
-        'unchanged entries are neither added nor removed');
-
-    const mixed = diffProxyTagEntries([wayland, x11],
-        [waylandChanged, x11]);
-    check(mixed.affectedPids.length, 1,
-        'mixed update affects one owner pid');
-    check(mixed.affectedPids[0], 600,
-        'mixed update affects only the changed Wayland pid');
-    check(mixed.changed.length, 1, 'mixed update reports one changed entry');
-    check(mixed.changed[0].previous, wayland,
-        'diff records the previous entry');
-    check(mixed.changed[0].next, waylandChanged,
-        'diff records the next entry');
-
-    const changedX11 = diffProxyTagEntries([x11, x11Other],
-        [entry(610, 3, 8, 910, 'ssd-frame:csd', 'client'), x11Other]);
-    check(changedX11.affectedPids.length, 1,
-        'X11 update affects one client pid');
-    check(changedX11.affectedPids[0], 910,
-        'X11 update does not rematch unchanged client windows');
-
-    const pidChange = diffProxyTagEntries([x11], [x11PidChanged]);
-    check(pidChange.affectedPids.length, 2,
-        'client pid change affects old and new match pids');
-    check(pidChange.affectedPids.includes(910), true,
-        'client pid change includes the old pid');
-    check(pidChange.affectedPids.includes(912), true,
-        'client pid change includes the new pid');
-
-    const removed = diffProxyTagEntries([x11, x11Other], [x11Other]);
-    check(removed.removed.length, 1, 'removed entry reported');
-    check(removed.removed[0], x11, 'removed entry identity kept');
-    check(removed.affectedPids.length, 1, 'removed entry affects its pid');
-    check(removed.affectedPids[0], 910, 'removed entry affects its client');
-
-    const added = diffProxyTagEntries([x11Other], [x11, x11Other]);
-    check(added.added.length, 1, 'added entry reported');
-    check(added.added[0], x11, 'added entry identity kept');
-    check(added.affectedPids.length, 1, 'added entry affects its pid');
-    check(added.affectedPids[0], 910, 'added entry affects its client');
-
-    const cleared = diffProxyTagEntries([x11], []);
-    check(cleared.removed.length, 1, 'clearing an owner removes its entries');
-    check(cleared.affectedPids[0], 910, 'clear affects the removed entry pid');
-    check(diffProxyTagEntries([], []).affectedPids.length, 0,
-        'empty owner diff is empty');
-}
-
-// Client-matched fallback keeps rename/reclass tags and rejects ambiguity.
-{
-    const makeEntry = (title, appId, tag = 'ssd-frame:ssd', win = 11) =>
-        parseProxyTagFrame(JSON.stringify({
-            version: 1,
-            proxy_pid: 700,
-            full: true,
-            entries: [{
-                client: 4,
-                win,
-                pid: 900,
-                app_id: appId,
-                title,
-                geometry: [0, 0, 320, 220],
-                tag,
-            }],
-        }), {matchBy: 'client'}).entries[0];
-    const oldEntry = makeEntry('Old Title', 'org.example.App');
-    const newEntry = makeEntry('New Title', 'org.example.App');
-    const oldWin = {key: 'win', order: 1, pid: 900,
-        appIds: ['org.example.app'], title: 'Old Title',
-        width: 320, height: 220};
-    const newWin = {...oldWin, title: 'New Title'};
-
-    check(matchProxyTags([oldEntry], [newWin]).get('win'),
-        'ssd-frame:ssd',
-        'Shell-first title refresh keeps the tag via fallback');
-    check(matchProxyTags([newEntry], [oldWin]).get('win'),
-        'ssd-frame:ssd',
-        'helper-first title update keeps the tag via fallback');
-    check(matchProxyTags([oldEntry], [oldWin]).get('win'),
-        'ssd-frame:ssd', 'exact title match still works');
-
-    const oldClass = makeEntry('Same Title', 'org.example.Old');
-    const newClass = makeEntry('Same Title', 'org.example.New');
-    const oldClassWin = {...oldWin, title: 'Same Title',
-        appIds: ['org.example.old']};
-    const newClassWin = {...oldClassWin, appIds: ['org.example.new']};
-    check(matchProxyTags([oldClass], [newClassWin]).get('win'),
-        'ssd-frame:ssd', 'Shell-first class refresh keeps the tag');
-    check(matchProxyTags([newClass], [oldClassWin]).get('win'),
-        'ssd-frame:ssd', 'helper-first class update keeps the tag');
-
-    const entryA = makeEntry('A1', 'org.example.App');
-    const entryB2 = makeEntry('B1', 'org.example.App',
-        'ssd-frame:csd', 12);
-    const winA = {key: 'A', order: 1, pid: 900,
-        appIds: ['org.example.app'], title: 'A2',
-        width: 320, height: 220};
-    const winB = {key: 'B', order: 2, pid: 900,
-        appIds: ['org.example.app'], title: 'B1',
-        width: 320, height: 220};
-    const multi = matchProxyTags([entryA, entryB2], [winA, winB]);
-    check(multi.get('A'), 'ssd-frame:ssd',
-        'same-pid rename keeps the renamed window tag');
-    check(multi.get('B'), 'ssd-frame:csd',
-        'same-pid rename keeps the sibling exact tag');
-
-    const ambiguous = matchProxyTags([entryA, entryB2], [
-        {...winA, key: 'A', title: 'Other A'},
-        {...winB, key: 'B', title: 'Other B'},
-    ]);
-    check(ambiguous.size, 0,
-        'ambiguous same-pid fallback does not mis-tag siblings');
-
-    const siblingWin = {key: 'sibling', order: 3, pid: 900,
-        appIds: ['org.example.app'], title: 'Sibling',
-        width: 320, height: 220};
-    const otherAppSibling = {...siblingWin,
-        appIds: ['org.example.Other']};
-    const uniqueFallback = matchProxyTags([entryA],
-        [winA, otherAppSibling]);
-    check(uniqueFallback.get('A'), 'ssd-frame:ssd',
-        'fallback tags the unique same-pid window');
-    check(uniqueFallback.has('sibling'), false,
-        'fallback does not tag a CSD sibling with another app');
-    check(matchProxyTags([entryA], [otherAppSibling]).size, 0,
-        'geometry-only sibling match is rejected');
-    check(matchProxyTags([entryA], [winA, siblingWin]).size, 0,
-        'same-app sibling ambiguity skips fallback tagging');
-    check(matchProxyTags([], [newWin]).size, 0,
-        'entry release clears the tag immediately');
-}
-
-// Deterministic entry ordering keeps tie-breaks stable across updates.
-{
-    const makeEntries = (title, width) => {
-        const frame = parseProxyTagFrame(JSON.stringify({
-            version: 1,
-            proxy_pid: 700,
-            full: true,
-            entries: [
-                {client: 1, win: 1, pid: 900, app_id: 'app',
-                    title, geometry: [0, 0, width, 200],
-                    tag: 'ssd-frame:ssd'},
-                {client: 1, win: 2, pid: 900, app_id: 'app',
-                    title, geometry: [0, 0, width, 200],
-                    tag: 'ssd-frame:csd'},
-            ],
-        }), {matchBy: 'client'});
-        return frame.entries;
-    };
-    const windows = (title, width) => [
-        {key: 'w1', order: 1, pid: 900, appIds: ['app'],
-            title, width, height: 200},
-        {key: 'w2', order: 2, pid: 900, appIds: ['app'],
-            title, width, height: 200},
-    ];
-    const first = makeEntries('Same', 320);
-    const initial = matchProxyTags(first, windows('Same', 320));
-    check(initial.get('w1'), 'ssd-frame:ssd',
-        'initial tie assigns the first sorted entry to the first window');
-    check(initial.get('w2'), 'ssd-frame:csd',
-        'initial tie assigns the second sorted entry to the second window');
-
-    const updated = makeEntries('Renamed', 400);
-    const reversed = [updated[1], updated[0]];
-    const after = matchProxyTags(reversed, windows('Renamed', 400));
-    check(after.get('w1'), 'ssd-frame:ssd',
-        'repeated title/geometry update keeps the first window tag');
-    check(after.get('w2'), 'ssd-frame:csd',
-        'repeated title/geometry update keeps the second window tag');
-}
-
-// Pure owner index handles incremental frames, full replacement and disconnects.
-{
-    const make = (proxyPid, client, win, pid, tag, matchBy = null,
-        title = 'Example') => parseProxyTagFrame(JSON.stringify({
-        version: 1,
-        proxy_pid: proxyPid,
-        full: true,
-        entries: [{
-            client,
-            win,
-            pid,
-            app_id: 'org.example.App',
-            title,
-            geometry: [0, 0, 320, 220],
-            tag,
-        }],
-    }), matchBy ? {matchBy} : {}).entries[0];
+        }), xidMode ? {matchBy: 'xid'} : {}).entries[0];
 
     const wayland = make(600, 1, 1, 500, 'ssd-frame:ssd');
-    const x11a = make(610, 2, 20, 900, 'ssd-frame:ssd', 'client');
-    const x11b = make(610, 2, 30, 910, 'ssd-frame:ssd', 'client');
+    const xidA = make(610, 2, 0x111, 900, 'ssd-frame:ssd', true);
+    const xidB = make(610, 3, 0x222, 0, 'ssd-frame:csd', true);
     const index = new ProxyTagIndex();
-    index.load([wayland, x11a, x11b]);
-    check(index.entriesForMatchPid(600).length, 1,
-        'index loads the Wayland proxy pid');
-    check(index.entriesForMatchPid(900)[0].tag, 'ssd-frame:ssd',
-        'index loads the first X11 client pid');
-    check(index.entriesForMatchPid(910)[0].tag, 'ssd-frame:ssd',
-        'index loads the second X11 client pid');
+    index.load([wayland, xidA, xidB]);
+    check(index.entriesForMatchKey('pid:600').length, 1,
+        'index loads Wayland proxy PID key');
+    check(index.entriesForMatchKey('xid:273').length, 1,
+        'index loads XID key');
+    check(index.entriesForMatchKey('pid:900').length, 1,
+        'index loads fallback PID key for an XID entry');
+    check(index.entriesForMatchKey('xid:546').length, 1,
+        'index loads a pid-less XID key');
+    check(index.entriesForMatchKey('pid:546').length, 0,
+        'pid-less XID entry has no PID key');
 
-    const updatedA = make(610, 2, 20, 900, 'ssd-frame:csd', 'client',
-        'Renamed');
+    const updatedA = make(610, 2, 0x111, 900, 'ssd-frame:csd', true);
     const affected = index.applyDelta(610, [updatedA], []);
-    check(affected.length, 1,
-        'incremental update affects only one match pid');
-    check(affected[0], 900, 'incremental update affects the changed client');
-    check(index.entriesForMatchPid(900)[0].tag, 'ssd-frame:csd',
-        'incremental update replaces the changed entry');
-    check(index.entriesForMatchPid(900)[0].title, 'Renamed',
-        'incremental update replaces changed metadata');
-    check(index.entriesForMatchPid(910)[0].title, 'Example',
-        'incremental update leaves the other client untouched');
-    check(index.entriesForMatchPid(600)[0].tag, 'ssd-frame:ssd',
-        'incremental update leaves the other owner untouched');
+    check(affected.includes('xid:273'), true,
+        'incremental XID update affects the XID key');
+    check(affected.includes('pid:900'), true,
+        'incremental XID update affects the fallback PID key');
+    check(affected.length, 2, 'incremental XID update affects only two keys');
+    check(index.entriesForMatchKey('xid:273')[0].tag, 'ssd-frame:csd',
+        'incremental update replaces the XID entry');
+    check(index.entriesForMatchKey('pid:900')[0].tag, 'ssd-frame:csd',
+        'incremental update replaces the fallback PID entry');
+    check(index.entriesForMatchKey('pid:600')[0].tag, 'ssd-frame:ssd',
+        'incremental XID update leaves other owner untouched');
 
-    const removed = index.applyDelta(610, [], [{client: 2, win: 20}]);
-    check(removed.length, 1, 'incremental removal affects one match pid');
-    check(removed[0], 900, 'incremental removal affects the removed client');
-    check(index.entriesForMatchPid(900).length, 0,
+    const pidMoved = make(610, 2, 0x111, 912, 'ssd-frame:ssd', true);
+    const pidAffected = index.applyDelta(610, [pidMoved], []);
+    assert(pidAffected.includes('pid:900') &&
+        pidAffected.includes('pid:912') &&
+        pidAffected.includes('xid:273'),
+    'incremental PID change rekeys old/new fallback keys');
+    check(index.entriesForMatchKey('pid:900').length, 0,
+        'old fallback PID bucket is cleared');
+    check(index.entriesForMatchKey('pid:912').length, 1,
+        'new fallback PID bucket is filled');
+    check(index.entriesForMatchKey('xid:273').length, 1,
+        'XID bucket keeps the rekeyed entry');
+
+    const removed = index.applyDelta(610, [], [{client: 3, win: 0x222}]);
+    check(removed.join(','), 'xid:546',
+        'incremental removal reports the removed XID key only');
+    check(index.entriesForMatchKey('xid:546').length, 0,
         'incremental removal drops the entry');
-    check(index.entriesForMatchPid(910).length, 1,
+    check(index.entriesForMatchKey('pid:912').length, 1,
         'incremental removal keeps the sibling');
 
-    const pidMove = make(610, 2, 30, 912, 'ssd-frame:ssd', 'client');
-    const moved = index.applyDelta(610, [pidMove], []);
-    check(moved.includes(910) && moved.includes(912), true,
-        'incremental pid change affects old and new client pids');
-    check(index.entriesForMatchPid(910).length, 0,
-        'incremental pid change clears the old bucket');
-    check(index.entriesForMatchPid(912).length, 1,
-        'incremental pid change fills the new bucket');
-
-    const x11c = make(610, 2, 40, 920, 'ssd-frame:ssd', 'client');
-    const replaced = index.replaceOwner(610, [x11c]);
-    check(replaced.includes(912) && replaced.includes(920), true,
-        'full frame replacement reports removed and added pids');
-    check(index.entriesForMatchPid(912).length, 0,
-        'full frame replacement drops old entries');
-    check(index.entriesForMatchPid(920).length, 1,
-        'full frame replacement installs new entries');
-    check(index.entriesForMatchPid(600).length, 1,
+    const xidC = make(610, 2, 0x333, 920, 'ssd-frame:ssd', true);
+    const replaced = index.replaceOwner(610, [xidC]);
+    assert(replaced.includes('xid:273') &&
+        replaced.includes('pid:912') &&
+        replaced.includes('xid:819') &&
+        replaced.includes('pid:920'),
+    'full frame replacement reports all changed namespaced keys');
+    assert(index.entriesForMatchKey('xid:273').length === 0 &&
+        index.entriesForMatchKey('pid:912').length === 0,
+    'full frame replacement drops old XID entries');
+    assert(index.entriesForMatchKey('xid:819').length === 1 &&
+        index.entriesForMatchKey('pid:920').length === 1,
+    'full frame replacement installs new XID entries');
+    check(index.entriesForMatchKey('pid:600').length, 1,
         'full frame replacement leaves other owners untouched');
 
     const disconnected = index.removeOwner(610);
-    check(disconnected.length, 1,
-        'owner disconnect affects the owner match pid');
-    check(disconnected[0], 920, 'owner disconnect reports the lost pid');
-    check(index.entriesForMatchPid(920).length, 0,
-        'owner disconnect drops the owner entries');
-    check(index.entriesForMatchPid(600).length, 1,
-        'owner disconnect keeps the other owner');
+    assert(disconnected.includes('xid:819') &&
+        disconnected.includes('pid:920'),
+    'owner disconnect reports the lost namespaced keys');
+    assert(index.entriesForMatchKey('xid:819').length === 0 &&
+        index.entriesForMatchKey('pid:920').length === 0,
+    'owner disconnect drops the owner entries');
+    check(index.entriesForMatchKey('pid:600').length, 1,
+        'owner disconnect keeps other owners');
 
     const overlapInitial = parseProxyTagFrame(JSON.stringify({
         version: 1,
@@ -587,49 +686,51 @@ function throws(fn, pattern, label) {
         full: true,
         entries: [{
             client: 2,
-            win: 50,
+            win: 0x444,
             pid: 950,
             app_id: 'org.example.App',
             title: 'Old',
             geometry: [0, 0, 320, 220],
             tag: 'ssd-frame:ssd',
         }],
-    }), {matchBy: 'client'});
+    }), {matchBy: 'xid'});
     const overlapDelta = parseProxyTagFrame(JSON.stringify({
         version: 1,
         proxy_pid: 610,
         full: false,
         entries: [{
             client: 2,
-            win: 50,
+            win: 0x444,
             pid: 950,
             app_id: 'org.example.App',
             title: 'New',
             geometry: [0, 0, 320, 220],
             tag: 'ssd-frame:ssd',
         }],
-        removed: [[2, 50]],
-    }), {matchBy: 'client'});
+        removed: [[2, 0x444]],
+    }), {matchBy: 'xid'});
     const overlapCache = new ProxyTagCache();
     const overlapIndex = new ProxyTagIndex();
     overlapCache.applyFrame(overlapInitial);
     overlapIndex.load(overlapInitial.entries);
     check(overlapCache.applyFrame(overlapDelta), true,
-        'cache accepts overlapping delta');
+        'cache accepts overlapping XID delta');
     const overlapAffected = overlapIndex.applyDelta(610,
         overlapDelta.entries, overlapDelta.removed);
-    check(overlapAffected.includes(950), true,
-        'overlap delta reports the affected pid');
+    assert(overlapAffected.includes('xid:1092') &&
+        overlapAffected.includes('pid:950'),
+    'overlap delta reports the XID and fallback PID keys');
     check(overlapCache.entriesFor(610).length, 0,
         'cache overlap final state is removed');
-    check(overlapIndex.entriesForMatchPid(950).length, 0,
-        'index overlap agrees with cache removal');
+    assert(overlapIndex.entriesForMatchKey('xid:1092').length === 0 &&
+        overlapIndex.entriesForMatchKey('pid:950').length === 0,
+    'index overlap final state agrees with cache removal');
 
     const reverse = new ProxyTagIndex();
-    const second = make(700, 1, 2, 930, 'ssd-frame:csd', 'client');
-    const first = make(700, 1, 1, 930, 'ssd-frame:ssd', 'client');
+    const second = make(700, 1, 2, 800, 'ssd-frame:csd');
+    const first = make(700, 1, 1, 800, 'ssd-frame:ssd');
     reverse.load([second, first]);
-    const sorted = reverse.entriesForMatchPid(930);
+    const sorted = reverse.entriesForMatchKey('pid:700');
     check(sorted[0].tag, 'ssd-frame:ssd',
         'index sorts entries deterministically by key');
     check(sorted[1].tag, 'ssd-frame:csd',

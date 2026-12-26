@@ -6,9 +6,11 @@
 // The extension keeps a per-proxy cache from those frames and matches entries
 // to Meta.Window objects by the proxy PID (what Mutter sees as the Wayland
 // client), app_id/title and (as a tie-breaker) window geometry. The X11 helper
-// uses the same channel but matches by the X11 client PID because Mutter sees
-// an X11 window as its own client process. No GI imports here so plain gjs can
-// test the frame parser, cache and matcher.
+// uses the same channel with `matchBy: 'xid'`: entries carry the X11 client
+// XID and match a window's undocumented `xwindow` property exactly. A window
+// whose XID is unavailable (0) can only fall back to conservative PID/identity
+// matching. No GI imports here so plain gjs can test the parser, cache and
+// matcher.
 
 export const TAG_VALUES = Object.freeze([
     'ssd-frame:ssd',
@@ -41,11 +43,26 @@ export function proxyTagEntryOwnerPid(entry) {
     return positiveInteger(entry?.proxyPid) || positiveInteger(entry?.pid);
 }
 
-/** The PID used to match a parsed entry to a client window. */
-export function proxyTagEntryMatchPid(entry) {
-    return positiveInteger(entry?.matchPid) ||
-        positiveInteger(entry?.proxyPid) ||
+/**
+ * Namespaced match keys of a parsed entry. XID-channel entries match by
+ * `xid:<win>` and expose `pid:<pid>` for the XID-unavailable fallback; Wayland
+ * proxy entries match by `pid:<proxyPid>` (or `pid:<pid>` for manual entries).
+ */
+export function proxyTagEntryMatchKeys(entry) {
+    const keys = [];
+    const matchXid = positiveInteger(entry?.matchXid);
+    if (matchXid) {
+        keys.push(`xid:${matchXid}`);
+        const pid = positiveInteger(entry?.pid);
+        if (pid)
+            keys.push(`pid:${pid}`);
+        return keys;
+    }
+    const pid = positiveInteger(entry?.proxyPid) ||
         positiveInteger(entry?.pid);
+    if (pid)
+        keys.push(`pid:${pid}`);
+    return keys;
 }
 
 /** The stable key of an entry within its owner channel. */
@@ -61,11 +78,18 @@ function parseTagEntry(raw, documentPid, matchBy = 'proxy') {
     const tag = typeof raw.tag === 'string' ? raw.tag : '';
     if (!KNOWN_TAGS.has(tag))
         return null;
-    const pid = positiveInteger(raw.pid);
-    if (!pid)
-        return null;
     const client = nonNegativeInteger(raw.client);
-    const win = nonNegativeInteger(raw.win);
+    const xidMode = matchBy === 'xid';
+    const win = xidMode
+        ? positiveInteger(raw.win)
+        : nonNegativeInteger(raw.win);
+    const pid = positiveInteger(raw.pid);
+    if (xidMode) {
+        if (!win)
+            return null;
+    } else if (!pid) {
+        return null;
+    }
     let geometry = null;
     if (Array.isArray(raw.geometry) && raw.geometry.length === 4 &&
         raw.geometry.every(value => Number.isFinite(Number(value)))) {
@@ -85,10 +109,10 @@ function parseTagEntry(raw, documentPid, matchBy = 'proxy') {
         tag,
     };
     // A Wayland proxy frame matches by the proxy's PID (Mutter reports every
-    // proxied surface under it). An X11 helper frame matches each entry by the
-    // X11 client PID; keep the legacy entry shape untouched for the default.
-    if (matchBy === 'client')
-        entry.matchPid = pid;
+    // proxied surface under it). An X11 helper frame carries the XID as its
+    // authoritative identity; its optional client PID is only a fallback.
+    if (xidMode)
+        entry.matchXid = win;
     return entry;
 }
 
@@ -100,7 +124,7 @@ function parseTagEntry(raw, documentPid, matchBy = 'proxy') {
  * delta with `entries` and `removed`.
  *
  * @param {string} text
- * @param {{proxyPid?: number, matchBy?: string}} [options]
+ * @param {{proxyPid?: number, matchBy?: ('proxy'|'xid')}} [options]
  * @returns {?{version: number, proxyPid: number, full: boolean,
  *   entries: object[], removed: {client: number, win: number}[]}}
  */
@@ -163,7 +187,7 @@ export function parseProxyTagFrame(text,
  * only need the snapshot shape.
  *
  * @param {string} text
- * @param {{proxyPid?: number, matchBy?: string}} [options]
+ * @param {{proxyPid?: number, matchBy?: ('proxy'|'xid')}} [options]
  * @returns {{proxyPid: number, entries: object[]}}
  */
 export function parseProxyTagDocument(text,
@@ -183,7 +207,7 @@ export function sameProxyTagEntry(a, b) {
     if (!a || !b)
         return false;
     if (a.client !== b.client || a.win !== b.win || a.pid !== b.pid ||
-        a.matchPid !== b.matchPid || a.appId !== b.appId ||
+        a.matchXid !== b.matchXid || a.appId !== b.appId ||
         a.title !== b.title || a.tag !== b.tag)
         return false;
     const ag = a.geometry;
@@ -196,8 +220,8 @@ export function sameProxyTagEntry(a, b) {
 
 /**
  * Compare one owner's previous and next entry sets. Return the changed
- * records and every match PID that can be affected by them; unchanged
- * entries contribute nothing.
+ * records and every namespaced match key (`xid:…`/`pid:…`) affected by them;
+ * unchanged entries contribute nothing.
  */
 export function diffProxyTagEntries(previousEntries, nextEntries) {
     const previous = Array.isArray(previousEntries) ? previousEntries : [];
@@ -217,9 +241,8 @@ export function diffProxyTagEntries(previousEntries, nextEntries) {
     const changed = [];
     const affected = new Set();
     const affect = entry => {
-        const pid = proxyTagEntryMatchPid(entry);
-        if (pid)
-            affected.add(pid);
+        for (const key of proxyTagEntryMatchKeys(entry))
+            affected.add(key);
     };
     for (const [key, oldEntry] of previousByKey) {
         const newEntry = nextByKey.get(key);
@@ -244,7 +267,7 @@ export function diffProxyTagEntries(previousEntries, nextEntries) {
         removed,
         added,
         changed,
-        affectedPids: [...affected],
+        affectedKeys: [...affected],
     };
 }
 
@@ -416,18 +439,19 @@ function fallbackScore(info, win) {
  * each window key.
  *
  * Each entry claims at most one window and each window receives at most one
- * tag. The exact pass requires a non-empty app_id or title to match; geometry
- * only improves the ranking of a candidate. Client-matched X11 entries left
- * unmatched by the exact pass then get a conservative fallback pass: only a
- * mutual unique best match by the remaining app_id/title/geometry attributes
- * is accepted, so same-PID siblings and rename/reclass transitions cannot
- * steal another window's tag. Entries are sorted deterministically by owner
- * key before matching so incremental cache updates never alter tie-breaks.
+ * tag. X11 XID entries match first by exact `matchXid === win.xid` with no
+ * metadata requirements; an exact XID match always takes precedence. Wayland
+ * proxy entries then match by proxy PID with app_id/title and geometry
+ * tie-breaks. Finally, XID entries carrying a client PID may conservatively
+ * match an unmatched window whose XID is unavailable (`xid === 0`): only a
+ * mutual unique best by app_id/title/geometry is accepted, and geometry alone
+ * never matches a titled/named entry. Entries are sorted deterministically
+ * before matching so incremental cache updates never alter tie-breaks.
  *
  * @param {object[]} entries parsed proxy entries
- * @param {{key: any, order?: number, pid: number, appIds?: string[],
- *   appIdsLower?: string[], title?: string, width?: number,
- *   height?: number}[]} windows
+ * @param {{key: any, order?: number, pid?: number, xid?: number,
+ *   isX11?: boolean, appIds?: string[], appIdsLower?: string[],
+ *   title?: string, width?: number, height?: number}[]} windows
  * @returns {Map<any, object>} matched entry keyed by window.key
  */
 export function matchProxyTagEntries(entries, windows) {
@@ -441,14 +465,14 @@ export function matchProxyTagEntries(entries, windows) {
         a.index - b.index);
     const orderedEntries = sorted.map(item => item.entry);
 
-    const byPid = new Map();
+    const windowsByPid = new Map();
+    const windowsByXid = new Map();
     for (let wi = 0; wi < windows.length; wi++) {
         const win = windows[wi];
         if (!win || typeof win !== 'object')
             continue;
         const pid = positiveInteger(win.pid);
-        if (!pid)
-            continue;
+        const xid = positiveInteger(win.xid);
         let appIds;
         if (Array.isArray(win.appIdsLower))
             appIds = win.appIdsLower;
@@ -463,18 +487,30 @@ export function matchProxyTagEntries(entries, windows) {
             win,
             wi,
             pid,
+            xid,
+            x11: win.isX11 !== false,
             appIds,
             title,
             width: Number(win.width) || 0,
             height: Number(win.height) || 0,
             order: Number.isFinite(win.order) ? win.order : wi,
         };
-        let list = byPid.get(pid);
-        if (!list) {
-            list = [];
-            byPid.set(pid, list);
+        if (pid) {
+            let list = windowsByPid.get(pid);
+            if (!list) {
+                list = [];
+                windowsByPid.set(pid, list);
+            }
+            list.push(snapshot);
         }
-        list.push(snapshot);
+        if (xid) {
+            let list = windowsByXid.get(xid);
+            if (!list) {
+                list = [];
+                windowsByXid.set(xid, list);
+            }
+            list.push(snapshot);
+        }
     }
 
     const candidates = [];
@@ -491,22 +527,29 @@ export function matchProxyTagEntries(entries, windows) {
             ? entry.appIdLower
             : normalizeAppId(entry.appId);
         const title = typeof entry.title === 'string' ? entry.title : '';
-        const titleWanted = title !== '';
         const geometry = entry.geometry;
-        const matchPid = positiveInteger(entry.matchPid);
-        entryInfos[entryOrder] = {appId, title, geometry, matchPid};
-        // Wayland proxy entries match by the proxy PID (what Mutter reports);
-        // X11 helper entries carry their client PID in matchPid. Manual callers
-        // may only supply the client pid, so fall back to it last.
-        const ownerPid = matchPid || positiveInteger(entry.proxyPid) ||
-            positiveInteger(entry.pid);
+        const matchXid = positiveInteger(entry.matchXid);
+        const pid = positiveInteger(entry.pid);
+        entryInfos[entryOrder] = {
+            kind: matchXid ? 'xid' : 'proxy',
+            matchXid,
+            pid,
+            appId,
+            title,
+            geometry,
+        };
+        if (matchXid)
+            continue;
+        // Wayland proxy entries match by the proxy PID (or the manual client
+        // pid fallback). XID entries never enter the PID proxy pass.
+        const ownerPid = positiveInteger(entry.proxyPid) || pid;
         if (!ownerPid)
             continue;
-        const list = byPid.get(ownerPid);
+        const list = windowsByPid.get(ownerPid);
         if (!list)
             continue;
-        for (let i = 0; i < list.length; i++) {
-            const win = list[i];
+        const titleWanted = title !== '';
+        for (const win of list) {
             if (appId && !win.appIds.includes(appId))
                 continue;
             if (titleWanted && win.title !== title)
@@ -530,19 +573,36 @@ export function matchProxyTagEntries(entries, windows) {
     const assignments = [];
     const usedEntries = new Set();
     const usedWindows = new Set();
-    const take = candidate => {
-        if (usedEntries.has(candidate.entryOrder) ||
-            usedWindows.has(candidate.wi))
+    const take = (entryOrder, wi) => {
+        if (usedEntries.has(entryOrder) || usedWindows.has(wi))
             return;
-        usedEntries.add(candidate.entryOrder);
-        usedWindows.add(candidate.wi);
-        assignments.push({
-            wi: candidate.wi,
-            entry: orderedEntries[candidate.entryOrder],
-        });
+        usedEntries.add(entryOrder);
+        usedWindows.add(wi);
+        assignments.push({wi, entry: orderedEntries[entryOrder]});
     };
+
+    // Authoritative XID match first; a matching XID wins over any PID proxy
+    // entry that also happens to reference the window.
+    for (let entryOrder = 0; entryOrder < orderedEntries.length;
+        entryOrder++) {
+        if (usedEntries.has(entryOrder))
+            continue;
+        const info = entryInfos[entryOrder];
+        if (info?.kind !== 'xid')
+            continue;
+        const list = windowsByXid.get(info.matchXid);
+        if (!list)
+            continue;
+        for (const win of list) {
+            if (usedWindows.has(win.wi))
+                continue;
+            take(entryOrder, win.wi);
+            break;
+        }
+    }
+
     if (candidates.length === 1) {
-        take(candidates[0]);
+        take(candidates[0].entryOrder, candidates[0].wi);
     } else if (candidates.length > 1) {
         candidates.sort((a, b) =>
             b.score - a.score ||
@@ -550,30 +610,30 @@ export function matchProxyTagEntries(entries, windows) {
             a.winOrder - b.winOrder ||
             a.wi - b.wi);
         for (const candidate of candidates)
-            take(candidate);
+            take(candidate.entryOrder, candidate.wi);
     }
 
-    // Fallback for unmatched client-matched entries. Only a unique best
-    // entry/window pair that still shares app_id, title or geometry may match;
-    // ties remain unmatched rather than tagging an unrelated same-PID window.
+    // Fallback only when a window has no XID and the helper entry has a client
+    // PID. Normal XID windows never fall back by PID, so same-PID siblings can
+    // not steal a tag after a release or XID mismatch.
     const fallbackByPid = new Map();
     for (let entryOrder = 0; entryOrder < orderedEntries.length;
         entryOrder++) {
         if (usedEntries.has(entryOrder))
             continue;
         const info = entryInfos[entryOrder];
-        if (!info?.matchPid)
+        if (info?.kind !== 'xid' || !info.pid)
             continue;
-        let list = fallbackByPid.get(info.matchPid);
+        let list = fallbackByPid.get(info.pid);
         if (!list) {
             list = [];
-            fallbackByPid.set(info.matchPid, list);
+            fallbackByPid.set(info.pid, list);
         }
         list.push({entryOrder, ...info});
     }
     for (const [pid, infos] of fallbackByPid) {
-        const winList = (byPid.get(pid) ?? [])
-            .filter(win => !usedWindows.has(win.wi));
+        const winList = (windowsByPid.get(pid) ?? []).filter(win =>
+            !usedWindows.has(win.wi) && win.xid === 0 && win.x11);
         if (winList.length === 0)
             continue;
         const entryBest = new Map();
@@ -621,7 +681,7 @@ export function matchProxyTagEntries(entries, windows) {
         for (const [entryOrder, win] of entryBest) {
             if (windowBest.get(win.wi) !== entryOrder)
                 continue;
-            take({entryOrder, wi: win.wi});
+            take(entryOrder, win.wi);
         }
     }
 

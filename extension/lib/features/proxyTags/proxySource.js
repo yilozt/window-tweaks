@@ -4,20 +4,18 @@
 // channel descriptor to the decoration proxy and to the X11 helper on 46-48,
 // and receives full/incremental frames from both. Wayland entries match by
 // proxy PID (what Mutter reports for proxied surfaces); X11 helper entries
-// match by their X11 client PID (`win.get_pid()`, from X-Resource).
-// app_id/title and geometry break ties. Matching is push-driven: incremental
-// channel frames index only their changed entries, and window changes trigger
-// a match for that window's PID. A previously matched client-entry window
-// keeps its association across title/WM_CLASS transitions until the helper
-// releases or rekeys the entry; tag changes on the associated entry propagate
-// through that association immediately.
+// carry the client XID (`matchXid`) and match `win.xwindow` exactly, so a
+// title/WM_CLASS change never affects the tag. Windows are indexed by both
+// `pid:<id>` and `xid:<id>` when positive, and incremental channel updates
+// touch only the affected keys/windows. When `win.xwindow` is unavailable
+// (`xid === 0`, X11 window only), the conservative PID/identity fallback in
+// the matcher may use the helper entry's optional client PID; entries without
+// a PID cannot match such a window.
 
+import {isX11Window} from '../../compat/window.js';
 import {
     matchProxyTagEntries,
     normalizeAppId,
-    proxyTagEntryKey,
-    proxyTagEntryMatchPid,
-    proxyTagEntryOwnerPid,
 } from '../../core/tagMatcher.js';
 import {
     subscribeTagChannel,
@@ -52,11 +50,33 @@ function snapshotWindow(win, order) {
     } catch (_e) {
         // A closing window may refuse a property.
     }
+    let isX11 = false;
+    try {
+        isX11 = isX11Window(win);
+    } catch (_e) {
+        // Keep the conservative non-X11 snapshot.
+    }
+    let xid = 0;
+    if (isX11) {
+        try {
+            const raw = win.xwindow;
+            if (raw !== undefined && raw !== null) {
+                const value = Number(raw);
+                if (Number.isFinite(value) && Number.isInteger(value) &&
+                    value > 0)
+                    xid = value;
+            }
+        } catch (_e) {
+            // MetaWindowX11 may be unavailable while the window closes.
+        }
+    }
     const id = Number(win.get_id?.() ?? order);
     return {
         key: win,
         order: Number.isFinite(id) ? id : order,
         pid,
+        xid,
+        isX11,
         appIds,
         appIdsLower: appIds.map(normalizeAppId),
         title,
@@ -70,8 +90,13 @@ function positivePid(value) {
     return Number.isInteger(pid) && pid > 0 ? pid : 0;
 }
 
-function associationKey(ownerPid, key) {
-    return `${ownerPid}:${key}`;
+function snapshotKeys(snapshot) {
+    const keys = [];
+    if (positivePid(snapshot.pid))
+        keys.push(`pid:${positivePid(snapshot.pid)}`);
+    if (positivePid(snapshot.xid))
+        keys.push(`xid:${positivePid(snapshot.xid)}`);
+    return keys;
 }
 
 function refreshGeometry(snapshot) {
@@ -97,9 +122,8 @@ export class ProxyTagSource {
         this._enabled = false;
         this._tags = new Map();
         this._snapshots = new Map();
-        this._byPid = new Map();
+        this._byKey = new Map();
         this._index = new ProxyTagIndex();
-        this._associations = new Map();
         this._unsubscribe = null;
     }
 
@@ -123,9 +147,8 @@ export class ProxyTagSource {
     _clear() {
         this._tags.clear();
         this._snapshots.clear();
-        this._byPid.clear();
+        this._byKey.clear();
         this._index.clear();
-        this._associations.clear();
     }
 
     tagFor(win) {
@@ -135,51 +158,57 @@ export class ProxyTagSource {
     _setSnapshot(win, snapshot) {
         const previous = this._snapshots.get(win);
         if (previous) {
-            const oldSet = this._byPid.get(previous.pid);
-            if (oldSet) {
-                oldSet.delete(previous);
-                if (oldSet.size === 0)
-                    this._byPid.delete(previous.pid);
+            for (const key of snapshotKeys(previous)) {
+                const set = this._byKey.get(key);
+                if (!set)
+                    continue;
+                set.delete(previous);
+                if (set.size === 0)
+                    this._byKey.delete(key);
             }
         }
         this._snapshots.set(win, snapshot);
-        let set = this._byPid.get(snapshot.pid);
-        if (!set) {
-            set = new Set();
-            this._byPid.set(snapshot.pid, set);
+        for (const key of snapshotKeys(snapshot)) {
+            let set = this._byKey.get(key);
+            if (!set) {
+                set = new Set();
+                this._byKey.set(key, set);
+            }
+            set.add(snapshot);
         }
-        set.add(snapshot);
     }
 
-    /** Snapshot a newly watched window and match its proxy's entries. */
+    /** Snapshot a newly watched window and match its entries. */
     addWindow(win) {
         if (!this._enabled || !win)
             return [];
         const snapshot = snapshotWindow(win, this._snapshots.size);
         this._setSnapshot(win, snapshot);
-        return this._rematchProxy(snapshot.pid);
+        return this._rematchKeys(snapshotKeys(snapshot), true);
     }
 
-    /** Drop a window and let another window of the same proxy take its slot. */
+    /** Drop a window and let another window sharing its keys take a slot. */
     removeWindow(win) {
         if (!this._enabled || !win)
             return [];
-        this._associations.delete(win);
         const snapshot = this._snapshots.get(win);
         if (!snapshot)
             return [];
+        const keys = snapshotKeys(snapshot);
         this._snapshots.delete(win);
-        const set = this._byPid.get(snapshot.pid);
-        if (set) {
+        for (const key of keys) {
+            const set = this._byKey.get(key);
+            if (!set)
+                continue;
             set.delete(snapshot);
             if (set.size === 0)
-                this._byPid.delete(snapshot.pid);
+                this._byKey.delete(key);
         }
         this._tags.delete(win);
-        return this._rematchProxy(snapshot.pid);
+        return this._rematchKeys(keys, true);
     }
 
-    /** Re-read a window's identity/geometry (shown, title or class changed). */
+    /** Re-read a window's identity/geometry/XID. */
     refreshWindow(win) {
         if (!this._enabled || !win)
             return [];
@@ -187,23 +216,27 @@ export class ProxyTagSource {
         if (!previous)
             return [];
         const snapshot = snapshotWindow(win, previous.order);
+        const keys = new Set([
+            ...snapshotKeys(previous),
+            ...snapshotKeys(snapshot),
+        ]);
         this._setSnapshot(win, snapshot);
-        const changed = this._rematchProxy(snapshot.pid);
-        if (previous.pid !== snapshot.pid) {
-            for (const item of this._rematchProxy(previous.pid)) {
-                if (!changed.includes(item))
-                    changed.push(item);
-            }
-        }
-        return changed;
+        return this._rematchKeys([...keys], true);
     }
 
-    _refreshGeometryForProxy(proxyPid) {
-        const set = this._byPid.get(proxyPid);
-        if (!set)
-            return;
-        for (const snapshot of set)
-            refreshGeometry(snapshot);
+    _refreshGeometryForKeys(keys) {
+        const seen = new Set();
+        for (const key of keys) {
+            const set = this._byKey.get(key);
+            if (!set)
+                continue;
+            for (const snapshot of set) {
+                if (seen.has(snapshot.key))
+                    continue;
+                seen.add(snapshot.key);
+                refreshGeometry(snapshot);
+            }
+        }
     }
 
     _onProxyChanged(proxyPid, change = undefined) {
@@ -223,83 +256,58 @@ export class ProxyTagSource {
         }
         if (affected.length === 0)
             return;
-        for (const pid of affected)
-            this._refreshGeometryForProxy(pid);
-        const changed = [];
-        const seen = new Set();
-        for (const pid of affected) {
-            for (const win of this._rematchProxy(pid, false)) {
-                if (seen.has(win))
-                    continue;
-                seen.add(win);
-                changed.push(win);
-            }
-        }
+        this._refreshGeometryForKeys(affected);
+        const changed = this._rematchKeys(affected, false);
         if (changed.length)
             this._onChange?.(changed);
     }
 
-    _rematchProxy(proxyPid, notify = true) {
-        const set = this._byPid.get(proxyPid);
-        if (!set || set.size === 0)
-            return [];
-        const entries = this._index.entriesForMatchPid(proxyPid);
-        const windows = Array.from(set);
-        const sticky = new Map();
-        const reserved = new Set();
-        if (entries.length && windows.length) {
-            const byAssociation = new Map();
-            for (const entry of entries) {
-                if (!positivePid(entry?.matchPid))
+    /**
+     * Rematch every window sharing one of the affected namespaced keys. The
+     * keys expand to all keys of those windows so a window's XID and PID
+     * buckets are considered together, with XID entries taking precedence.
+     */
+    _rematchKeys(keys, notify = true) {
+        const expanded = new Set(keys);
+        let added = true;
+        while (added) {
+            added = false;
+            for (const key of [...expanded]) {
+                const set = this._byKey.get(key);
+                if (!set)
                     continue;
-                const ownerPid = proxyTagEntryOwnerPid(entry);
-                if (!ownerPid)
-                    continue;
-                byAssociation.set(associationKey(ownerPid,
-                    proxyTagEntryKey(entry)), entry);
-            }
-            for (const snapshot of windows) {
-                const win = snapshot.key;
-                const association = this._associations.get(win);
-                if (!association)
-                    continue;
-                const key = associationKey(association.ownerPid,
-                    association.key);
-                if (reserved.has(key))
-                    continue;
-                const entry = byAssociation.get(key);
-                if (!entry || proxyTagEntryMatchPid(entry) !== snapshot.pid)
-                    continue;
-                reserved.add(key);
-                sticky.set(win, entry);
+                for (const snapshot of set) {
+                    for (const ownKey of snapshotKeys(snapshot)) {
+                        if (expanded.has(ownKey))
+                            continue;
+                        expanded.add(ownKey);
+                        added = true;
+                    }
+                }
             }
         }
-        const remainingEntries = entries.filter(entry => {
-            if (!positivePid(entry?.matchPid))
-                return true;
-            const ownerPid = proxyTagEntryOwnerPid(entry);
-            if (!ownerPid)
-                return true;
-            return !reserved.has(associationKey(ownerPid,
-                proxyTagEntryKey(entry)));
-        });
-        const remainingWindows = windows.filter(snapshot =>
-            !sticky.has(snapshot.key));
-        const matched = remainingEntries.length && remainingWindows.length
-            ? matchProxyTagEntries(remainingEntries, remainingWindows)
+        const windows = new Set();
+        const entries = new Set();
+        for (const key of expanded) {
+            const set = this._byKey.get(key);
+            if (set) {
+                for (const snapshot of set)
+                    windows.add(snapshot);
+            }
+            for (const entry of this._index.entriesForMatchKey(key))
+                entries.add(entry);
+        }
+        if (windows.size === 0)
+            return [];
+        const windowList = [...windows];
+        const entryList = [...entries];
+        const matched = entryList.length
+            ? matchProxyTagEntries(entryList, windowList)
             : new Map();
         const changed = [];
-        for (const snapshot of windows) {
+        for (const snapshot of windowList) {
             const win = snapshot.key;
-            const entry = sticky.get(win) ?? matched.get(win) ?? null;
-            if (entry && positivePid(entry.matchPid)) {
-                this._associations.set(win, {
-                    ownerPid: proxyTagEntryOwnerPid(entry),
-                    key: proxyTagEntryKey(entry),
-                });
-            } else {
-                this._associations.delete(win);
-            }
+            const entry = matched.get(win) ?? null;
             const previous = this._tags.get(win) ?? null;
             const next = entry?.tag ?? null;
             if (previous === next)

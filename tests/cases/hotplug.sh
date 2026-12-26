@@ -1,26 +1,18 @@
 #!/bin/bash
-# Monitor hotplug test for the Shell frame backend.
-#
-# Unplugs one of the headless shell's two virtual monitors through Mutter's
-# DisplayConfig while a decorated window sits on it, then plugs it back. The
-# window keeps its old monitor number for a moment, so the test checks that
-# the frame clamps it instead of asking Mutter for a monitor that is gone (its
-# scale and work-area getters assert), that the frame follows the window onto
-# the remaining monitor and back, and that neither step raises a Mutter
-# critical.
+# Hotplug case: monitor unplug and re-plug. Unplugs one of the headless shell's
+# two virtual monitors through Mutter's DisplayConfig while a decorated window
+# sits on it, then plugs it back. The window keeps its old monitor number for
+# a moment, so the test checks that the frame clamps it instead of asking
+# Mutter for a monitor that is gone (its scale and work-area getters assert),
+# that the frame follows the window onto the remaining monitor and back, and
+# that neither step raises a Mutter critical.
 #
 # Preconditions: GTK4/GJS test client runtime, ssd-decoration-proxy build,
-# private headless Shell with two monitors and the extra test extension.
-#
-# Usage:
-#   tests/smoke-hotplug.sh
-#   tests/smoke-hotplug.sh --name my-hotplug-test
-#
-# Environment:
-#   SSD_FRAME_TEST_NAME, SSD_FRAME_TEST_STATE, SSD_DECORATION_BIN,
-#   SSD_FRAME_TEST_CLIENT, CARGO, TMPDIR
+# gnome-shell with the extension under test.
+# Run directly with: SSD_FRAME_TEST_NAME=... tests/cases/hotplug.sh
+# or through tests/smoke-test.sh --case hotplug.
 # Artifacts: $STATE/{shell.log,probe.log,env.sh,hotplug.png}
-# Exit status: 0 all checks pass, 1 check failed, 2 bad usage.
+# Exit status: 0 all checks pass, 1 check failed, 2 bad usage/setup.
 
 set -u
 
@@ -28,7 +20,7 @@ set -u
 export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 
 # shellcheck source=tests/lib/harness.sh
-. "$(cd "$(dirname "$0")" && pwd)/lib/harness.sh"
+. "$(cd "$(dirname "$0")" && pwd)/../lib/harness.sh"
 # shellcheck source=tests/lib/process.sh
 . "$LIB_DIR/process.sh"
 # shellcheck source=tests/lib/hook.sh
@@ -36,27 +28,9 @@ export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 # shellcheck source=tests/lib/shell-fixture.sh
 . "$LIB_DIR/shell-fixture.sh"
 
-fixture_init ssd-shell-hotplug
+fixture_init ssd-hotplug
 
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --name)
-            [ "$#" -ge 2 ] && [ -n "$2" ] || die "--name needs a value"
-            NAME=$2
-            shift 2
-            ;;
-        --name=*)
-            NAME=${1#*=}
-            shift
-            ;;
-        -h|--help) echo "usage: $0 [--name NAME]"; exit 0 ;;
-        *) die "unknown option: $1" ;;
-    esac
-done
-PRIMARY_NAME=$NAME
-fixture_use_name "$NAME"
-
-SET_LAYOUT=$HERE/set-monitor-layout.gjs
+SET_LAYOUT=$LIB_DIR/set-monitor-layout.gjs
 
 echo "== building =="
 fixture_build

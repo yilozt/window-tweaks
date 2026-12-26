@@ -1,8 +1,8 @@
 // Set the headless test monitors to fractional scales through Mutter's
 // DisplayConfig API. Prints the scales that were applied.
 //
-//   gjs -m set-monitor-scale.gjs 1.25       # every monitor
-//   gjs -m set-monitor-scale.gjs 1,1.25     # per monitor
+//   gjs -m tests/lib/set-monitor-scale.gjs 1.25     # every monitor
+//   gjs -m tests/lib/set-monitor-scale.gjs 1,1.25   # per monitor
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';

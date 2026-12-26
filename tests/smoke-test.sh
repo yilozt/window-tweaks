@@ -37,7 +37,7 @@ usage() {
         sed '$d; s/^# \{0,1\}//'
 }
 
-CASES=(theme chrome-modes tile-modes input-geometry fullscreen lock-screen proxy-systemd topstrip-input)
+CASES=(theme chrome-modes tile-modes input-geometry fullscreen lock-screen proxy-systemd topstrip-input monitors scale hotplug rtl)
 case_description() {
     case "$1" in
         theme) echo 'private shell, tagging, published list, colour/theme reload, contrast, metrics' ;;
@@ -48,6 +48,10 @@ case_description() {
         lock-screen) echo 'lock screen session mode, effect repaint, fullscreen-to-window' ;;
         proxy-systemd) echo 'proxy upstream/socket activation, installer, disable flow, JS checks' ;;
         topstrip-input) echo 'maximized top-strip click and right-click delivery to a GTK demo' ;;
+        monitors) echo 'two virtual monitors and maximized overlay on the second' ;;
+        scale) echo 'fractional monitor scales, live scale change and drag across a boundary' ;;
+        hotplug) echo 'monitor unplug and re-plug under a decorated window' ;;
+        rtl) echo 'forced RTL controls, compact titlebar and hover capsule' ;;
         *) return 1 ;;
     esac
 }

@@ -95,7 +95,7 @@ shot_check() {
     # that transient case, never a colour mismatch (exit 1).
     local rc
     for _ in 1 2 3 4 5 6 7 8; do
-        gjs -m "$HERE/check-shot.gjs" "$@" >/dev/null 2>&1
+        gjs -m "$LIB_DIR/check-shot.gjs" "$@" >/dev/null 2>&1
         rc=$?
         [ "$rc" -ne 2 ] && return "$rc"
         sleep 0.05

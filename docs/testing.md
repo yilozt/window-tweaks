@@ -14,6 +14,9 @@ tests/
     hook.sh                # D-Bus hook calls and field waits
     process.sh             # spawn_bg/spawn_group registration and cleanup
     hook-query.py          # GVariant/JSON parsing and field queries
+    check-shot.gjs         # screenshot pixel helper for shot_check
+    set-monitor-layout.gjs # Mutter DisplayConfig monitor layout helper
+    set-monitor-scale.gjs  # Mutter DisplayConfig fractional-scale helper
   cases/
     theme.sh
     chrome-modes.sh
@@ -23,11 +26,11 @@ tests/
     lock-screen.sh
     proxy-systemd.sh
     topstrip-input.sh
+    monitors.sh
+    scale.sh
+    hotplug.sh
+    rtl.sh
   smoke-test.sh            # thin --list / --case dispatcher for cases/
-  smoke-monitors.sh
-  smoke-scale.sh
-  smoke-hotplug.sh
-  smoke-rtl.sh
   check-*.sh
   test-*.gjs
 .github/workflows/scripts/
@@ -55,8 +58,7 @@ tests/smoke-test.sh --devkit --case theme   # nested/devkit Shell on the current
 (when installed) and `python3 -m compileall tests`.
 It needs no GNOME Shell or display.
 
-`--integration` runs `smoke-test.sh` (all cases), `smoke-monitors.sh`,
-`smoke-scale.sh`, `smoke-hotplug.sh`, `smoke-rtl.sh` and `latency-check.sh`;
+`--integration` runs `smoke-test.sh` (all cases) and `latency-check.sh`;
 `perf-check.sh` runs when `--include-perf` or `RUN_PERF=1` is set.
 The fractional-scale fixture enables Mutter's `scale-monitor-framebuffer`
 experimental feature in its private dconf database before starting GNOME
@@ -104,7 +106,7 @@ Source it before any check. It sets `LIB_DIR`, `HERE` (tests/) and `ROOT`
 | `wait_until TIMEOUT LABEL CMD...` | Poll CMD (0.1 s interval) until it succeeds or TIMEOUT seconds pass; timeout reports the last captured output. |
 | `wait_log_since LOG MARK PATTERN [TIMEOUT]` | Wait for an ERE in lines appended after line MARK (`0` = whole log); timeout prints the newest log line. |
 | `wait_log_contains LOG PATTERN [TIMEOUT]` | `wait_log_since` from line 0. |
-| `shot_check MODE PNG X Y R G B TOL` | Screenshot pixel helper; `pixel` matches, `avoid` must not, via `check-shot.gjs`. |
+| `shot_check MODE PNG X Y R G B TOL` | Screenshot pixel helper; `pixel` matches, `avoid` must not, via `lib/check-shot.gjs`. |
 | `finish_checks [STATE]` | Print `== N checks, M failed ==` (and state dir) and return non-zero on failure. |
 
 Polished tests use `wait_until`/`wait_field`/`wait_log_since` for observable

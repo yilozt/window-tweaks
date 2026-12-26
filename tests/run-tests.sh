@@ -193,10 +193,6 @@ run_integration_suite() {
     local script
     for script in \
         "$HERE/smoke-test.sh" \
-        "$HERE/smoke-monitors.sh" \
-        "$HERE/smoke-scale.sh" \
-        "$HERE/smoke-hotplug.sh" \
-        "$HERE/smoke-rtl.sh" \
         "$HERE/latency-check.sh"; do
         echo
         echo "== integration: $(basename "$script") =="
@@ -247,10 +243,6 @@ case "$MODE" in
         echo
         echo "Integration checks:"
         echo "  smoke-test.sh (all cases)"
-        echo "  smoke-monitors.sh"
-        echo "  smoke-scale.sh"
-        echo "  smoke-hotplug.sh"
-        echo "  smoke-rtl.sh"
         echo "  latency-check.sh"
         echo "  perf-check.sh (--include-perf or RUN_PERF=1)"
         echo

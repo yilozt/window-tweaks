@@ -1,22 +1,16 @@
 #!/bin/bash
-# RTL smoke test for the Shell frame backend.
-#
-# Forces Clutter's text direction to RTL in the private shell (no RTL locale
-# needs to be installed), then checks the frame mirrors: the window controls
-# move to the left and the title to the right. It also checks the compact
-# border titlebar and the hover capsule layout in RTL.
+# RTL case: forced right-to-left text direction. Forces Clutter's text
+# direction to RTL in the private shell (no RTL locale needs to be installed),
+# then checks the frame mirrors: the window controls move to the left and the
+# title to the right. It also checks the compact border titlebar and the hover
+# capsule layout in RTL.
 #
 # Preconditions: GTK4/GJS test client runtime, ssd-decoration-proxy build,
-# private headless Shell with the extra test extension.
-#
-# Usage:
-#   tests/smoke-rtl.sh [--name NAME]
-#
-# Environment:
-#   SSD_FRAME_TEST_NAME, SSD_FRAME_TEST_STATE, SSD_DECORATION_BIN,
-#   SSD_FRAME_TEST_CLIENT, CARGO, TMPDIR
+# gnome-shell with the extension under test.
+# Run directly with: SSD_FRAME_TEST_NAME=... tests/cases/rtl.sh
+# or through tests/smoke-test.sh --case rtl.
 # Artifacts: $STATE/{shell.log,probe.log,env.sh,rtl-border.png,rtl-capsule.png}
-# Exit status: 0 all checks pass, 1 check failed, 2 bad usage.
+# Exit status: 0 all checks pass, 1 check failed, 2 bad usage/setup.
 
 set -u
 
@@ -24,7 +18,7 @@ set -u
 export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 
 # shellcheck source=tests/lib/harness.sh
-. "$(cd "$(dirname "$0")" && pwd)/lib/harness.sh"
+. "$(cd "$(dirname "$0")" && pwd)/../lib/harness.sh"
 # shellcheck source=tests/lib/process.sh
 . "$LIB_DIR/process.sh"
 # shellcheck source=tests/lib/hook.sh
@@ -32,25 +26,7 @@ export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 # shellcheck source=tests/lib/shell-fixture.sh
 . "$LIB_DIR/shell-fixture.sh"
 
-fixture_init ssd-shell-rtl
-
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --name)
-            [ "$#" -ge 2 ] && [ -n "$2" ] || die "--name needs a value"
-            NAME=$2
-            shift 2
-            ;;
-        --name=*)
-            NAME=${1#*=}
-            shift
-            ;;
-        -h|--help) echo "usage: $0 [--name NAME]"; exit 0 ;;
-        *) die "unknown option: $1" ;;
-    esac
-done
-PRIMARY_NAME=$NAME
-fixture_use_name "$NAME"
+fixture_init ssd-rtl
 
 fixture_build
 

@@ -1,24 +1,17 @@
 #!/bin/bash
-# Fractional-scale smoke test for the Shell frame backend.
-#
-# Applies a fractional scale to the headless shell's virtual monitor, moves a
-# decorated window onto it, then changes the scale under the window, and
-# checks that the logical titlebar height and reserved strip remain stable
-# across monitor scale changes. Also checks the compact titlebar and dragging
-# across a scale boundary.
+# Scale case: fractional monitor scales. Applies a fractional scale to the
+# headless shell's second virtual monitor, moves a decorated window onto it,
+# then changes the scale under the window, and checks that the logical
+# titlebar height and reserved strip remain stable across monitor scale
+# changes. Also checks the compact titlebar, dragging across a scale boundary
+# and overlapping SSD windows on the fractional monitor.
 #
 # Preconditions: GTK4/GJS test client runtime, ssd-decoration-proxy build,
-# private headless Shell with two monitors and the extra test extension.
-#
-# Usage:
-#   tests/smoke-scale.sh
-#   tests/smoke-scale.sh --name my-scale-test
-#
-# Environment:
-#   SSD_FRAME_TEST_NAME, SSD_FRAME_TEST_STATE, SSD_DECORATION_BIN,
-#   SSD_FRAME_TEST_CLIENT, CARGO, TMPDIR
-# Artifacts: $STATE/{shell.log,probe.log,env.sh,scale.png}
-# Exit status: 0 all checks pass, 1 check failed, 2 bad usage.
+# gnome-shell with the extension under test.
+# Run directly with: SSD_FRAME_TEST_NAME=... tests/cases/scale.sh
+# or through tests/smoke-test.sh --case scale.
+# Artifacts: $STATE/{shell.log,probe*.log,env.sh,scale.png,overlap.png}
+# Exit status: 0 all checks pass, 1 check failed, 2 bad usage/setup.
 
 set -u
 
@@ -26,7 +19,7 @@ set -u
 export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 
 # shellcheck source=tests/lib/harness.sh
-. "$(cd "$(dirname "$0")" && pwd)/lib/harness.sh"
+. "$(cd "$(dirname "$0")" && pwd)/../lib/harness.sh"
 # shellcheck source=tests/lib/process.sh
 . "$LIB_DIR/process.sh"
 # shellcheck source=tests/lib/hook.sh
@@ -34,27 +27,9 @@ export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 # shellcheck source=tests/lib/shell-fixture.sh
 . "$LIB_DIR/shell-fixture.sh"
 
-fixture_init ssd-shell-scale
+fixture_init ssd-scale
 
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --name)
-            [ "$#" -ge 2 ] && [ -n "$2" ] || die "--name needs a value"
-            NAME=$2
-            shift 2
-            ;;
-        --name=*)
-            NAME=${1#*=}
-            shift
-            ;;
-        -h|--help) echo "usage: $0 [--name NAME]"; exit 0 ;;
-        *) die "unknown option: $1" ;;
-    esac
-done
-PRIMARY_NAME=$NAME
-fixture_use_name "$NAME"
-
-SET_SCALE=$HERE/set-monitor-scale.gjs
+SET_SCALE=$LIB_DIR/set-monitor-scale.gjs
 
 echo "== building =="
 fixture_build

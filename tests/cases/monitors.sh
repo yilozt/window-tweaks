@@ -1,23 +1,15 @@
 #!/bin/bash
-# Multi-monitor smoke test for the Shell frame backend.
-#
-# Two virtual monitors, primary first. A tagged window moved to the second
-# monitor must keep its reserved frame there; maximizing it there must switch
-# to the overlay state with no titlebar (no top panel on that monitor) instead
-# of drawing the bar over the content.
+# Monitors case: two virtual monitors, primary first. A tagged window moved to
+# the second monitor must keep its reserved frame there; maximizing it there
+# must switch to the overlay state with no titlebar (no top panel on that
+# monitor) instead of drawing the bar over the content.
 #
 # Preconditions: GTK4/GJS test client runtime, ssd-decoration-proxy build,
-# private headless Shell with the extra test extension.
-#
-# Usage:
-#   tests/smoke-monitors.sh
-#   tests/smoke-monitors.sh --name my-monitor-test
-#
-# Environment:
-#   SSD_FRAME_TEST_NAME, SSD_FRAME_TEST_STATE, SSD_DECORATION_BIN,
-#   SSD_FRAME_TEST_CLIENT, CARGO, TMPDIR
+# gnome-shell with the extension under test.
+# Run directly with: SSD_FRAME_TEST_NAME=... tests/cases/monitors.sh
+# or through tests/smoke-test.sh --case monitors.
 # Artifacts: $STATE/{shell.log,probe.log,env.sh,monitors.png}
-# Exit status: 0 all checks pass, 1 check failed, 2 bad usage.
+# Exit status: 0 all checks pass, 1 check failed, 2 bad usage/setup.
 
 set -u
 
@@ -25,7 +17,7 @@ set -u
 export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 
 # shellcheck source=tests/lib/harness.sh
-. "$(cd "$(dirname "$0")" && pwd)/lib/harness.sh"
+. "$(cd "$(dirname "$0")" && pwd)/../lib/harness.sh"
 # shellcheck source=tests/lib/process.sh
 . "$LIB_DIR/process.sh"
 # shellcheck source=tests/lib/hook.sh
@@ -33,25 +25,7 @@ export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 # shellcheck source=tests/lib/shell-fixture.sh
 . "$LIB_DIR/shell-fixture.sh"
 
-fixture_init ssd-shell-monitors
-
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --name)
-            [ "$#" -ge 2 ] && [ -n "$2" ] || die "--name needs a value"
-            NAME=$2
-            shift 2
-            ;;
-        --name=*)
-            NAME=${1#*=}
-            shift
-            ;;
-        -h|--help) echo "usage: $0 [--name NAME]"; exit 0 ;;
-        *) die "unknown option: $1" ;;
-    esac
-done
-PRIMARY_NAME=$NAME
-fixture_use_name "$NAME"
+fixture_init ssd-monitors
 
 echo "== building =="
 fixture_build

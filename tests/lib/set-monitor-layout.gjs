@@ -2,8 +2,8 @@
 // only the requested monitor indexes. Used by the hotplug test: keeping one
 // monitor simulates an unplug, keeping both again simulates the re-plug.
 //
-//   gjs -m set-monitor-layout.gjs 0       # one monitor
-//   gjs -m set-monitor-layout.gjs 0,1     # both, left to right
+//   gjs -m tests/lib/set-monitor-layout.gjs 0     # one monitor
+//   gjs -m tests/lib/set-monitor-layout.gjs 0,1   # both, left to right
 //
 // Prints the applied connector list.
 
@@ -21,7 +21,7 @@ const keep = (ARGV[0] ?? '0')
     .map(value => Number(value.trim()))
     .filter(value => Number.isInteger(value) && value >= 0);
 if (keep.length === 0) {
-    printerr('usage: set-monitor-layout.gjs <index>[,<index>...]');
+    printerr('usage: tests/lib/set-monitor-layout.gjs <index>[,<index>...]');
     imports.system.exit(2);
 }
 

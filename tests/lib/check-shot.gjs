@@ -1,8 +1,8 @@
 // Read a screenshot pixel for the smoke test.
 //
-//   gjs -m check-shot.gjs pixel <png> <x> <y> <r> <g> <b> <tolerance>
-//   gjs -m check-shot.gjs avoid <png> <x> <y> <r> <g> <b> <tolerance>
-//   gjs -m check-shot.gjs same  <png> <x1> <y1> <x2> <y2> <tolerance>
+//   gjs -m tests/lib/check-shot.gjs pixel <png> <x> <y> <r> <g> <b> <tolerance>
+//   gjs -m tests/lib/check-shot.gjs avoid <png> <x> <y> <r> <g> <b> <tolerance>
+//   gjs -m tests/lib/check-shot.gjs same  <png> <x1> <y1> <x2> <y2> <tolerance>
 //
 // `pixel` requires the colour to be within the tolerance, `avoid` requires it
 // to be outside, and `same` requires two pixels to match within the tolerance
@@ -14,7 +14,7 @@ import GdkPixbuf from 'gi://GdkPixbuf';
 
 const [mode, path, ...rest] = ARGV;
 const numbers = rest.map(Number);
-const usage = 'usage: check-shot.gjs pixel|avoid <png> <x> <y> ' +
+const usage = 'usage: tests/lib/check-shot.gjs pixel|avoid <png> <x> <y> ' +
     '<r> <g> <b> <tolerance> | same <png> <x1> <y1> <x2> <y2> <tolerance>';
 const modes = ['pixel', 'avoid', 'same'];
 const expected = mode === 'same' ? 5 : 6;

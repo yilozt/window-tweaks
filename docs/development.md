@@ -27,14 +27,10 @@ Test output, screenshots, Shell logs and proxy logs stay under
 | --- | --- |
 | `tests/run-tests.sh` | unified `--fast` / `--integration` / `--case NAME` / `--list` entry |
 | `tests/smoke-test.sh` | `--list` / `--case NAME` dispatcher for `tests/cases/*` |
-| `tests/smoke-monitors.sh` | two virtual monitors |
-| `tests/smoke-scale.sh` | fractional monitor scales |
-| `tests/smoke-hotplug.sh` | monitor unplug and re-plug |
-| `tests/smoke-rtl.sh` | forced RTL layout |
 | `tests/check-colors.gjs` | colour palette and strip classification |
 | `tests/check-style.gjs` | libadwaita and `gtk.css` parsing |
 | `tests/check-prefs.gjs` | preferences window and previews |
-| `tests/check-shot.gjs` | stage screenshot pixel checks |
+| `tests/lib/check-shot.gjs` | stage screenshot pixel checks |
 | `tests/test-geometry.gjs` | pure geometry decisions |
 | `tests/test-contracts.gjs` | pure feature service, theme state and disable-handoff contracts |
 | `tests/test-state-key.gjs` | pure cache-key and snapshot comparison helpers |
@@ -58,11 +54,11 @@ tests/check-colors.gjs
 gjs -m tests/test-geometry.gjs
 ```
 
-`smoke-test.sh` cases are grouped as `theme`, `chrome-modes`, `tile-modes`,
-`input-geometry`, `fullscreen`, `lock-screen`, `proxy-systemd` and
-`topstrip-input`; each owns its private Shell state directory and cleans up
-its processes through the shared fixture. `--case NAME` runs one case,
-`--list` prints descriptions.
+`smoke-test.sh` cases are `theme`, `chrome-modes`, `tile-modes`,
+`input-geometry`, `fullscreen`, `lock-screen`, `proxy-systemd`,
+`topstrip-input`, `monitors`, `scale`, `hotplug` and `rtl`; each owns its
+private Shell state directory and cleans up its processes through the shared
+fixture. `--case NAME` runs one case, `--list` prints descriptions.
 See [`testing.md`](testing.md) for the library contracts, hook D-Bus API,
 environment variables, artifact layout and adding-scenario guide.
 

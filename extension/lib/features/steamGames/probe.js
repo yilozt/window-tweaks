@@ -1,8 +1,8 @@
-// Process memory-map probes for window detection.
+// Process memory-map probes for the Steam game built-in rule.
 
 import Gio from 'gi://Gio';
 
-import {steamGameFromMaps} from '../core/builtinRules.js';
+import {steamGameFromMaps} from './detect.js';
 
 Gio._promisify?.(Gio.File.prototype, 'load_contents_async');
 

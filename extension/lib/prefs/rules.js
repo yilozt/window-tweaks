@@ -16,6 +16,8 @@ const RULE_CHROME_LABELS = [
     _('Transparent titlebar'),
 ];
 const COLOR_LABELS = [_('Window colours'), _('Theme colours')];
+const AUTO_HIDE_VALUES = [null, true, false];
+const AUTO_HIDE_LABELS = [_('Default'), _('Auto-hide'), _('Visible')];
 
 export function parseAppRules(text) {
     try {
@@ -30,6 +32,9 @@ export function parseAppRules(text) {
                     ? rule.chrome
                     : 'full',
                 colors: rule.colors !== false,
+                autoHide: typeof rule.autoHide === 'boolean'
+                    ? rule.autoHide
+                    : null,
             }));
     } catch (_e) {
         return [];
@@ -37,7 +42,16 @@ export function parseAppRules(text) {
 }
 
 function serializeAppRules(rules) {
-    return JSON.stringify(rules);
+    return JSON.stringify(rules.map(rule => {
+        const out = {
+            glob: rule.glob,
+            chrome: rule.chrome,
+            colors: rule.colors,
+        };
+        if (typeof rule.autoHide === 'boolean')
+            out.autoHide = rule.autoHide;
+        return out;
+    }));
 }
 
 export class RuleEditor {
@@ -64,7 +78,8 @@ export class RuleEditor {
         this._addRow.set_name('ssd-prefs-add-rule');
         this._addRow.connect('activated', () => {
             const rules = this._read();
-            rules.push({glob: '', chrome: 'full', colors: true});
+            rules.push({glob: '', chrome: 'full', colors: true,
+                autoHide: null});
             this._write(rules);
             this._rebuild();
         });
@@ -128,7 +143,8 @@ export class RuleEditor {
     _addWindowRule(key) {
         const rules = this._read();
         if (!rules.some(rule => rule.glob === key))
-            rules.push({glob: key, chrome: 'full', colors: true});
+            rules.push({glob: key, chrome: 'full', colors: true,
+                autoHide: null});
         this._write(rules);
         this._pickRow.expanded = false;
         this._rebuild();
@@ -183,6 +199,24 @@ export class RuleEditor {
                 this._write(rules);
             });
             row.add_suffix(colors);
+
+            const autoHide = new Gtk.DropDown({
+                model: Gtk.StringList.new(AUTO_HIDE_LABELS),
+                selected: Math.max(0, AUTO_HIDE_VALUES.indexOf(rule.autoHide)),
+                valign: Gtk.Align.CENTER,
+                tooltip_text: _('Transparent titlebar auto-hide for this ' +
+                    'application'),
+            });
+            autoHide.set_name('ssd-prefs-rule-auto-hide');
+            autoHide.connect('notify::selected', () => {
+                const rules = this._read();
+                if (!rules[index])
+                    return;
+                rules[index].autoHide =
+                    AUTO_HIDE_VALUES[autoHide.selected] ?? null;
+                this._write(rules);
+            });
+            row.add_suffix(autoHide);
 
             const remove = new Gtk.Button({
                 icon_name: 'user-trash-symbolic',

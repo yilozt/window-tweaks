@@ -83,6 +83,7 @@ export class Frame {
         });
         this._follow = new FrameFollow(this);
         this._baseHeight = options.height ?? DEFAULT_TITLEBAR_HEIGHT;
+        this._autoHide = options.autoHide !== false;
         this._scale = this._geometry.monitorScale();
         this._cornerStyle = normalizeCornerStyle(options.cornerStyle);
         this.height = Math.round(this.logicalBarHeight());
@@ -237,6 +238,19 @@ export class Frame {
         this._autoColors = value;
     }
 
+    get autoHide() {
+        return this._autoHide;
+    }
+
+    set autoHide(value) {
+        const next = Boolean(value);
+        if (next === this._autoHide)
+            return;
+        this._autoHide = next;
+        this._geometry?.invalidateDecision();
+        this._layoutPass?.invalidate();
+    }
+
     get baseHeight() {
         return this._baseHeight;
     }
@@ -321,6 +335,7 @@ export class Frame {
             showIcon: this._showIcon,
             showTitle: this._showTitle,
             autoColors: this._autoColors,
+            autoHide: this._autoHide,
         };
     }
 
@@ -338,6 +353,7 @@ export class Frame {
         return {
             chromeMode: this._chromeMode,
             modePolicy: this._mode?.policy,
+            autoHide: this._autoHide,
             windowFullActive: this.windowFullActive,
             slidingOpen: Boolean(transition?.slidingOpen),
             slideClosing: Boolean(transition?.slideClosing),
@@ -345,7 +361,7 @@ export class Frame {
             square: this._square,
             height: this.height,
             scale: this._scale,
-            settings: {chromeMode: this._chromeMode},
+            settings: {chromeMode: this._chromeMode, autoHide: this._autoHide},
             window: {
                 minimized: Boolean(win?.minimized),
                 maximized: Boolean(isWindowMaximized(win)),

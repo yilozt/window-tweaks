@@ -53,10 +53,10 @@ const backend = Gio.keyfile_settings_backend_new(keyfile, '/', null);
 const settings = Gio.Settings.new_with_backend_and_path(
     SCHEMA_ID, backend, '/org/gnome/shell/extensions/window-tweaks/');
 const RESET_KEYS = ['chrome-mode', 'titlebar-height', 'corner-radius',
-    'corner-shape', 'show-icon', 'show-title', 'auto-colors',
-    'resample-colors', 'round-csd-windows', 'csd-theme-shadow',
-    'csd-corner-radius', 'route-launches', 'x11-decorations',
-    'debug-logging'];
+    'corner-shape', 'show-icon', 'show-title', 'hover-transparent-auto-hide',
+    'steam-games', 'auto-colors', 'resample-colors', 'round-csd-windows',
+    'csd-theme-shadow', 'csd-corner-radius', 'route-launches',
+    'x11-decorations', 'debug-logging'];
 for (const key of RESET_KEYS)
     settings.reset(key);
 settings.set_string('app-rules',
@@ -415,6 +415,31 @@ routeLaunches.active = true;
 check('turning launch routing back on writes the setting',
     settings.get_boolean('route-launches') === true);
 
+const autoHide = find(window, 'ssd-prefs-hover-transparent-auto-hide');
+check('the window has a transparent auto-hide switch', autoHide !== null);
+check('the transparent auto-hide switch mirrors the setting',
+    autoHide?.active === true &&
+    settings.get_boolean('hover-transparent-auto-hide') === true);
+autoHide.active = false;
+check('turning transparent auto-hide off writes the setting',
+    settings.get_boolean('hover-transparent-auto-hide') === false);
+autoHide.active = true;
+check('turning transparent auto-hide back on writes the setting',
+    settings.get_boolean('hover-transparent-auto-hide') === true);
+
+const steamGames = find(window, 'ssd-prefs-steam-games');
+check('the window has a Steam games built-in rule switch',
+    steamGames !== null);
+check('the Steam games built-in rule is on by default',
+    steamGames?.active === true &&
+    settings.get_boolean('steam-games') === true);
+steamGames.active = false;
+check('turning the Steam games built-in rule off writes the setting',
+    settings.get_boolean('steam-games') === false);
+steamGames.active = true;
+check('turning the Steam games built-in rule back on writes the setting',
+    settings.get_boolean('steam-games') === true);
+
 const x11Decorations = find(window, 'ssd-prefs-x11-decorations');
 check('the window has an X11 decorations switch',
     x11Decorations !== null);
@@ -488,6 +513,22 @@ colors[0].selected = 1;
 check('changing the colour choice back opts the rule out',
     readRules()[0]?.colors === false);
 
+let autoHideChoices = findAll(window, 'ssd-prefs-rule-auto-hide');
+check('the saved rule uses the default auto-hide',
+    autoHideChoices[0]?.selected === 0 &&
+    readRules()[0]?.autoHide === null);
+autoHideChoices[0].selected = 1;
+check('a rule can force transparent auto-hide on',
+    readRules()[0]?.autoHide === true);
+autoHideChoices[0].selected = 2;
+check('a rule can force transparent auto-hide off',
+    readRules()[0]?.autoHide === false);
+autoHideChoices[0].selected = 0;
+check('returning to default omits the rule auto-hide field',
+    readRules()[0]?.autoHide === null &&
+    !Object.hasOwn(JSON.parse(settings.get_string('app-rules'))[0],
+        'autoHide'));
+
 rows[0].text = '*Bar*';
 rows[0].emit('changed');
 check('editing the application id updates the stored rule',
@@ -503,6 +544,10 @@ check('the editor shows both rules', rows.length === 2);
 colors = findAll(window, 'ssd-prefs-rule-colors');
 check('every rule has a colour choice', colors.length === 2);
 check('a new rule shows the sampled choice', colors[1]?.selected === 0);
+autoHideChoices = findAll(window, 'ssd-prefs-rule-auto-hide');
+check('every rule has an auto-hide choice', autoHideChoices.length === 2);
+check('a new rule follows the default auto-hide',
+    autoHideChoices[1]?.selected === 0);
 
 const removeRule = findAll(window, 'ssd-prefs-remove-rule');
 check('every rule has a remove button', removeRule.length === 2);

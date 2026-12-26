@@ -21,8 +21,6 @@ import {normalizeCornerStyle} from './core/cornerStyle.js';
 import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
     from './core/defaults.js';
 import {TAG_SSD} from './core/tags.js';
-import {STEAM_GAME_RULE} from './core/builtinRules.js';
-import {probeSteamGame} from './infra/processMaps.js';
 import {hasMode, normalizeChromeMode} from './modes/registry.js';
 import {connectThemeSignals, disconnectThemeSignals}
     from './compat/theme.js';
@@ -35,6 +33,7 @@ import {Frame} from './frame.js';
 import {TrackerContext} from './features/feature.js';
 import {StyleWatcherFeature} from './features/styleWatcher.js';
 import {WindowListFeature} from './features/windowList.js';
+import {SteamGamesFeature} from './features/steamGames/index.js';
 import {WindowMenuFeature} from './features/windowMenu.js';
 import {LaunchRouteFeature} from './features/proxy/launchRouteFeature.js';
 import {WindowFullscreenFeature} from './features/windowFullscreen.js';
@@ -69,6 +68,7 @@ const X11_DECORATED_GRACE_MS = 300;
 const FEATURE_CLASSES = [
     StyleWatcherFeature,
     WindowListFeature,
+    SteamGamesFeature,
     LaunchRouteFeature,
     WindowMenuFeature,
     ...(supportsExternalConstraint ? [WindowFullscreenFeature] : []),
@@ -102,8 +102,6 @@ export class FrameTracker {
         this._x11DialogWatch = false;
         this._unsubscribeX11State = null;
         this._decoratedGraceTimers = new Map();
-        this._steamGameWindows = new Set();
-        this._steamProbes = new Map();
         this._config = {
             chromeMode: 'always',
             height: DEFAULT_TITLEBAR_HEIGHT,
@@ -113,6 +111,8 @@ export class FrameTracker {
             showIcon: true,
             showTitle: true,
             autoColors: false,
+            autoHide: true,
+            steamGames: true,
             rules: [],
         };
     }
@@ -171,6 +171,7 @@ export class FrameTracker {
             radiusOverride: this._context.hasRadiusOverride(),
             cornerStyle: this._context.effectiveCornerStyle(),
             chromeMode: 'hover-transparent',
+            autoHide: true,
             csdChrome: true,
             autoColors: false,
             systemStyle: theme?.systemStyle ?? null,
@@ -203,6 +204,9 @@ export class FrameTracker {
                             ? rule.chrome
                             : 'full',
                         colors: rule.colors !== false,
+                        autoHide: typeof rule.autoHide === 'boolean'
+                            ? rule.autoHide
+                            : null,
                     }));
             }
         } catch (e) {
@@ -219,6 +223,9 @@ export class FrameTracker {
             showIcon: this._settings.get_boolean('show-icon'),
             showTitle: this._settings.get_boolean('show-title'),
             autoColors: this._settings.get_boolean('auto-colors'),
+            autoHide: this._settings.get_boolean(
+                'hover-transparent-auto-hide'),
+            steamGames: this._settings.get_boolean('steam-games'),
             rules,
         };
         if (this._context)
@@ -250,7 +257,8 @@ export class FrameTracker {
 
     /** A built-in rule is the fallback for a recognized application class. */
     _builtinRuleFor(win) {
-        return this._steamGameWindows.has(win) ? STEAM_GAME_RULE : null;
+        return this._context?.getService('steamGames')?.ruleFor?.(win) ??
+            null;
     }
 
     /**
@@ -267,11 +275,29 @@ export class FrameTracker {
         return this._config.chromeMode;
     }
 
+    /**
+     * Auto-hide for the transparent titlebar. A user rule's explicit choice
+     * wins; an explicit mode follows the global setting; the built-in rule
+     * supplies its own default when it owns the mode.
+     */
+    _autoHideFor(win) {
+        const rule = this._ruleFor(win);
+        if (typeof rule?.autoHide === 'boolean')
+            return rule.autoHide;
+        if (rule && (hasMode(rule.chrome) || rule.chrome === 'none'))
+            return this._config.autoHide;
+        const builtin = this._builtinRuleFor(win);
+        if (builtin && typeof builtin.autoHide === 'boolean')
+            return builtin.autoHide;
+        return this._config.autoHide;
+    }
+
     _applyWindowSettings(win, frame) {
         frame.setSettings({
             ...this._config,
             chromeMode: this._chromeModeFor(win),
             autoColors: this._autoColorsFor(win),
+            autoHide: this._autoHideFor(win),
         });
     }
 
@@ -280,31 +306,12 @@ export class FrameTracker {
             (Number(win.get_pid?.() ?? 0) || 0);
     }
 
-    _probeSteamGame(win) {
+    _onWindowRuleChanged(win) {
         if (this._destroyed || !this._watched.has(win))
             return;
-        const pid = this._clientPidFor(win);
-        if (pid <= 0 || this._steamProbes.get(win) === pid)
-            return;
-        this._steamProbes.set(win, pid);
-        probeSteamGame(pid).then(isGame => {
-            if (this._destroyed || !this._watched.has(win) ||
-                this._steamProbes.get(win) !== pid)
-                return;
-            const wasGame = this._steamGameWindows.has(win);
-            if (isGame)
-                this._steamGameWindows.add(win);
-            else
-                this._steamGameWindows.delete(win);
-            if (isGame === wasGame)
-                return;
-            if (isGame)
-                debugLog(`[window-tweaks] builtin rule ${win.get_id()} ` +
-                    'steam-game');
-            const frame = this._frames?.get(win);
-            if (frame)
-                this._applyWindowSettings(win, frame);
-        });
+        const frame = this._frames?.get(win);
+        if (frame)
+            this._applyWindowSettings(win, frame);
     }
 
     _onSettingsChanged() {
@@ -363,8 +370,6 @@ export class FrameTracker {
         this._seenAt = new Map();
         this._skipped = new Set();
         this._dirty = new Set();
-        this._steamGameWindows = new Set();
-        this._steamProbes = new Map();
         this._decoratedGraceTimers.clear();
         this._pollTicks = 0;
         this._sessionLocked = Boolean(Main.sessionMode.isLocked);
@@ -388,6 +393,8 @@ export class FrameTracker {
             lookupFrame: win => this.lookupFrame(win),
             frameForClientActor: actor => this._frameForClientActor(actor),
             tagForWindow: win => this._tag(win),
+            clientPidForWindow: win => this._clientPidFor(win),
+            windowRuleChanged: win => this._onWindowRuleChanged(win),
             chromeSuppressed: win => this._ruleFor(win)?.chrome === 'none',
         });
         this._loadSettings();
@@ -553,8 +560,6 @@ export class FrameTracker {
         this._seenAt.clear();
         this._skipped.clear();
         this._dirty.clear();
-        this._steamGameWindows.clear();
-        this._steamProbes.clear();
         this._keyboard?.destroy();
         this._keyboard = null;
         debugLog('[window-tweaks] disabled');
@@ -597,7 +602,6 @@ export class FrameTracker {
         win.connectObject(
             'shown', () => {
                 this._tagSource?.refreshWindow(win);
-                this._probeSteamGame(win);
                 this._maybeDecorate(win);
             },
             'notify::tag', () => this._onTag(win),
@@ -611,7 +615,6 @@ export class FrameTracker {
             this);
         this._tagSource?.addWindow(win);
 
-        this._probeSteamGame(win);
         this._maybeDecorate(win);
         if (!this._frames.has(win) && !this._csdFrames.has(win))
             this._context.windowAdded(win, null);
@@ -701,7 +704,6 @@ export class FrameTracker {
     }
 
     _onTag(win) {
-        this._probeSteamGame(win);
         const tag = this._tag(win);
         if (tag !== TAG_SSD)
             this._dropFrame(win, `tag=${tag ?? 'none'}`);
@@ -791,6 +793,7 @@ export class FrameTracker {
             cornerStyle: this._context.effectiveCornerStyle(),
             chromeMode: this._chromeModeFor(win),
             autoColors: this._config.autoColors && rule?.colors !== false,
+            autoHide: this._autoHideFor(win),
             systemStyle: theme?.systemStyle ?? null,
             baseStyle: null,
             layout: this._layout,
@@ -809,8 +812,6 @@ export class FrameTracker {
         this._seenAt.delete(win);
         this._skipped.delete(win);
         this._dirty.delete(win);
-        this._steamGameWindows.delete(win);
-        this._steamProbes.delete(win);
         const frame = this._frames.get(win);
         if (frame) {
             this._frames.delete(win);

@@ -192,6 +192,24 @@ function makeState(overrides = {}) {
     check(d.barAbove, false, 'hover barAbove');
     check(d.flatTitlebar, true, 'hover flatTitlebar');
     check(d.titlebarHidden, false, 'hover overlay does not hide titlebar');
+    const alwaysVisible = computeFrameDecision(makeState({
+        chromeMode: 'hover-transparent',
+        overlay: true,
+        autoHide: false,
+    }));
+    check(alwaysVisible.hoverPollMode, false,
+        'hover without auto-hide needs no pointer polling');
+    check(computeFrameDecision(makeState({
+        chromeMode: 'hover-transparent',
+        overlay: true,
+        autoHide: true,
+    })).hoverPollMode, true, 'hover with auto-hide polls the pointer');
+    check(computeFrameDecision(makeState({
+        windowFullActive: true,
+        window: {fullscreen: true},
+        autoHide: false,
+    })).hoverPollMode, true,
+    'window-fullscreen overlay still polls with autoHide off');
 }
 
 // Square and side-tiled flags.

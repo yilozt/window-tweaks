@@ -12,7 +12,7 @@
         <choice value="hover-transparent"/>
       </choices>
       <summary>Window chrome mode</summary>
-      <description>always reserves a titlebar strip above the client; border reserves a slim 16 px titlebar strip above the client and shows only three centred drag dots instead of the title, icon and window controls; sliding reserves no space and slides a titlebar out when the pointer reaches the top edge; capsule keeps a floating titlebar over the top of the content split into two pills pinned to the left and right sides (application icon, title over application name, and window controls) on hover; hover-transparent overlays a transparent full-width titlebar on the content and reveals it when the pointer reaches the top edge.</description>
+      <description>always reserves a titlebar strip above the client; border reserves a slim 16 px titlebar strip above the client and shows only three centred drag dots instead of the title, icon and window controls; sliding reserves no space and slides a titlebar out when the pointer reaches the top edge; capsule keeps a floating titlebar over the top of the content split into two pills pinned to the left and right sides (application icon, title over application name, and window controls) on hover; hover-transparent overlays a transparent full-width titlebar on the content and reveals it when the pointer reaches the top edge, or keeps it visible when hover-transparent-auto-hide is off.</description>
     </key>
     <key name="titlebar-height" type="i">
       <default>37</default>
@@ -43,6 +43,16 @@
     <key name="show-title" type="b">
       <default>true</default>
       <summary>Show the window title</summary>
+    </key>
+    <key name="hover-transparent-auto-hide" type="b">
+      <default>true</default>
+      <summary>Auto-hide transparent titlebar</summary>
+      <description>Hide the hover-transparent titlebar until the pointer reaches the top edge. Turn off to keep the transparent titlebar visible over the content.</description>
+    </key>
+    <key name="steam-games" type="b">
+      <default>true</default>
+      <summary>Built-in Steam game rule</summary>
+      <description>Recognize Steam games from the runtime or game .so/.dll files mapped in their process and give their windows a transparent titlebar without auto-hide. Turn off to apply the normal per-app rules and global chrome mode.</description>
     </key>
     <key name="auto-colors" type="b">
       <default>false</default>
@@ -89,7 +99,7 @@
     <key name="app-rules" type="s">
       <default>'[]'</default>
       <summary>Per-app rules</summary>
-      <description>JSON array of {"glob": "*app*", "chrome": "none"|"full"|"always"|"border"|"sliding"|"capsule"|"hover-transparent", "colors": false} entries, matched against wm_class, instance and application ids. A mode overrides the default chrome mode for that application; full follows the default mode, including built-in rules; none drops the Shell chrome and also suppresses CSD rounding and the theme shadow. A built-in rule gives windows that map a Steam runtime or game .so/.dll the hover-transparent overlay titlebar unless a user rule sets an explicit mode or none. colors=false keeps the theme colours for that app when window colour sampling is on.</description>
+      <description>JSON array of {"glob": "*app*", "chrome": "none"|"full"|"always"|"border"|"sliding"|"capsule"|"hover-transparent", "colors": false, "autoHide": false} entries, matched against wm_class, instance and application ids. A mode overrides the default chrome mode for that application; full follows the default mode, including built-in rules; none drops the Shell chrome and also suppresses CSD rounding and the theme shadow. autoHide chooses whether the transparent titlebar hides until the pointer reaches the top edge; omitted follows the global setting or built-in rule. colors=false keeps the theme colours for that app when window colour sampling is on. The built-in Steam game rule, enabled by steam-games, gives windows that map a Steam runtime or game .so/.dll the hover-transparent overlay titlebar with auto-hide off unless a user rule sets an explicit mode or none.</description>
     </key>
   </schema>
 </schemalist>

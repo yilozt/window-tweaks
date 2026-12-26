@@ -94,6 +94,8 @@ export class TrackerContext {
         lookupFrame = null,
         frameForClientActor = null,
         tagForWindow = null,
+        clientPidForWindow = null,
+        windowRuleChanged = null,
         chromeSuppressed = null,
         services = null,
     } = {}) {
@@ -112,6 +114,8 @@ export class TrackerContext {
         this._frameForClientActor = frameForClientActor;
         this._tagForWindow = tagForWindow ??
             (win => readNativeWindowTag(win));
+        this._clientPidForWindow = clientPidForWindow;
+        this._windowRuleChanged = windowRuleChanged;
         this._chromeSuppressed = chromeSuppressed;
         this._services = new FeatureServices(services);
         this._features = [];
@@ -206,6 +210,16 @@ export class TrackerContext {
     /** The current decoration tag for a window. */
     tagForWindow(win) {
         return this._tagForWindow?.(win) ?? null;
+    }
+
+    /** The real client PID behind a proxied Wayland window, or 0. */
+    clientPidForWindow(win) {
+        return this._clientPidForWindow?.(win) ?? 0;
+    }
+
+    /** A feature changed a built-in rule that affects a window's frame. */
+    windowRuleChanged(win) {
+        this._windowRuleChanged?.(win);
     }
 
     /** Whether an app rule suppresses decorated chrome for a window. */

@@ -59,8 +59,9 @@ export class HoverTransparentMode extends ChromeMode {
         const barHeight = Number.isFinite(ctx.height) ? ctx.height : 0;
         const titlebarHidden = geometry.titlebarHidden ?? ctx.titlebarHidden;
         this._overlayBarGeometry = {x: 0, y: 0, width, height: barHeight};
-        view.titlebar.visible = !titlebarHidden &&
-            (this._overlayBarOpen || this._overlayBarClosing);
+        const open = !this._autoHide(ctx) ||
+            this._overlayBarOpen || this._overlayBarClosing;
+        view.titlebar.visible = !titlebarHidden && open;
         view.titlebar.set_position(0, 0);
         view.titlebar.set_size(width, barHeight);
     }
@@ -71,6 +72,19 @@ export class HoverTransparentMode extends ChromeMode {
             return;
         if (view.actor)
             view.actor.clip_to_allocation = false;
+        if (!this._autoHide(ctx)) {
+            this._overlayBarOpen = false;
+            this._overlayBarClosing = false;
+            const titlebar = view.titlebar;
+            if (titlebar) {
+                titlebar.remove_transition?.('opacity');
+                titlebar.opacity = 255;
+                const visible = !Boolean(ctx.titlebarHidden);
+                if (titlebar.visible !== visible)
+                    titlebar.visible = visible;
+            }
+            return;
+        }
         if (view.titlebar) {
             const hidden = Boolean(ctx.titlebarHidden);
             const visible = !hidden &&
@@ -81,15 +95,21 @@ export class HoverTransparentMode extends ChromeMode {
     }
 
     onPointer(ctx, x, y) {
+        if (!this._autoHide(ctx))
+            return true;
         this._update(ctx, x, y);
         return true;
     }
 
     open(ctx, _immediate) {
+        if (!this._autoHide(ctx))
+            return;
         this._open(ctx);
     }
 
     close(ctx, immediate = false) {
+        if (!this._autoHide(ctx))
+            return;
         this._close(ctx, immediate ?? false);
     }
 
@@ -103,6 +123,10 @@ export class HoverTransparentMode extends ChromeMode {
         } catch (_e) {
             // the actor is already gone
         }
+    }
+
+    _autoHide(ctx) {
+        return ctx?.config?.autoHide !== false;
     }
 
     /**

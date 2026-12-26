@@ -86,10 +86,12 @@ the normal hover-revealed pills and can be dragged away like a normal window.
 
 Reserves no strip. The frame follows the full client rect with the rounded
 outline and shadow, and a transparent full-width titlebar overlays the top of
-the content. It appears when the pointer reaches the top edge or the bar and
-hides when the pointer leaves. The bar drags the window and carries the window
-controls. Fullscreen-to-window uses the same overlay geometry for SSD and non-SSD
-(CSD or untagged) windows.
+the content. With `hover-transparent-auto-hide` on (the default) it appears
+when the pointer reaches the top edge or the bar and hides when the pointer
+leaves; with it off the titlebar stays visible over the content and pointer
+polling is disabled. The bar drags the window and carries the window controls.
+Fullscreen-to-window uses the same overlay geometry for SSD and non-SSD (CSD or
+untagged) windows.
 
 ## Compact outline
 
@@ -108,15 +110,20 @@ application ids. Each entry can:
 - use `full` to follow the default mode or `none` to drop all Shell chrome for
   that application, also suppressing CSD rounding and the CSD theme shadow;
 - set `colors: false` to keep the theme titlebar colours when colour sampling
-  is enabled globally.
+  is enabled globally;
+- set `autoHide: true` or `autoHide: false` to choose whether the transparent
+  titlebar hides until the pointer reaches the top edge; omitting it follows
+  the global setting or the built-in rule.
 
-A built-in rule recognizes Steam games from the window process's memory map:
-when a mapped `.so` or `.dll` comes from a Steam runtime or game tree
-(`steamapps/`, `steam-runtime*` or `SteamLinuxRuntime*`), the window uses the
-`hover-transparent` mode, so its transparent titlebar overlays the content
-instead of reserving a strip. A user rule with an explicit mode or `none`
-overrides the built-in rule; `chrome: 'full'` keeps following the default,
-including this rule.
+A built-in Steam game rule in `features/steamGames/` recognizes games from the
+window process's memory map: when a mapped `.so` or `.dll` comes from a Steam
+runtime or game tree (`steamapps/`, `steam-runtime*` or
+`SteamLinuxRuntime*`), the window uses `hover-transparent` with auto-hide off,
+so its transparent titlebar stays visible over the game content. The
+`steam-games` switch in preferences enables or disables this rule. A user rule
+with an explicit mode, `none` or `autoHide` overrides the built-in choice;
+`chrome: 'full'` without `autoHide` keeps following the default, including the
+built-in rule.
 
 The preferences window edits the list and can add a rule from the applications
 that are currently open.

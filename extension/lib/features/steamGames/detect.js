@@ -1,12 +1,14 @@
-// Built-in application rules and their pure matchers.
+// Built-in Steam game rule and its pure process-map matcher.
 //
-// A built-in rule is a default for a recognized application class. User
-// app-rules take precedence when they set an explicit mode or none; a rule
-// with `chrome: 'full'` keeps following the default, including these rules.
+// A game launched through Steam runs under a Steam runtime and maps its
+// runtime or game `.so`/`.dll` files. The detector matches those mapped
+// libraries so the SSD feature can give the window a transparent overlay
+// titlebar that stays visible.
 
 export const STEAM_GAME_RULE = Object.freeze({
     id: 'steam-game',
     chrome: 'hover-transparent',
+    autoHide: false,
 });
 
 const MAPPED_LIBRARY = /\.(?:so(?:\.[0-9]+)*|dll)$/i;
@@ -34,7 +36,7 @@ function mapsLinePath(line) {
 
 /**
  * Whether a process memory map contains a mapped Steam runtime or game .so
- * or .dll. This is pure so the tracker's detection can be tested without GI.
+ * or .dll. This is pure so the detection can be tested without GI.
  *
  * @param {string} maps contents of /proc/<pid>/maps
  * @returns {boolean}

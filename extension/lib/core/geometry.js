@@ -142,8 +142,10 @@ export function computeFrameDecision(state = {}) {
     const titlebarOverlayActive = transparentHoverMode || windowFullActive;
     const floatingBar = Boolean(policy.floating);
     const compactMode = Boolean(policy.compact);
-    const hoverPollMode = Boolean(policy.hoverPoll) ||
-        titlebarOverlayActive;
+    const autoHide = state.autoHide ?? state.settings?.autoHide;
+    const hoverPollMode = transparentHoverMode
+        ? autoHide !== false
+        : Boolean(policy.hoverPoll) || titlebarOverlayActive;
 
     // Mutter owns maximize and edge tiling. A left/right tile sets the
     // vertical maximize flag and the rectangle names which half it fills; a

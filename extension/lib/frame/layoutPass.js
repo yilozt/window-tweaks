@@ -101,6 +101,7 @@ export class FrameLayoutPass {
         snapshot.push(
             frame.chromeMode,
             frame.mode?.id ?? '',
+            frame.autoHide ? 1 : 0,
             rect.x, rect.y, width, height,
             buffer.x, buffer.y, buffer.width, buffer.height,
             frame.scale,

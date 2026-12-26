@@ -45,9 +45,9 @@ const MODE_CHOICES = [
         description: _('Shows the title and window controls in two pills ' +
             'that float over the content')},
     {value: 'hover-transparent', title: _('Transparent titlebar'),
-        subtitle: _('Reveals over the content'),
+        subtitle: _('Reveals or stays over the content'),
         description: _('Transparent titlebar over the content, revealed ' +
-            'when the pointer reaches the top edge')},
+            'at the top edge or kept visible when auto-hide is off')},
 ];
 
 function buildInheritSlider({
@@ -497,6 +497,16 @@ export function buildPreferencesWindow(window, settings) {
         Gio.SettingsBindFlags.DEFAULT);
     titlebarGroup.add(titleRow);
 
+    const autoHideRow = new Adw.SwitchRow({
+        title: _('Auto-hide transparent titlebar'),
+        subtitle: _('Hides it until the pointer reaches the top edge; ' +
+            'off keeps it visible over the content'),
+    });
+    autoHideRow.set_name('ssd-prefs-hover-transparent-auto-hide');
+    settings.bind('hover-transparent-auto-hide', autoHideRow, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    titlebarGroup.add(autoHideRow);
+
     const colorsRow = new Adw.SwitchRow({
         title: _('Match window colours'),
         subtitle: _('Tints the titlebar from the window\'s top edge. ' +
@@ -668,6 +678,21 @@ export function buildPreferencesWindow(window, settings) {
         Gio.SettingsBindFlags.DEFAULT);
     launchGroup.add(launchRow);
     rulesPage.add(launchGroup);
+
+    const builtinGroup = new Adw.PreferencesGroup({
+        title: _('Built-in rules'),
+        description: _('Recognizes running applications by the libraries ' +
+            'mapped in their process.'),
+    });
+    const steamRow = new Adw.SwitchRow({
+        title: _('Steam games'),
+        subtitle: _('Transparent titlebar that stays visible over the game'),
+    });
+    steamRow.set_name('ssd-prefs-steam-games');
+    settings.bind('steam-games', steamRow, 'active',
+        Gio.SettingsBindFlags.DEFAULT);
+    builtinGroup.add(steamRow);
+    rulesPage.add(builtinGroup);
 
     const rulesGroup = new Adw.PreferencesGroup({
         title: _('Per-application rules'),

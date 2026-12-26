@@ -151,8 +151,7 @@ restore first. See the proxy
 disable. The rest of the extension is split into explicit layers:
 
 - `lib/tracker.js` is the composition root. It owns the window table, tag
-  subscription/matching, layout and stacking, settings and per-app rules
-  (including built-in Steam game detection through `/proc/<pid>/maps`), and
+  subscription/matching, layout and stacking, settings and per-app rules, and
   registers features.
 - `lib/frame.js` is the per-window coordinator and public host facade; it
   composes collaborators, exposes the facade used by frame support modules
@@ -168,8 +167,7 @@ disable. The rest of the extension is split into explicit layers:
   (`fullscreen.js`) and the overview/workspace clone layers (`layers.js`).
 - `lib/core/` is pure logic shared across the extension without Shell or GI
   dependencies: geometry decisions, the `ChromeMode` contract and policy
-  flags, shared mode box geometry, decoration tags, built-in app rules and
-  Steam runtime map detection (`builtinRules.js`), default sizes,
+  flags, shared mode box geometry, decoration tags, default sizes,
   decoration-layout parsing, toolkit detection and deterministic cache-key /
   snapshot comparison helpers (`stateKey.js`).
 - `lib/modes/` contains one strategy per chrome mode. `registry.js` is the
@@ -196,9 +194,11 @@ disable. The rest of the extension is split into explicit layers:
   its toolkit, Rounded Window Corners deferral, radius and shadow-look policy.
 - `lib/features/` holds non-mode responsibilities. Self-contained features are
   single files; features with their own implementation live in a directory
-  with the feature lifecycle in `index.js` (CSD rounding, disable guard, X11
-  decorations, overview and workspace mirrors) or as a shared domain
-  (`features/proxy/`).
+  with the feature lifecycle in `index.js` (CSD rounding, disable guard, Steam
+  game rules, X11 decorations, overview and workspace mirrors) or as a shared
+  domain (`features/proxy/`). `features/steamGames/` owns the `/proc/<pid>/maps`
+  probes and pure matcher for the built-in Steam game SSD rule and exposes it
+  through the `steamGames` service.
   `windowMenu.js` owns the single Shell window-menu patch; features contribute
   entries through its `windowMenu` service instead of patching the menu
   themselves. `features/contracts.js` holds the pure service registry, theme
@@ -219,8 +219,7 @@ disable. The rest of the extension is split into explicit layers:
   `core/tagMatcher.js` (pure frame parser/cache/matcher).
   `tests/check-boundaries.sh` enforces that prefs and pure tests stay off the
   Shell runtime and version config.
-- `lib/infra/` holds logging, i18n, process memory-map probes and the
-  session/readiness status files.
+- `lib/infra/` holds logging, i18n and the session/readiness status files.
 - `lib/probe/adw-probe.js` is the short-lived gjs probe that dumps the
   installed libadwaita stylesheet; it ships with the extension and is invoked
   by `style/libadwaitaProbe.js`.

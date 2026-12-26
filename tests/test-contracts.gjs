@@ -30,7 +30,7 @@ import {
     STEAM_GAME_RULE,
     isSteamRuntimeLibrary,
     steamGameFromMaps,
-} from '../extension/lib/core/builtinRules.js';
+} from '../extension/lib/features/steamGames/detect.js';
 
 let checks = 0;
 
@@ -62,6 +62,8 @@ function throws(fn, pattern, label) {
 {
     check(STEAM_GAME_RULE.chrome, 'hover-transparent',
         'the Steam game built-in rule uses the transparent overlay');
+    check(STEAM_GAME_RULE.autoHide, false,
+        'the Steam game built-in rule keeps the titlebar visible');
     const line = path =>
         `7f00-7f01 r-xp 00000000 08:01 123 ${path}`;
     check(isSteamRuntimeLibrary(

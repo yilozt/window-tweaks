@@ -92,10 +92,15 @@ export class FrameConfiguration {
     }
 
     setSettings({height, radius, radiusOverride, cornerStyle, showIcon,
-        showTitle, chromeMode, autoColors}) {
+        showTitle, chromeMode, autoColors, autoHide}) {
         const frame = this._frame;
         if (frame.destroyed)
             return;
+        let autoHideChanged = false;
+        if (autoHide !== undefined && Boolean(autoHide) !== frame.autoHide) {
+            frame.autoHide = Boolean(autoHide);
+            autoHideChanged = true;
+        }
         if (chromeMode !== undefined && chromeMode !== frame.chromeMode)
             this.setChromeMode(chromeMode);
         if (autoColors !== undefined && autoColors !== frame.autoColors)
@@ -122,6 +127,10 @@ export class FrameConfiguration {
             frame.requestLayout();
         if (this.applyHeightChange(height))
             frame.requestLayout();
+        if (autoHideChanged) {
+            frame.requestLayout();
+            frame.syncHoverPolling();
+        }
     }
 
     /**

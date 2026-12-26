@@ -633,6 +633,89 @@ function check(value, expected, label) {
     checks++;
 }
 
+// Hover-transparent mode with auto-hide off keeps the bar over the content.
+{
+    const mode = HoverTransparentMode.create({});
+    const titlebar = {
+        visible: false,
+        opacity: 0,
+        x: -1,
+        y: -1,
+        width: 0,
+        height: 0,
+        easeCalls: [],
+        remove_transition() {},
+        ease(params) {
+            this.easeCalls.push(params);
+        },
+        set_position(x, y) {
+            this.x = x;
+            this.y = y;
+        },
+        set_size(w, h) {
+            this.width = w;
+            this.height = h;
+        },
+    };
+    const view = {
+        actor: {clip_to_allocation: true, x: 100, y: 100},
+        titlebar,
+        setBorderClass() {},
+        setOverlayClass() {},
+    };
+    const win = {
+        get_id: () => 8,
+        get_frame_rect: () => ({x: 100, y: 100, width: 800, height: 600}),
+    };
+    let relayouts = 0;
+    const ctx = {
+        view,
+        win,
+        scale: 1,
+        height: 37,
+        destroyed: false,
+        closing: false,
+        dragging: false,
+        titlebarHidden: false,
+        config: {autoHide: false},
+        animationsEnabled: true,
+        animationMode: {EASE_OUT_QUAD: 2, EASE_IN_QUAD: 1},
+        decision: {titlebarOverlayActive: true},
+        relayout() {
+            relayouts++;
+        },
+        restack() {},
+    };
+    mode.build(ctx);
+    mode.apply(ctx);
+    check(titlebar.visible, true,
+        'transparent without auto-hide starts visible');
+    check(titlebar.opacity, 255,
+        'transparent without auto-hide keeps full opacity');
+    titlebar.visible = false;
+    mode.layoutTitlebar(ctx, {width: 800, height: 600, titlebarHidden: false});
+    check(titlebar.visible, true,
+        'layout keeps the non-auto-hide titlebar visible');
+    check(mode.onPointer(ctx, 500, 500), true,
+        'non-auto-hide transparent still consumes pointer');
+    check(titlebar.visible, true,
+        'pointer away does not hide the non-auto-hide titlebar');
+    check(relayouts, 0,
+        'non-auto-hide pointer does not relayout');
+    check(titlebar.easeCalls.length, 0,
+        'non-auto-hide pointer does not fade');
+    ctx.titlebarHidden = true;
+    mode.apply(ctx);
+    check(titlebar.visible, false,
+        'non-auto-hide still hides on maximized or tiled windows');
+    ctx.titlebarHidden = false;
+    mode.layoutTitlebar(ctx, {width: 800, height: 600, titlebarHidden: false});
+    check(titlebar.visible, true,
+        'non-auto-hide titlebar returns after restore');
+    mode.destroy(ctx);
+    checks++;
+}
+
 // Registry lookup and fallback to always.
 {
     const always = getMode('always');

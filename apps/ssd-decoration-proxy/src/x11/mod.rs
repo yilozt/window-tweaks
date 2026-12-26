@@ -19,13 +19,14 @@ use std::{
 
 use x11rb::{
     connection::Connection,
+    cookie::Cookie,
     errors::ReplyError,
     protocol::{
         Event,
         res::{ClientIdMask, ClientIdSpec, ClientIdValue, ConnectionExt as ResConnectionExt},
         xproto::{
-            Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as XprotoConnectionExt,
-            EventMask, GetPropertyReply, PropMode, Window,
+            Atom, AtomEnum, ChangeWindowAttributesAux, ConfigureNotifyEvent,
+            ConnectionExt as XprotoConnectionExt, EventMask, GetPropertyReply, PropMode, Window,
         },
     },
     rust_connection::RustConnection,
@@ -140,12 +141,19 @@ struct TagMetadata {
     geometry: [i32; 4],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CachedSnapshot {
+    snapshot: WindowSnapshot,
+    geometry: [i32; 4],
+}
+
 struct X11Helper {
     conn: RustConnection,
     root: Window,
     atoms: Atoms,
     clients: BTreeSet<Window>,
     windows: BTreeMap<Window, ManageState>,
+    snapshots: BTreeMap<Window, CachedSnapshot>,
     tag_meta: BTreeMap<Window, TagMetadata>,
     publisher: TagPublisher,
 }
@@ -235,6 +243,13 @@ fn parse_tag_is_ssd(reply: Option<&GetPropertyReply>) -> bool {
     reply.type_ == Atom::from(AtomEnum::STRING)
         && reply.format == 8
         && reply.value == logic::TAG_SSD.as_bytes()
+}
+
+/// The extension matches tag entries by width and height only, so a
+/// position-only move must not publish a frame. The x/y pair is still kept in
+/// the cached metadata for later size, title or class updates.
+fn geometry_affects_tag(old: [i32; 4], new: [i32; 4]) -> bool {
+    old[2] != new[2] || old[3] != new[3]
 }
 
 fn parse_wm_class(reply: Option<&GetPropertyReply>) -> Option<String> {
@@ -346,22 +361,30 @@ fn parse_backup(reply: Option<&GetPropertyReply>) -> BackupRead {
     }
 }
 
+fn get_property_cookie<'a>(
+    conn: &'a RustConnection,
+    window: Window,
+    property: Atom,
+    request_type: Atom,
+) -> Result<Cookie<'a, RustConnection, GetPropertyReply>, String> {
+    conn.get_property(
+        false,
+        window,
+        property,
+        request_type,
+        0,
+        PROPERTY_LONG_LENGTH,
+    )
+    .map_err(|error| format!("X11 get_property 0x{window:x}: {error}"))
+}
+
 fn get_property_raw(
     conn: &RustConnection,
     window: Window,
     property: Atom,
     request_type: Atom,
 ) -> Result<Option<GetPropertyReply>, String> {
-    let cookie = conn
-        .get_property(
-            false,
-            window,
-            property,
-            request_type,
-            0,
-            PROPERTY_LONG_LENGTH,
-        )
-        .map_err(|error| format!("X11 get_property 0x{window:x}: {error}"))?;
+    let cookie = get_property_cookie(conn, window, property, request_type)?;
     reply_or_none(cookie.reply(), &format!("get_property 0x{window:x}"))
 }
 
@@ -465,6 +488,7 @@ impl X11Helper {
             atoms,
             clients: BTreeSet::new(),
             windows: BTreeMap::new(),
+            snapshots: BTreeMap::new(),
             tag_meta: BTreeMap::new(),
             publisher: TagPublisher::new(),
         };
@@ -595,6 +619,11 @@ impl X11Helper {
         self.publisher.remove(TAG_CLIENT_ID, u64::from(window));
     }
 
+    fn clear_window_state(&mut self, window: Window) {
+        self.clear_tag_state(window);
+        self.snapshots.remove(&window);
+    }
+
     fn read_transient(&self, window: Window) -> Result<Option<Window>, String> {
         let reply = self.get_property(
             window,
@@ -630,6 +659,29 @@ impl X11Helper {
             .conn
             .get_geometry(window)
             .map_err(|error| format!("X11 get_geometry 0x{window:x}: {error}"))?;
+        let type_cookie = get_property_cookie(
+            &self.conn,
+            window,
+            self.atoms.wm_type,
+            AtomEnum::ATOM.into(),
+        )?;
+        let state_cookie = get_property_cookie(
+            &self.conn,
+            window,
+            self.atoms.wm_state,
+            AtomEnum::ATOM.into(),
+        )?;
+        let transient_cookie = get_property_cookie(
+            &self.conn,
+            window,
+            AtomEnum::WM_TRANSIENT_FOR.into(),
+            AtomEnum::WINDOW.into(),
+        )?;
+        let motif_cookie =
+            get_property_cookie(&self.conn, window, self.atoms.motif, self.atoms.motif)?;
+        let tag_cookie =
+            get_property_cookie(&self.conn, window, self.atoms.tag, AtomEnum::STRING.into())?;
+
         let Some(geometry) = reply_or_none(
             geometry_cookie.reply(),
             &format!("get_geometry 0x{window:x}"),
@@ -637,16 +689,16 @@ impl X11Helper {
         else {
             return Ok(None);
         };
-
-        let type_reply = self.get_property(window, self.atoms.wm_type, AtomEnum::ATOM.into())?;
-        let state_reply = self.get_property(window, self.atoms.wm_state, AtomEnum::ATOM.into())?;
-        let transient_reply = self.get_property(
-            window,
-            AtomEnum::WM_TRANSIENT_FOR.into(),
-            AtomEnum::WINDOW.into(),
+        let type_reply = reply_or_none(type_cookie.reply(), &format!("get_property 0x{window:x}"))?;
+        let state_reply =
+            reply_or_none(state_cookie.reply(), &format!("get_property 0x{window:x}"))?;
+        let transient_reply = reply_or_none(
+            transient_cookie.reply(),
+            &format!("get_property 0x{window:x}"),
         )?;
-        let motif_reply = self.get_property(window, self.atoms.motif, self.atoms.motif)?;
-        let tag_reply = self.get_property(window, self.atoms.tag, AtomEnum::STRING.into())?;
+        let motif_reply =
+            reply_or_none(motif_cookie.reply(), &format!("get_property 0x{window:x}"))?;
+        let tag_reply = reply_or_none(tag_cookie.reply(), &format!("get_property 0x{window:x}"))?;
 
         let state_atoms = parse_atom_list(state_reply.as_ref());
         let modal = state_atoms.contains(&self.atoms.wm_state_modal);
@@ -716,7 +768,7 @@ impl X11Helper {
         let Some(state) = self.windows.remove(&window) else {
             return Ok(());
         };
-        self.clear_tag_state(window);
+        self.clear_window_state(window);
         if let ManageState::TakenOver(original) = state {
             let current = self.read_motif(window)?;
             self.apply_ops(window, &logic::restore_ops(original, current))?;
@@ -773,9 +825,21 @@ impl X11Helper {
         };
         let Some((snapshot, geometry)) = self.snapshot(window)? else {
             self.windows.remove(&window);
-            self.clear_tag_state(window);
+            self.clear_window_state(window);
             return Ok(());
         };
+        self.snapshots
+            .insert(window, CachedSnapshot { snapshot, geometry });
+        self.apply_snapshot(window, state, snapshot, geometry)
+    }
+
+    fn apply_snapshot(
+        &mut self,
+        window: Window,
+        state: ManageState,
+        snapshot: WindowSnapshot,
+        geometry: [i32; 4],
+    ) -> Result<(), String> {
         let transition = logic::decide(snapshot, state);
         let channel_enabled = self.publisher.is_enabled();
         if channel_enabled
@@ -841,10 +905,52 @@ impl X11Helper {
         Ok(())
     }
 
+    fn handle_configure_notify(&mut self, event: ConfigureNotifyEvent) -> Result<(), String> {
+        let window = event.window;
+        let Some(&state) = self.windows.get(&window) else {
+            return Ok(());
+        };
+        let geometry = [
+            i32::from(event.x),
+            i32::from(event.y),
+            i32::from(event.width),
+            i32::from(event.height),
+        ];
+        let Some(cached) = self.snapshots.get_mut(&window) else {
+            return self.reconcile(window);
+        };
+        let old_geometry = cached.geometry;
+        let new_width = u32::from(event.width);
+        let new_height = u32::from(event.height);
+        let size_changed =
+            cached.snapshot.width != new_width || cached.snapshot.height != new_height;
+        cached.snapshot.width = new_width;
+        cached.snapshot.height = new_height;
+        cached.geometry = geometry;
+        let snapshot = cached.snapshot;
+        match state {
+            ManageState::TakenOver(_) => {
+                if let Some(metadata) = self.tag_meta.get_mut(&window) {
+                    metadata.geometry = geometry;
+                }
+                if self.publisher.is_enabled() && geometry_affects_tag(old_geometry, geometry) {
+                    self.publish_tag_entry(window);
+                }
+                Ok(())
+            }
+            ManageState::Unmanaged => {
+                if !size_changed {
+                    return Ok(());
+                }
+                self.apply_snapshot(window, state, snapshot, geometry)
+            }
+        }
+    }
+
     fn forget_window(&mut self, window: Window) {
         self.windows.remove(&window);
         self.clients.remove(&window);
-        self.clear_tag_state(window);
+        self.clear_window_state(window);
     }
 
     fn handle_event(&mut self, event: Event) -> Result<(), String> {
@@ -873,9 +979,7 @@ impl X11Helper {
                 }
             }
             Event::ConfigureNotify(event) => {
-                if self.windows.contains_key(&event.window) {
-                    self.reconcile(event.window)?;
-                }
+                self.handle_configure_notify(event)?;
             }
             Event::MapNotify(event) => {
                 if event.event == self.root {
@@ -924,7 +1028,7 @@ impl X11Helper {
             .map(|(&window, &state)| (window, state))
             .collect();
         for (window, state) in windows {
-            self.clear_tag_state(window);
+            self.clear_window_state(window);
             if let ManageState::TakenOver(original) = state {
                 let ops = match self.read_motif(window) {
                     Ok(current) => logic::restore_ops(original, current),
@@ -1193,6 +1297,16 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn geometry_affects_tag_only_on_size_changes() {
+        let base = [10, 20, 320, 200];
+        assert!(!geometry_affects_tag(base, base));
+        assert!(!geometry_affects_tag(base, [50, 80, 320, 200]));
+        assert!(geometry_affects_tag(base, [10, 20, 321, 200]));
+        assert!(geometry_affects_tag(base, [10, 20, 320, 201]));
+        assert!(geometry_affects_tag(base, [50, 80, 400, 250]));
     }
 
     #[test]

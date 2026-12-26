@@ -33,18 +33,27 @@ draws the same frame it uses for Wayland windows. On GNOME Shell 49–51 Mutter
 reads the `_NET_WM_WINDOW_TAG` property natively. On 46–48, where Mutter has
 no X11 tag atom, the extension also gives the helper a connected tag-channel
 descriptor (`SSD_FRAME_TAG_FD=3`) and the tag source matches the helper's
-entries to X11 windows by client PID (X-Resource, reported by
-`Meta.Window.get_pid()`), WM_CLASS class as app-id, title and geometry. On
-46–48 a window is taken over only after its X11 client PID resolves; if the
-PID cannot be resolved, the window keeps or regains Mutter's decoration. A
-broken tag channel makes the helper restore or leave Mutter's decoration and
-exit so the supervisor restarts it with a fresh channel; 49–51 native
-property tags are unaffected. The helper reconciles existing windows at
-startup and recovers original hints from `_WINDOW_TWEAKS_ORIG_MOTIF` after a
-crash. The extension rescans open X11 windows whenever a helper becomes
-live, picking up transient dialogs opened while the setting was off or the
-helper was unavailable, and restarts an unexpectedly exited helper with
-bounded backoff.
+entries to X11 windows by exact client XID. The helper publishes XID-only
+channel entries: `client=1`, `win=<client XID>`, `pid=0`, tag
+`ssd-frame:ssd`, with no `app_id`, `title` or `geometry` metadata and no
+X-Resource PID query. The client XID is read from the undocumented
+`MetaWindowX11` GObject property `win.xwindow` (a number, not a
+`get_xwindow()` method or the frame/toplevel XID), guarded with `try/catch`
+only for X11 windows. There is no PID fallback for XID entries; an
+unavailable XID is treated as 0 and cannot receive a channel tag, with no
+NaN/undefined entering matching. `win.xwindow` is required for 46–48 XID
+matching (verified GNOME 46–51); if it is unavailable on a future Shell,
+46–48 X11 takeover should not be relied on without updating the extension
+and helper. The helper entry's `win` is the client XID; the Wayland proxy's
+`win` field remains its internal toplevel ID. A broken tag channel makes the
+helper restore or leave Mutter's decoration and exit so the supervisor
+restarts it with a fresh channel;
+49–51 native property tags are unaffected. The helper reconciles existing
+windows at startup and recovers original hints from
+`_WINDOW_TWEAKS_ORIG_MOTIF` after a crash. The extension rescans open X11
+windows whenever a helper becomes live, picking up transient dialogs opened
+while the setting was off or the helper was unavailable, and restarts an
+unexpectedly exited helper with bounded backoff.
 
 The setting is exposed in the preferences window. Turning it off stops an
 active helper and restores its windows; the helper does not start or connect
@@ -76,22 +85,34 @@ tag atom, the extension creates connected descriptor pairs before spawning
 the Wayland proxy and, when enabled, the X11 helper. Each child receives one
 end as descriptor 3 with `SSD_FRAME_TAG_FD=3`; multiple channels coexist.
 The children write versioned newline-delimited JSON frames (a full snapshot
-first, then incremental updates) with their live entries. Wayland proxy
-entries carry the proxy PID (what Mutter reports for proxied surfaces),
-app-id, title and geometry; X11 helper entries carry the X11 client PID from
-X-Resource (what `Meta.Window.get_pid()` reports for X11), WM_CLASS class as
-app-id, title and geometry. The channels and their latest entries live in
-the extension's module-level supervisor, so they survive a disable/re-enable
-while the child stays alive; the tracker subscribes to the cache and matches
-entries to `Meta.Window` by owner PID, app-id/title and geometry. Channel
-updates diff entries and rematch only the affected client PIDs; title and
-WM_CLASS changes refresh helper tag metadata only on 46–48, and geometry
-changes reuse cached metadata. Entries disappear when a window is destroyed,
-its client disconnects, or its channel closes; a restarted child gets a fresh
-channel. An X11 helper crash closes its channel and clears its tags
-immediately; the supervisor restarts the helper with a fresh channel, and
-disable still runs the one-shot restore. GNOME Shell 49+ uses native protocol
-and X11 property tags, so no channel data is created or read.
+first, then change-only incremental updates) with their live entries. Each
+publisher wakes its writer from channel activity rather than polling idle,
+and incremental frames carry only dirty entries without cloning or diffing
+the whole map. Wayland proxy entries carry the proxy PID (what Mutter reports
+for proxied surfaces), the client PID read with `SO_PEERCRED`, app-id, title
+and geometry; X11 helper entries are XID-only (`client=1`, `win=<client
+XID>`, `pid=0`, tag `ssd-frame:ssd`) with null `app_id`, `title` and
+`geometry` metadata. The Wayland publisher and parser still require a
+positive client PID; the helper uses a distinct XID publisher that permits
+`pid=0`. The channels and their latest entries live in the extension's
+module-level supervisor, so they survive a disable/re-enable while the child
+stays alive; the tracker subscribes to the cache. Wayland entries match
+`Meta.Window` by proxy PID with app-id/title and geometry tie-breaks; X11
+helper entries use the channel's `matchBy: 'xid'`
+mode and match `entry.win` exactly to the window's client XID with no PID
+fallback. Channel updates are incremental and rematch only affected entries;
+XID updates do not expand to same-PID siblings. Title/WM_CLASS changes on
+XID-matched X11 windows do not trigger snapshot/rematch or channel frames.
+Exact XID matching keeps the Shell frame steady through title and WM_CLASS
+changes; only a genuine release or CSD transition drops it. Configure events
+reuse cached eligibility without re-reading window properties; the helper
+publishes no tag frames for title, class or configure changes.
+Entries disappear when a window is destroyed, its client disconnects, or its
+channel closes; a restarted child gets a fresh channel. An X11 helper crash
+closes its channel and clears its tags immediately; the supervisor restarts
+the helper with a fresh channel, and disable still runs the one-shot restore.
+GNOME Shell 49+ uses native protocol and X11 property tags, so no channel
+data is created or read.
 
 Existing connections are never migrated. A proxy started before the extension
 keeps serving; clients connecting after enable are decorated without a
@@ -145,11 +166,12 @@ helper was dead or stopped, deleting the tag and backup. Invalid backups are
 cleaned up without overwriting unmarked client hints. The restore is
 idempotent and leaves windows without a backup untouched. The supervisor
 force-exits a hung restore after a timeout, keeps a failed or timed-out
-restore pending and retries it with bounded backoff, and a re-enable waits
-for a successful restore before starting a new helper. A helper crash while
-enabled restarts and reconciles from `_WINDOW_TWEAKS_ORIG_MOTIF` directly
-without forcing a one-shot restore first. A manual disable while Wayland SSD
-windows are open is intercepted before the Shell disables the extension.
+restore pending, blocks helper startup, and retries with bounded backoff; a
+re-enable waits for a successful restore before starting a new helper. A
+helper crash while enabled restarts and reconciles from
+`_WINDOW_TWEAKS_ORIG_MOTIF` directly without forcing a one-shot restore first.
+A manual disable while Wayland SSD windows are open is intercepted before the
+Shell disables the extension.
 
 A modal dialog lists the Wayland proxy-managed applications in a scrollable
 list with each app's icon, window title and executable path, and warns that
@@ -194,15 +216,22 @@ X11 windows and, on 46–48, gets a new tag channel.
 - X11/XWayland takeover is supported on GNOME Shell 46–51 when the
   `x11-decorations` setting is on, the bundled `ssd-decoration-proxy` binary
   is executable, `DISPLAY` is available, and the helper is running. On 49–51
-  Mutter reads `_NET_WM_WINDOW_TAG` natively; on 46–48 the Shell matches the
-  helper's tag-channel entries to X11 windows by client PID (X-Resource, as
-  reported by `Meta.Window.get_pid()`), WM_CLASS class, title and geometry.
-  On 46–48 a window is taken over only when its X11 client PID resolves;
-  otherwise it keeps or regains Mutter's decoration. A broken helper tag
-  channel restores or leaves Mutter's decoration and exits for supervisor
-  recovery, while 49–51 native property tags are unaffected. The helper takes
-  over normal and dialog windows at least 120×80, including transient dialogs
-  with a resolving `WM_TRANSIENT_FOR` parent that Mutter classifies as
+  Mutter reads `_NET_WM_WINDOW_TAG` natively; on 46–48 the helper publishes
+  XID-only channel entries (`client=1`, `win=<client XID>`, `pid=0`, tag
+  `ssd-frame:ssd`, null `app_id`/`title`/`geometry`) and the Shell matches
+  `entry.win` exactly to the client XID from the undocumented
+  `MetaWindowX11` GObject property `win.xwindow` (a number, not
+  `get_xwindow()`, not frame/toplevel XID; guarded `try/catch` only for X11
+  windows; no PID fallback; unavailable XID 0 never matches). `win.xwindow`
+  is required for 46–48 XID matching (verified GNOME 46–51); if unavailable
+  on a future Shell, X11 windows cannot receive a channel tag and 46–48
+  takeover should not be relied on without updating the extension/helper.
+  The helper performs no X-Resource PID query and publishes no
+  app_id/title/geometry metadata. A broken helper tag channel restores or
+  leaves Mutter's decoration and exits for supervisor recovery, while 49–51
+  native property tags are unaffected. The helper takes over normal and dialog
+  windows at least 120×80, including transient dialogs with a resolving
+  `WM_TRANSIENT_FOR` parent that Mutter classifies as
   skip-taskbar; normal windows and non-transient dialogs with explicit
   skip-taskbar, override-redirect and other window types stay untouched. The
   extension watches transient X11 dialogs only while `x11-decorations` is

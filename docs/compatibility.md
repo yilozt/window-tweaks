@@ -30,7 +30,8 @@ otherwise use Shell APIs without version branches.
     registration are `behavior/cursor.js`;
   - the tag channels are `features/proxyTags/channel.js`; tag source
     assembly and implementations are `features/proxyTags/` (with the pure
-    frame parser, cache and matcher in `core/tagMatcher.js`), shared by the
+    frame parser, cache and matcher in `core/tagMatcher.js` and incremental
+    entry indexing in `features/proxyTags/entryIndex.js`), shared by the
     Wayland proxy and the 46–48 X11 helper;
   - shader declaration sources are pure modules beside their effects
     (`chrome/decorationShader.js`, `chrome/windowChromeShader.js`,
@@ -74,12 +75,18 @@ Capability decisions are made once at the assembly or creation point:
   Tracker, CSD rounder and disable guard only use that interface.
 - `CAPS.nativeWindowTags` selects native tags on 49+ and the channel backend on
   46–48 for both Wayland and X11/XWayland tags. On 49+ Mutter reads the X11
-  `_NET_WM_WINDOW_TAG` atom; on 46–48 the X11 helper publishes its tags over a
-  tag channel and the Shell matches them to `Meta.Window` by X11 client PID
-  (X-Resource, reported by `Meta.Window.get_pid()`), WM_CLASS app-id, title
-  and geometry. Takeover needs `DISPLAY`, the bundled binary and a running
-  helper process; on 46–48 the helper also requires a resolved X11 client PID
-  before takeover and exits for recovery if its tag channel breaks, while
+  `_NET_WM_WINDOW_TAG` atom; on 46–48 the X11 helper publishes XID-only tags
+  over a tag channel (`client=1`, `win=<client XID>`, `pid=0`, tag
+  `ssd-frame:ssd`) and the Shell matches entry `win` exactly to the client XID
+  read from the undocumented `MetaWindowX11` GObject property `win.xwindow`
+  (a number, not `get_xwindow()`, not the frame or toplevel XID; guarded
+  `try/catch` for X11 windows). XID entries have no PID fallback; unavailable
+  XID 0 never matches, so `win.xwindow` is required for 46–48 XID matching
+  (verified GNOME 46–51; if unavailable on a future Shell, update the
+  extension/helper before relying on 46–48 takeover). The helper performs no
+  X-Resource PID query and publishes no `app_id`, `title` or `geometry`
+  metadata. Takeover needs `DISPLAY`, the bundled binary and a running helper
+  process; on 46–48 a broken tag channel exits the helper for recovery, while
   49+ native property tags do not depend on the channel.
 
 Defensive checks remain in the compat adapters (for example
@@ -129,21 +136,34 @@ feature graph.
   `get_tag()` / `tag` property. The extension passes each publishing child
   (the Wayland proxy and, when enabled, the X11 helper) a connected
   tag-channel descriptor (`features/proxyTags/channel.js`); the children write
-  versioned full/incremental JSON frames and `ProxyTagSource` caches entries
-  per channel/owner PID, matching them to windows by the PID reported by
-  `Meta.Window.get_pid()`, app-id/title, and window geometry as a
-  tie-breaker. Mutter also has no X11 `_NET_WM_WINDOW_TAG` support, so
-  X11/XWayland windows rely on the X11 helper's tag channel on 46–48: its
-  entries carry the X11 client PID from X-Resource (what
-  `Meta.Window.get_pid()` reports for X11), the WM_CLASS class as app-id,
-  title and geometry, because the Shell has no XID getter. Wayland proxy
-  entries use the proxy PID reported by `Meta.Window.get_pid()` for proxied
-  surfaces. On 46–48 the helper takes over a window only after its X11 client
-  PID resolves, and a window without one keeps or regains Mutter's decoration;
-  a broken tag channel makes it restore or leave Mutter's decoration and exit
-  for supervisor recovery. The capability flag is
-  `CAPS.nativeWindowTags` (49+), which selects native tags versus the channel
-  backend.
+  versioned full/incremental JSON frames, and `ProxyTagSource` applies
+  incremental updates with deterministic ordering, caching entries per
+  channel/owner and matching them to windows. Wayland proxy entries match by
+  the proxy PID reported by `Meta.Window.get_pid()` for proxied surfaces,
+  with app-id/title and geometry tie-breaks; the Wayland publisher and parser
+  still require a positive client PID. X11 helper entries are XID-only
+  (`client=1`, `win=<client XID>`, `pid=0`, tag `ssd-frame:ssd`) and use
+  `matchBy: 'xid'` to match `entry.win` exactly to the client XID read from
+  the undocumented `MetaWindowX11` GObject property `win.xwindow` (guarded
+  `try/catch` for X11 windows; no PID fallback; unavailable XID 0 never
+  matches, with no NaN/undefined entering matching). The helper uses a
+  distinct XID publisher that permits `pid=0`; the helper entry's `win` is
+  the client XID and the Wayland proxy's `win` is its internal toplevel ID.
+  Mutter also has no X11 `_NET_WM_WINDOW_TAG` support, so X11/XWayland windows
+  rely on the X11 helper's tag channel on 46–48: the helper performs no
+  X-Resource PID query and publishes no `app_id`, `title` or `geometry`
+  metadata. `win.xwindow` is required for 46–48 XID matching (verified GNOME
+  46–51); if unavailable on a future Shell (XID 0), X11 windows cannot receive
+  a channel tag and 46–48 takeover should not be relied on without updating
+  the extension/helper. XID updates do not expand to same-PID siblings, and
+  title/WM_CLASS/configure changes on XID-matched X11 windows do not trigger
+  snapshot/rematch or channel frames; the helper publishes no tag frames for
+  title, class or configure changes. Exact XID matching keeps the Shell frame
+  steady across title and WM_CLASS changes; only a genuine release or CSD
+  transition drops it. On 46–48 a broken tag channel makes the helper restore
+  or leave Mutter's decoration and exit for supervisor recovery. The
+  capability flag is `CAPS.nativeWindowTags` (49+), which selects native tags
+  versus the channel backend.
 - **46–49**: `Meta.ExternalConstraint` is unavailable, so Fullscreen to Window
   is not registered and its panel hook is not installed. Per-actor
   `Clutter.CursorType`/`set_cursor_type()` is absent; resize handles simulate

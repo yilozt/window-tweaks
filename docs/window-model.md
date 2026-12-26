@@ -15,14 +15,25 @@ get the same frame geometry when a live helper is available; the Shell
 rescans open windows when the helper starts or restarts, so a dialog opened
 while the setting was off or the helper was unavailable is picked up. On
 GNOME Shell 49–51 Mutter reads `_NET_WM_WINDOW_TAG` natively; on 46–48 the
-helper publishes entries over its tag channel and the Shell matches them to
-the X11 window by client PID (X-Resource, as reported by
-`Meta.Window.get_pid()`), WM_CLASS class, title and geometry. The Shell keeps
-its frame while `ssd-frame:ssd` remains, so a runtime hint rewrite does not
-flicker it. If the helper hangs and Mutter decorates the window while the tag
-remains, the Shell drops its frame after a short grace timeout to avoid a
-double titlebar; when the takeover releases, the window returns to CSD
-rounding where applicable.
+helper publishes XID-only entries (`client=1`, `win=<client XID>`, `pid=0`,
+tag `ssd-frame:ssd`, null `app_id`/`title`/`geometry`) over its tag channel
+and the Shell matches each entry's `win` exactly to the X11 window's client
+XID, read from the undocumented `MetaWindowX11` GObject property
+`win.xwindow` (a number, not `get_xwindow()`, not frame/toplevel XID; guarded
+`try/catch` only for X11 windows; no PID fallback; XID 0 never matches).
+`win.xwindow` is required for 46–48 XID matching (verified GNOME 46–51); if
+unavailable on a future Shell, X11 windows cannot receive a channel tag and
+46–48 takeover should not be relied on without updating the extension/helper.
+The helper performs no X-Resource PID query and publishes no
+`app_id`/`title`/`geometry` metadata, and publishes no tag frames for title,
+class or configure changes. The Shell keeps its frame while `ssd-frame:ssd`
+remains, so a runtime hint rewrite does not flicker it; title/WM_CLASS
+changes on XID-matched X11 windows do not trigger snapshot/rematch or channel
+frames, exact XID matching keeps the frame steady through title and WM_CLASS
+changes, and only a genuine release or CSD transition drops it. If the helper
+hangs and Mutter decorates the window while the tag remains, the Shell drops its
+frame after a short grace timeout to avoid a double titlebar; when the
+takeover releases, the window returns to CSD rounding where applicable.
 
 ## Reserved titlebar
 

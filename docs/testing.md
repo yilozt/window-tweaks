@@ -172,10 +172,13 @@ connect directly to that extension-managed proxy socket (passing
 proxy. The upstream/socket-activation case keeps its explicit external-proxy
 checks and branches on `SHELL_MAJOR` for the 46–48 inherited channel versus
 49+ native tags. The `xwayland` case runs on GNOME Shell 46–51: on 46–48 it
-uses the X11 helper's socket tag channel and client-PID matching, while
-49–51 use the native `_NET_WM_WINDOW_TAG` property. It also covers helper
-lifecycle and crash/restore recovery, live and one-shot hint preservation,
-dialog gating and rescan, stale-tag grace handling, and eligibility edges.
+uses the X11 helper's socket tag channel and exact client-XID matching, while
+49–51 use the native `_NET_WM_WINDOW_TAG` property. It also covers
+`win.xwindow` XID exposure, same-PID XID isolation, title and WM_CLASS frame
+continuity, X11 move handling, helper lifecycle and
+crash/restore recovery, live and one-shot hint preservation, dialog gating
+and rescan, stale-tag grace handling, pending restore retry blocking helper
+startup with an injected failing `--x11-restore`, and eligibility edges.
 
 ## Hook API (`tests/lib/hook.sh` and `tests/shell/testHook.js`)
 

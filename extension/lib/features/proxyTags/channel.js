@@ -20,10 +20,13 @@ export const TAG_FD_ENV = 'SSD_FRAME_TAG_FD';
 const tagChannelListeners = new Set();
 const tagChannels = new Set();
 
-function notifyTagChannel(proxyPid) {
+function notifyTagChannel(proxyPid, change = undefined) {
     for (const listener of [...tagChannelListeners]) {
         try {
-            listener(proxyPid);
+            if (change === undefined)
+                listener(proxyPid);
+            else
+                listener(proxyPid, change);
         } catch (e) {
             debugLog(`[window-tweaks] tag channel listener failed: ${e}`);
         }
@@ -32,8 +35,9 @@ function notifyTagChannel(proxyPid) {
 
 /**
  * Subscribe to tag channel updates (full or incremental frames, and
- * disconnect cleanup). The callback receives the affected proxy PID; the
- * latest entries are read through `tagChannelEntriesFor()`.
+ * disconnect cleanup). The callback receives the affected proxy PID and, for
+ * incremental frames only, an optional `{entries, removed}` delta. Full frames
+ * and disconnects omit the delta; callers read `tagChannelEntriesFor()` then.
  */
 export function subscribeTagChannel(listener) {
     if (typeof listener !== 'function')
@@ -215,8 +219,13 @@ class TagChannel {
             return;
         const proxyPid = frame.proxyPid;
         this._proxyPids.add(proxyPid);
-        if (this._cache.applyFrame(frame))
-            notifyTagChannel(proxyPid);
+        if (this._cache.applyFrame(frame)) {
+            const change = frame.full ? undefined : {
+                entries: frame.entries,
+                removed: frame.removed,
+            };
+            notifyTagChannel(proxyPid, change);
+        }
     }
 
     get closed() {

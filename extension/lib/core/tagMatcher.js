@@ -248,11 +248,28 @@ export function diffProxyTagEntries(previousEntries, nextEntries) {
     };
 }
 
-function compareEntries(a, b) {
-    return a.proxyPid - b.proxyPid ||
-        a.client - b.client ||
-        a.win - b.win ||
-        (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0);
+/** Deterministic ordering of parsed tag entries for matching and snapshots. */
+export function compareProxyTagEntries(a, b) {
+    const ap = Number(a?.proxyPid) || 0;
+    const bp = Number(b?.proxyPid) || 0;
+    if (ap !== bp)
+        return ap - bp;
+    const ac = Number(a?.client);
+    const bc = Number(b?.client);
+    const aw = Number(a?.win);
+    const bw = Number(b?.win);
+    if (Number.isFinite(ac) && Number.isFinite(bc) &&
+        Number.isFinite(aw) && Number.isFinite(bw)) {
+        if (ac !== bc)
+            return ac - bc;
+        if (aw !== bw)
+            return aw - bw;
+        const at = String(a?.tag ?? '');
+        const bt = String(b?.tag ?? '');
+        if (at !== bt)
+            return at < bt ? -1 : 1;
+    }
+    return 0;
 }
 
 /**
@@ -350,7 +367,7 @@ export class ProxyTagCache {
         const entries = this._proxies.get(positiveInteger(proxyPid));
         if (!entries)
             return [];
-        return [...entries.values()].sort(compareEntries);
+        return [...entries.values()].sort(compareProxyTagEntries);
     }
 
     /** Current entries for every proxy, sorted deterministically. */
@@ -360,7 +377,7 @@ export class ProxyTagCache {
             for (const entry of entries.values())
                 all.push(entry);
         }
-        all.sort(compareEntries);
+        all.sort(compareProxyTagEntries);
         return all;
     }
 }
@@ -372,26 +389,46 @@ function geometryMatches(geometry, win) {
         Number(win.width) === width && Number(win.height) === height;
 }
 
+function fallbackScore(info, win) {
+    let score = 0;
+    if (info.appId && win.appIds.includes(info.appId))
+        score += 4;
+    if (info.title && win.title === info.title)
+        score += 4;
+    if (info.geometry && geometryMatches(info.geometry, win))
+        score += 2;
+    return score;
+}
+
 /**
- * Match proxy entries to window snapshots.
+ * Match proxy entries to window snapshots, returning the matched entry for
+ * each window key.
  *
  * Each entry claims at most one window and each window receives at most one
- * tag. A non-empty app_id or title must match; geometry only improves the
- * ranking of a candidate. Windows not matched receive no tag. Snapshots may
- * carry pre-normalized `appIdsLower` to avoid rebuilding the set on every
- * channel update.
+ * tag. The exact pass requires a non-empty app_id or title to match; geometry
+ * only improves the ranking of a candidate. Client-matched X11 entries left
+ * unmatched by the exact pass then get a conservative fallback pass: only a
+ * mutual unique best match by the remaining app_id/title/geometry attributes
+ * is accepted, so same-PID siblings and rename/reclass transitions cannot
+ * steal another window's tag. Entries are sorted deterministically by owner
+ * key before matching so incremental cache updates never alter tie-breaks.
  *
  * @param {object[]} entries parsed proxy entries
  * @param {{key: any, order?: number, pid: number, appIds?: string[],
  *   appIdsLower?: string[], title?: string, width?: number,
  *   height?: number}[]} windows
- * @returns {Map<any, string>} tag keyed by window.key
+ * @returns {Map<any, object>} matched entry keyed by window.key
  */
-export function matchProxyTags(entries, windows) {
+export function matchProxyTagEntries(entries, windows) {
     const result = new Map();
     if (!Array.isArray(entries) || !Array.isArray(windows) ||
         entries.length === 0 || windows.length === 0)
         return result;
+
+    const sorted = entries.map((entry, index) => ({entry, index}));
+    sorted.sort((a, b) => compareProxyTagEntries(a.entry, b.entry) ||
+        a.index - b.index);
+    const orderedEntries = sorted.map(item => item.entry);
 
     const byPid = new Map();
     for (let wi = 0; wi < windows.length; wi++) {
@@ -430,23 +467,14 @@ export function matchProxyTags(entries, windows) {
     }
 
     const candidates = [];
-    for (let entryOrder = 0; entryOrder < entries.length; entryOrder++) {
-        const entry = entries[entryOrder];
+    const entryInfos = [];
+    for (let entryOrder = 0; entryOrder < orderedEntries.length;
+        entryOrder++) {
+        const entry = orderedEntries[entryOrder];
         if (!entry || typeof entry !== 'object')
             continue;
         const tag = typeof entry.tag === 'string' ? entry.tag : '';
         if (!KNOWN_TAGS.has(tag))
-            continue;
-        // Wayland proxy entries match by the proxy PID (what Mutter reports);
-        // X11 helper entries carry their client PID in matchPid. Manual callers
-        // may only supply the client pid, so fall back to it last.
-        const ownerPid = positiveInteger(entry.matchPid) ||
-            positiveInteger(entry.proxyPid) ||
-            positiveInteger(entry.pid);
-        if (!ownerPid)
-            continue;
-        const list = byPid.get(ownerPid);
-        if (!list)
             continue;
         const appId = typeof entry.appIdLower === 'string'
             ? entry.appIdLower
@@ -454,6 +482,18 @@ export function matchProxyTags(entries, windows) {
         const title = typeof entry.title === 'string' ? entry.title : '';
         const titleWanted = title !== '';
         const geometry = entry.geometry;
+        const matchPid = positiveInteger(entry.matchPid);
+        entryInfos[entryOrder] = {appId, title, geometry, matchPid};
+        // Wayland proxy entries match by the proxy PID (what Mutter reports);
+        // X11 helper entries carry their client PID in matchPid. Manual callers
+        // may only supply the client pid, so fall back to it last.
+        const ownerPid = matchPid || positiveInteger(entry.proxyPid) ||
+            positiveInteger(entry.pid);
+        if (!ownerPid)
+            continue;
+        const list = byPid.get(ownerPid);
+        if (!list)
+            continue;
         for (let i = 0; i < list.length; i++) {
             const win = list[i];
             if (appId && !win.appIds.includes(appId))
@@ -476,35 +516,124 @@ export function matchProxyTags(entries, windows) {
         }
     }
 
-    if (candidates.length === 0)
-        return result;
-    if (candidates.length === 1) {
-        const candidate = candidates[0];
-        const entry = entries[candidate.entryOrder];
-        const win = windows[candidate.wi];
-        if (win.key !== undefined)
-            result.set(win.key, entry.tag);
-        return result;
-    }
-
-    candidates.sort((a, b) =>
-        b.score - a.score ||
-        a.entryOrder - b.entryOrder ||
-        a.winOrder - b.winOrder ||
-        a.wi - b.wi);
-
+    const assignments = [];
     const usedEntries = new Set();
     const usedWindows = new Set();
-    for (const candidate of candidates) {
+    const take = candidate => {
         if (usedEntries.has(candidate.entryOrder) ||
             usedWindows.has(candidate.wi))
-            continue;
+            return;
         usedEntries.add(candidate.entryOrder);
         usedWindows.add(candidate.wi);
-        const entry = entries[candidate.entryOrder];
-        const win = windows[candidate.wi];
-        if (win.key !== undefined)
-            result.set(win.key, entry.tag);
+        assignments.push({
+            wi: candidate.wi,
+            entry: orderedEntries[candidate.entryOrder],
+        });
+    };
+    if (candidates.length === 1) {
+        take(candidates[0]);
+    } else if (candidates.length > 1) {
+        candidates.sort((a, b) =>
+            b.score - a.score ||
+            a.entryOrder - b.entryOrder ||
+            a.winOrder - b.winOrder ||
+            a.wi - b.wi);
+        for (const candidate of candidates)
+            take(candidate);
     }
+
+    // Fallback for unmatched client-matched entries. Only a unique best
+    // entry/window pair that still shares app_id, title or geometry may match;
+    // ties remain unmatched rather than tagging an unrelated same-PID window.
+    const fallbackByPid = new Map();
+    for (let entryOrder = 0; entryOrder < orderedEntries.length;
+        entryOrder++) {
+        if (usedEntries.has(entryOrder))
+            continue;
+        const info = entryInfos[entryOrder];
+        if (!info?.matchPid)
+            continue;
+        let list = fallbackByPid.get(info.matchPid);
+        if (!list) {
+            list = [];
+            fallbackByPid.set(info.matchPid, list);
+        }
+        list.push({entryOrder, ...info});
+    }
+    for (const [pid, infos] of fallbackByPid) {
+        const winList = (byPid.get(pid) ?? [])
+            .filter(win => !usedWindows.has(win.wi));
+        if (winList.length === 0)
+            continue;
+        const entryBest = new Map();
+        for (const info of infos) {
+            let best = null;
+            let bestScore = 0;
+            let ambiguous = false;
+            for (const win of winList) {
+                const score = fallbackScore(info, win);
+                if (score <= 0)
+                    continue;
+                if (score > bestScore) {
+                    best = win;
+                    bestScore = score;
+                    ambiguous = false;
+                } else if (score === bestScore) {
+                    ambiguous = true;
+                }
+            }
+            if (best && !ambiguous)
+                entryBest.set(info.entryOrder, best);
+        }
+        if (entryBest.size === 0)
+            continue;
+        const windowBest = new Map();
+        for (const win of winList) {
+            let bestOrder = -1;
+            let bestScore = 0;
+            let ambiguous = false;
+            for (const info of infos) {
+                const score = fallbackScore(info, win);
+                if (score <= 0)
+                    continue;
+                if (score > bestScore) {
+                    bestOrder = info.entryOrder;
+                    bestScore = score;
+                    ambiguous = false;
+                } else if (score === bestScore) {
+                    ambiguous = true;
+                }
+            }
+            if (bestOrder >= 0 && !ambiguous)
+                windowBest.set(win.wi, bestOrder);
+        }
+        for (const [entryOrder, win] of entryBest) {
+            if (windowBest.get(win.wi) !== entryOrder)
+                continue;
+            take({entryOrder, wi: win.wi});
+        }
+    }
+
+    for (const {wi, entry} of assignments) {
+        const win = windows[wi];
+        if (win && win.key !== undefined)
+            result.set(win.key, entry);
+    }
+    return result;
+}
+
+/**
+ * Match proxy entries to window snapshots.
+ *
+ * @param {object[]} entries parsed proxy entries
+ * @param {{key: any, order?: number, pid: number, appIds?: string[],
+ *   appIdsLower?: string[], title?: string, width?: number,
+ *   height?: number}[]} windows
+ * @returns {Map<any, string>} tag keyed by window.key
+ */
+export function matchProxyTags(entries, windows) {
+    const result = new Map();
+    for (const [key, entry] of matchProxyTagEntries(entries, windows))
+        result.set(key, entry.tag);
     return result;
 }

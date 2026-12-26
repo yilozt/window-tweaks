@@ -36,6 +36,25 @@ export function normalizeAppId(value) {
     return String(value ?? '').toLowerCase();
 }
 
+/** The owner channel PID of a parsed entry (helper/proxy document PID). */
+export function proxyTagEntryOwnerPid(entry) {
+    return positiveInteger(entry?.proxyPid) || positiveInteger(entry?.pid);
+}
+
+/** The PID used to match a parsed entry to a client window. */
+export function proxyTagEntryMatchPid(entry) {
+    return positiveInteger(entry?.matchPid) ||
+        positiveInteger(entry?.proxyPid) ||
+        positiveInteger(entry?.pid);
+}
+
+/** The stable key of an entry within its owner channel. */
+export function proxyTagEntryKey(entry) {
+    if (typeof entry?.key === 'string')
+        return entry.key;
+    return `${entry?.client ?? 0}:${entry?.win ?? 0}`;
+}
+
 function parseTagEntry(raw, documentPid, matchBy = 'proxy') {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw))
         return null;
@@ -159,7 +178,8 @@ function entryKey(entry) {
     return `${entry.client}:${entry.win}`;
 }
 
-function sameEntry(a, b) {
+/** Whether two parsed entries describe the same cached tag record. */
+export function sameProxyTagEntry(a, b) {
     if (!a || !b)
         return false;
     if (a.client !== b.client || a.win !== b.win || a.pid !== b.pid ||
@@ -172,6 +192,60 @@ function sameEntry(a, b) {
         return ag === bg;
     return ag[0] === bg[0] && ag[1] === bg[1] &&
         ag[2] === bg[2] && ag[3] === bg[3];
+}
+
+/**
+ * Compare one owner's previous and next entry sets. Return the changed
+ * records and every match PID that can be affected by them; unchanged
+ * entries contribute nothing.
+ */
+export function diffProxyTagEntries(previousEntries, nextEntries) {
+    const previous = Array.isArray(previousEntries) ? previousEntries : [];
+    const next = Array.isArray(nextEntries) ? nextEntries : [];
+    const previousByKey = new Map();
+    const nextByKey = new Map();
+    for (const entry of previous) {
+        if (entry)
+            previousByKey.set(proxyTagEntryKey(entry), entry);
+    }
+    for (const entry of next) {
+        if (entry)
+            nextByKey.set(proxyTagEntryKey(entry), entry);
+    }
+    const removed = [];
+    const added = [];
+    const changed = [];
+    const affected = new Set();
+    const affect = entry => {
+        const pid = proxyTagEntryMatchPid(entry);
+        if (pid)
+            affected.add(pid);
+    };
+    for (const [key, oldEntry] of previousByKey) {
+        const newEntry = nextByKey.get(key);
+        if (!newEntry) {
+            removed.push(oldEntry);
+            affect(oldEntry);
+            continue;
+        }
+        if (!sameProxyTagEntry(oldEntry, newEntry)) {
+            changed.push({previous: oldEntry, next: newEntry});
+            affect(oldEntry);
+            affect(newEntry);
+        }
+    }
+    for (const [key, newEntry] of nextByKey) {
+        if (previousByKey.has(key))
+            continue;
+        added.push(newEntry);
+        affect(newEntry);
+    }
+    return {
+        removed,
+        added,
+        changed,
+        affectedPids: [...affected],
+    };
 }
 
 function compareEntries(a, b) {
@@ -217,7 +291,7 @@ export class ProxyTagCache {
                 if (!entry)
                     continue;
                 const key = entryKey(entry);
-                if (!sameEntry(previous?.get(key), entry))
+                if (!sameProxyTagEntry(previous?.get(key), entry))
                     changed = true;
                 next.set(key, entry);
             }
@@ -249,7 +323,7 @@ export class ProxyTagCache {
             if (!entry)
                 continue;
             const key = entryKey(entry);
-            if (!sameEntry(entries.get(key), entry)) {
+            if (!sameProxyTagEntry(entries.get(key), entry)) {
                 entries.set(key, entry);
                 changed = true;
             }

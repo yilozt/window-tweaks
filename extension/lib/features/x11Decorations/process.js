@@ -4,9 +4,9 @@
 // connects to Xwayland through the inherited DISPLAY/XAUTHORITY, clears
 // Mutter's X11 frame with _MOTIF_WM_HINTS and sets _NET_WM_WINDOW_TAG on
 // eligible windows so the Shell draws their frame through the same native
-// Meta.Window tag path as Wayland toplevels. On GNOME Shell 46-51 it also
-// writes the tag entries over an inherited channel (FD 3) so 46-48, which
-// have no native X11 tag property, use the same Shell frame.
+// Meta.Window tag path as Wayland toplevels. On GNOME Shell 46-48, which have
+// no native X11 tag property, it also publishes the tag entries over an
+// inherited channel (FD 3); 49-51 read `_NET_WM_WINDOW_TAG` natively.
 //
 // Unlike the Wayland proxy, stopping the helper closes no clients: it clears
 // tags and restores the X11 hints so Mutter decorates the windows again.
@@ -19,8 +19,10 @@
 // that windows left behind by a dead helper regain Mutter's decorations. A
 // re-enable waits for the restore to exit before a new helper starts, so the
 // restore cannot delete a freshly acquired tag. Failed restores stay pending
-// and retry with bounded backoff; a hung restore is killed after a timeout and
-// releases the queued start through a fallback cleanup.
+// and retry with bounded backoff even while re-enabled; a hung restore is
+// killed after a timeout and its fallback cleanup keeps the retry path alive.
+// A stop-origin restore blocks helper startup until it succeeds, while a
+// helper crash while enabled restarts directly and reconciles its backups.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -46,6 +48,40 @@ const SIGTERM = 15;
 const HELPER_ARGS = ['--x11-decorations', '--exit-with-parent'];
 const RESTORE_ARGS = ['--x11-restore', '--exit-with-parent'];
 
+const stateListeners = new Set();
+let supervisor = null;
+let lastHelperAlive = false;
+
+function notifyX11StateChanged() {
+    for (const listener of [...stateListeners]) {
+        try {
+            listener();
+        } catch (e) {
+            debugLog(`[window-tweaks] x11 state listener failed: ${e}`);
+        }
+    }
+}
+
+function syncX11HelperAlive() {
+    const alive = Boolean(supervisor?.isHelperAlive());
+    if (alive === lastHelperAlive)
+        return;
+    lastHelperAlive = alive;
+    notifyX11StateChanged();
+}
+
+/**
+ * Observe live helper state changes (spawned, stopping, exited). Listeners
+ * read `x11HelperAlive()` / `x11DecorationsActive()` to distinguish a live
+ * process from a configured but starting/restarting helper.
+ */
+export function subscribeX11DecorationsState(listener) {
+    if (typeof listener !== 'function')
+        return () => {};
+    stateListeners.add(listener);
+    return () => stateListeners.delete(listener);
+}
+
 class X11DecorationSupervisor {
     constructor(binary) {
         this._binary = binary;
@@ -54,6 +90,7 @@ class X11DecorationSupervisor {
         this._enabled = false;
         this._stopping = false;
         this._needsRestore = false;
+        this._restorePending = false;
         this._restartId = 0;
         this._restartDelay = RESTART_MIN_MS;
         this._stopTimerId = 0;
@@ -81,6 +118,7 @@ class X11DecorationSupervisor {
             GLib.source_remove(this._restartId);
             this._restartId = 0;
         }
+        syncX11HelperAlive();
         if (this._proc || this._restoreProc)
             return;
         this._stopping = false;
@@ -89,6 +127,7 @@ class X11DecorationSupervisor {
 
     stop() {
         this._enabled = false;
+        syncX11HelperAlive();
         if (this._restartId) {
             GLib.source_remove(this._restartId);
             this._restartId = 0;
@@ -102,9 +141,9 @@ class X11DecorationSupervisor {
             return;
         }
         this._closeTagChannel();
-        if (this._restoreProc)
+        if (this._restoreProc || this._restoreRetryId)
             return;
-        this._requestRestore();
+        this._beginStopRestore();
     }
 
     _beginStop(proc) {
@@ -152,11 +191,13 @@ class X11DecorationSupervisor {
         channel?.close();
     }
 
-    _cancelRestoreRetry() {
-        if (!this._restoreRetryId)
+    _beginStopRestore() {
+        if (!this._needsRestore) {
+            this._restorePending = false;
             return;
-        GLib.source_remove(this._restoreRetryId);
-        this._restoreRetryId = 0;
+        }
+        this._restorePending = true;
+        this._requestRestore();
     }
 
     _launch(args) {
@@ -182,7 +223,8 @@ class X11DecorationSupervisor {
     }
 
     _spawn() {
-        if (this._proc || !this._enabled || this._restoreProc)
+        if (this._proc || !this._enabled || this._restoreProc ||
+            this._restorePending)
             return;
         let readFd = -1;
         let writeFd = -1;
@@ -228,8 +270,6 @@ class X11DecorationSupervisor {
         }
         this._proc = proc;
         this._needsRestore = true;
-        this._restoreRetryDelay = RESTORE_RETRY_MIN_MS;
-        this._cancelRestoreRetry();
         if (readFd >= 0) {
             this._closeTagChannel();
             let channel = null;
@@ -261,6 +301,7 @@ class X11DecorationSupervisor {
             this._onExit(proc, result));
         this._readOutput(proc.get_stdout_pipe());
         this._readOutput(proc.get_stderr_pipe());
+        syncX11HelperAlive();
     }
 
     /**
@@ -325,14 +366,11 @@ class X11DecorationSupervisor {
         }
         const stopping = this._stopping;
         this._stopping = false;
-        if (stopping) {
-            debugLog('[window-tweaks] x11 decorations stopped');
-            this._requestRestore();
-            this._flushStart();
-            return;
-        }
-        if (!this._enabled) {
-            this._requestRestore();
+        syncX11HelperAlive();
+        if (stopping || !this._enabled) {
+            if (stopping)
+                debugLog('[window-tweaks] x11 decorations stopped');
+            this._beginStopRestore();
             this._flushStart();
             return;
         }
@@ -341,12 +379,9 @@ class X11DecorationSupervisor {
     }
 
     _requestRestore() {
-        if (this._restoreProc || !this._needsRestore)
+        if (this._restoreProc || !this._restorePending || !this._needsRestore ||
+            this._restoreRetryId)
             return;
-        if (this._restoreRetryId) {
-            GLib.source_remove(this._restoreRetryId);
-            this._restoreRetryId = 0;
-        }
         if (!GLib.getenv('DISPLAY') || !this._binary) {
             debugLog('[window-tweaks] x11 restore skipped: ' +
                 'no DISPLAY or proxy binary');
@@ -429,6 +464,7 @@ class X11DecorationSupervisor {
         debugLog(`[window-tweaks] x11 restore ${status}`);
         if (successful) {
             this._needsRestore = false;
+            this._restorePending = false;
             this._restoreRetryDelay = RESTORE_RETRY_MIN_MS;
         } else {
             this._scheduleRestoreRetry();
@@ -437,7 +473,8 @@ class X11DecorationSupervisor {
     }
 
     _scheduleRestoreRetry() {
-        if (this._restoreRetryId || !this._needsRestore)
+        if (this._restoreRetryId || !this._restorePending ||
+            !this._needsRestore)
             return;
         const delay = this._restoreRetryDelay;
         this._restoreRetryDelay = Math.min(delay * 2,
@@ -445,10 +482,11 @@ class X11DecorationSupervisor {
         this._restoreRetryId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
             delay, () => {
                 this._restoreRetryId = 0;
-                if (!this._needsRestore || this._restoreProc)
+                if (!this._restorePending || !this._needsRestore ||
+                    this._restoreProc || this._proc)
                     return GLib.SOURCE_REMOVE;
-                if (this._enabled && this._proc)
-                    return GLib.SOURCE_REMOVE;
+                // The retry runs even when the setting was re-enabled while
+                // the helper is still held back behind the pending restore.
                 this._requestRestore();
                 return GLib.SOURCE_REMOVE;
             });
@@ -458,10 +496,11 @@ class X11DecorationSupervisor {
         if (!this._enabled || this._proc || this._stopping ||
             this._restoreProc)
             return;
-        if (this._needsRestore && !this._restoreRetryId)
-            this._requestRestore();
-        if (this._restoreProc)
+        if (this._restorePending) {
+            if (!this._restoreRetryId)
+                this._requestRestore();
             return;
+        }
         this._spawn();
     }
 
@@ -474,14 +513,12 @@ class X11DecorationSupervisor {
             () => {
                 this._restartId = 0;
                 if (this._enabled && !this._proc && !this._stopping &&
-                    !this._restoreProc)
+                    !this._restorePending && !this._restoreProc)
                     this._spawn();
                 return GLib.SOURCE_REMOVE;
             });
     }
 }
-
-let supervisor = null;
 
 /** Start or reuse the single X11 decoration helper supervisor. */
 export function startX11Decorations(binary) {
@@ -495,12 +532,20 @@ export function stopX11Decorations() {
     supervisor?.stop();
 }
 
-/** Whether the X11 decoration helper is enabled for the current settings. */
+/**
+ * Whether the X11 decoration feature is configured and enabled for the
+ * current setting, DISPLAY and binary. A configured helper may still be
+ * starting, restarting or held behind a pending restore.
+ */
 export function x11DecorationsActive() {
     return Boolean(supervisor?.isEnabled());
 }
 
-/** Whether a live helper (not stopping/exited) currently owns X11 windows. */
+/**
+ * Whether a live helper process is currently running (enabled, spawned and
+ * not stopping) and can own X11 windows. Dialog watch and hint flicker
+ * suppression use this liveness signal rather than the configured state.
+ */
 export function x11HelperAlive() {
     return Boolean(supervisor?.isHelperAlive());
 }

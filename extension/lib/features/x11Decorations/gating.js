@@ -21,8 +21,10 @@ export function x11SkipReason({
 /**
  * Whether transient X11 dialogs that Mutter marks skip-taskbar must stay
  * watched for Shell takeover. Only supported Shells with the setting on and
- * an active helper qualify; unsupported Shells and the setting off keep
- * Mutter's normal skip-taskbar behavior.
+ * a live helper process qualify (`available` must be `x11HelperAlive()`, not
+ * merely the configured `x11DecorationsActive()` state); unsupported Shells,
+ * the setting off and a dead/restarting helper keep Mutter's normal
+ * skip-taskbar behavior until eligibility changes.
  */
 export function x11DialogWatchAllowed({
     enabled = false,

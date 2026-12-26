@@ -60,9 +60,27 @@ export function tagChannelSnapshot() {
 
 /** The cached tag entries of one proxy PID across every live channel. */
 export function tagChannelEntriesFor(proxyPid) {
+    const pid = Number(proxyPid);
+    if (!Number.isInteger(pid) || pid <= 0)
+        return [];
+    // Live proxy/helper PIDs are unique, so the normal path touches one
+    // channel without allocating and sorting an aggregate array.
+    let owner = null;
+    let multiple = false;
+    for (const channel of tagChannels) {
+        if (!channel.ownsProxy(pid))
+            continue;
+        if (owner) {
+            multiple = true;
+            break;
+        }
+        owner = channel;
+    }
+    if (!multiple)
+        return owner ? owner.entriesFor(pid) : [];
     const entries = [];
     for (const channel of tagChannels)
-        entries.push(...channel.entriesFor(proxyPid));
+        entries.push(...channel.entriesFor(pid));
     entries.sort(compareEntries);
     return entries;
 }
@@ -233,6 +251,13 @@ class TagChannel {
 
     snapshot() {
         return this._cache.snapshot();
+    }
+
+    ownsProxy(proxyPid) {
+        const pid = Number(proxyPid);
+        if (!Number.isInteger(pid) || pid <= 0)
+            return false;
+        return this._proxyPid === pid || this._cache.hasProxy(pid);
     }
 
     entriesFor(proxyPid) {

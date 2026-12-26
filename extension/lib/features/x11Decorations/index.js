@@ -1,10 +1,12 @@
 // X11 decoration helper lifecycle feature.
 //
-// On GNOME Shell 49+ the decoration proxy binary can also manage Xwayland
-// windows: it clears Mutter's X11 frame and sets the same native tag property
-// the Shell already tracks for Wayland toplevels. The helper always stops on
-// disable so X11 windows regain Mutter's decorations, whether the disable was
-// confirmed or bypassed the confirmation dialog.
+// On GNOME Shell 46-51 the decoration proxy binary can also manage Xwayland
+// windows: it clears Mutter's X11 frame and sets the same decoration tag the
+// Shell tracks for Wayland toplevels. On 49-51 that tag is the native
+// _NET_WM_WINDOW_TAG property; on 46-48 the helper publishes it over its tag
+// channel instead. The helper always stops on disable so X11 windows regain
+// Mutter's decorations, whether the disable was confirmed or bypassed the
+// confirmation dialog.
 
 import GLib from 'gi://GLib';
 

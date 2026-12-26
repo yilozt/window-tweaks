@@ -174,6 +174,12 @@ const IFACE_XML = `<node>
     <method name="StopAlignmentProbe">
       <arg type="s" direction="out"/>
     </method>
+    <method name="StartFrameIdentityProbe">
+      <arg type="b" direction="out"/>
+    </method>
+    <method name="StopFrameIdentityProbe">
+      <arg type="s" direction="out"/>
+    </method>
   </interface>
 </node>`;
 
@@ -279,6 +285,78 @@ function watchedTitles() {
         // extension disabled or tracker tearing down
     }
     return titles;
+}
+
+// Stable identity for one Shell Frame (its Frame instance, or the actor
+// wrapper when the frame is already torn down). Frame actors are rebuilt on
+// release, so a surviving identity across a transition proves the frame was
+// not dropped and recreated.
+const frameIdentityByObject = new WeakMap();
+const frameInfoByActor = new WeakMap();
+const knownFrameActors = new WeakSet();
+let nextFrameIdentity = 0;
+
+function frameIdentity(actor, impl = null) {
+    const primary = impl ?? actor;
+    let id = primary ? frameIdentityByObject.get(primary) ?? 0 : 0;
+    if (!id && actor && !impl)
+        id = frameIdentityByObject.get(actor) ?? 0;
+    if (!id) {
+        id = ++nextFrameIdentity;
+        if (primary)
+            frameIdentityByObject.set(primary, id);
+    }
+    if (actor && frameIdentityByObject.get(actor) !== id)
+        frameIdentityByObject.set(actor, id);
+    if (impl && frameIdentityByObject.get(impl) !== id)
+        frameIdentityByObject.set(impl, id);
+    return id;
+}
+
+function frameProbeInfo(actor) {
+    let actorDebug = null;
+    try {
+        actorDebug = debugStateOf(actor);
+    } catch (_e) {
+        actorDebug = null;
+    }
+    const impl = actorDebug?.frame ?? null;
+    let state = null;
+    try {
+        state = impl?.debugState?.({partition: false}) ?? null;
+    } catch (_e) {
+        state = null;
+    }
+    const win = actorDebug?.window ?? state?.window ?? impl?.win ?? null;
+    const previous = frameInfoByActor.get(actor) ?? {};
+    let windowId = previous.window_id ?? 0;
+    let title = previous.title ?? '';
+    try {
+        windowId = win?.get_id?.() ?? windowId;
+    } catch (_e) {
+        // disposed window
+    }
+    try {
+        title = win?.get_title?.() ?? title;
+    } catch (_e) {
+        // disposed window
+    }
+    let visible = previous.visible ?? false;
+    try {
+        if (actor)
+            visible = Boolean(actor.visible);
+    } catch (_e) {
+        // disposed actor
+    }
+    const info = {
+        frame_id: frameIdentity(actor, impl),
+        window_id: windowId,
+        title,
+        visible,
+    };
+    if (actor)
+        frameInfoByActor.set(actor, info);
+    return info;
 }
 
 function isWindowMaximized(win) {
@@ -398,6 +476,7 @@ export class TestHook {
         this._alignment = null;
         this._frameProbeId = 0;
         this._frameSamples = [];
+        this._frameIdentityProbe = null;
         this._frameProbeStartedUs = 0;
         this._workspaceWatches = [];
         this._workspaceVisibility = null;
@@ -496,6 +575,16 @@ export class TestHook {
             global.stage.disconnect(this._alignmentId);
             this._alignmentId = 0;
             this._alignment = null;
+        }
+        if (this._frameIdentityProbe) {
+            const probe = this._frameIdentityProbe;
+            this._frameIdentityProbe = null;
+            try {
+                global.window_group.disconnect(probe.addedId);
+                global.window_group.disconnect(probe.removedId);
+            } catch (_e) {
+                // already gone
+            }
         }
 
         // Follow the shell's own KeyboardController: run_dispose() releases
@@ -818,6 +907,85 @@ export class TestHook {
         return JSON.stringify(probe);
     }
 
+    /**
+     * Record every ssd-frame actor added to or removed from the window group,
+     * plus the frame identities before/after. StopFrameIdentityProbe returns
+     * JSON with initial/final frame entries and synchronous child events, so a
+     * title/class transition cannot drop and rebuild a frame between polls.
+     */
+    StartFrameIdentityProbe() {
+        if (!this._enabled)
+            return false;
+        if (this._frameIdentityProbe) {
+            try {
+                global.window_group.disconnect(
+                    this._frameIdentityProbe.addedId);
+                global.window_group.disconnect(
+                    this._frameIdentityProbe.removedId);
+            } catch (_e) {
+                // already gone
+            }
+            this._frameIdentityProbe = null;
+        }
+        const initial = [];
+        for (const top of global.window_group.get_children()) {
+            if (!hasStyleClass(top, 'ssd-frame'))
+                continue;
+            knownFrameActors.add(top);
+            initial.push(frameProbeInfo(top));
+        }
+        const events = [];
+        const record = (kind, actor) => {
+            if (!knownFrameActors.has(actor)) {
+                let match = false;
+                try {
+                    match = hasStyleClass(actor, 'ssd-frame');
+                } catch (_e) {
+                    match = false;
+                }
+                if (!match)
+                    return;
+                knownFrameActors.add(actor);
+            }
+            events.push({
+                kind,
+                ...frameProbeInfo(actor),
+                time_us: GLib.get_monotonic_time(),
+            });
+        };
+        const addedId = global.window_group.connect('child-added',
+            (_group, actor) => record('added', actor));
+        const removedId = global.window_group.connect('child-removed',
+            (_group, actor) => record('removed', actor));
+        this._frameIdentityProbe = {initial, events, addedId, removedId};
+        return true;
+    }
+
+    StopFrameIdentityProbe() {
+        const probe = this._frameIdentityProbe;
+        if (!probe)
+            return JSON.stringify({initial: [], events: [], final: []});
+        this._frameIdentityProbe = null;
+        try {
+            global.window_group.disconnect(probe.addedId);
+            global.window_group.disconnect(probe.removedId);
+        } catch (_e) {
+            // already gone
+        }
+        const final = [];
+        for (const top of global.window_group.get_children()) {
+            if (!hasStyleClass(top, 'ssd-frame'))
+                continue;
+            knownFrameActors.add(top);
+            final.push(frameProbeInfo(top));
+        }
+        return JSON.stringify({
+            initial: probe.initial,
+            events: probe.events,
+            final,
+        });
+    }
+
     _checkAlignment() {
         const probe = this._alignment;
         if (!probe)
@@ -874,7 +1042,9 @@ export class TestHook {
             const chrome = actorDebug?.chrome ?? state?.chrome ?? null;
             const resizeLayer = actorDebug?.resizeLayer ??
                 state?.resizeLayer ?? null;
+            knownFrameActors.add(top);
             const frame = {
+                frame_id: frameIdentity(top, impl),
                 window_id: state?.window?.get_id?.() ?? 0,
                 window_decorated: Boolean(
                     (actorDebug?.window ?? state?.window)?.decorated),

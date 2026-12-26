@@ -35,6 +35,62 @@ export SSD_FRAME_DEBUG=${SSD_FRAME_DEBUG:-1}
 fixture_init ssd-xwayland
 
 fixture_build_x11_probe
+fixture_build_proxy
+# Wrap the proxy for this case so the supervisor's --x11-restore retry path
+# can be exercised deterministically. Every non-restore invocation (Wayland
+# proxy, X11 helper) execs the real binary unchanged. A restore only fails
+# when the test arms the fail flag file; a delay flag keeps a retry in flight
+# long enough to observe that helper startup stays blocked while it is pending.
+REAL_PROXY=$PROBE
+WRAPPER_BIN=$STATE/bin/ssd-decoration-proxy
+WRAPPER_FAIL_FLAG=$STATE/x11-restore-fail-next
+WRAPPER_DELAY_FLAG=$STATE/x11-restore-delay
+WRAPPER_FAILED_COUNT=$STATE/x11-restore-failed
+WRAPPER_LOG=$STATE/x11-restore-wrapper.log
+mkdir -p "$STATE/bin"
+: > "$WRAPPER_LOG"
+{
+    printf '#!/bin/bash\n'
+    printf 'set -u\n'
+    printf 'real_proxy=%q\n' "$REAL_PROXY"
+    printf 'fail_flag=%q\n' "$WRAPPER_FAIL_FLAG"
+    printf 'delay_flag=%q\n' "$WRAPPER_DELAY_FLAG"
+    printf 'failed_count=%q\n' "$WRAPPER_FAILED_COUNT"
+    printf 'wrapper_log=%q\n' "$WRAPPER_LOG"
+    cat <<'SH'
+is_restore=0
+for arg in "$@"; do
+    if [ "$arg" = "--x11-restore" ]; then
+        is_restore=1
+    fi
+done
+if [ "$is_restore" = 1 ]; then
+    printf 'restore-start\n' >> "$wrapper_log"
+    if [ -e "$fail_flag" ] &&
+        mv -f "$fail_flag" "$fail_flag.used" 2>/dev/null; then
+        count=0
+        if [ -f "$failed_count" ]; then
+            count=$(cat "$failed_count")
+        fi
+        count=$((count + 1))
+        printf '%s\n' "$count" > "$failed_count"
+        printf 'restore-fail %s\n' "$count" >> "$wrapper_log"
+        # Keep the failing restore in flight briefly so the test re-enables
+        # the extension deterministically before the 1s retry timer starts.
+        sleep 0.3
+        exit 1
+    fi
+    if [ -e "$delay_flag" ]; then
+        printf 'restore-pass-start\n' >> "$wrapper_log"
+        sleep 0.6
+    fi
+    printf 'restore-delegate\n' >> "$wrapper_log"
+fi
+exec "$real_proxy" "$@"
+SH
+} > "$WRAPPER_BIN"
+chmod +x "$WRAPPER_BIN"
+PROBE=$WRAPPER_BIN
 fixture_prepare_theme_shell
 ERROR_MARK=$(wc -l < "$LOG")
 
@@ -1074,6 +1130,8 @@ check 'the rename probe is taken over before its runtime title and class change'
         [ "$RENAME_FRAMES_OLD" = 1 ] && echo 1 || echo 0)" \
     "backup=${RENAME_BACKUP:-none} tag=${RENAME_TAG_OLD:-none} frames=${RENAME_FRAMES_OLD:-none}"
 
+RENAME_FRAME_ID_OLD=$(field 'next((f.get("frame_id") for f in d.get("frames", []) if f.get("title") == "x11-rename-probe"), 0)')
+call "$HOOK.StartFrameIdentityProbe"
 RENAME_LOG_MARK=$(wc -l < "$RENAME_LOG")
 kill -URG "$RENAME_PID"
 wait_log_since "$RENAME_LOG" "$RENAME_LOG_MARK" \
@@ -1113,6 +1171,37 @@ check 'the renamed window stays tagged and framed under its refreshed app id and
         [ "$RENAME_MOTIF_AFTER" = "$ORIG_FORCED_MOTIF_STATE" ] &&
         echo 1 || echo 0)" \
     "windows=${RENAME_WINDOWS_OLD:-none}/${RENAME_WINDOWS_NEW:-none} frames=${RENAME_FRAMES_OLD_AFTER:-none}/${RENAME_FRAMES_NEW:-none} decorated=${RENAME_DECORATED:-none} motif=${RENAME_MOTIF_AFTER:-none} tag=${RENAME_TAG_PROP:-none} hook_tag=${RENAME_TAG:-none} backup=${RENAME_BACKUP_AFTER:-none}"
+
+RENAME_FRAME_ID_NEW=$(field 'next((f.get("frame_id") for f in d.get("frames", []) if f.get("title") == "x11-renamed-probe"), 0)')
+RENAME_FRAME_PROBE_RAW=$(gdbus call --session --dest org.gnome.Shell \
+    --object-path "$HOOK_PATH" --method "$HOOK.StopFrameIdentityProbe")
+RENAME_FRAME_SUMMARY=$(printf '%s' "$RENAME_FRAME_PROBE_RAW" | python3 -c '
+import ast, json, sys
+value = ast.literal_eval(sys.stdin.read().strip())
+payload = value[0] if isinstance(value, tuple) else value
+data = json.loads(payload)
+before = [f for f in data.get("initial", [])
+    if f.get("title") == "x11-rename-probe"]
+after = [f for f in data.get("final", [])
+    if f.get("title") == "x11-renamed-probe"]
+before_id = before[0].get("frame_id", 0) if len(before) == 1 else 0
+after_id = after[0].get("frame_id", 0) if len(after) == 1 else 0
+target = {before_id, after_id}
+events = [e for e in data.get("events", [])
+    if e.get("frame_id") in target]
+ok = int(len(before) == 1 and len(after) == 1 and before_id > 0 and
+    before_id == after_id and not events)
+print(before_id, after_id, len(events), ok)
+')
+read -r RENAME_FRAME_BEFORE RENAME_FRAME_AFTER RENAME_FRAME_EVENTS RENAME_FRAME_OK <<<"$RENAME_FRAME_SUMMARY"
+check 'the Shell Frame identity stays stable through the runtime rename' \
+    "$([ "${RENAME_FRAME_ID_OLD:-0}" != 0 ] &&
+        [ "$RENAME_FRAME_ID_OLD" = "$RENAME_FRAME_BEFORE" ] &&
+        [ "$RENAME_FRAME_ID_NEW" = "$RENAME_FRAME_AFTER" ] &&
+        [ "$RENAME_FRAME_BEFORE" = "$RENAME_FRAME_AFTER" ] &&
+        [ "$RENAME_FRAME_EVENTS" = 0 ] && [ "$RENAME_FRAME_OK" = 1 ] &&
+        echo 1 || echo 0)" \
+    "old_id=${RENAME_FRAME_ID_OLD:-none} ids=${RENAME_FRAME_BEFORE:-none}->${RENAME_FRAME_AFTER:-none} final_id=${RENAME_FRAME_ID_NEW:-none} events=${RENAME_FRAME_EVENTS:-unknown} ok=${RENAME_FRAME_OK:-none}"
 
 echo "== crash recovery with explicit original motif hints =="
 ORIG_LOG=$STATE/x11-orig.log
@@ -1874,6 +1963,90 @@ check 'the helper-death disable restores the new hints with no stale Shell frame
 wait_until 5 'no helper runs after the helper-death disable' _helper_absent || true
 stop_spawned "$DEATH_PID"
 wait_until 3 'the helper-death probe exits' pids_gone "$DEATH_PID" || true
+
+echo "== restore failure retry blocks helper startup =="
+wait_until 5 'no helper runs before the restore retry test' _helper_absent || true
+enable_extension
+wait_until 10 'the supervisor starts a helper for the restore retry test' \
+    _helper_replaced "$DEATH_NEW_HELPER" || true
+RETRY_HELPER=$(x11_helper_pid)
+check 'the X11 helper is live before the restore retry test' \
+    "$([ -n "$RETRY_HELPER" ] && echo 1 || echo 0)" \
+    "helper=${RETRY_HELPER:-none}"
+wait_acquired "$ABSENT_LOG" "$ABSENT_PID" x11-absent-probe ABSENT_TAG 10
+wait_field RETRY_WINDOWS 10 \
+    'sum(1 for w in d["windows"] if w["title"] == "x11-absent-probe")' 1 || true
+
+: > "$WRAPPER_LOG"
+rm -f "$WRAPPER_FAIL_FLAG" "$WRAPPER_FAIL_FLAG.used" \
+    "$WRAPPER_DELAY_FLAG" "$WRAPPER_FAILED_COUNT"
+: > "$WRAPPER_FAIL_FLAG"
+: > "$WRAPPER_DELAY_FLAG"
+RETRY_DISABLE_MARK=$(wc -l < "$LOG")
+gnome-extensions disable "$EXT_UUID" >"$STATE/disable-restore-retry.log" 2>&1 || true
+wait_log_since "$LOG" "$RETRY_DISABLE_MARK" '\[window-tweaks\] disabled' 10 || true
+wait_until 5 'the restore wrapper records the failed restore' \
+    grep -q '^restore-fail 1$' "$WRAPPER_LOG" || true
+wait_until 5 'the helper exits before the restore retry' \
+    _helper_old_gone "$RETRY_HELPER" || true
+RETRY_FAILED=$(cat "$WRAPPER_FAILED_COUNT" 2>/dev/null || echo 0)
+RETRY_HELPERS_PENDING=$(x11_helper_pids | tr '\n' ' ')
+check 'a failed restore leaves no helper running while the retry is pending' \
+    "$([ "$RETRY_FAILED" = 1 ] && [ -e "$WRAPPER_FAIL_FLAG.used" ] &&
+        [ -z "$RETRY_HELPERS_PENDING" ] && echo 1 || echo 0)" \
+    "failed=${RETRY_FAILED:-none} helpers=${RETRY_HELPERS_PENDING:-none}"
+
+RETRY_PASS_BEFORE=$(grep -c '^restore-pass-start$' "$WRAPPER_LOG" || true)
+RETRY_DELEGATE_BEFORE=$(grep -c '^restore-delegate$' "$WRAPPER_LOG" || true)
+RETRY_ENABLE_MARK=$(wc -l < "$LOG")
+gnome-extensions enable "$EXT_UUID" >/dev/null 2>&1 || true
+wait_log_since "$LOG" "$RETRY_ENABLE_MARK" '\[window-tweaks\] enabled' 10 || true
+RETRY_HELPERS_ENABLED=$(x11_helper_pids | tr '\n' ' ')
+wait_until 5 'the pending restore retry starts' \
+    grep -q '^restore-pass-start$' "$WRAPPER_LOG" || true
+RETRY_PASS_COUNT=$(grep -c '^restore-pass-start$' "$WRAPPER_LOG" || true)
+RETRY_HELPERS_DURING=$(x11_helper_pids | tr '\n' ' ')
+check 're-enabling does not start a helper while the restore retry is pending' \
+    "$([ "$RETRY_PASS_BEFORE" = 0 ] && [ "$RETRY_DELEGATE_BEFORE" = 0 ] &&
+        [ "$RETRY_PASS_COUNT" = 1 ] && [ -z "$RETRY_HELPERS_ENABLED" ] &&
+        [ -z "$RETRY_HELPERS_DURING" ] && echo 1 || echo 0)" \
+    "pass_before=${RETRY_PASS_BEFORE:-none} pass_count=${RETRY_PASS_COUNT:-none} delegate_before=${RETRY_DELEGATE_BEFORE:-none} helpers_enabled=${RETRY_HELPERS_ENABLED:-none} helpers_during=${RETRY_HELPERS_DURING:-none}"
+
+wait_until 10 'the supervisor starts the helper after the restore retry succeeds' \
+    _helper_replaced "$RETRY_HELPER" || true
+RETRY_NEW_HELPER=$(x11_helper_pid)
+RETRY_TAG=
+wait_acquired "$ABSENT_LOG" "$ABSENT_PID" x11-absent-probe RETRY_TAG 10
+wait_field RETRY_DECORATED 10 \
+    'next((w.get("decorated") for w in d["windows"] if w["title"] == "x11-absent-probe"), None)' \
+    False || true
+wait_field RETRY_FRAMES 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-absent-probe")' \
+    1 || true
+probe_read_state "$ABSENT_LOG" "$ABSENT_PID"
+RETRY_TAG_PROP=$P_TAG
+RETRY_BACKUP=$P_BACKUP
+RETRY_MOTIF=$P_MOTIF
+RETRY_DELEGATES=$(grep -c '^restore-delegate$' "$WRAPPER_LOG" || true)
+check 'the restore retry succeeds and the helper reacquires the X11 window' \
+    "$([ -n "$RETRY_NEW_HELPER" ] && [ "$RETRY_NEW_HELPER" != "$RETRY_HELPER" ] &&
+        [ "$RETRY_TAG_PROP" = ssd-frame:ssd ] &&
+        hook_tag_allows "$RETRY_TAG" ssd-frame:ssd &&
+        [ -n "$RETRY_BACKUP" ] && [ "$RETRY_BACKUP" != absent ] &&
+        [ "$RETRY_MOTIF" = "$FORCED_MOTIF_STATE" ] &&
+        [ "$RETRY_DECORATED" = False ] && [ "$RETRY_FRAMES" = 1 ] &&
+        [ "$RETRY_DELEGATES" = 1 ] && echo 1 || echo 0)" \
+    "helper=${RETRY_NEW_HELPER:-none} old=${RETRY_HELPER:-none} delegates=${RETRY_DELEGATES:-none} tag=${RETRY_TAG_PROP:-none} backup=${RETRY_BACKUP:-none} motif=${RETRY_MOTIF:-none} decorated=${RETRY_DECORATED:-none} frames=${RETRY_FRAMES:-none}"
+
+rm -f "$WRAPPER_DELAY_FLAG" "$WRAPPER_FAIL_FLAG" "$WRAPPER_FAIL_FLAG.used"
+RETRY_FINAL_DISABLE_MARK=$(wc -l < "$LOG")
+gnome-extensions disable "$EXT_UUID" >/dev/null 2>&1 || true
+wait_log_since "$LOG" "$RETRY_FINAL_DISABLE_MARK" '\[window-tweaks\] disabled' 10 || true
+wait_until 5 'the retry-test helper exits on cleanup' \
+    _helper_old_gone "$RETRY_NEW_HELPER" || true
+wait_until 10 'the retry-test cleanup restores the X11 probe' \
+    probe_restored "$ABSENT_LOG" "$ABSENT_PID" absent || true
+wait_until 5 'no helper runs after the restore retry cleanup' _helper_absent || true
 
 echo "== closing the X11 windows cleans up =="
 # Keep one tiny override-redirect client connected until teardown: Mutter 51

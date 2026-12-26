@@ -224,6 +224,14 @@ function throws(fn, pattern, label) {
     }));
     check(proxyNoPid.entries.length, 0,
         'proxy entry without pid is rejected');
+    const proxyZeroPid = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 600,
+        full: true,
+        entries: [{client: 2, win: 7, pid: 0, tag: 'ssd-frame:ssd'}],
+    }));
+    check(proxyZeroPid.entries.length, 0,
+        'Wayland proxy entry with pid 0 is rejected');
 
     const xidFrame = parseProxyTagFrame(JSON.stringify({
         version: 1,
@@ -373,7 +381,7 @@ function throws(fn, pattern, label) {
     ]).size, 0, "Wayland entry 'win' does not match by XID");
 }
 
-// Unavailable-XID fallback uses conservative PID identity rules only.
+// XID-only identity: even with a PID present, XID entries never match by PID.
 {
     const withPid = parseProxyTagFrame(JSON.stringify({
         version: 1,
@@ -402,39 +410,26 @@ function throws(fn, pattern, label) {
             tag: 'ssd-frame:ssd',
         }],
     }), {matchBy: 'xid'}).entries[0];
-    const noXidWindow = {key: 'old', order: 1, pid: 900, xid: 0,
+    const xid0Window = {key: 'old', order: 1, pid: 900, xid: 0,
         appIds: ['org.example.app'], title: 'Old Title',
         width: 320, height: 220};
-    check(matchProxyTags([withPid], [noXidWindow]).get('old'),
-        'ssd-frame:ssd', 'xid=0 window uses conservative PID fallback');
+    check(proxyTagEntryMatchKeys(withPid).join(','), 'xid:273',
+        'XID entry with PID exposes only its XID key');
+    check(proxyTagEntryMatchKeys(noPid).join(','), 'xid:273',
+        'XID entry without PID exposes only its XID key');
+    check(matchProxyTags([withPid], [xid0Window]).size, 0,
+        'xid=0 window never falls back to a helper PID');
+    check(matchProxyTags([noPid], [xid0Window]).size, 0,
+        'xid=0 window cannot match an XID entry without xid');
     check(matchProxyTags([withPid], [
-        {...noXidWindow, xid: undefined, title: 'New Title'},
-    ]).get('old'), 'ssd-frame:ssd',
-    'undefined XID falls back on matching app_id after title change');
+        {...xid0Window, pid: 901, xid: Number.NaN},
+    ]).size, 0, 'NaN XID is never treated as an XID or PID match');
     check(matchProxyTags([withPid], [
-        {...noXidWindow, xid: Number.NaN, appIds: ['org.other']},
-    ]).get('old'), 'ssd-frame:ssd',
-    'NaN XID falls back on matching title after class change');
-    check(matchProxyTags([noPid], [noXidWindow]).size, 0,
-        'XID entry without PID cannot match a xid=0 window');
-
-    const geometryOnly = {key: 'geom-only', order: 2, pid: 900, xid: 0,
-        appIds: ['org.other'], title: 'Different', width: 320, height: 220};
-    check(matchProxyTags([withPid], [geometryOnly]).size, 0,
-        'xid=0 geometry-only sibling is rejected');
-    check(matchProxyTags([withPid], [
-        {...noXidWindow, isX11: false},
-    ]).size, 0, 'non-X11 xid=0 window does not use XID fallback');
-
-    const ambiguousA = {...noXidWindow, key: 'A', order: 1};
-    const ambiguousB = {...noXidWindow, key: 'B', order: 2};
-    check(matchProxyTags([withPid], [ambiguousA, ambiguousB]).size, 0,
-        'ambiguous xid=0 same-PID fallback is skipped');
-
-    const xidBad = {...noXidWindow, key: 'bad', pid: 901,
-        xid: Number.NaN};
-    check(matchProxyTags([withPid], [xidBad]).size, 0,
-        'NaN XID is never treated as an XID match');
+        {...xid0Window, xid: 0x111},
+    ]).get('old'), 'ssd-frame:ssd', 'exact XID still matches');
+    const otherXid = {...xid0Window, key: 'other', xid: 0x222};
+    check(matchProxyTags([withPid], [otherXid]).size, 0,
+        'same-PID window with another XID stays unmatched');
 }
 
 // Deterministic ordering retains Wayland proxy tie-breaks across updates.
@@ -530,8 +525,8 @@ function throws(fn, pattern, label) {
 
     check(proxyTagEntryMatchKeys(proxyEntry).join(','), 'pid:600',
         'proxy entry exposes its proxy PID key');
-    check(proxyTagEntryMatchKeys(xid).join(','), 'xid:273,pid:910',
-        'xid entry exposes XID and fallback PID keys');
+    check(proxyTagEntryMatchKeys(xid).join(','), 'xid:273',
+        'xid entry with PID exposes only its XID key');
     check(proxyTagEntryMatchKeys(xidEntry(0x333, 0)).join(','),
         'xid:819', 'xid entry without PID exposes only its XID key');
     check(sameProxyTagEntry(proxyEntry, proxySame), true,
@@ -556,32 +551,25 @@ function throws(fn, pattern, label) {
     const changedXid = diffProxyTagEntries([xid], [
         xidEntry(0x111, 910, 'ssd-frame:csd'),
     ]);
-    check(changedXid.affectedKeys.includes('xid:273'), true,
-        'changed XID entry affects its XID key');
-    check(changedXid.affectedKeys.includes('pid:910'), true,
-        'changed XID entry affects its fallback PID key');
-    check(changedXid.affectedKeys.length, 2,
-        'changed XID entry reports exactly its two keys');
+    check(changedXid.affectedKeys.join(','), 'xid:273',
+        'changed XID entry affects only its XID key');
 
     const pidChange = diffProxyTagEntries([xid], [xidPidChange]);
-    check(pidChange.affectedKeys.includes('xid:273'), true,
-        'PID change keeps the XID key affected');
-    check(pidChange.affectedKeys.includes('pid:910') &&
-        pidChange.affectedKeys.includes('pid:912'), true,
-        'PID change affects old and new fallback PID keys');
+    check(pidChange.affectedKeys.join(','), 'xid:273',
+        'PID metadata change still affects only the XID key');
 
     const removed = diffProxyTagEntries([xid, xidOther], [xidOther]);
     check(removed.removed.length, 1, 'removed XID entry reported');
-    check(removed.affectedKeys.sort().join(','), 'pid:910,xid:273',
-        'removed XID entry reports its namespaced keys');
+    check(removed.affectedKeys.join(','), 'xid:273',
+        'removed XID entry reports its XID key');
     const added = diffProxyTagEntries([xidOther], [xid, xidOther]);
     check(added.added.length, 1, 'added XID entry reported');
-    check(added.affectedKeys.sort().join(','), 'pid:910,xid:273',
-        'added XID entry reports its namespaced keys');
+    check(added.affectedKeys.join(','), 'xid:273',
+        'added XID entry reports its XID key');
     const cleared = diffProxyTagEntries([xid], []);
     check(cleared.removed.length, 1, 'clearing owner removes entry');
-    check(cleared.affectedKeys.sort().join(','), 'pid:910,xid:273',
-        'cleared owner reports entry keys');
+    check(cleared.affectedKeys.join(','), 'xid:273',
+        'cleared owner reports its XID key');
 }
 
 // Pure owner index handles incremental XID updates, full replacement and
@@ -612,8 +600,8 @@ function throws(fn, pattern, label) {
         'index loads Wayland proxy PID key');
     check(index.entriesForMatchKey('xid:273').length, 1,
         'index loads XID key');
-    check(index.entriesForMatchKey('pid:900').length, 1,
-        'index loads fallback PID key for an XID entry');
+    check(index.entriesForMatchKey('pid:900').length, 0,
+        'XID entry with PID has no PID index key');
     check(index.entriesForMatchKey('xid:546').length, 1,
         'index loads a pid-less XID key');
     check(index.entriesForMatchKey('pid:546').length, 0,
@@ -621,62 +609,49 @@ function throws(fn, pattern, label) {
 
     const updatedA = make(610, 2, 0x111, 900, 'ssd-frame:csd', true);
     const affected = index.applyDelta(610, [updatedA], []);
-    check(affected.includes('xid:273'), true,
-        'incremental XID update affects the XID key');
-    check(affected.includes('pid:900'), true,
-        'incremental XID update affects the fallback PID key');
-    check(affected.length, 2, 'incremental XID update affects only two keys');
+    check(affected.join(','), 'xid:273',
+        'incremental XID update affects only its XID key');
     check(index.entriesForMatchKey('xid:273')[0].tag, 'ssd-frame:csd',
         'incremental update replaces the XID entry');
-    check(index.entriesForMatchKey('pid:900')[0].tag, 'ssd-frame:csd',
-        'incremental update replaces the fallback PID entry');
+    check(index.entriesForMatchKey('pid:900').length, 0,
+        'XID entry never gains a PID index key');
     check(index.entriesForMatchKey('pid:600')[0].tag, 'ssd-frame:ssd',
         'incremental XID update leaves other owner untouched');
 
     const pidMoved = make(610, 2, 0x111, 912, 'ssd-frame:ssd', true);
     const pidAffected = index.applyDelta(610, [pidMoved], []);
-    assert(pidAffected.includes('pid:900') &&
-        pidAffected.includes('pid:912') &&
-        pidAffected.includes('xid:273'),
-    'incremental PID change rekeys old/new fallback keys');
-    check(index.entriesForMatchKey('pid:900').length, 0,
-        'old fallback PID bucket is cleared');
-    check(index.entriesForMatchKey('pid:912').length, 1,
-        'new fallback PID bucket is filled');
+    check(pidAffected.join(','), 'xid:273',
+        'incremental PID metadata change affects only the XID key');
+    check(index.entriesForMatchKey('pid:900').length, 0 &&
+        index.entriesForMatchKey('pid:912').length, 0, true,
+    'XID entry PID metadata never creates PID buckets');
     check(index.entriesForMatchKey('xid:273').length, 1,
-        'XID bucket keeps the rekeyed entry');
+        'XID bucket keeps the updated entry');
 
     const removed = index.applyDelta(610, [], [{client: 3, win: 0x222}]);
     check(removed.join(','), 'xid:546',
         'incremental removal reports the removed XID key only');
     check(index.entriesForMatchKey('xid:546').length, 0,
         'incremental removal drops the entry');
-    check(index.entriesForMatchKey('pid:912').length, 1,
+    check(index.entriesForMatchKey('xid:273').length, 1,
         'incremental removal keeps the sibling');
 
     const xidC = make(610, 2, 0x333, 920, 'ssd-frame:ssd', true);
     const replaced = index.replaceOwner(610, [xidC]);
-    assert(replaced.includes('xid:273') &&
-        replaced.includes('pid:912') &&
-        replaced.includes('xid:819') &&
-        replaced.includes('pid:920'),
-    'full frame replacement reports all changed namespaced keys');
-    assert(index.entriesForMatchKey('xid:273').length === 0 &&
-        index.entriesForMatchKey('pid:912').length === 0,
-    'full frame replacement drops old XID entries');
-    assert(index.entriesForMatchKey('xid:819').length === 1 &&
-        index.entriesForMatchKey('pid:920').length === 1,
-    'full frame replacement installs new XID entries');
+    check(replaced.sort().join(','), 'xid:273,xid:819',
+        'full frame replacement reports only changed XID keys');
+    check(index.entriesForMatchKey('xid:273').length, 0,
+        'full frame replacement drops old XID entries');
+    check(index.entriesForMatchKey('xid:819').length, 1,
+        'full frame replacement installs new XID entries');
     check(index.entriesForMatchKey('pid:600').length, 1,
         'full frame replacement leaves other owners untouched');
 
     const disconnected = index.removeOwner(610);
-    assert(disconnected.includes('xid:819') &&
-        disconnected.includes('pid:920'),
-    'owner disconnect reports the lost namespaced keys');
-    assert(index.entriesForMatchKey('xid:819').length === 0 &&
-        index.entriesForMatchKey('pid:920').length === 0,
-    'owner disconnect drops the owner entries');
+    check(disconnected.join(','), 'xid:819',
+        'owner disconnect reports the lost XID key');
+    check(index.entriesForMatchKey('xid:819').length, 0,
+        'owner disconnect drops the owner entries');
     check(index.entriesForMatchKey('pid:600').length, 1,
         'owner disconnect keeps other owners');
 
@@ -717,13 +692,12 @@ function throws(fn, pattern, label) {
         'cache accepts overlapping XID delta');
     const overlapAffected = overlapIndex.applyDelta(610,
         overlapDelta.entries, overlapDelta.removed);
-    assert(overlapAffected.includes('xid:1092') &&
-        overlapAffected.includes('pid:950'),
-    'overlap delta reports the XID and fallback PID keys');
+    check(overlapAffected.join(','), 'xid:1092',
+        'overlap delta reports only the XID key');
     check(overlapCache.entriesFor(610).length, 0,
         'cache overlap final state is removed');
-    assert(overlapIndex.entriesForMatchKey('xid:1092').length === 0 &&
-        overlapIndex.entriesForMatchKey('pid:950').length === 0,
+    check(overlapIndex.entriesForMatchKey('xid:1092').length, 0 &&
+        overlapIndex.entriesForMatchKey('pid:950').length, 0, true,
     'index overlap final state agrees with cache removal');
 
     const reverse = new ProxyTagIndex();

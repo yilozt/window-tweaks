@@ -1,4 +1,5 @@
-// Meta.Window compatibility: maximized state and external constraints.
+// Meta.Window compatibility: client type, maximized state and external
+// constraints.
 //
 // Runtime: imports runtime.js (CAPS) and GObject/Meta. Capability policy:
 // the version table selects the expected API family; the runtime typeof probe
@@ -25,6 +26,16 @@ function hasConstraintRuntime() {
 // 51, so gate the feature on the runtime API that actually works.
 export const supportsExternalConstraint = Boolean(
     CAPS.externalConstraint && hasConstraintRuntime());
+
+/** Whether the window is an X11 (Xwayland or nested X11) client. */
+export function isX11Window(win) {
+    try {
+        const x11 = Meta.WindowClientType?.X11;
+        return x11 !== undefined && win?.get_client_type?.() === x11;
+    } catch (_e) {
+        return false;
+    }
+}
 
 /** Whether a window is maximized on both axes, without throwing on 46-48. */
 export function isWindowMaximized(win) {

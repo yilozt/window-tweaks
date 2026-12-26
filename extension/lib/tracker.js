@@ -24,7 +24,9 @@ import {hasMode, normalizeChromeMode} from './modes/registry.js';
 import {connectThemeSignals, disconnectThemeSignals}
     from './compat/theme.js';
 import {VirtualKeyboard} from './compat/keyboard.js';
-import {supportsExternalConstraint} from './compat/window.js';
+import {supportsNativeWindowTags} from './compat/tags.js';
+import {supportsExternalConstraint, isX11Window}
+    from './compat/window.js';
 import {createWindowTagSource} from './features/proxyTags/index.js';
 import {Frame} from './frame.js';
 import {TrackerContext} from './features/feature.js';
@@ -36,6 +38,7 @@ import {WindowFullscreenFeature} from './features/windowFullscreen.js';
 import {WindowSettingsFeature} from './features/windowSettings.js';
 import {DisableGuardFeature} from './features/disableGuard/index.js';
 import {ProxySessionFeature} from './features/proxy/sessionFeature.js';
+import {X11DecorationsFeature} from './features/x11Decorations/index.js';
 import {CsdRounderFeature} from './features/csdRounder/index.js';
 import {OverviewMirrorFeature} from './features/overviewMirror/index.js';
 import {WorkspaceAnimationFeature} from './features/workspaceAnimation/index.js';
@@ -51,7 +54,8 @@ const FALLBACK_SYNC_TICKS = 5;
 const TAG_TIMEOUT_US = 5_000_000;
 // Fullscreen to Window is only registered when the runtime exposes a usable
 // Meta.ExternalConstraint rectangle setter; unsupported Shells skip both its
-// menu entry and its panel-visibility hook.
+// menu entry and its panel-visibility hook. X11 decorations need the native
+// window tag property added in GNOME Shell 49.
 const FEATURE_CLASSES = [
     StyleWatcherFeature,
     WindowListFeature,
@@ -61,6 +65,7 @@ const FEATURE_CLASSES = [
     WindowSettingsFeature,
     DisableGuardFeature,
     ProxySessionFeature,
+    ...(supportsNativeWindowTags ? [X11DecorationsFeature] : []),
     CsdRounderFeature,
     WorkspaceAnimationFeature,
     OverviewMirrorFeature,
@@ -487,6 +492,7 @@ export class FrameTracker {
                 this._maybeDecorate(win);
             },
             'notify::tag', () => this._onTag(win),
+            'notify::decorated', () => this._onDecorated(win),
             'notify::title', () => this._onWindowInfoChanged(win),
             'notify::wm-class', () => this._onWindowInfoChanged(win),
             'notify::gtk-application-id', () => this._onWindowInfoChanged(win),
@@ -501,16 +507,20 @@ export class FrameTracker {
             this._context.windowAdded(win, null);
     }
 
-    _onTag(win) {
+    _dropFrame(win, reason) {
         const frame = this._frames.get(win);
+        if (!frame)
+            return;
+        this._frames.delete(win);
+        this._context.windowRemoved(win, frame);
+        frame.release();
+        debugLog(`[window-tweaks] drop ${win.get_id()} ${reason}`);
+    }
+
+    _onTag(win) {
         const tag = this._tag(win);
-        if (frame && tag !== TAG_SSD) {
-            this._frames.delete(win);
-            this._context.windowRemoved(win, frame);
-            frame.release();
-            debugLog(`[window-tweaks] drop ${win.get_id()} ` +
-                `tag=${tag ?? 'none'}`);
-        }
+        if (tag !== TAG_SSD)
+            this._dropFrame(win, `tag=${tag ?? 'none'}`);
         const csdFrame = this._csdFrames?.get(win);
         if (csdFrame && tag === TAG_SSD) {
             this._csdFrames.delete(win);
@@ -519,6 +529,14 @@ export class FrameTracker {
         }
         if (tag === TAG_SSD)
             this._skipped.delete(win);
+        this._maybeDecorate(win);
+    }
+
+    _onDecorated(win) {
+        if (!isX11Window(win))
+            return;
+        if (win.decorated)
+            this._dropFrame(win, 'decorated');
         this._maybeDecorate(win);
     }
 
@@ -548,6 +566,8 @@ export class FrameTracker {
         if (this._frames.has(win) || this._skipped.has(win))
             return;
         if (this._tag(win) !== TAG_SSD)
+            return;
+        if (isX11Window(win) && win.decorated)
             return;
 
         const actor = win.get_compositor_private();

@@ -34,8 +34,10 @@ export class FrameFollow {
         for (const entry of this._entries) {
             if (entry.actor !== actor)
                 continue;
-            entry.x.offset = offsetX;
-            entry.y.offset = offsetY;
+            if (entry.x.offset !== offsetX)
+                entry.x.offset = offsetX;
+            if (entry.y.offset !== offsetY)
+                entry.y.offset = offsetY;
         }
     }
 

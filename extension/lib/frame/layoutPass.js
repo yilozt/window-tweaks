@@ -7,13 +7,29 @@
 
 import {debugLog} from '../infra/log.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {stateKey} from '../core/stateKey.js';
+import {snapshotEquals, stateKey} from '../core/stateKey.js';
+
+function sameOwnKeys(object, keys) {
+    let count = 0;
+    for (const name in object) {
+        if (!Object.prototype.hasOwnProperty.call(object, name))
+            continue;
+        if (!keys.includes(name))
+            return false;
+        count++;
+    }
+    return count === keys.length;
+}
 
 export class FrameLayoutPass {
     constructor(frame) {
         this._frame = frame;
         this._lastLayout = null;
         this._layoutSignature = null;
+        this._inputSnapshot = null;
+        this._inputKey = null;
+        this._transitionMode = null;
+        this._transitionKeys = null;
         this._flushBottomState = null;
         this._inLayout = false;
         this._layoutPending = false;
@@ -30,12 +46,14 @@ export class FrameLayoutPass {
 
     invalidateSignature() {
         this._layoutSignature = null;
+        this._inputSnapshot = null;
+        this._inputKey = null;
     }
 
     /** Clear layout caches when a dormant frame builds its mode tree. */
     reset() {
         this._lastLayout = null;
-        this._layoutSignature = null;
+        this.invalidateSignature();
     }
 
     run() {
@@ -76,18 +94,17 @@ export class FrameLayoutPass {
     inputSignature({rect, width, height, buffer, decision}) {
         const frame = this._frame;
         const area = frame.geometry.workArea();
-        const transition = frame.mode?.transitionState?.() ?? null;
-        const transitionState = transition
-            ? Object.keys(transition).sort()
-                .map(name => [name, transition[name] ? 1 : 0])
-            : [];
-        return stateKey([
+        const snapshot = [
             frame.chromeMode,
             frame.mode?.id ?? '',
             rect.x, rect.y, width, height,
             buffer.x, buffer.y, buffer.width, buffer.height,
             frame.scale,
-            area ? [area.x, area.y, area.width, area.height] : null,
+            area ? 1 : 0,
+            area ? area.x : null,
+            area ? area.y : null,
+            area ? area.width : null,
+            area ? area.height : null,
             frame.geometry.monitor(),
             frame.themeScale,
             frame.clientActor?.get_resource_scale?.() || 1,
@@ -114,13 +131,38 @@ export class FrameLayoutPass {
             frame.square ? 1 : 0,
             frame.appearance.borderWidth(),
             frame.titlebarOverlap,
-            transitionState,
+        ];
+        this._appendTransitionState(snapshot, frame);
+        snapshot.push(
             frame.appearance.styleVersion,
             frame.appearance.themeVersion,
             frame.appearance.colorVersion,
             frame.surface.hasEffect ? 1 : 0,
             frame.surface.effectAttached ? 1 : 0,
-        ]);
+        );
+        if (this._inputSnapshot !== null &&
+            snapshotEquals(snapshot, this._inputSnapshot))
+            return this._inputKey;
+        const signature = stateKey(snapshot);
+        this._inputSnapshot = snapshot;
+        this._inputKey = signature;
+        return signature;
+    }
+
+    _appendTransitionState(out, frame) {
+        const mode = frame.mode;
+        const transition = mode?.transitionState?.() ?? null;
+        if (!transition)
+            return;
+        let keys = this._transitionKeys;
+        if (this._transitionMode !== mode || keys === null ||
+            !sameOwnKeys(transition, keys)) {
+            keys = Object.keys(transition).sort();
+            this._transitionMode = mode;
+            this._transitionKeys = keys;
+        }
+        for (const name of keys)
+            out.push(name, transition[name] ? 1 : 0);
     }
 
     _runOnce() {

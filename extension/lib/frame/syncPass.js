@@ -10,19 +10,19 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {debugLog} from '../infra/log.js';
 import {isWindowMaximized} from '../compat/window.js';
 import {damageActor} from '../chrome/redraw.js';
-import {stateKey} from '../core/stateKey.js';
+import {snapshotEquals} from '../core/stateKey.js';
 
 export class FrameSyncPass {
     constructor(frame) {
         this._frame = frame;
-        this._syncSignature = null;
+        this._syncInput = null;
         this._overlayTitlebar = false;
         this._visible = false;
         this._overviewActive = false;
     }
 
     reset() {
-        this._syncSignature = null;
+        this._syncInput = null;
     }
 
     sync() {
@@ -44,22 +44,23 @@ export class FrameSyncPass {
             return;
         }
         frame.geometry.withCache(() => {
-            const signature = this._inputSignature(view);
-            if (signature === this._syncSignature &&
+            const input = this._inputSnapshot(view);
+            if (this._syncInput &&
+                snapshotEquals(input, this._syncInput) &&
                 frame.layoutPass.hasLayout) {
                 return;
             }
             this._syncState(view);
-            this._syncSignature = this._inputSignature(view);
+            this._syncInput = this._inputSnapshot(view);
         });
     }
 
     /**
      * Every input _syncState() and the layout it may run depend on. A steady
-     * frame keeps the same signature, so sync() skips the whole pass instead
+     * frame keeps the same snapshot, so sync() skips the whole pass instead
      * of re-reading window state, rebuilding styles or re-running a layout.
      */
-    _inputSignature(view) {
+    _inputSnapshot(view) {
         const frame = this._frame;
         const win = frame.win;
         const geometry = frame.geometry;
@@ -73,7 +74,7 @@ export class FrameSyncPass {
             (!win.is_fullscreen() || frame.fullscreen.enabled) &&
             !Main.overview.visible && onScreen;
         const focusWindow = win === global.display.focus_window;
-        return stateKey([
+        return [
             frame.layoutPass.inputSignature({rect: r, width, height, buffer,
                 decision}),
             frame.chromeOnly ? 1 : 0,
@@ -104,7 +105,7 @@ export class FrameSyncPass {
             frame.showTitle ? 1 : 0,
             frame.baseHeight,
             frame.appearance.settingsRadius,
-            frame.appearance.radii,
+            ...frame.appearance.radii,
             frame.decorationLayout,
             frame.mode?.id ?? '',
             decision.square ? 1 : 0,
@@ -112,7 +113,7 @@ export class FrameSyncPass {
             decision.titlebarOverlayActive ? 1 : 0,
             decision.titlebarHidden ? 1 : 0,
             decision.halfAnchor ?? '',
-        ]);
+        ];
     }
 
     _syncState(view) {

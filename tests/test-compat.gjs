@@ -38,7 +38,8 @@ import {
     stripRefreshPlan,
 } from '../extension/lib/chrome/contentInterior.js';
 import {parseAccelerator} from '../extension/lib/compat/keyboardPure.js';
-import {CORNER_STYLES} from '../extension/lib/core/cornerStyle.js';
+import {CORNER_STYLES, SQUIRCLE_RADIUS_SCALE, scaleCornerRadii}
+    from '../extension/lib/core/cornerStyle.js';
 import {DECORATION_SHADERS} from '../extension/lib/chrome/decorationShader.js';
 import {
     MAX_SHADOW_LAYERS,
@@ -84,6 +85,20 @@ function throws(fn, pattern, label) {
         throw new Error(`FAIL: ${label}: unexpected error ${e}`);
     }
     throw new Error(`FAIL: ${label}: expected an error`);
+}
+
+// Corner shape radius scaling keeps switching shapes visually comparable.
+{
+    checkArray(scaleCornerRadii([4, 6, 16, 20], 'round'),
+        [4, 6, 16, 20], 'round radii unchanged');
+    checkArray(scaleCornerRadii([4, 6, 16, 20], 'squircle'),
+        [4 * SQUIRCLE_RADIUS_SCALE, 6 * SQUIRCLE_RADIUS_SCALE,
+            16 * SQUIRCLE_RADIUS_SCALE, 20 * SQUIRCLE_RADIUS_SCALE],
+        'squircle radii scaled');
+    checkArray(scaleCornerRadii([15], 'squircle'),
+        [15 * SQUIRCLE_RADIUS_SCALE], 'single squircle radius');
+    checkArray(scaleCornerRadii([-4, 0, 8], 'squircle'),
+        [0, 0, 8 * SQUIRCLE_RADIUS_SCALE], 'negative radius clamps to zero');
 }
 
 // Version parsing uses numeric segments, not floating point.

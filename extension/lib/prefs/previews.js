@@ -9,6 +9,8 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk?version=4.0';
 
+import {scaleCornerRadii} from '../core/cornerStyle.js';
+
 // Fallback colours for pure callers and tests that render without a widget.
 // The live widgets derive their palette from the GTK style context instead.
 const PREVIEW_PALETTES = {
@@ -203,9 +205,7 @@ function squircleCorner(cr, ox, oy, sx, sy, radius, from, to) {
 }
 
 function squirclePath(cr, x, y, width, height, radii) {
-    const [tl, tr, br, bl] = Array.isArray(radii)
-        ? radii
-        : [radii, radii, radii, radii];
+    const [tl, tr, br, bl] = scaleCornerRadii(radii, 'squircle');
     const limit = Math.min(width, height) / 2;
     const a = Math.min(Math.max(tl, 0), limit);
     const b = Math.min(Math.max(tr, 0), limit);

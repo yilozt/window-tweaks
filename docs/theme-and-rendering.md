@@ -102,11 +102,13 @@ Tiled and edge-aligned windows use flat edges where appropriate.
 The corner-shape setting compiles two analytic template families from the same
 sources: round (circular arcs, the default) and squircle (an `n=4` superellipse
 in the same corner box, using two square roots for its boundary and a
-first-order implicit signed distance for antialiasing). The blurred shadow's
-corner correction integrates the same superellipse arc, so the shadow, outline
-and content mask follow one shape without a new pass. Templates are cached per
-Cogl context, corner shape and shadow layer count; switching shape invalidates
-only the pipeline and cached content strips, not the actor geometry.
+first-order implicit signed distance for antialiasing). Squircle radii are
+scaled by 1.5 before reaching the shaders so switching shapes stays visually
+comparable to round corners. The blurred shadow's corner correction integrates
+the same superellipse arc, so the shadow, outline and content mask follow one
+shape without a new pass. Templates are cached per Cogl context, corner shape
+and shadow layer count; switching shape invalidates only the pipeline and
+cached content strips, not the actor geometry.
 
 State and geometry updates compare fields directly instead of serializing
 temporary keys. The effect reuses one preallocated `Clutter.ActorBox` per ring
@@ -155,9 +157,11 @@ once the place settles, so scale animations do not churn buffers and a static
 window still sharpens its cached strips. The top corners stay square while a
 reserved titlebar sits above them; compact modes round all four corners. In
 squircle mode the reserved titlebar background is masked with the same corner
-shader, because St's CSS `border-radius` only draws circular corners; floating
-capsule pills and transparent overlay bars keep their own styling. Switching
-the shape drops strip buffers baked with the previous mask before repainting.
+shader, because St's CSS `border-radius` only draws circular corners; the mask
+uses the full decorated window rect so a radius taller than the titlebar is not
+clamped to half the strip height. Floating capsule pills and transparent
+overlay bars keep their own styling. Switching the shape drops strip buffers
+baked with the previous mask before repainting.
 
 Fullscreen, maximized and natively tiled windows drop the content effect and
 stay square. Maximized, natively tiled and fullscreen states use the theme's

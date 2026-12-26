@@ -334,6 +334,10 @@ export class FrameLayoutPass {
             actor: clipActor,
             width: clipWidth,
             height: clipHeight,
+            // The mask uses the full-window rect so a corner radius taller
+            // than the titlebar is not clamped to half the strip height.
+            windowWidth: width,
+            windowHeight: height + frame.height,
             radii: [topRadii[0], topRadii[1], 0, 0],
             texelScale: frame.clientActor.get_resource_scale() || 1,
             cornerStyle: frame.cornerStyle,

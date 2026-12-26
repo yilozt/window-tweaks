@@ -374,6 +374,7 @@ export class FrameView {
     }
 
     setTitlebarCornerClip({actor = null, width = 1, height = 1,
+        windowWidth = width, windowHeight = height,
         radii = [0, 0, 0, 0], texelScale = 1, cornerStyle = 'round'} = {}) {
         if (this._cornerClipActor &&
             (this._cornerClipActor !== actor || !actor)) {
@@ -401,8 +402,9 @@ export class FrameView {
         }
         const w = Math.max(1, Math.round(width));
         const h = Math.max(1, Math.round(height));
-        this._cornerClipEffect.updateWindow(w, h, 0, 0, w, h, radii,
-            texelScale);
+        this._cornerClipEffect.updateWindow(w, h, 0, 0,
+            Math.max(w, Math.round(windowWidth)),
+            Math.max(h, Math.round(windowHeight)), radii, texelScale);
     }
 
     _clearTitlebarCornerClip() {

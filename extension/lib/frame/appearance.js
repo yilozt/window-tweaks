@@ -7,7 +7,8 @@
 
 import St from 'gi://St';
 
-import {normalizeCornerStyle} from '../core/cornerStyle.js';
+import {normalizeCornerStyle, scaleCornerRadii}
+    from '../core/cornerStyle.js';
 import {debugLog} from '../infra/log.js';
 import {mergeChromeStyles} from '../style/userStyle.js';
 import {Stylist} from '../view/stylist.js';
@@ -50,8 +51,9 @@ export class FrameAppearance {
         this._radiusOverride = Boolean(radiusOverride);
         this._cornerStyle = normalizeCornerStyle(cornerStyle);
         this._radius = settingsRadius;
-        this._radii = [settingsRadius, settingsRadius,
-            settingsRadius, settingsRadius];
+        this._radii = scaleCornerRadii(
+            [settingsRadius, settingsRadius, settingsRadius, settingsRadius],
+            this._cornerStyle);
         this._userStyle = null;
         this._baseStyle = baseStyle ?? null;
         this._themeStyle = mergeChromeStyles(this._baseStyle, null);
@@ -263,10 +265,12 @@ export class FrameAppearance {
             ? this._settingsRadius
             : (themeRadius ?? this._settingsRadius);
         this._radius = Math.min(Math.max(radius, 0), 64);
-        const radii = this._radiusOverride || !theme?.radii
+        const rawRadii = this._radiusOverride || !theme?.radii
             ? [this._radius, this._radius, this._radius, this._radius]
             : theme.radii;
-        this._radii = radii.map(value => Math.min(Math.max(value, 0), 64));
+        this._radii = scaleCornerRadii(
+            rawRadii.map(value => Math.min(Math.max(value, 0), 64)),
+            this._cornerStyle);
 
         // libadwaita gives message dialogs a lighter shadow of their own.
         const systemShadow = this._isDialog

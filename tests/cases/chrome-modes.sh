@@ -144,6 +144,14 @@ check 'the corner shape reaches the content shader' \
 check 'the squircle titlebar drops its circular CSS radius' \
     "$(printf '%s' "$SHAPE_TITLE" | grep -qF 'border-radius: 0;' && echo 1 || echo 0)" \
     "titlebar=${SHAPE_TITLE:-none}"
+SHAPE_MASK=$(field "next(('ok' if e and len(e['radii']) == 4 and e['radii'][0] == 6 and e['radii'][1] == 9 and len(e['window']) == 2 and e['window'][1] > e['actor'][1] and e['window'][1] >= 2 * e['radii'][0] else 'no') for f in d.get('frames', []) if f.get('title') == 'probe-default' for e in [f.get('titlebar_corner_effect')])")
+check 'the squircle titlebar mask scales radii and keeps the full window height' \
+    "$([ "$SHAPE_MASK" = ok ] && echo 1 || echo 0)" \
+    "mask=${SHAPE_MASK:-$(field "next(str(f.get('titlebar_corner_effect')) for f in d.get('frames', []) if f.get('title') == 'probe-default')")}"
+SHAPE_EFFECT_RADII=$(field 'next("|".join(str(round(float(x))) for x in w.get("effect_window", {}).get("radii", [])) for w in d.get("windows", []) if w.get("title") == "probe-default")')
+check 'the squircle content mask uses the scaled radii' \
+    "$([ "$SHAPE_EFFECT_RADII" = '0|0|24|30' ] && echo 1 || echo 0)" \
+    "radii=${SHAPE_EFFECT_RADII:-none}"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks \
     corner-shape round
 sleep 0.7

@@ -1136,10 +1136,26 @@ export class TestHook {
                 style: top.get_style() ?? '',
                 titlebar_corner_effect: (() => {
                     const effect = state?.view?._cornerClipEffect ?? null;
-                    return effect ? {
+                    if (!effect)
+                        return null;
+                    const uniform = name => {
+                        const value = effect._uniforms?.get?.(name);
+                        return value ? [...value] : [];
+                    };
+                    const direct = effect._layout?.direct ?? null;
+                    return {
                         corner_style: effect._cornerStyle ?? 'round',
                         buffers: effect._buffers?.length ?? 0,
-                    } : null;
+                        radii: uniform('radii'),
+                        actor: uniform('actorSize'),
+                        window: uniform('windowSize'),
+                        strips: (effect._layout?.strips ?? []).map(s => [
+                            s.id, s.x1, s.y1, s.x2, s.y2,
+                        ]),
+                        direct: direct
+                            ? [direct.x1, direct.y1, direct.x2, direct.y2]
+                            : null,
+                    };
                 })(),
                 frame_effects: (state?.view?.actor?.get_effects?.() ?? [])
                     .map(effect => ({

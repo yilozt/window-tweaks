@@ -18,7 +18,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {isQuarterTiledRect} from '../../core/geometry.js';
 import {stateKey} from '../../core/stateKey.js';
-import {normalizeCornerStyle} from '../../core/cornerStyle.js';
+import {normalizeCornerStyle, scaleCornerRadii}
+    from '../../core/cornerStyle.js';
 import {readNativeWindowTag} from '../../compat/tags.js';
 import {isWindowMaximized} from '../../compat/window.js';
 import {CloneSourceGroup} from '../../chrome/cloneSource.js';
@@ -636,12 +637,14 @@ export class CsdRounder {
         if (actorWidth <= 1 || actorHeight <= 1)
             return;
         // The frame/buffer rectangles are logical; the shader's actor
-        // coordinates are logical too, so the theme radius is used as it is.
-        // The resource scale only antialiases the mask in framebuffer pixels.
-        const radii = this._cornerRadius !== null
+        // coordinates are logical too, so the theme radius is used unscaled
+        // except for the squircle visual-size compensation. The resource scale
+        // only antialiases the mask in framebuffer pixels.
+        const rawRadii = this._cornerRadius !== null
             ? [this._cornerRadius, this._cornerRadius, this._cornerRadius,
                 this._cornerRadius]
             : this._logicalRadii.map(value => Math.max(0, value));
+        const radii = scaleCornerRadii(rawRadii, this._cornerStyle);
         const offsetX = Math.round(frame.x - actor.x);
         const offsetY = Math.round(frame.y - actor.y);
         const texelScale = actor.get_resource_scale() || 1;

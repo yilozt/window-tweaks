@@ -90,6 +90,11 @@ class RoundedContentEffect extends Clutter.Effect {
         this._layoutPlace = null;
         this._layout = null;
         this._layoutError = false;
+        this._interiorCache = null;
+        this._outsideCache = null;
+        this._probeRects = [];
+        this._clipRect = Mtk.Rectangle.new(0, 0, 1, 1);
+        this._refreshIds = new Set();
         this._point = new Graphene.Vec4();
         this._color = new Cogl.Color();
         this._bypass = false;
@@ -251,10 +256,11 @@ class RoundedContentEffect extends Clutter.Effect {
 
         const framebuffer = paintContext.get_framebuffer();
         const place = this._placement(framebuffer);
-        if (this._paintInterior(node, paintContext, place))
+        const clip = redrawClip(paintContext, this.get_actor(),
+            {aligned: place.stageAligned});
+        if (this._paintInterior(node, place, clip))
             return;
-        if (this._paintTiled(node, paintContext, place, dirty,
-            framebuffer))
+        if (this._paintTiled(node, place, dirty, framebuffer, clip))
             return;
 
         // Degenerate geometry has no strip layout; still paint the client.
@@ -356,30 +362,91 @@ class RoundedContentEffect extends Clutter.Effect {
         };
     }
 
+    _interiorFor(place) {
+        const offsetX = this._offsetX;
+        const offsetY = this._offsetY;
+        const width = Math.max(1, this._width);
+        const height = Math.max(1, this._height);
+        const texelScale = place.texelScale;
+        const radii = this._radii;
+        const cache = this._interiorCache;
+        if (cache &&
+            cache.offsetX === offsetX && cache.offsetY === offsetY &&
+            cache.width === width && cache.height === height &&
+            cache.texelScale === texelScale &&
+            cache.radii[0] === radii?.[0] &&
+            cache.radii[1] === radii?.[1] &&
+            cache.radii[2] === radii?.[2] &&
+            cache.radii[3] === radii?.[3])
+            return cache;
+        const interior = contentInterior(offsetX, offsetY, width, height,
+            radii, texelScale);
+        const result = cache ?? {
+            radii: new Array(4),
+            box: new Clutter.ActorBox(),
+            interior: null,
+        };
+        result.offsetX = offsetX;
+        result.offsetY = offsetY;
+        result.width = width;
+        result.height = height;
+        result.texelScale = texelScale;
+        for (let i = 0; i < 4; i++)
+            result.radii[i] = radii?.[i];
+        result.interior = interior;
+        if (interior)
+            result.box.init(interior.x1, interior.y1,
+                interior.x2, interior.y2);
+        this._interiorCache = result;
+        return result;
+    }
+
+    _outsideRectsFor(clip, actor, interior) {
+        const cache = this._outsideCache ??
+            (this._outsideCache = {rects: null});
+        if (cache.rects && cache.interior === interior &&
+            cache.ox === clip.ox && cache.oy === clip.oy &&
+            cache.sx === clip.sx && cache.sy === clip.sy &&
+            cache.actorWidth === actor.width &&
+            cache.actorHeight === actor.height)
+            return cache.rects;
+        const rects = contentOutsideRects(clip.ox, clip.oy,
+            clip.sx, clip.sy, actor.width, actor.height, interior);
+        cache.interior = interior;
+        cache.ox = clip.ox;
+        cache.oy = clip.oy;
+        cache.sx = clip.sx;
+        cache.sy = clip.sy;
+        cache.actorWidth = actor.width;
+        cache.actorHeight = actor.height;
+        cache.rects = rects;
+        return rects;
+    }
+
     /**
      * Paint a redraw clip that lies wholly inside the mask's opaque interior
      * directly from the client actor. No rounded edge is touched, so this
      * stays exact at fractional scales and subpixel positions while skipping
      * the offscreen buffer and corner work for local damage.
      */
-    _paintInterior(node, paintContext, place) {
+    _paintInterior(node, place, clip) {
         const actor = this.get_actor();
-        const clip = redrawClip(paintContext, actor,
-            {aligned: place.stageAligned});
         if (!clip)
             return false;
-        const interior = contentInterior(this._offsetX, this._offsetY,
-            Math.max(1, this._width), Math.max(1, this._height),
-            this._radii, place.texelScale);
+        const info = this._interiorFor(place);
+        const interior = info.interior;
         if (!interior)
             return false;
         try {
-            const rects = contentOutsideRects(clip.ox, clip.oy,
-                clip.sx, clip.sy, actor.width, actor.height, interior);
+            const rects = this._outsideRectsFor(clip, actor, interior);
             if (rects.length === 0)
                 return false;
+            const rect = this._clipRect;
             for (const [x1, y1, x2, y2] of rects) {
-                const rect = Mtk.Rectangle.new(x1, y1, x2 - x1, y2 - y1);
+                rect.x = x1;
+                rect.y = y1;
+                rect.width = x2 - x1;
+                rect.height = y2 - y1;
                 if (clip.region.contains_rectangle(rect) !==
                     Mtk.RegionOverlap.OUT)
                     return false;
@@ -387,10 +454,8 @@ class RoundedContentEffect extends Clutter.Effect {
         } catch (_e) {
             return false;
         }
-        const innerBox = new Clutter.ActorBox();
-        innerBox.init(interior.x1, interior.y1, interior.x2, interior.y2);
         const clipNode = Clutter.ClipNode.new();
-        clipNode.add_rectangle(innerBox);
+        clipNode.add_rectangle(info.box);
         clipNode.add_child(Clutter.ActorNode.new(actor, -1));
         node.add_child(clipNode);
         return true;
@@ -401,17 +466,14 @@ class RoundedContentEffect extends Clutter.Effect {
      * cached rim strips around it. Only strips touched by the redraw clip are
      * re-rendered.
      */
-    _paintTiled(node, paintContext, place, dirty, framebuffer) {
+    _paintTiled(node, place, dirty, framebuffer, sharedClip) {
         if (!place || !(place.densityX > 0) || !(place.densityY > 0))
             return false;
         const actor = this.get_actor();
         const settled = this._settledPlace(place, framebuffer);
         this._rememberPlace(place);
         const targetLayout = this._tileLayout(place);
-        const clip = dirty
-            ? redrawClip(paintContext, actor,
-                {aligned: place.stageAligned})
-            : null;
+        const clip = dirty ? sharedClip : null;
         // High-damage updates (video, animations) render the client once into
         // one full-window buffer instead of re-entering it per strip.
         if (targetLayout && this._useFullWindow(actor, place, dirty, clip,
@@ -557,9 +619,11 @@ class RoundedContentEffect extends Clutter.Effect {
                 return false;
             const x = Math.floor(left);
             const y = Math.floor(top);
-            const rect = Mtk.Rectangle.new(x, y,
-                Math.max(1, Math.ceil(right) - x),
-                Math.max(1, Math.ceil(bottom) - y));
+            const rect = this._clipRect;
+            rect.x = x;
+            rect.y = y;
+            rect.width = Math.max(1, Math.ceil(right) - x);
+            rect.height = Math.max(1, Math.ceil(bottom) - y);
             return clip.region.contains_rectangle(rect) ===
                 Mtk.RegionOverlap.OUT;
         } catch (_e) {
@@ -607,7 +671,8 @@ class RoundedContentEffect extends Clutter.Effect {
             const x2 = x1 + clip.sx * this._width;
             const y2 = y1 + clip.sy * this._height;
             if (!(x2 > x1) || !(y2 > y1) ||
-                ![x1, y1, x2, y2].every(Number.isFinite))
+                !Number.isFinite(x1) || !Number.isFinite(y1) ||
+                !Number.isFinite(x2) || !Number.isFinite(y2))
                 return 0;
             const left = Math.floor(x1);
             const top = Math.floor(y1);
@@ -619,7 +684,7 @@ class RoundedContentEffect extends Clutter.Effect {
                 return 0;
             const region = clip.region;
             const overlap = rect => region.contains_rectangle(rect);
-            const whole = Mtk.Rectangle.new(left, top, width, height);
+            const whole = this._probeRect(0, left, top, width, height);
             if (overlap(whole) === Mtk.RegionOverlap.IN)
                 return 1;
             const cols = 4;
@@ -636,8 +701,8 @@ class RoundedContentEffect extends Clutter.Effect {
                     const cellHeight = cellBottom - cellTop;
                     if (!(cellWidth > 0) || !(cellHeight > 0))
                         continue;
-                    const rect = Mtk.Rectangle.new(cellLeft, cellTop,
-                        cellWidth, cellHeight);
+                    const rect = this._probeRect(1 + row * cols + col,
+                        cellLeft, cellTop, cellWidth, cellHeight);
                     if (overlap(rect) === Mtk.RegionOverlap.IN)
                         covered++;
                 }
@@ -646,6 +711,19 @@ class RoundedContentEffect extends Clutter.Effect {
         } catch (_e) {
             return 0;
         }
+    }
+
+    _probeRect(index, x, y, width, height) {
+        let rect = this._probeRects[index];
+        if (!rect) {
+            rect = Mtk.Rectangle.new(0, 0, 0, 0);
+            this._probeRects[index] = rect;
+        }
+        rect.x = x;
+        rect.y = y;
+        rect.width = width;
+        rect.height = height;
+        return rect;
     }
 
     _fullFor(place) {
@@ -763,7 +841,10 @@ class RoundedContentEffect extends Clutter.Effect {
     }
 
     _fillStrips(node, buffer, layout, refresh) {
-        const ids = new Set(refresh.ids);
+        const ids = this._refreshIds;
+        ids.clear();
+        for (const id of refresh.ids)
+            ids.add(id);
         const actor = this.get_actor();
         for (const strip of layout.strips) {
             if (!ids.has(strip.id))
@@ -806,6 +887,20 @@ class RoundedContentEffect extends Clutter.Effect {
                     framebuffer,
                     pipeline: buffer.pipeline.copy(),
                     size: [width, height],
+                    matrix: new Graphene.Matrix(),
+                    point: new Graphene.Point3D(),
+                    modelDensityX: NaN,
+                    modelDensityY: NaN,
+                    modelX: NaN,
+                    modelY: NaN,
+                    map: [0, 0, 0, 0],
+                    mapX: NaN,
+                    mapY: NaN,
+                    mapWidth: NaN,
+                    mapHeight: NaN,
+                    mapDensityX: NaN,
+                    mapDensityY: NaN,
+                    texelScale: [0],
                 };
                 buffer.strips.set(strip.id, state);
             } else {
@@ -815,19 +910,51 @@ class RoundedContentEffect extends Clutter.Effect {
             state.pipeline.set_layer_texture(0,
                 framebuffer.get_texture());
         }
-        const modelview = new Graphene.Matrix().init_scale(densityX, densityY, 1);
-        modelview.translate(new Graphene.Point3D({
-            x: -strip.x1 * densityX,
-            y: -strip.y1 * densityY,
-            z: 0,
-        }));
-        state.framebuffer.set_modelview_matrix(modelview);
+        const modelChanged = state.modelDensityX !== densityX ||
+            state.modelDensityY !== densityY ||
+            state.modelX !== strip.x1 ||
+            state.modelY !== strip.y1;
+        if (modelChanged) {
+            state.modelDensityX = densityX;
+            state.modelDensityY = densityY;
+            state.modelX = strip.x1;
+            state.modelY = strip.y1;
+            state.matrix.init_scale(densityX, densityY, 1);
+            state.point.x = -strip.x1 * densityX;
+            state.point.y = -strip.y1 * densityY;
+            state.point.z = 0;
+            state.matrix.translate(state.point);
+        }
+        if (modelChanged || allocate)
+            state.framebuffer.set_modelview_matrix(state.matrix);
         const [width, height] = state.size;
-        const map = [strip.x1, strip.y1, width / densityX, height / densityY];
-        this._uniforms.set('fboMap', map);
-        this._upload(state.pipeline, 'fboMap', map);
+        const mapChanged = state.mapX !== strip.x1 ||
+            state.mapY !== strip.y1 ||
+            state.mapWidth !== width ||
+            state.mapHeight !== height ||
+            state.mapDensityX !== densityX ||
+            state.mapDensityY !== densityY;
+        if (mapChanged) {
+            state.mapX = strip.x1;
+            state.mapY = strip.y1;
+            state.mapWidth = width;
+            state.mapHeight = height;
+            state.mapDensityX = densityX;
+            state.mapDensityY = densityY;
+            state.map[0] = strip.x1;
+            state.map[1] = strip.y1;
+            state.map[2] = width / densityX;
+            state.map[3] = height / densityY;
+        }
+        this._uniforms.set('fboMap', state.map);
+        if (mapChanged || allocate)
+            this._upload(state.pipeline, 'fboMap', state.map);
         const texelScale = (densityX + densityY) / 2;
-        this._upload(state.pipeline, 'texelScale', [texelScale]);
+        const texelChanged = state.texelScale[0] !== texelScale;
+        if (texelChanged)
+            state.texelScale[0] = texelScale;
+        if (texelChanged || allocate)
+            this._upload(state.pipeline, 'texelScale', state.texelScale);
         return state;
     }
 

@@ -207,6 +207,7 @@ class ChromeEffect extends Clutter.Effect {
         this._strips = [];
         this._boxes = [];
         this._lastOpacity = -1;
+        this._clipRect = Mtk.Rectangle.new(0, 0, 1, 1);
     }
 
     setShadowLayerCount(count) {
@@ -303,6 +304,17 @@ class ChromeEffect extends Clutter.Effect {
         this._snippet.setUniform(pipeline, name, values);
     }
 
+    _probeRect(left, top, right, bottom) {
+        const x = Math.floor(left);
+        const y = Math.floor(top);
+        const rect = this._clipRect;
+        rect.x = x;
+        rect.y = y;
+        rect.width = Math.max(1, Math.ceil(right) - x);
+        rect.height = Math.max(1, Math.ceil(bottom) - y);
+        return rect;
+    }
+
     _stripOutsideClip(box, clip) {
         try {
             const [x1, y1, x2, y2] = box;
@@ -310,16 +322,31 @@ class ChromeEffect extends Clutter.Effect {
             const top = clip.oy + clip.sy * y1;
             const right = clip.ox + clip.sx * x2;
             const bottom = clip.oy + clip.sy * y2;
-            if (![left, top, right, bottom].every(Number.isFinite) ||
+            if (!Number.isFinite(left) || !Number.isFinite(top) ||
+                !Number.isFinite(right) || !Number.isFinite(bottom) ||
                 right <= left || bottom <= top)
                 return false;
-            const x = Math.floor(left);
-            const y = Math.floor(top);
-            const rect = Mtk.Rectangle.new(x, y,
-                Math.max(1, Math.ceil(right) - x),
-                Math.max(1, Math.ceil(bottom) - y));
-            return clip.region.contains_rectangle(rect) ===
+            return clip.region.contains_rectangle(
+                this._probeRect(left, top, right, bottom)) ===
                 Mtk.RegionOverlap.OUT;
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _clipCoversActor(actor, clip) {
+        try {
+            const left = clip.ox;
+            const top = clip.oy;
+            const right = clip.ox + clip.sx * actor.width;
+            const bottom = clip.oy + clip.sy * actor.height;
+            if (!Number.isFinite(left) || !Number.isFinite(top) ||
+                !Number.isFinite(right) || !Number.isFinite(bottom) ||
+                right <= left || bottom <= top)
+                return false;
+            return clip.region.contains_rectangle(
+                this._probeRect(left, top, right, bottom)) ===
+                Mtk.RegionOverlap.IN;
         } catch (_e) {
             return false;
         }
@@ -348,10 +375,12 @@ class ChromeEffect extends Clutter.Effect {
         // Chrome actors are only translated, never rotated or scaled; clone
         // paints are declined by redrawClip itself.
         const clip = redrawClip(paintContext, actor);
+        const coversActor = clip && this._clipCoversActor(actor, clip);
         let pipelineNode = null;
         for (let i = 0; i < this._strips.length; i++) {
             const strip = this._strips[i];
-            if (clip && this._stripOutsideClip(strip.box, clip))
+            if (clip && !coversActor &&
+                this._stripOutsideClip(strip.box, clip))
                 continue;
             if (!pipelineNode) {
                 pipelineNode = Clutter.PipelineNode.new(this._pipeline);

@@ -8,6 +8,8 @@
 #     caller environment snapshot and the EXIT/INT/TERM/HUP cleanup trap.
 #   * fixture_use_name NAME [SUFFIX] selects NAME/STATE/LOG/PROBE_LOG. SUFFIX
 #     appends to the state path for secondary shells (+ "-noext", "-late", ...).
+#   * fixture_build_x11_probe builds target/probe/x11-probe through
+#     tests/build-x11-probe.sh (or validates SSD_FRAME_TEST_X11_PROBE).
 #   * fixture_start_shell ... starts one private shell through
 #     run-test-shell.sh with only the requested features. Started shell names
 #     are registered and stopped by fixture_cleanup.
@@ -17,7 +19,7 @@
 #
 # Globals:
 #   BASE_ENV/NAME/SIZE/STATE/LOG/PROBE_LOG/ADW_CSS/EXT_UUID/HOOK/HOOK_PATH
-#   PROBE/CLIENT/RUN_SHELL/PROXY_OVERRIDE and the version constants below.
+#   PROBE/CLIENT/X11_PROBE/RUN_SHELL/PROXY_OVERRIDE and the version constants.
 
 fixture_detect_shell() {
     SHELL_VERSION=$(gnome-shell --version 2>/dev/null | awk '{print $NF}')
@@ -122,6 +124,7 @@ fixture_init() {
     PROXY_OVERRIDE=${SSD_DECORATION_BIN:-}
     PROBE=${PROXY_OVERRIDE:-$ROOT/target/debug/ssd-decoration-proxy}
     CLIENT=${SSD_FRAME_TEST_CLIENT:-$ROOT/tests/clients/test-client.gjs}
+    X11_PROBE=${SSD_FRAME_TEST_X11_PROBE:-$ROOT/target/probe/x11-probe}
     EXT_UUID=window-tweaks@yilozt
     HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
     HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
@@ -154,6 +157,16 @@ fixture_build_client() {
 fixture_build() {
     fixture_build_proxy
     fixture_build_client
+}
+
+fixture_build_x11_probe() {
+    if [ -n "${SSD_FRAME_TEST_X11_PROBE:-}" ]; then
+        [ -x "$X11_PROBE" ] ||
+            die "SSD_FRAME_TEST_X11_PROBE is not executable: $X11_PROBE"
+    else
+        "$ROOT/tests/build-x11-probe.sh" >/dev/null ||
+            die "could not build the X11 probe"
+    fi
 }
 
 # fixture_write_theme

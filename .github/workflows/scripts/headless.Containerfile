@@ -65,6 +65,7 @@ RUN find /etc/apt -maxdepth 2 -type f \
         pkg-config \
         libwayland-dev \
         libwayland-bin \
+        libx11-dev \
         libxkbcommon-dev \
         python3 \
         git \

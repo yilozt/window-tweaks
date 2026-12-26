@@ -30,6 +30,8 @@
  *   --modal                    set _NET_WM_STATE_MODAL before mapping
  *   --transient-for XID        set WM_TRANSIENT_FOR to XID before mapping
  *   --withdrawn                create the window and properties without mapping
+ *   --retitle TITLE            SIGURG runtime title replacement
+ *   --reclass CLASS            SIGURG runtime WM_CLASS class replacement
  *
  * Signals:
  *   SIGUSR1  toggle _MOTIF_WM_HINTS decorated/undecorated and log the state
@@ -38,6 +40,7 @@
  *   SIGWINCH delete _NET_WM_WINDOW_TAG (for backup recovery tests)
  *   SIGHUP   unmap/withdraw the window and log x11-probe withdrawn
  *   SIGALRM  map/remap the window and log x11-probe remapped
+ *   SIGURG   apply --retitle/--reclass title and WM_CLASS changes
  *   SIGTERM / SIGINT  exit cleanly
  *
  * Stdout events:
@@ -47,6 +50,7 @@
  *   x11-probe tag-deleted
  *   x11-probe withdrawn
  *   x11-probe remapped
+ *   x11-probe renamed title=... class=...
  *   x11-probe closing          (after WM_DELETE_WINDOW)
  *
  * Build with tests/build-x11-probe.sh.
@@ -99,6 +103,11 @@ typedef struct {
     Atom wm_delete_window;
     Atom net_wm_state;
     Atom net_wm_state_skip_taskbar;
+    Atom net_wm_name;
+    Atom utf8_string;
+    const char *instance;
+    const char *retitle;
+    const char *reclass;
     int decorated;
     int mapped;
 } Probe;
@@ -111,7 +120,8 @@ static void usage(FILE *stream) {
         "                  [--motif-raw W0,...,W4] [--backup-raw W0,...,Wn]\n"
         "                  [--tag VALUE] [--frame-extents L,R,T,B]\n"
         "                  [--skip-taskbar] [--override-redirect] [--dialog]\n"
-        "                  [--modal] [--transient-for XID] [--withdrawn]\n");
+        "                  [--modal] [--transient-for XID] [--withdrawn]\n"
+        "                  [--retitle TITLE] [--reclass CLASS]\n");
 }
 
 static int parse_size(const char *text, int *width, int *height) {
@@ -385,6 +395,27 @@ static void handle_signals(Probe *probe, int *running) {
                 probe->mapped = 1;
                 printf("x11-probe remapped\n");
                 fflush(stdout);
+            } else if (signals[i] == SIGURG) {
+                if (probe->retitle) {
+                    XStoreName(probe->dpy, probe->win, probe->retitle);
+                    XChangeProperty(probe->dpy, probe->win, probe->net_wm_name,
+                        probe->utf8_string, 8, PropModeReplace,
+                        (const unsigned char *)probe->retitle,
+                        (int)strlen(probe->retitle));
+                }
+                if (probe->reclass) {
+                    XClassHint hint = {
+                        .res_name = (char *)(probe->instance ?
+                            probe->instance : "x11-probe"),
+                        .res_class = (char *)probe->reclass,
+                    };
+                    XSetClassHint(probe->dpy, probe->win, &hint);
+                }
+                XSync(probe->dpy, False);
+                printf("x11-probe renamed title=%s class=%s\n",
+                    probe->retitle ? probe->retitle : "(unchanged)",
+                    probe->reclass ? probe->reclass : "(unchanged)");
+                fflush(stdout);
             } else if (signals[i] == SIGTERM || signals[i] == SIGINT) {
                 *running = 0;
             }
@@ -410,6 +441,7 @@ static int setup_signals(void) {
         sigaction(SIGWINCH, &action, NULL) != 0 ||
         sigaction(SIGHUP, &action, NULL) != 0 ||
         sigaction(SIGALRM, &action, NULL) != 0 ||
+        sigaction(SIGURG, &action, NULL) != 0 ||
         sigaction(SIGTERM, &action, NULL) != 0 ||
         sigaction(SIGINT, &action, NULL) != 0)
         return -1;
@@ -444,6 +476,8 @@ int main(int argc, char **argv) {
     int backup_count = 0;
     int has_backup_raw = 0;
     const char *tag_value = NULL;
+    const char *retitle = NULL;
+    const char *reclass = NULL;
 
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -476,7 +510,9 @@ int main(int argc, char **argv) {
             strcmp(arg, "--transient-for") == 0 ||
             strcmp(arg, "--motif-raw") == 0 ||
             strcmp(arg, "--backup-raw") == 0 ||
-            strcmp(arg, "--tag") == 0) {
+            strcmp(arg, "--tag") == 0 ||
+            strcmp(arg, "--retitle") == 0 ||
+            strcmp(arg, "--reclass") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "x11-probe: %s needs a value\n", arg);
                 usage(stderr);
@@ -540,6 +576,18 @@ int main(int argc, char **argv) {
                     return 2;
                 }
                 tag_value = value;
+            } else if (strcmp(arg, "--retitle") == 0) {
+                if (!*value) {
+                    fprintf(stderr, "x11-probe: --retitle needs a value\n");
+                    return 2;
+                }
+                retitle = value;
+            } else if (strcmp(arg, "--reclass") == 0) {
+                if (!*value) {
+                    fprintf(stderr, "x11-probe: --reclass needs a value\n");
+                    return 2;
+                }
+                reclass = value;
             } else if (parse_extents(value, frame_extents) != 0) {
                 fprintf(stderr, "x11-probe: invalid --frame-extents '%s'\n",
                     value);
@@ -696,6 +744,11 @@ int main(int argc, char **argv) {
         .wm_delete_window = wm_delete_window,
         .net_wm_state = net_wm_state,
         .net_wm_state_skip_taskbar = net_wm_state_skip_taskbar,
+        .net_wm_name = net_wm_name,
+        .utf8_string = utf8_string,
+        .instance = instance,
+        .retitle = retitle,
+        .reclass = reclass,
         .decorated = decorated,
         .mapped = !withdrawn,
     };

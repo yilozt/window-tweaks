@@ -781,8 +781,6 @@ check 'x11-decorations=false does not watch or frame a transient X11 dialog' \
         [ "$SET_DIALOG_MOTIF" = absent ] && [ "$SET_DIALOG_TAG" = absent ] &&
         [ "$SET_DIALOG_BACKUP" = absent ] && echo 1 || echo 0)" \
     "frames=${SET_DIALOG_FRAMES:-none} watched=${SET_DIALOG_WATCHED:-none} motif=${SET_DIALOG_MOTIF:-none} tag=${SET_DIALOG_TAG:-none} backup=${SET_DIALOG_BACKUP:-none}"
-stop_spawned "$SET_DIALOG_PID"
-wait_until 3 'the setting-off dialog exits' pids_gone "$SET_DIALOG_PID" || true
 
 SET_ON_LOG=$STATE/x11-setting-on.log
 if "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks \
@@ -811,6 +809,33 @@ wait_acquired "$SET_DISABLED_LOG" "$SET_DISABLED_PID" x11-setting-disabled SET_O
 wait_field SET_ON_PREV_FRAMES 10 \
     'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-setting-disabled")' \
     1 || true
+wait_field SET_ON_DIALOG_FRAMES 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-setting-dialog")' \
+    1 || true
+wait_field SET_ON_DIALOG_DECORATED 10 \
+    'next((f.get("window_decorated") for f in d.get("frames", []) if f.get("title") == "x11-setting-dialog"), None)' \
+    False || true
+wait_field SET_ON_DIALOG_SKIP 10 \
+    'next((f.get("window_skip_taskbar") for f in d.get("frames", []) if f.get("title") == "x11-setting-dialog"), None)' \
+    True || true
+wait_field SET_ON_DIALOG_WATCHED 10 \
+    '"x11-setting-dialog" in d.get("watched_titles", [])' True || true
+wait_until 10 'the helper tags the dialog that opened while the setting was off' \
+    probe_state_value_is "$SET_DIALOG_LOG" "$SET_DIALOG_PID" tag ssd-frame:ssd || true
+probe_read_state "$SET_DIALOG_LOG" "$SET_DIALOG_PID"
+SET_ON_DIALOG_TAG=$P_TAG
+SET_ON_DIALOG_BACKUP=$P_BACKUP
+SET_ON_DIALOG_MOTIF=$P_MOTIF
+check 'x11-decorations=true picks up the dialog that opened while the setting was off' \
+    "$([ -n "$SET_NEW_HELPER" ] && [ "$SET_NEW_HELPER" != "$SET_HELPER" ] &&
+        [ "$SET_ON_DIALOG_TAG" = ssd-frame:ssd ] &&
+        [ -n "$SET_ON_DIALOG_BACKUP" ] && [ "$SET_ON_DIALOG_BACKUP" != absent ] &&
+        [ "$SET_ON_DIALOG_MOTIF" = "$FORCED_MOTIF_STATE" ] &&
+        [ "$SET_ON_DIALOG_FRAMES" = 1 ] &&
+        [ "$SET_ON_DIALOG_DECORATED" = False ] &&
+        [ "$SET_ON_DIALOG_SKIP" = True ] &&
+        [ "$SET_ON_DIALOG_WATCHED" = True ] && echo 1 || echo 0)" \
+    "helper=${SET_NEW_HELPER:-none} old=${SET_HELPER:-none} frames=${SET_ON_DIALOG_FRAMES:-none} decorated=${SET_ON_DIALOG_DECORATED:-none} skip=${SET_ON_DIALOG_SKIP:-none} watched=${SET_ON_DIALOG_WATCHED:-none} motif=${SET_ON_DIALOG_MOTIF:-none} tag=${SET_ON_DIALOG_TAG:-none} backup=${SET_ON_DIALOG_BACKUP:-none}"
 probe_read_state "$ABSENT_LOG" "$ABSENT_PID"
 SET_ON_TAG_PROP=$P_TAG
 probe_read_state "$SSD_LOG" "$X11_SSD_PID"
@@ -889,12 +914,74 @@ check 're-enabling restarts the helper and re-acquires the X11 windows' \
     "helper=${RE_HELPER:-none} old=${LIVE_HELPER:-none} absent=${RE_TAG:-none}/${RE_TAG_PROP:-none}/${RE_DECORATED:-none}/${RE_FRAMES:-none} main=${RE_MAIN_TAG:-none}/${RE_MAIN_TAG_PROP:-none}/${RE_MAIN_FRAMES:-none}"
 
 echo "== SIGTERM restarts the helper and re-acquires =="
+SHUTDOWN_LOG=$STATE/x11-shutdown.log
+spawn_group "$X11_PROBE" --title x11-shutdown-probe \
+    --class org.example.X11Probe --instance x11-probe-shutdown \
+    --geometry 360x220+200+420 --motif-decorated >"$SHUTDOWN_LOG" 2>&1
+SHUTDOWN_PID=$SPAWNED_PID
+wait_log_contains "$SHUTDOWN_LOG" '^x11-probe ready xid=' 5 || true
+wait_field SHUTDOWN_WINDOWS 10 \
+    'sum(1 for w in d["windows"] if w["title"] == "x11-shutdown-probe")' 1 || true
+SHUTDOWN_TAG=
+wait_acquired "$SHUTDOWN_LOG" "$SHUTDOWN_PID" x11-shutdown-probe SHUTDOWN_TAG 10
+wait_field SHUTDOWN_FRAMES 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-shutdown-probe")' \
+    1 || true
+wait_field SHUTDOWN_DECORATED 10 \
+    'next((w.get("decorated") for w in d["windows"] if w["title"] == "x11-shutdown-probe"), None)' \
+    False || true
+probe_read_state "$SHUTDOWN_LOG" "$SHUTDOWN_PID"
+SHUTDOWN_BACKUP=$P_BACKUP
+check 'the shutdown probe is taken over before its hint change' \
+    "$([ "$SHUTDOWN_BACKUP" = "$ORIG_BACKUP_STATE" ] &&
+        hook_tag_allows "$SHUTDOWN_TAG" ssd-frame:ssd &&
+        [ "$SHUTDOWN_FRAMES" = 1 ] && [ "$SHUTDOWN_DECORATED" = False ] &&
+        echo 1 || echo 0)" \
+    "backup=${SHUTDOWN_BACKUP:-none} tag=${SHUTDOWN_TAG:-none} frames=${SHUTDOWN_FRAMES:-none} decorated=${SHUTDOWN_DECORATED:-none}"
+
 TERM_HELPER=$(x11_helper_pid)
 check 'the X11 helper is live before SIGTERM' \
     "$([ -n "$TERM_HELPER" ] && echo 1 || echo 0)" \
     "helper=${TERM_HELPER:-none}"
+# Freeze the helper before changing the client hints, then queue SIGTERM and
+# resume it: the signal handler exits into shutdown before the queued X11
+# property event is reconciled, so shutdown itself must preserve client hints.
+kill -STOP "$TERM_HELPER"
+wait_until 5 'the helper stops before the SIGTERM shutdown test' \
+    pid_state_is "$TERM_HELPER" T || true
+SHUTDOWN_LOG_MARK=$(wc -l < "$SHUTDOWN_LOG")
+kill -USR1 "$SHUTDOWN_PID"
+wait_log_since "$SHUTDOWN_LOG" "$SHUTDOWN_LOG_MARK" \
+    '^x11-probe hints=undecorated decorations=0$' 3 || true
+check 'the shutdown client changes its hints while the helper is stopped' \
+    "$(tail -n +$((SHUTDOWN_LOG_MARK + 1)) "$SHUTDOWN_LOG" |
+        grep -q '^x11-probe hints=undecorated decorations=0$' &&
+        echo 1 || echo 0)"
+probe_read_state "$SHUTDOWN_LOG" "$SHUTDOWN_PID"
+SHUTDOWN_STALE_MOTIF=$P_MOTIF
+SHUTDOWN_STALE_TAG=$P_TAG
+SHUTDOWN_STALE_BACKUP=$P_BACKUP
+check 'the queued client hint change keeps the stale helper backup until SIGTERM' \
+    "$([ "$SHUTDOWN_STALE_MOTIF" = "$UNDECORATED_MOTIF_STATE" ] &&
+        [ "$SHUTDOWN_STALE_TAG" = ssd-frame:ssd ] &&
+        [ -n "$SHUTDOWN_STALE_BACKUP" ] && [ "$SHUTDOWN_STALE_BACKUP" != absent ] &&
+        echo 1 || echo 0)" \
+    "motif=${SHUTDOWN_STALE_MOTIF:-none} tag=${SHUTDOWN_STALE_TAG:-none} backup=${SHUTDOWN_STALE_BACKUP:-none}"
+
 kill -TERM "$TERM_HELPER"
+kill -CONT "$TERM_HELPER"
 wait_until 5 'the SIGTERM helper exits' _helper_old_gone "$TERM_HELPER" || true
+
+RESTART_DIALOG_LOG=$STATE/x11-restart-dialog.log
+spawn_group "$X11_PROBE" --title x11-restart-dialog \
+    --class org.example.X11Probe --instance x11-probe-restart-dialog \
+    --geometry 300x180+900+420 --decorated --dialog --modal \
+    --transient-for "$SSD_XID" >"$RESTART_DIALOG_LOG" 2>&1
+RESTART_DIALOG_PID=$SPAWNED_PID
+wait_log_contains "$RESTART_DIALOG_LOG" '^x11-probe ready xid=' 5 || true
+check 'the transient dialog maps while the helper restarts' \
+    "$(grep -q '^x11-probe ready xid=' "$RESTART_DIALOG_LOG" && echo 1 || echo 0)"
+
 wait_until 10 'the supervisor restarts the helper after SIGTERM' \
     _helper_replaced "$TERM_HELPER" || true
 TERM_NEW_HELPER=$(x11_helper_pid)
@@ -914,6 +1001,118 @@ check 'SIGTERM restarts the helper with a new pid and re-acquires the X11 window
         [ "$TERM_DECORATED" = False ] && [ "$TERM_FRAMES" = 1 ] &&
         echo 1 || echo 0)" \
     "helper=${TERM_NEW_HELPER:-none} old=${TERM_HELPER:-none} tag=${TERM_TAG:-none} prop=${TERM_TAG_PROP:-none} decorated=${TERM_DECORATED:-none} frames=${TERM_FRAMES:-none}"
+
+wait_until 10 'SIGTERM shutdown preserves the client hints changed while stopped' \
+    probe_restored "$SHUTDOWN_LOG" "$SHUTDOWN_PID" "$UNDECORATED_MOTIF_STATE" || true
+probe_read_state "$SHUTDOWN_LOG" "$SHUTDOWN_PID"
+SHUTDOWN_AFTER_MOTIF=$P_MOTIF
+SHUTDOWN_AFTER_TAG=$P_TAG
+SHUTDOWN_AFTER_BACKUP=$P_BACKUP
+wait_field SHUTDOWN_AFTER_DECORATED 10 \
+    'next((w.get("decorated") for w in d["windows"] if w["title"] == "x11-shutdown-probe"), None)' \
+    False || true
+wait_field SHUTDOWN_AFTER_FRAMES 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-shutdown-probe")' \
+    0 || true
+SHUTDOWN_HOOK_TAG=$(field 'next((w.get("tag", "") for w in d["windows"] if w["title"] == "x11-shutdown-probe"), "")')
+check 'graceful SIGTERM shutdown preserves client hints instead of the old backup' \
+    "$([ "$SHUTDOWN_AFTER_MOTIF" = "$UNDECORATED_MOTIF_STATE" ] &&
+        [ "$SHUTDOWN_AFTER_TAG" = absent ] && [ "$SHUTDOWN_AFTER_BACKUP" = absent ] &&
+        [ "$SHUTDOWN_AFTER_DECORATED" = False ] &&
+        [ "$SHUTDOWN_AFTER_FRAMES" = 0 ] && [ -z "$SHUTDOWN_HOOK_TAG" ] &&
+        echo 1 || echo 0)" \
+    "motif=${SHUTDOWN_AFTER_MOTIF:-none} tag=${SHUTDOWN_AFTER_TAG:-none} backup=${SHUTDOWN_AFTER_BACKUP:-none} decorated=${SHUTDOWN_AFTER_DECORATED:-none} frames=${SHUTDOWN_AFTER_FRAMES:-none} hook_tag=${SHUTDOWN_HOOK_TAG:-none}"
+
+wait_until 10 'the restarted helper tags the dialog that mapped while it was down' \
+    probe_state_value_is "$RESTART_DIALOG_LOG" "$RESTART_DIALOG_PID" tag ssd-frame:ssd || true
+wait_field TERM_DIALOG_FRAMES 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-restart-dialog")' \
+    1 || true
+wait_field TERM_DIALOG_DECORATED 10 \
+    'next((f.get("window_decorated") for f in d.get("frames", []) if f.get("title") == "x11-restart-dialog"), None)' \
+    False || true
+wait_field TERM_DIALOG_SKIP 10 \
+    'next((f.get("window_skip_taskbar") for f in d.get("frames", []) if f.get("title") == "x11-restart-dialog"), None)' \
+    True || true
+wait_field TERM_DIALOG_WATCHED 10 \
+    '"x11-restart-dialog" in d.get("watched_titles", [])' True || true
+probe_read_state "$RESTART_DIALOG_LOG" "$RESTART_DIALOG_PID"
+RESTART_DIALOG_TAG=$P_TAG
+RESTART_DIALOG_BACKUP=$P_BACKUP
+RESTART_DIALOG_MOTIF=$P_MOTIF
+check 'a transient dialog created while the helper restarts is watched and framed' \
+    "$([ -n "$TERM_NEW_HELPER" ] && [ "$TERM_NEW_HELPER" != "$TERM_HELPER" ] &&
+        [ "$RESTART_DIALOG_TAG" = ssd-frame:ssd ] &&
+        [ -n "$RESTART_DIALOG_BACKUP" ] && [ "$RESTART_DIALOG_BACKUP" != absent ] &&
+        [ "$RESTART_DIALOG_MOTIF" = "$FORCED_MOTIF_STATE" ] &&
+        [ "$TERM_DIALOG_FRAMES" = 1 ] && [ "$TERM_DIALOG_DECORATED" = False ] &&
+        [ "$TERM_DIALOG_SKIP" = True ] && [ "$TERM_DIALOG_WATCHED" = True ] &&
+        echo 1 || echo 0)" \
+    "helper=${TERM_NEW_HELPER:-none} old=${TERM_HELPER:-none} tag=${RESTART_DIALOG_TAG:-none} backup=${RESTART_DIALOG_BACKUP:-none} motif=${RESTART_DIALOG_MOTIF:-none} frames=${TERM_DIALOG_FRAMES:-none} decorated=${TERM_DIALOG_DECORATED:-none} skip=${TERM_DIALOG_SKIP:-none} watched=${TERM_DIALOG_WATCHED:-none}"
+
+echo "== runtime title and WM_CLASS refresh =="
+RENAME_LOG=$STATE/x11-rename.log
+spawn_group "$X11_PROBE" --title x11-rename-probe \
+    --class org.example.X11Probe --instance x11-probe-rename \
+    --geometry 320x200+40+560 --motif-decorated \
+    --retitle x11-renamed-probe --reclass org.example.X11RenamedProbe \
+    >"$RENAME_LOG" 2>&1
+RENAME_PID=$SPAWNED_PID
+wait_log_contains "$RENAME_LOG" '^x11-probe ready xid=' 5 || true
+wait_field RENAME_WINDOWS 10 \
+    'sum(1 for w in d["windows"] if w["title"] == "x11-rename-probe")' 1 || true
+RENAME_TAG_OLD=
+wait_acquired "$RENAME_LOG" "$RENAME_PID" x11-rename-probe RENAME_TAG_OLD 10
+wait_field RENAME_FRAMES_OLD 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-rename-probe")' \
+    1 || true
+probe_read_state "$RENAME_LOG" "$RENAME_PID"
+RENAME_BACKUP=$P_BACKUP
+check 'the rename probe is taken over before its runtime title and class change' \
+    "$([ "$RENAME_BACKUP" = "$ORIG_BACKUP_STATE" ] &&
+        hook_tag_allows "$RENAME_TAG_OLD" ssd-frame:ssd &&
+        [ "$RENAME_FRAMES_OLD" = 1 ] && echo 1 || echo 0)" \
+    "backup=${RENAME_BACKUP:-none} tag=${RENAME_TAG_OLD:-none} frames=${RENAME_FRAMES_OLD:-none}"
+
+RENAME_LOG_MARK=$(wc -l < "$RENAME_LOG")
+kill -URG "$RENAME_PID"
+wait_log_since "$RENAME_LOG" "$RENAME_LOG_MARK" \
+    '^x11-probe renamed title=x11-renamed-probe class=org.example.X11RenamedProbe$' 3 || true
+check 'the X11 client renames its title and WM_CLASS at runtime' \
+    "$(tail -n +$((RENAME_LOG_MARK + 1)) "$RENAME_LOG" |
+        grep -q '^x11-probe renamed title=x11-renamed-probe class=org.example.X11RenamedProbe$' &&
+        echo 1 || echo 0)"
+wait_field RENAME_WINDOWS_NEW 10 \
+    'sum(1 for w in d["windows"] if w["title"] == "x11-renamed-probe")' 1 || true
+wait_field RENAME_WINDOWS_OLD 10 \
+    'sum(1 for w in d["windows"] if w["title"] == "x11-rename-probe")' 0 || true
+wait_until 10 'the helper tag property stays ssd after the rename' \
+    probe_state_value_is "$RENAME_LOG" "$RENAME_PID" tag ssd-frame:ssd || true
+RENAME_TAG=
+wait_for_hook_tag RENAME_TAG 10 x11-renamed-probe ssd-frame:ssd || true
+wait_field RENAME_FRAMES_NEW 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-renamed-probe")' \
+    1 || true
+wait_field RENAME_FRAMES_OLD_AFTER 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-rename-probe")' \
+    0 || true
+wait_field RENAME_DECORATED 10 \
+    'next((w.get("decorated") for w in d["windows"] if w["title"] == "x11-renamed-probe"), None)' \
+    False || true
+probe_read_state "$RENAME_LOG" "$RENAME_PID"
+RENAME_TAG_PROP=$P_TAG
+RENAME_BACKUP_AFTER=$P_BACKUP
+RENAME_MOTIF_AFTER=$P_MOTIF
+check 'the renamed window stays tagged and framed under its refreshed app id and title' \
+    "$([ "$RENAME_TAG_PROP" = ssd-frame:ssd ] &&
+        hook_tag_allows "$RENAME_TAG" ssd-frame:ssd &&
+        [ "$RENAME_WINDOWS_NEW" = 1 ] && [ "$RENAME_WINDOWS_OLD" = 0 ] &&
+        [ "$RENAME_FRAMES_NEW" = 1 ] && [ "$RENAME_FRAMES_OLD_AFTER" = 0 ] &&
+        [ "$RENAME_DECORATED" = False ] &&
+        [ "$RENAME_BACKUP_AFTER" = "$ORIG_BACKUP_STATE" ] &&
+        [ "$RENAME_MOTIF_AFTER" = "$ORIG_FORCED_MOTIF_STATE" ] &&
+        echo 1 || echo 0)" \
+    "windows=${RENAME_WINDOWS_OLD:-none}/${RENAME_WINDOWS_NEW:-none} frames=${RENAME_FRAMES_OLD_AFTER:-none}/${RENAME_FRAMES_NEW:-none} decorated=${RENAME_DECORATED:-none} motif=${RENAME_MOTIF_AFTER:-none} tag=${RENAME_TAG_PROP:-none} hook_tag=${RENAME_TAG:-none} backup=${RENAME_BACKUP_AFTER:-none}"
 
 echo "== crash recovery with explicit original motif hints =="
 ORIG_LOG=$STATE/x11-orig.log
@@ -1052,7 +1251,7 @@ wait_field DEAD_DECORATED 10 \
     'sum(1 for w in d["windows"] if w["title"] in ("x11-ssd-probe", "x11-absent-probe", "x11-orig-probe", "x11-setting-disabled") and w.get("decorated") == True)' \
     4 || true
 wait_field DEAD_FRAMES 10 \
-    'sum(1 for f in d.get("frames", []) if f.get("title") in ("x11-ssd-probe", "x11-absent-probe", "x11-orig-probe", "x11-dialog-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small"))' \
+    'sum(1 for f in d.get("frames", []) if f.get("title") in ("x11-ssd-probe", "x11-absent-probe", "x11-orig-probe", "x11-dialog-probe", "x11-setting-dialog", "x11-restart-dialog", "x11-renamed-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small"))' \
     0 || true
 check 'the dead-helper disable restores Mutter frames and removes Shell frames' \
     "$([ "$DEAD_DECORATED" = 4 ] && [ "$DEAD_FRAMES" = 0 ] && echo 1 || echo 0)" \
@@ -1089,15 +1288,24 @@ spawn_group "$X11_PROBE" --title x11-withdraw-probe \
     --class org.example.X11Probe --instance x11-probe-withdraw \
     --geometry 340x220+760+360 --motif-decorated >"$WITHDRAW_LOG" 2>&1
 WITHDRAW_PID=$SPAWNED_PID
+GRACE_LOG=$STATE/x11-grace.log
+spawn_group "$X11_PROBE" --title x11-grace-probe \
+    --class org.example.X11Probe --instance x11-probe-grace \
+    --geometry 340x220+420+420 --motif-decorated >"$GRACE_LOG" 2>&1
+GRACE_PID=$SPAWNED_PID
 wait_log_contains "$FLICKER_LOG" '^x11-probe ready xid=' 5 || true
 wait_log_contains "$WITHDRAW_LOG" '^x11-probe ready xid=' 5 || true
+wait_log_contains "$GRACE_LOG" '^x11-probe ready xid=' 5 || true
 check 'the hung-helper probes map their windows' \
     "$(grep -q '^x11-probe ready xid=' "$FLICKER_LOG" &&
-        grep -q '^x11-probe ready xid=' "$WITHDRAW_LOG" && echo 1 || echo 0)"
+        grep -q '^x11-probe ready xid=' "$WITHDRAW_LOG" &&
+        grep -q '^x11-probe ready xid=' "$GRACE_LOG" && echo 1 || echo 0)"
 wait_field FLICKER_WINDOWS 10 \
     'sum(1 for w in d["windows"] if w["title"] == "x11-flicker-probe")' 1 || true
 wait_field WITHDRAW_WINDOWS 10 \
     'sum(1 for w in d["windows"] if w["title"] == "x11-withdraw-probe")' 1 || true
+wait_field GRACE_WINDOWS 10 \
+    'sum(1 for w in d["windows"] if w["title"] == "x11-grace-probe")' 1 || true
 FLICKER_TAG=
 wait_acquired "$FLICKER_LOG" "$FLICKER_PID" x11-flicker-probe FLICKER_TAG 10
 wait_field FLICKER_DECORATED 10 \
@@ -1111,16 +1319,29 @@ wait_acquired "$WITHDRAW_LOG" "$WITHDRAW_PID" x11-withdraw-probe WITHDRAW_TAG 10
 wait_field WITHDRAW_FRAMES 10 \
     'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-withdraw-probe")' \
     1 || true
+GRACE_TAG=
+wait_acquired "$GRACE_LOG" "$GRACE_PID" x11-grace-probe GRACE_TAG 10
+wait_field GRACE_FRAMES 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-grace-probe")' \
+    1 || true
+wait_field GRACE_DECORATED 10 \
+    'next((w.get("decorated") for w in d["windows"] if w["title"] == "x11-grace-probe"), None)' \
+    False || true
 probe_read_state "$FLICKER_LOG" "$FLICKER_PID"
 FLICKER_BACKUP=$P_BACKUP
 probe_read_state "$WITHDRAW_LOG" "$WITHDRAW_PID"
 WITHDRAW_BACKUP=$P_BACKUP
+probe_read_state "$GRACE_LOG" "$GRACE_PID"
+GRACE_BACKUP=$P_BACKUP
 check 'the helper acquires the probes used for the hung-helper restore checks' \
     "$([ -n "$FLICKER_BACKUP" ] && [ "$FLICKER_BACKUP" != absent ] &&
         hook_tag_allows "$FLICKER_TAG" ssd-frame:ssd &&
         [ -n "$WITHDRAW_BACKUP" ] && [ "$WITHDRAW_BACKUP" != absent ] &&
-        hook_tag_allows "$WITHDRAW_TAG" ssd-frame:ssd && echo 1 || echo 0)" \
-    "flicker_tag=${FLICKER_TAG:-none} flicker_backup=${FLICKER_BACKUP:-none} withdraw_tag=${WITHDRAW_TAG:-none} withdraw_backup=${WITHDRAW_BACKUP:-none}"
+        hook_tag_allows "$WITHDRAW_TAG" ssd-frame:ssd &&
+        [ -n "$GRACE_BACKUP" ] && [ "$GRACE_BACKUP" != absent ] &&
+        [ "$GRACE_BACKUP" = "$ORIG_BACKUP_STATE" ] &&
+        hook_tag_allows "$GRACE_TAG" ssd-frame:ssd && echo 1 || echo 0)" \
+    "flicker_tag=${FLICKER_TAG:-none} flicker_backup=${FLICKER_BACKUP:-none} withdraw_tag=${WITHDRAW_TAG:-none} withdraw_backup=${WITHDRAW_BACKUP:-none} grace_tag=${GRACE_TAG:-none} grace_backup=${GRACE_BACKUP:-none}"
 
 HUNG_HELPER=$(x11_helper_pid)
 check 'the X11 helper is live before being stopped' \
@@ -1148,6 +1369,71 @@ check 'the client hint change reaches the X server while the helper is stopped' 
         [ -n "$FLICKER_HUNG_BACKUP" ] && [ "$FLICKER_HUNG_BACKUP" != absent ] &&
         echo 1 || echo 0)" \
     "motif=${FLICKER_HUNG_MOTIF:-none} tag=${FLICKER_HUNG_TAG:-none} backup=${FLICKER_HUNG_BACKUP:-none}"
+
+# With the helper frozen, two runtime toggles leave the client asking for
+# decorations=1 again; Mutter restores its own frame while the stale tag still
+# exists. The extension must drop the Shell Frame after its liveness grace
+# window instead of stacking two titlebars.
+GRACE_LOG_MARK=$(wc -l < "$GRACE_LOG")
+kill -USR1 "$GRACE_PID"
+wait_log_since "$GRACE_LOG" "$GRACE_LOG_MARK" \
+    '^x11-probe hints=undecorated decorations=0$' 3 || true
+GRACE_LOG_MARK=$(wc -l < "$GRACE_LOG")
+kill -USR1 "$GRACE_PID"
+wait_log_since "$GRACE_LOG" "$GRACE_LOG_MARK" \
+    '^x11-probe hints=decorated decorations=1$' 3 || true
+check 'the hung client toggles back to decorated hints' \
+    "$(tail -n +$((GRACE_LOG_MARK + 1)) "$GRACE_LOG" |
+        grep -q '^x11-probe hints=decorated decorations=1$' &&
+        echo 1 || echo 0)"
+wait_field GRACE_DECORATED_NOW 10 \
+    'next((w.get("decorated") for w in d["windows"] if w["title"] == "x11-grace-probe"), None)' \
+    True || true
+wait_field GRACE_GRACE_FRAMES 5 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-grace-probe")' \
+    0 || true
+probe_read_state "$GRACE_LOG" "$GRACE_PID"
+GRACE_GRACE_MOTIF=$P_MOTIF
+GRACE_GRACE_TAG=$P_TAG
+GRACE_GRACE_BACKUP=$P_BACKUP
+GRACE_HELPER_STATE=$(awk '/^State:/{print $2}' "/proc/$HUNG_HELPER/status" 2>/dev/null || true)
+check 'the stalled helper loses its Shell Frame after the grace timeout while the tag remains' \
+    "$([ "$GRACE_DECORATED_NOW" = True ] && [ "$GRACE_GRACE_FRAMES" = 0 ] &&
+        [ "$GRACE_GRACE_MOTIF" = "$MAIN_MOTIF_STATE" ] &&
+        [ "$GRACE_GRACE_TAG" = ssd-frame:ssd ] &&
+        [ -n "$GRACE_GRACE_BACKUP" ] && [ "$GRACE_GRACE_BACKUP" != absent ] &&
+        [ "$GRACE_HELPER_STATE" = T ] && echo 1 || echo 0)" \
+    "decorated=${GRACE_DECORATED_NOW:-none} frames=${GRACE_GRACE_FRAMES:-none} motif=${GRACE_GRACE_MOTIF:-none} tag=${GRACE_GRACE_TAG:-none} backup=${GRACE_GRACE_BACKUP:-none} helper_state=${GRACE_HELPER_STATE:-gone}"
+
+# Resume the helper: it reconciles the queued hint change, updates its backup
+# to the client-authored decorated hints and the Shell Frame returns.
+kill -CONT "$HUNG_HELPER"
+wait_until 10 'the resumed helper updates the grace probe backup to the client hints' \
+    probe_state_value_is "$GRACE_LOG" "$GRACE_PID" backup "$MAIN_BACKUP_STATE" || true
+wait_until 10 'the resumed helper re-forces the grace probe motif hints' \
+    probe_state_value_is "$GRACE_LOG" "$GRACE_PID" motif "$FORCED_MOTIF_STATE" || true
+wait_field GRACE_RECOVER_DECORATED 10 \
+    'next((w.get("decorated") for w in d["windows"] if w["title"] == "x11-grace-probe"), None)' \
+    False || true
+wait_field GRACE_RECOVER_FRAMES 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-grace-probe")' \
+    1 || true
+probe_read_state "$GRACE_LOG" "$GRACE_PID"
+GRACE_RECOVER_MOTIF=$P_MOTIF
+GRACE_RECOVER_TAG=$P_TAG
+GRACE_RECOVER_BACKUP=$P_BACKUP
+check 'the resumed helper reacquires the grace-tested window and recreates its Shell Frame' \
+    "$([ "$GRACE_RECOVER_MOTIF" = "$FORCED_MOTIF_STATE" ] &&
+        [ "$GRACE_RECOVER_TAG" = ssd-frame:ssd ] &&
+        [ "$GRACE_RECOVER_BACKUP" = "$MAIN_BACKUP_STATE" ] &&
+        [ "$GRACE_RECOVER_DECORATED" = False ] &&
+        [ "$GRACE_RECOVER_FRAMES" = 1 ] &&
+        hook_tag_allows "$GRACE_TAG" ssd-frame:ssd && echo 1 || echo 0)" \
+    "motif=${GRACE_RECOVER_MOTIF:-none} tag=${GRACE_RECOVER_TAG:-none} backup=${GRACE_RECOVER_BACKUP:-none} decorated=${GRACE_RECOVER_DECORATED:-none} frames=${GRACE_RECOVER_FRAMES:-none}"
+
+kill -STOP "$HUNG_HELPER"
+wait_until 5 'the helper is stopped again before disable' \
+    pid_state_is "$HUNG_HELPER" T || true
 
 HUNG_DISABLE_MARK=$(wc -l < "$LOG")
 gnome-extensions disable "$EXT_UUID" >"$STATE/disable-hung.log" 2>&1 || true
@@ -1182,6 +1468,8 @@ wait_until 10 'restore after the hung helper preserves the client hint change' \
     probe_restored "$FLICKER_LOG" "$FLICKER_PID" "$UNDECORATED_MOTIF_STATE" || true
 wait_until 10 'restore after the hung helper reaches the withdrawn window' \
     probe_restored "$WITHDRAW_LOG" "$WITHDRAW_PID" "$ORIG_MOTIF_STATE" || true
+wait_until 10 'restore after the hung helper restores the grace probe to its new client hints' \
+    probe_restored "$GRACE_LOG" "$GRACE_PID" "$MAIN_MOTIF_STATE" || true
 probe_read_state "$FLICKER_LOG" "$FLICKER_PID"
 HUNG_FLICKER_MOTIF=$P_MOTIF
 HUNG_FLICKER_TAG=$P_TAG
@@ -1190,6 +1478,10 @@ probe_read_state "$WITHDRAW_LOG" "$WITHDRAW_PID"
 HUNG_WITHDRAW_MOTIF=$P_MOTIF
 HUNG_WITHDRAW_TAG=$P_TAG
 HUNG_WITHDRAW_BACKUP=$P_BACKUP
+probe_read_state "$GRACE_LOG" "$GRACE_PID"
+HUNG_GRACE_MOTIF=$P_MOTIF
+HUNG_GRACE_TAG=$P_TAG
+HUNG_GRACE_BACKUP=$P_BACKUP
 check 'the hung-helper disable preserves the client-changed hints and clears tag/backup' \
     "$([ "$HUNG_FLICKER_MOTIF" = "$UNDECORATED_MOTIF_STATE" ] &&
         [ "$HUNG_FLICKER_TAG" = absent ] && [ "$HUNG_FLICKER_BACKUP" = absent ] &&
@@ -1200,6 +1492,11 @@ check 'the hung-helper disable restores the withdrawn window through the root sc
         [ "$HUNG_WITHDRAW_TAG" = absent ] && [ "$HUNG_WITHDRAW_BACKUP" = absent ] &&
         echo 1 || echo 0)" \
     "motif=${HUNG_WITHDRAW_MOTIF:-none} tag=${HUNG_WITHDRAW_TAG:-none} backup=${HUNG_WITHDRAW_BACKUP:-none} expected=$ORIG_MOTIF_STATE"
+check 'the hung-helper disable restores the grace probe to its new client hints' \
+    "$([ "$HUNG_GRACE_MOTIF" = "$MAIN_MOTIF_STATE" ] &&
+        [ "$HUNG_GRACE_TAG" = absent ] && [ "$HUNG_GRACE_BACKUP" = absent ] &&
+        echo 1 || echo 0)" \
+    "motif=${HUNG_GRACE_MOTIF:-none} tag=${HUNG_GRACE_TAG:-none} backup=${HUNG_GRACE_BACKUP:-none} expected=$MAIN_MOTIF_STATE"
 
 wait_field HUNG_FLICKER_DECORATED 10 \
     'next((w.get("decorated") for w in d["windows"] if w["title"] == "x11-flicker-probe"), None)' \
@@ -1211,6 +1508,17 @@ check 'the hint-changed window has no stale Shell frame or double titlebar' \
     "$([ "$HUNG_FLICKER_DECORATED" = False ] && [ "$HUNG_FLICKER_FRAMES" = 0 ] &&
         echo 1 || echo 0)" \
     "decorated=${HUNG_FLICKER_DECORATED:-none} frames=${HUNG_FLICKER_FRAMES:-none}"
+
+wait_field HUNG_GRACE_DECORATED 10 \
+    'next((w.get("decorated") for w in d["windows"] if w["title"] == "x11-grace-probe"), None)' \
+    True || true
+wait_field HUNG_GRACE_FRAMES 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-grace-probe")' \
+    0 || true
+check 'the restored grace probe gets its Mutter frame back without a Shell Frame' \
+    "$([ "$HUNG_GRACE_DECORATED" = True ] && [ "$HUNG_GRACE_FRAMES" = 0 ] &&
+        echo 1 || echo 0)" \
+    "decorated=${HUNG_GRACE_DECORATED:-none} frames=${HUNG_GRACE_FRAMES:-none}"
 
 WITHDRAW_REMAP_MARK=$(wc -l < "$WITHDRAW_LOG")
 kill -ALRM "$WITHDRAW_PID"
@@ -1237,8 +1545,9 @@ check 'the restored withdrawn window gets its Mutter frame back on remap' \
 wait_until 5 'no helper runs after the hung-helper disable' _helper_absent || true
 stop_spawned "$FLICKER_PID"
 stop_spawned "$WITHDRAW_PID"
+stop_spawned "$GRACE_PID"
 wait_until 3 'the hung-helper probes exit' \
-    pids_gone "$FLICKER_PID" "$WITHDRAW_PID" || true
+    pids_gone "$FLICKER_PID" "$WITHDRAW_PID" "$GRACE_PID" || true
 
 echo "== one-shot --x11-restore edge cases =="
 RESTORE_CLIENT_LOG=$STATE/x11-restore-client.log
@@ -1577,7 +1886,7 @@ KEEPALIVE_PID=$SPAWNED_PID
 wait_log_contains "$KEEPALIVE_LOG" '^x11-probe ready xid=' 5 || true
 SSD_LOG_MARK=$(wc -l < "$SSD_LOG")
 CSD_LOG_MARK=$(wc -l < "$CSD_LOG")
-EXTRA_LOGS=("$ORIG_LOG" "$ABSENT_LOG" "$DIALOG_LOG" "$SET_DISABLED_LOG" "$SKIP_LOG" "$SMALL_LOG")
+EXTRA_LOGS=("$ORIG_LOG" "$ABSENT_LOG" "$DIALOG_LOG" "$SET_DIALOG_LOG" "$SET_DISABLED_LOG" "$SKIP_LOG" "$SMALL_LOG" "$SHUTDOWN_LOG" "$RESTART_DIALOG_LOG" "$RENAME_LOG")
 EXTRA_MARKS=()
 for extra_log in "${EXTRA_LOGS[@]}"; do
     EXTRA_MARKS+=("$(wc -l < "$extra_log")")
@@ -1587,9 +1896,13 @@ call "$HOOK.WindowClose" x11-csd-probe
 call "$HOOK.WindowClose" x11-orig-probe
 call "$HOOK.WindowClose" x11-absent-probe
 call "$HOOK.WindowClose" x11-dialog-probe
+call "$HOOK.WindowClose" x11-setting-dialog
 call "$HOOK.WindowClose" x11-setting-disabled
 call "$HOOK.WindowClose" x11-skip-taskbar
 call "$HOOK.WindowClose" x11-small
+call "$HOOK.WindowClose" x11-shutdown-probe
+call "$HOOK.WindowClose" x11-restart-dialog
+call "$HOOK.WindowClose" x11-renamed-probe
 stop_spawned "$OVERRIDE_PID"
 wait_log_since "$SSD_LOG" "$SSD_LOG_MARK" '^x11-probe closing$' 5 || true
 wait_log_since "$CSD_LOG" "$CSD_LOG_MARK" '^x11-probe closing$' 5 || true
@@ -1613,14 +1926,14 @@ check 'the remaining X11 probes close through WM_DELETE_WINDOW' \
 
 REMAINING_WINDOWS=
 wait_field REMAINING_WINDOWS 5 \
-    'sum(1 for w in d["windows"] if w["title"] in ("x11-ssd-probe", "x11-csd-probe", "x11-orig-probe", "x11-absent-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small"))' \
+    'sum(1 for w in d["windows"] if w["title"] in ("x11-ssd-probe", "x11-csd-probe", "x11-orig-probe", "x11-absent-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small", "x11-shutdown-probe", "x11-renamed-probe"))' \
     0 || true
 check 'the X11 windows disappear from the Shell window list' \
     "$([ "$REMAINING_WINDOWS" = 0 ] && echo 1 || echo 0)" \
     "windows=${REMAINING_WINDOWS:-unknown}"
 REMAINING_FRAMES=
 wait_field REMAINING_FRAMES 5 \
-    'sum(1 for f in d.get("frames", []) if f.get("title") in ("x11-ssd-probe", "x11-csd-probe", "x11-orig-probe", "x11-absent-probe", "x11-dialog-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small"))' \
+    'sum(1 for f in d.get("frames", []) if f.get("title") in ("x11-ssd-probe", "x11-csd-probe", "x11-orig-probe", "x11-absent-probe", "x11-dialog-probe", "x11-setting-dialog", "x11-restart-dialog", "x11-renamed-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small", "x11-shutdown-probe"))' \
     0 || true
 check 'the Shell Frames are gone after close' \
     "$([ "$REMAINING_FRAMES" = 0 ] && echo 1 || echo 0)" \
@@ -1654,9 +1967,13 @@ stop_spawned "$X11_CSD_PID"
 stop_spawned "$X11_ORIG_PID"
 stop_spawned "$ABSENT_PID"
 stop_spawned "$DIALOG_PID"
+stop_spawned "$SET_DIALOG_PID"
 stop_spawned "$SET_DISABLED_PID"
 stop_spawned "$SKIP_PID"
 stop_spawned "$SMALL_PID"
+stop_spawned "$SHUTDOWN_PID"
+stop_spawned "$RESTART_DIALOG_PID"
+stop_spawned "$RENAME_PID"
 # Stop the Shell before the keepalive client: on Mutter 51, dropping the last
 # X11 client while the Shell is alive terminates Xwayland and logs a fatal
 # Xwayland-exit error during teardown.

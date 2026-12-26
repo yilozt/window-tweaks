@@ -240,6 +240,47 @@ function windowTag(win) {
     }
 }
 
+function extensionTracker() {
+    try {
+        return Main.extensionManager
+            ?.lookup?.(WINDOW_TWEAKS_UUID)?.stateObj?._tracker ?? null;
+    } catch (_e) {
+        return null;
+    }
+}
+
+/** Whether the live CSD rounder is tracking this window (re-add checks). */
+function csdRounderWatching(win) {
+    try {
+        const rounder = extensionTracker()?._context
+            ?.getService?.('csdRounder') ?? null;
+        if (!rounder)
+            return false;
+        if (typeof rounder.isWatching === 'function')
+            return Boolean(rounder.isWatching(win));
+        if (rounder._windows instanceof Map)
+            return rounder._windows.has(win);
+        return false;
+    } catch (_e) {
+        return false;
+    }
+}
+
+/** Titles currently watched by the tracker, including skip-taskbar dialogs. */
+function watchedTitles() {
+    const titles = [];
+    try {
+        const watched = extensionTracker()?._watched;
+        if (watched) {
+            for (const win of watched)
+                titles.push(win?.get_title?.() ?? '');
+        }
+    } catch (_e) {
+        // extension disabled or tracker tearing down
+    }
+    return titles;
+}
+
 function isWindowMaximized(win) {
     try {
         if (typeof win.is_maximized === 'function')
@@ -592,6 +633,7 @@ export class TestHook {
                 })(),
                 chrome: chromeInfo(debugStateOf(
                     win.get_compositor_private?.())?.windowChrome ?? null),
+                csd_rounder_watched: csdRounderWatching(win),
             }));
 
         return {
@@ -622,6 +664,7 @@ export class TestHook {
             pointer: {x: px, y: py},
             panel_visible: Boolean(Main.layoutManager.panelBox.visible),
             windows,
+            watched_titles: watchedTitles(),
             frames: this._frames(),
             window_menus: this._windowMenus(),
             workspace_visibility: this._workspaceVisibility,
@@ -835,6 +878,9 @@ export class TestHook {
                 window_id: state?.window?.get_id?.() ?? 0,
                 window_decorated: Boolean(
                     (actorDebug?.window ?? state?.window)?.decorated),
+                window_skip_taskbar: Boolean(
+                    (actorDebug?.window ?? state?.window)
+                        ?.is_skip_taskbar?.()),
                 title: '',
                 handle_opacity: -1,
                 buttons: [],

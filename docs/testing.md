@@ -171,7 +171,11 @@ connect directly to that extension-managed proxy socket (passing
 `WAYLAND_DISPLAY="$PROXY_DISPLAY"`) rather than wrapping themselves in a second
 proxy. The upstream/socket-activation case keeps its explicit external-proxy
 checks and branches on `SHELL_MAJOR` for the 46–48 inherited channel versus
-49+ native tags.
+49+ native tags. The `xwayland` case runs on GNOME Shell 46–51: on 46–48 it
+uses the X11 helper's socket tag channel and client-PID matching, while
+49–51 use the native `_NET_WM_WINDOW_TAG` property. It also covers helper
+lifecycle and crash/restore recovery, live and one-shot hint preservation,
+dialog gating and rescan, stale-tag grace handling, and eligibility edges.
 
 ## Hook API (`tests/lib/hook.sh` and `tests/shell/testHook.js`)
 
@@ -250,7 +254,7 @@ Environment variables used by the tests:
 | `SSD_FRAME_TEST_EXTRA_MONITORS` | Space-separated extra virtual monitors (e.g. `1280x800`). |
 | `SSD_FRAME_TEST_ADWAITA_CSS` | Path to the libadwaita stylesheet copy the probe should read. |
 | `SSD_FRAME_SESSION_DISPLAY` | Proxy display name exposed by `run-test-shell.sh` (`wayland-ssd` by default); clients connect to it via `PROXY_DISPLAY`. |
-| `SSD_FRAME_TAG_FD` | Inherited tag-channel socket passed by the extension to its proxy on GNOME Shell 46–48; 49+ use `xdg_toplevel_tag_manager_v1`. |
+| `SSD_FRAME_TAG_FD` | Inherited tag-channel socket passed by the extension to the Wayland proxy and, on GNOME Shell 46–48, the X11 helper; 49+ use native protocol and property tags. |
 | `SSD_FRAME_TEST_REVALIDATE_SECONDS` | Poll interval used by compatibility paths. |
 | `SSD_DECORATION_TEST_*` | Test client fixture controls (see `tests/clients/test-client.gjs`): `SINGLE`, `STAY`, `CSD_ONLY`, `CSD_CHILD`, `SSD_CHILD`, `DIALOG`, `PHOTO`, `SIDEBAR=ltr|rtl`, `SQUARE`, `CORNER`, `NAME`, `RECOLOR_FILE`, `MAXIMIZE`, `RESTORE`, `RENAME`, `HOLD`, `MENU`, `MENU_OPEN`. |
 

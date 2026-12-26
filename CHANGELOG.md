@@ -3,11 +3,30 @@
 ## Unreleased
 
 - Adds server-side decorations for X11 and XWayland windows on GNOME Shell
-  49–51, with an `x11-decorations` preference to opt out.
+  46–51, with an `x11-decorations` preference to opt out.
+- Matches X11 helper tags on GNOME Shell 46–48 through a socket tag channel
+  using client PID, class/title and geometry; keeps metadata updates and
+  channel rematches limited to the affected clients.
 - Restores Mutter's decorations and leaves X11 clients open on disable, even
   when the X11 helper has crashed or been killed.
-- Takes over transient X11 dialogs so they get the same Shell frame as other
-  decorated windows.
+- Preserves X11 hints changed by clients while the helper was running or dead,
+  and restores withdrawn or unmapped windows that still carry a helper backup.
+- Keeps failed or timed-out X11 restores pending with retries, waits for a
+  successful restore before re-enabling the helper, and restarts a crashed
+  helper directly without a forced one-shot restore.
+- Keeps the Shell frame steady while a live X11 helper re-forces decoration
+  hints, drops it after a short grace timeout when a hung helper leaves a
+  stale tag over a Mutter-decorated window, and returns released windows to
+  the CSD rounder.
+- On GNOME Shell 46–48, keeps X11 windows decorated when the client PID cannot
+  be resolved or the helper tag channel breaks, and recovers the helper after
+  a broken channel; 49–51 native tags are unaffected.
+- Rescans open X11 windows when the helper becomes live, so transient dialogs
+  opened while `x11-decorations` was off or the helper was unavailable are
+  framed.
+- Takes over transient X11 dialogs while `x11-decorations` is enabled and a
+  live helper is available so they get the same Shell frame as other decorated
+  windows.
 
 ## Version 5
 

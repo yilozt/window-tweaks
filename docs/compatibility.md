@@ -28,9 +28,10 @@ otherwise use Shell APIs without version branches.
   - legacy cursor simulation (owner, display cursor) is
     `behavior/legacyCursor.js`; the version-selecting facade and cleanup
     registration are `behavior/cursor.js`;
-  - the proxy tag channel is `features/proxyTags/channel.js`; tag source
+  - the tag channels are `features/proxyTags/channel.js`; tag source
     assembly and implementations are `features/proxyTags/` (with the pure
-    frame parser, cache and matcher in `core/tagMatcher.js`);
+    frame parser, cache and matcher in `core/tagMatcher.js`), shared by the
+    Wayland proxy and the 46–48 X11 helper;
   - shader declaration sources are pure modules beside their effects
     (`chrome/decorationShader.js`, `chrome/windowChromeShader.js`,
     `color/topStripShader.js`), so tests validate the real sources without GI.
@@ -66,13 +67,20 @@ Capability decisions are made once at the assembly or creation point:
   its own pointer-tracked resize for the top-edge guard when the constraint
   cannot clamp it.
 - The tracker creates a `NativeTagSource` on GNOME Shell 49+ or a
-  `ProxyTagSource` on 46–48 through `features/proxyTags/index.js`; both
-  expose the same `enable`, `disable`, `tagFor`, `addWindow`, `removeWindow`
-  and `refreshWindow` interface. Tracker, CSD rounder and disable guard only
-  use that interface.
-- `CAPS.nativeWindowTags` also gates X11/XWayland decoration takeover:
-  Mutter 49+ reads the X11 `_NET_WM_WINDOW_TAG` atom, while 46–48 have no X11
-  tag atom and leave X11 windows untouched.
+  `ProxyTagSource` on 46–48 through `features/proxyTags/index.js`; on 46–48
+  the proxy tag source matches entries from every tag channel (the Wayland
+  proxy and the X11 helper). Both sources expose the same `enable`, `disable`,
+  `tagFor`, `addWindow`, `removeWindow` and `refreshWindow` interface.
+  Tracker, CSD rounder and disable guard only use that interface.
+- `CAPS.nativeWindowTags` selects native tags on 49+ and the channel backend on
+  46–48 for both Wayland and X11/XWayland tags. On 49+ Mutter reads the X11
+  `_NET_WM_WINDOW_TAG` atom; on 46–48 the X11 helper publishes its tags over a
+  tag channel and the Shell matches them to `Meta.Window` by X11 client PID
+  (X-Resource, reported by `Meta.Window.get_pid()`), WM_CLASS app-id, title
+  and geometry. Takeover needs `DISPLAY`, the bundled binary and a running
+  helper process; on 46–48 the helper also requires a resolved X11 client PID
+  before takeover and exits for recovery if its tag channel breaks, while
+  49+ native property tags do not depend on the channel.
 
 Defensive checks remain in the compat adapters (for example
 `addExternalConstraint()`/`removeExternalConstraint()` guard missing window
@@ -87,8 +95,9 @@ feature graph.
   keyboard; `keyboardPure.js` parses its accelerator label into keysym names.
 - `window.js` provides `isWindowMaximized()`, the external-constraint
   capability probe and the optional `Meta.ExternalConstraint` class.
-- `tags.js` exposes whether native tags exist (`supportsNativeWindowTags`) and
-  reads `Meta.Window.get_tag()` (`readNativeWindowTag`).
+- `tags.js` exposes native tag support (`supportsNativeWindowTags`), X11
+  takeover support (`supportsX11Decorations`) and reads `Meta.Window.get_tag()`
+  (`readNativeWindowTag`).
 - `layout.js` maps `St.BoxLayout` orientation properties (`orientation` on
   48+, `vertical` on 46–47); `layoutPure.js` holds the pure mapping.
 - `cursor.js` resolves native `Clutter.CursorType` values on 50+ and
@@ -117,14 +126,24 @@ feature graph.
   `Meta.Window.begin_grab_op()` takes six arguments including the window:
   `(window, op, device, sequence, timestamp, pos_hint)`. In addition, Mutter
   does not implement `xdg_toplevel_tag_manager_v1` and `Meta.Window` has no
-  `get_tag()` / `tag` property. The extension passes the proxy a connected
-  tag-channel descriptor (`features/proxyTags/channel.js`); the proxy writes
+  `get_tag()` / `tag` property. The extension passes each publishing child
+  (the Wayland proxy and, when enabled, the X11 helper) a connected
+  tag-channel descriptor (`features/proxyTags/channel.js`); the children write
   versioned full/incremental JSON frames and `ProxyTagSource` caches entries
-  per proxy PID, matching them to windows by the proxy PID reported by
+  per channel/owner PID, matching them to windows by the PID reported by
   `Meta.Window.get_pid()`, app-id/title, and window geometry as a
   tie-breaker. Mutter also has no X11 `_NET_WM_WINDOW_TAG` support, so
-  X11/XWayland windows remain untouched. The capability flag is
-  `CAPS.nativeWindowTags` (49+), which gates both native tag paths.
+  X11/XWayland windows rely on the X11 helper's tag channel on 46–48: its
+  entries carry the X11 client PID from X-Resource (what
+  `Meta.Window.get_pid()` reports for X11), the WM_CLASS class as app-id,
+  title and geometry, because the Shell has no XID getter. Wayland proxy
+  entries use the proxy PID reported by `Meta.Window.get_pid()` for proxied
+  surfaces. On 46–48 the helper takes over a window only after its X11 client
+  PID resolves, and a window without one keeps or regains Mutter's decoration;
+  a broken tag channel makes it restore or leave Mutter's decoration and exit
+  for supervisor recovery. The capability flag is
+  `CAPS.nativeWindowTags` (49+), which selects native tags versus the channel
+  backend.
 - **46–49**: `Meta.ExternalConstraint` is unavailable, so Fullscreen to Window
   is not registered and its panel hook is not installed. Per-actor
   `Clutter.CursorType`/`set_cursor_type()` is absent; resize handles simulate
@@ -141,7 +160,8 @@ feature graph.
   `xdg_toplevel_tag_manager_v1`, `Meta.Window.get_tag()` and X11
   `_NET_WM_WINDOW_TAG` are available, so both Wayland and X11/XWayland tags
   are delivered natively and no tag channel data is created or read. The X11
-  decoration helper runs only on these versions.
+  decoration helper runs on 46–51; on these versions its property tag is read
+  natively.
 - **50–51**: `Meta.ExternalConstraint` and native actor cursors are available
   (`createExternalConstraintClass()` still requires the runtime `set_rect`
   probe, so the feature registers on 51+).

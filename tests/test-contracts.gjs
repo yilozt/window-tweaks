@@ -451,6 +451,8 @@ function throws(fn, pattern, label) {
         'fallback tags the unique same-pid window');
     check(uniqueFallback.has('sibling'), false,
         'fallback does not tag a CSD sibling with another app');
+    check(matchProxyTags([entryA], [otherAppSibling]).size, 0,
+        'geometry-only sibling match is rejected');
     check(matchProxyTags([entryA], [winA, siblingWin]).size, 0,
         'same-app sibling ambiguity skips fallback tagging');
     check(matchProxyTags([], [newWin]).size, 0,
@@ -578,6 +580,50 @@ function throws(fn, pattern, label) {
         'owner disconnect drops the owner entries');
     check(index.entriesForMatchPid(600).length, 1,
         'owner disconnect keeps the other owner');
+
+    const overlapInitial = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 610,
+        full: true,
+        entries: [{
+            client: 2,
+            win: 50,
+            pid: 950,
+            app_id: 'org.example.App',
+            title: 'Old',
+            geometry: [0, 0, 320, 220],
+            tag: 'ssd-frame:ssd',
+        }],
+    }), {matchBy: 'client'});
+    const overlapDelta = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 610,
+        full: false,
+        entries: [{
+            client: 2,
+            win: 50,
+            pid: 950,
+            app_id: 'org.example.App',
+            title: 'New',
+            geometry: [0, 0, 320, 220],
+            tag: 'ssd-frame:ssd',
+        }],
+        removed: [[2, 50]],
+    }), {matchBy: 'client'});
+    const overlapCache = new ProxyTagCache();
+    const overlapIndex = new ProxyTagIndex();
+    overlapCache.applyFrame(overlapInitial);
+    overlapIndex.load(overlapInitial.entries);
+    check(overlapCache.applyFrame(overlapDelta), true,
+        'cache accepts overlapping delta');
+    const overlapAffected = overlapIndex.applyDelta(610,
+        overlapDelta.entries, overlapDelta.removed);
+    check(overlapAffected.includes(950), true,
+        'overlap delta reports the affected pid');
+    check(overlapCache.entriesFor(610).length, 0,
+        'cache overlap final state is removed');
+    check(overlapIndex.entriesForMatchPid(950).length, 0,
+        'index overlap agrees with cache removal');
 
     const reverse = new ProxyTagIndex();
     const second = make(700, 1, 2, 930, 'ssd-frame:csd', 'client');

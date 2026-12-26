@@ -9,7 +9,8 @@
 // channel frames index only their changed entries, and window changes trigger
 // a match for that window's PID. A previously matched client-entry window
 // keeps its association across title/WM_CLASS transitions until the helper
-// releases the entry or changes its tag.
+// releases or rekeys the entry; tag changes on the associated entry propagate
+// through that association immediately.
 
 import {
     matchProxyTagEntries,

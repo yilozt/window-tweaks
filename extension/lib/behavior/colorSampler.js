@@ -11,7 +11,7 @@ import GLib from 'gi://GLib';
 import {stateKey} from '../core/stateKey.js';
 import {deriveChromeColors, toHex} from '../style/contentColors.js';
 import {decideSample} from '../color/colourSample.js';
-import {DAMAGE_SAMPLE_DELAY_MS, damageSampleDelay,
+import {DAMAGE_SAMPLE_DELAY_MS, STABLE_FALLBACK_AFTER, damageSampleDelay,
     periodicFallbackDelay} from '../color/sampleCadence.js';
 import {sampleWindowTop} from '../color/windowColors.js';
 
@@ -77,6 +77,8 @@ export class ColorSampler {
         // The previous sample's cells, for the motion check between samples.
         this._sampleCells = null;
         this._damageSeen = false;
+        this._stableSamples = 0;
+        this._lastFocused = Boolean(win.appears_focused);
         this._lastDamageAt = 0;
         this._lastSampleAt = 0;
         this._burstStartAt = 0;
@@ -107,6 +109,8 @@ export class ColorSampler {
         this._sampleVotes = 0;
         this._sampleCells = null;
         this._damageSeen = false;
+        this._stableSamples = 0;
+        this._lastFocused = Boolean(this.win.appears_focused);
         this._lastDamageAt = 0;
         this._lastSampleAt = 0;
         this._burstStartAt = 0;
@@ -123,6 +127,7 @@ export class ColorSampler {
         // A refresh starts a new motion baseline; the content may have
         // changed a lot since the previous timer sample.
         this._sampleCells = null;
+        this._stableSamples = 0;
         if (this._sampling) {
             this._resamplePending = true;
             this._dirtyPending = true;
@@ -223,6 +228,7 @@ export class ColorSampler {
             now - this._lastDamageAt > DAMAGE_SAMPLE_DELAY_MS)
             this._burstStartAt = now;
         this._damageSeen = true;
+        this._stableSamples = 0;
         this._lastDamageAt = now;
         if (this._sampling) {
             this._dirtyPending = true;
@@ -265,8 +271,16 @@ export class ColorSampler {
 
     /** Schedule a periodic sample when the frame becomes visible. */
     ensureSample() {
-        if (!this._active || this._destroyed || !this._isVisible() ||
-            this._sampleId || this._sampling || this._dirtySampleId)
+        if (!this._active || this._destroyed || !this._isVisible())
+            return;
+        const focused = Boolean(this.win.appears_focused);
+        if (this._lastFocused !== focused) {
+            this._lastFocused = focused;
+            this._stableSamples = 0;
+            this._requestSample(0);
+            return;
+        }
+        if (this._sampleId || this._sampling || this._dirtySampleId)
             return;
         this.scheduleSample(this._nextSampleDelay());
     }
@@ -380,6 +394,7 @@ export class ColorSampler {
         const changed = resample || key !== this._sampleKey;
         if (changed) {
             this._sampleKey = key;
+            this._stableSamples = 0;
             debugLog(`[window-tweaks] colours ${this.win.get_id()} ` +
                 `${titlebarBg} ${dark ? 'dark' : 'light'} ` +
                 `rgb=${sample.color.r},${sample.color.g},${sample.color.b} ` +
@@ -392,10 +407,13 @@ export class ColorSampler {
                 `alpha=${Number(sample.alpha ?? 1).toFixed(2)} ` +
                 `strip=${strip}` +
                 `${fromDamage ? ' source=damage' : ''}${partitionLog}`);
+        } else if (this._stableSamples < STABLE_FALLBACK_AFTER) {
+            this._stableSamples++;
         }
         this._onPalette(contentColors, changed);
         this._scheduleNextSample(periodicFallbackDelay(
-            this._nextSampleDelay(), this._damageSeen));
+            this._nextSampleDelay(), this._damageSeen,
+            this._stableSamples));
     }
 
     /** Stop all timers and release references. */
@@ -409,6 +427,7 @@ export class ColorSampler {
         this._sampleKey = null;
         this._sampleCells = null;
         this._damageSeen = false;
+        this._stableSamples = 0;
         this._lastDamageAt = 0;
         this._lastSampleAt = 0;
         this._burstStartAt = 0;

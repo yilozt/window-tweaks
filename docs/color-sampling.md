@@ -81,10 +81,11 @@ Sampling runs while the window is visible:
 
 Once a window has delivered surface damage, periodic readback drops to a slow
 safety fallback and any damage cancels it, so active changes do not pay for a
-full-window top-edge sample on a timer. Before damage has been observed the
-regular focused/idle cadence remains in place. Close damage samples keep a
-short spacing gap, and two-sample confirmation and colour changes keep their
-existing cadence and verdicts.
+full-window top-edge sample on a timer. After three unchanged accepted samples
+the fallback stretches further to 12 s; damage, focus or a manual refresh
+resets it. Before damage has been observed the regular focused/idle cadence
+remains in place. Close damage samples keep a short spacing gap, and two-sample
+confirmation and colour changes keep their existing cadence and verdicts.
 
 ## Opting out
 

@@ -6,7 +6,9 @@
 // bursts coalesce into one readback and continuous damage is bounded to the
 // regular sampling cadence (`maxIntervalMs`, 800 ms focused / 2400 ms
 // unfocused) instead of sampling every frame. The slower periodic safety net
-// used after damage has been seen is `FALLBACK_SAMPLE_MS` (3200 ms).
+// used after damage has been seen is `FALLBACK_SAMPLE_MS` (3200 ms); after
+// repeated unchanged samples it backs off further to
+// `STABLE_FALLBACK_SAMPLE_MS` (12 s) so a static window stays cheap.
 //
 // Pure numbers in milliseconds keep this testable without a Shell session.
 
@@ -17,6 +19,10 @@ export const DAMAGE_SAMPLE_MIN_MS = 200;
 // Once damage has been observed, periodic readback is only a slow safety net;
 // active damage cancels it before it can run.
 export const FALLBACK_SAMPLE_MS = 3200;
+// Unchanged accepted samples needed before using the long stable fallback.
+export const STABLE_FALLBACK_AFTER = 3;
+// Slow safety-net cadence for a window whose sampled look has settled.
+export const STABLE_FALLBACK_SAMPLE_MS = 12000;
 
 /**
  * How long to wait before the next damage-driven readback.
@@ -52,10 +58,19 @@ export function damageSampleDelay(now, lastDamageAt, lastSampleAt,
 
 /**
  * Periodic fallback delay. Before damage has been observed the normal
- * cadence stays in place; afterwards it is stretched to the safety interval.
+ * cadence stays in place; afterwards it is stretched to the safety interval,
+ * and further once repeated samples leave the palette unchanged.
+ *
+ * @param {number} baseDelay regular focused/idle sampling cadence
+ * @param {boolean} damageSeen whether surface damage has been observed
+ * @param {number} [stableSamples] consecutive unchanged accepted samples
+ * @returns {number} next periodic sample delay
  */
-export function periodicFallbackDelay(baseDelay, damageSeen) {
+export function periodicFallbackDelay(baseDelay, damageSeen,
+    stableSamples = 0) {
     if (!damageSeen)
         return baseDelay;
-    return Math.max(baseDelay, FALLBACK_SAMPLE_MS);
+    const fallback = stableSamples >= STABLE_FALLBACK_AFTER
+        ? STABLE_FALLBACK_SAMPLE_MS : FALLBACK_SAMPLE_MS;
+    return Math.max(baseDelay, fallback);
 }

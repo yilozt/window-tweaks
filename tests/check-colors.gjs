@@ -19,6 +19,8 @@ import {
 import {
     DAMAGE_SAMPLE_MIN_MS,
     FALLBACK_SAMPLE_MS,
+    STABLE_FALLBACK_AFTER,
+    STABLE_FALLBACK_SAMPLE_MS,
     damageSampleDelay,
     periodicFallbackDelay,
 } from '../extension/lib/color/sampleCadence.js';
@@ -633,6 +635,12 @@ same('periodic fallback keeps its cadence before damage is seen',
     periodicFallbackDelay(800, false), 800);
 same('periodic fallback stretches once damage covers changes',
     periodicFallbackDelay(800, true), FALLBACK_SAMPLE_MS);
+same('unchanged samples keep the safety cadence until settled',
+    periodicFallbackDelay(800, true, STABLE_FALLBACK_AFTER - 1),
+    FALLBACK_SAMPLE_MS);
+same('settled unchanged samples use the long safety cadence',
+    periodicFallbackDelay(800, true, STABLE_FALLBACK_AFTER),
+    STABLE_FALLBACK_SAMPLE_MS);
 
 if (failures > 0) {
     print(`failures: ${failures}`);

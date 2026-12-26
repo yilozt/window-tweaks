@@ -20,24 +20,33 @@
  *                              (FUNCTIONS|DECORATIONS flags, functions and
  *                              decorations bits set)
  *   --undecorated              start with _MOTIF_WM_HINTS decorations=0
+ *   --motif-raw W0,...,W4      set exact five 32-bit _MOTIF_WM_HINTS words
+ *   --backup-raw W0,...,Wn     write _WINDOW_TWEAKS_ORIG_MOTIF (1-16 words)
+ *   --tag VALUE                write _NET_WM_WINDOW_TAG as STRING
  *   --frame-extents L,R,T,B    write _GTK_FRAME_EXTENTS for a CSD-style client
  *   --skip-taskbar             set _NET_WM_STATE_SKIP_TASKBAR before mapping
  *   --override-redirect        create an override-redirect window
  *   --dialog                   set _NET_WM_WINDOW_TYPE_DIALOG before mapping
  *   --modal                    set _NET_WM_STATE_MODAL before mapping
  *   --transient-for XID        set WM_TRANSIENT_FOR to XID before mapping
+ *   --withdrawn                create the window and properties without mapping
  *
  * Signals:
  *   SIGUSR1  toggle _MOTIF_WM_HINTS decorated/undecorated and log the state
- *   SIGUSR2  dump _MOTIF_WM_HINTS, _NET_WM_WINDOW_TAG and the backup property
+ *   SIGUSR2  dump _MOTIF_WM_HINTS, _NET_WM_WINDOW_TAG, the backup property,
+ *            skip-taskbar state and mapped state
  *   SIGWINCH delete _NET_WM_WINDOW_TAG (for backup recovery tests)
+ *   SIGHUP   unmap/withdraw the window and log x11-probe withdrawn
+ *   SIGALRM  map/remap the window and log x11-probe remapped
  *   SIGTERM / SIGINT  exit cleanly
  *
  * Stdout events:
  *   x11-probe ready xid=0x...
  *   x11-probe hints=decorated|undecorated decorations=0|1
- *   x11-probe state motif=... tag=... backup=...
+ *   x11-probe state motif=... tag=... backup=... skip_taskbar=0|1 mapped=0|1
  *   x11-probe tag-deleted
+ *   x11-probe withdrawn
+ *   x11-probe remapped
  *   x11-probe closing          (after WM_DELETE_WINDOW)
  *
  * Build with tests/build-x11-probe.sh.
@@ -88,7 +97,10 @@ typedef struct {
     Atom tag;
     Atom backup;
     Atom wm_delete_window;
+    Atom net_wm_state;
+    Atom net_wm_state_skip_taskbar;
     int decorated;
+    int mapped;
 } Probe;
 
 static void usage(FILE *stream) {
@@ -96,9 +108,10 @@ static void usage(FILE *stream) {
         "usage: x11-probe [--title TITLE] [--class CLASS] [--instance INSTANCE]\n"
         "                  [--geometry WxH+X+Y] [--min-size WxH] [--max-size WxH]\n"
         "                  [--decorated|--undecorated|--motif-decorated]\n"
-        "                  [--frame-extents L,R,T,B] [--skip-taskbar]\n"
-        "                  [--override-redirect] [--dialog] [--modal]\n"
-        "                  [--transient-for XID]\n");
+        "                  [--motif-raw W0,...,W4] [--backup-raw W0,...,Wn]\n"
+        "                  [--tag VALUE] [--frame-extents L,R,T,B]\n"
+        "                  [--skip-taskbar] [--override-redirect] [--dialog]\n"
+        "                  [--modal] [--transient-for XID] [--withdrawn]\n");
 }
 
 static int parse_size(const char *text, int *width, int *height) {
@@ -152,6 +165,37 @@ static int parse_extents(const char *text, int extents[4]) {
     return 0;
 }
 
+static int parse_words(const char *text, unsigned long *words, int max,
+    int *count) {
+    char *copy = strdup(text);
+    if (!copy)
+        return -1;
+    int n = 0;
+    int status = 0;
+    char *save = NULL;
+    for (char *token = strtok_r(copy, ",", &save); token;
+        token = strtok_r(NULL, ",", &save)) {
+        if (n >= max) {
+            status = -1;
+            break;
+        }
+        char *end = NULL;
+        errno = 0;
+        unsigned long value = strtoul(token, &end, 0);
+        if (errno != 0 || end == token || *end != '\0' ||
+            value > 0xffffffffUL) {
+            status = -1;
+            break;
+        }
+        words[n++] = value;
+    }
+    free(copy);
+    if (status != 0 || n == 0)
+        return -1;
+    *count = n;
+    return 0;
+}
+
 static void write_motif_words(Probe *probe, const unsigned long hints[5]) {
     XChangeProperty(probe->dpy, probe->win, probe->motif_hints,
         probe->motif_hints, 32, PropModeReplace,
@@ -179,6 +223,19 @@ static void write_original_motif_hints(Probe *probe) {
         0,
     };
     write_motif_words(probe, hints);
+}
+
+static void write_backup_words(Probe *probe, const unsigned long *words,
+    int count) {
+    XChangeProperty(probe->dpy, probe->win, probe->backup, XA_CARDINAL, 32,
+        PropModeReplace, (const unsigned char *)words, count);
+    XFlush(probe->dpy);
+}
+
+static void write_tag_property(Probe *probe, const char *tag) {
+    XChangeProperty(probe->dpy, probe->win, probe->tag, XA_STRING, 8,
+        PropModeReplace, (const unsigned char *)tag, (int)strlen(tag));
+    XFlush(probe->dpy);
 }
 
 /* Read one property into Xlib-allocated data; NULL when absent/empty. */
@@ -267,7 +324,22 @@ static void dump_state(Probe *probe) {
     if (data)
         XFree(data);
 
-    printf("\n");
+    int skip_taskbar = 0;
+    data = read_property(probe, probe->net_wm_state, &format, &nitems);
+    if (data && format == 32) {
+        const long *states = (const long *)data;
+        for (unsigned long i = 0; i < nitems; i++) {
+            unsigned long atom = (unsigned long)states[i] & 0xffffffffUL;
+            if (atom == probe->net_wm_state_skip_taskbar) {
+                skip_taskbar = 1;
+                break;
+            }
+        }
+    }
+    if (data)
+        XFree(data);
+
+    printf(" skip_taskbar=%d mapped=%d\n", skip_taskbar, probe->mapped);
     fflush(stdout);
 }
 
@@ -301,6 +373,18 @@ static void handle_signals(Probe *probe, int *running) {
                 dump_state(probe);
             } else if (signals[i] == SIGWINCH) {
                 delete_tag(probe);
+            } else if (signals[i] == SIGHUP) {
+                XUnmapWindow(probe->dpy, probe->win);
+                XSync(probe->dpy, False);
+                probe->mapped = 0;
+                printf("x11-probe withdrawn\n");
+                fflush(stdout);
+            } else if (signals[i] == SIGALRM) {
+                XMapWindow(probe->dpy, probe->win);
+                XSync(probe->dpy, False);
+                probe->mapped = 1;
+                printf("x11-probe remapped\n");
+                fflush(stdout);
             } else if (signals[i] == SIGTERM || signals[i] == SIGINT) {
                 *running = 0;
             }
@@ -324,6 +408,8 @@ static int setup_signals(void) {
     if (sigaction(SIGUSR1, &action, NULL) != 0 ||
         sigaction(SIGUSR2, &action, NULL) != 0 ||
         sigaction(SIGWINCH, &action, NULL) != 0 ||
+        sigaction(SIGHUP, &action, NULL) != 0 ||
+        sigaction(SIGALRM, &action, NULL) != 0 ||
         sigaction(SIGTERM, &action, NULL) != 0 ||
         sigaction(SIGINT, &action, NULL) != 0)
         return -1;
@@ -350,7 +436,14 @@ int main(int argc, char **argv) {
     int override_redirect = 0;
     int dialog = 0;
     int modal = 0;
+    int withdrawn = 0;
     Window transient_for = 0;
+    unsigned long raw_motif[5] = {0, 0, 0, 0, 0};
+    int has_raw_motif = 0;
+    unsigned long backup_words[16] = {0};
+    int backup_count = 0;
+    int has_backup_raw = 0;
+    const char *tag_value = NULL;
 
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -371,6 +464,8 @@ int main(int argc, char **argv) {
             dialog = 1;
         } else if (strcmp(arg, "--modal") == 0) {
             modal = 1;
+        } else if (strcmp(arg, "--withdrawn") == 0) {
+            withdrawn = 1;
         } else if (strcmp(arg, "--title") == 0 ||
             strcmp(arg, "--class") == 0 ||
             strcmp(arg, "--instance") == 0 ||
@@ -378,7 +473,10 @@ int main(int argc, char **argv) {
             strcmp(arg, "--min-size") == 0 ||
             strcmp(arg, "--max-size") == 0 ||
             strcmp(arg, "--frame-extents") == 0 ||
-            strcmp(arg, "--transient-for") == 0) {
+            strcmp(arg, "--transient-for") == 0 ||
+            strcmp(arg, "--motif-raw") == 0 ||
+            strcmp(arg, "--backup-raw") == 0 ||
+            strcmp(arg, "--tag") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "x11-probe: %s needs a value\n", arg);
                 usage(stderr);
@@ -418,6 +516,30 @@ int main(int argc, char **argv) {
                     return 2;
                 }
                 transient_for = (Window)value_xid;
+            } else if (strcmp(arg, "--motif-raw") == 0) {
+                int count = 0;
+                if (parse_words(value, raw_motif, 5, &count) != 0 ||
+                    count != 5) {
+                    fprintf(stderr, "x11-probe: --motif-raw needs five "
+                        "32-bit words: '%s'\n", value);
+                    return 2;
+                }
+                has_raw_motif = 1;
+            } else if (strcmp(arg, "--backup-raw") == 0) {
+                int count = 0;
+                if (parse_words(value, backup_words, 16, &count) != 0) {
+                    fprintf(stderr, "x11-probe: invalid --backup-raw '%s'\n",
+                        value);
+                    return 2;
+                }
+                backup_count = count;
+                has_backup_raw = 1;
+            } else if (strcmp(arg, "--tag") == 0) {
+                if (!*value) {
+                    fprintf(stderr, "x11-probe: --tag needs a value\n");
+                    return 2;
+                }
+                tag_value = value;
             } else if (parse_extents(value, frame_extents) != 0) {
                 fprintf(stderr, "x11-probe: invalid --frame-extents '%s'\n",
                     value);
@@ -572,14 +694,24 @@ int main(int argc, char **argv) {
         .tag = tag_atom,
         .backup = backup_atom,
         .wm_delete_window = wm_delete_window,
+        .net_wm_state = net_wm_state,
+        .net_wm_state_skip_taskbar = net_wm_state_skip_taskbar,
         .decorated = decorated,
+        .mapped = !withdrawn,
     };
-    if (initial_motif == 2)
+    if (has_raw_motif)
+        write_motif_words(&probe, raw_motif);
+    else if (initial_motif == 2)
         write_original_motif_hints(&probe);
     else if (!decorated)
         write_motif_hints(&probe, 0);
+    if (has_backup_raw)
+        write_backup_words(&probe, backup_words, backup_count);
+    if (tag_value)
+        write_tag_property(&probe, tag_value);
 
-    XMapWindow(dpy, win);
+    if (!withdrawn)
+        XMapWindow(dpy, win);
     XSync(dpy, False);
     printf("x11-probe ready xid=0x%lx\n", (unsigned long)win);
     fflush(stdout);

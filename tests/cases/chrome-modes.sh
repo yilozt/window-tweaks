@@ -333,6 +333,8 @@ check 'the compact titlebar remains visible after dragging' \
     "visible=$BORDER_STILL"
 
 echo "== sliding titlebar mode =="
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks corner-shape squircle
+sleep 0.5
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode sliding
 sleep 0.7
@@ -360,6 +362,10 @@ check 'hovering the top edge slides the titlebar out' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'slide .* open' && echo 1 || echo 0)"
 check 'the sliding bar floats over the content' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
+SLIDE_CORNER=$(field "next(('ok' if f.get('titlebar_corner_effect') is None and any(e['corner_style'] == 'squircle' and e['buffers'] > 0 for e in f.get('frame_effects', [])) else 'no') for f in d.get('frames', []) if f.get('title') == 'probe-default')")
+check 'the sliding squircle bar is masked once by the slide clip' \
+    "$([ "$SLIDE_CORNER" = ok ] && echo 1 || echo 0)" \
+    "corner=${SLIDE_CORNER:-missing}"
 SLIDE_BELOW=$(field 'next((f.get("below") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
 check 'the sliding bar is stacked above its client' \
     "$([ "$SLIDE_BELOW" = probe-default ] && echo 1 || echo 0)" \
@@ -409,6 +415,8 @@ check 'reduced motion retracts the bar at once' \
         grep -q 'slide .* close instant' && echo 1 || echo 0)"
 gsettings set org.gnome.desktop.interface enable-animations true
 sleep 0.3
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks corner-shape round
+sleep 0.5
 
 echo "== hover capsule mode =="
 MARK=$(wc -l < "$LOG")
@@ -882,6 +890,7 @@ wait_field WINDOWS 3 'len(d["windows"])' 1 || true
 
 echo "== sampled sidebar + border + content layout =="
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks corner-shape squircle
 sleep 0.4
 for ORIENTATION in ltr rtl; do
     TITLE=probe-sidebar
@@ -945,6 +954,10 @@ for ORIENTATION in ltr rtl; do
     check "the $ORIENTATION titlebar inherits the sidebar divider as its own border" \
         "$([ "$SIDEBAR_BG" = ok ] && echo 1 || echo 0)" \
         "background=${SIDEBAR_BG:-missing} style=$(field "next(f.get('titlebar_style', '') for f in d['frames'] if f['title'] == '$TITLE')" 2>/dev/null || true)"
+    SIDEBAR_CORNERS=$(field "next(('ok' if 'border-radius: 0px 0 0 0' in p['children'][0]['style'] and 'border-radius: 0 0px 0 0' in p['children'][2]['style'] else 'no') for f in d['frames'] if f['title'] == '$TITLE' for p in [f.get('partition')] if p)" 2>/dev/null || true)
+    check "the $ORIENTATION squircle partition lets the mask own the corners" \
+        "$([ "$SIDEBAR_CORNERS" = ok ] && echo 1 || echo 0)" \
+        "corners=${SIDEBAR_CORNERS:-missing}"
     call "$HOOK.CaptureStage" "$STATE/sidebar-$ORIENTATION.png"
     SIDEBAR_LINE_X=$(field "next(f['x'] + int(round((p['segments'][1]['start'] + p['segments'][1]['end']) / 2 * f['titlebar_width'])) for f in d['frames'] if f['title'] == '$TITLE' for p in [f.get('partition')])" 2>/dev/null || echo 0)
     if [ "$ORIENTATION" = ltr ]; then
@@ -979,5 +992,6 @@ for ORIENTATION in ltr rtl; do
 done
 
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks corner-shape round
 sleep 0.4
 finish_checks "$STATE"

@@ -28,6 +28,8 @@ fixture_launch_main_probe
 fixture_wait_main_ready
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
+GSETTINGS=(gsettings --schemadir "$SCHEMA_DIR")
 
 echo "== lock screen =="
 # The extension stays enabled across the lock screen session mode; its
@@ -68,6 +70,19 @@ LOCK_RADII=$(field 'next(("|".join(str(round(float(x))) for x in w.get("content_
 check 'the unlocked content keeps its rounded corners' \
     "$([ -n "$LOCK_RADII" ] && [ "$LOCK_RADII" != '0|0|0|0' ] && echo 1 || echo 0)" \
     "radii=${LOCK_RADII:-none}"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks corner-shape squircle
+sleep 0.5
+call "$HOOK.SetLocked" true
+sleep 0.6
+call "$HOOK.SetLocked" false
+sleep 0.8
+LOCK_CLIP=$(field "next(('%s %d' % (e['corner_style'], e['buffers'])) for f in d.get('frames', []) if f.get('title') == 'probe-default' for e in [f.get('titlebar_corner_effect')] if e)")
+check 'the squircle titlebar mask repaints after unlock' \
+    "$(printf '%s' "$LOCK_CLIP" |
+        grep -qE '^squircle [1-9][0-9]*$' && echo 1 || echo 0)" \
+    "clip=${LOCK_CLIP:-none}"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks corner-shape round
+sleep 0.4
 
 if [ "$HAS_EXTERNAL_CONSTRAINT" = 1 ]; then
 # Fullscreen-to-window must survive the lock screen too, not just the effect.

@@ -369,6 +369,10 @@ export class FrameView {
      * Mask a titlebar background actor with the window's top corner shape.
      * Only used for squircle corners; the circular path stays pure CSS.
      */
+    resetTitlebarCornerClip() {
+        this._cornerClipEffect?.reset();
+    }
+
     setTitlebarCornerClip({actor = null, width = 1, height = 1,
         radii = [0, 0, 0, 0], texelScale = 1, cornerStyle = 'round'} = {}) {
         if (this._cornerClipActor &&

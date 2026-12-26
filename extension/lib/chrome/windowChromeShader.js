@@ -106,8 +106,8 @@ float shadowLayer(vec2 p, vec2 halfSize, float spread, float sigma) {
     float invSigma = 1.0 / sigma;
     float invScale = invSigma * INV_SQRT_2;
     // Each axis factor is -1 once the point is more than 4 sigma inside both
-    // edges; straight ring strips would otherwise evaluate both erf pairs for
-    // every layer.
+    // edges; the skipped erf tail is ~1.8e-4 (below 8-bit shadow precision).
+    // Straight ring strips would otherwise evaluate both erf pairs per layer.
     float shadowX = -1.0;
     if (p.x <= -h.x + reach || p.x >= h.x - reach)
         shadowX = erfRange(vec2(-h.x - p.x, h.x - p.x) * invScale);

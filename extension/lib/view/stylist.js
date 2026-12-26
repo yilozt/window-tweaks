@@ -580,7 +580,12 @@ export class Stylist {
         const left = segments[0];
         const right = segments[segments.length - 1];
         const line = segments.length > 2 ? segments[1] : null;
-        const radii = state.flatTitlebar ? [0, 0]
+        // Match applyTitlebar(): the squircle mask owns the top corners, so
+        // the bands must not pre-clip them with circular CSS radii.
+        const squircleClip = state.cornerStyle === 'squircle' &&
+            !state.capsuleMode && !state.floatingBar &&
+            !state.flatTitlebar && !state.titlebarOverlayActive;
+        const radii = state.flatTitlebar || squircleClip ? [0, 0]
             : [state.radii[0], state.radii[1]];
         const rgb = colour =>
             `rgb(${colour.r}, ${colour.g}, ${colour.b})`;

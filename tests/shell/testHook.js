@@ -1134,6 +1134,18 @@ export class TestHook {
                 snap_preview_visible:
                     Boolean(state?.snapPreviewVisible),
                 style: top.get_style() ?? '',
+                titlebar_corner_effect: (() => {
+                    const effect = state?.view?._cornerClipEffect ?? null;
+                    return effect ? {
+                        corner_style: effect._cornerStyle ?? 'round',
+                        buffers: effect._buffers?.length ?? 0,
+                    } : null;
+                })(),
+                frame_effects: (state?.view?.actor?.get_effects?.() ?? [])
+                    .map(effect => ({
+                        corner_style: effect._cornerStyle ?? 'round',
+                        buffers: effect._buffers?.length ?? 0,
+                    })),
                 x: Math.round(top.x),
                 y: Math.round(top.y),
                 width: Math.round(top.width),

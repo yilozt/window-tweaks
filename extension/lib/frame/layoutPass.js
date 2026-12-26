@@ -313,7 +313,8 @@ export class FrameLayoutPass {
         const topRadii = frame.effectRadii();
         const clipTitlebar = frame.cornerStyle === 'squircle' &&
             !decision.capsuleMode && !decision.floatingBar &&
-            !decision.flatTitlebar && !decision.titlebarOverlayActive &&
+            !decision.flatTitlebar && !decision.sliding &&
+            !decision.titlebarOverlayActive &&
             (topRadii[0] > 0 || topRadii[1] > 0);
         let clipActor = null;
         let clipWidth = width;

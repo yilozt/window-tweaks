@@ -6,6 +6,7 @@ import St from 'gi://St';
 
 import {ColorSampler} from './behavior/colorSampler.js';
 import {CompactPopup} from './behavior/compactPopup.js';
+import {FullscreenHandle} from './behavior/fullscreenHandle.js';
 import {readNativeWindowTag} from './compat/tags.js';
 import {isWindowMaximized, supportsExternalConstraint}
     from './compat/window.js';
@@ -99,6 +100,7 @@ export class Frame {
         this._wasMaximizedOrTiled = this._isMaximizedOrTiledState();
         this._restoreSizeId = 0;
         this._compactPopup = null;
+        this._fullscreenHandle = null;
         // A Mutter move grab owns the window position; the reserved strip
         // must not clamp it back while the grab is dragging, or the frame
         // would fight Mutter's edge tiling.
@@ -474,12 +476,9 @@ export class Frame {
         this._geometry.invalidateDecision();
         if (active)
             this._activateChromeView();
-        if (active && this._geometry.hoverPollMode() && this._view?.actor?.visible)
-            this._hoverController.start();
-        else {
+        if (!active)
             this._hoverController.closeOverlayBar(true);
-            this._hoverController.stop();
-        }
+        this.syncHoverPolling();
     }
 
     /**
@@ -529,8 +528,8 @@ export class Frame {
 
     /**
      * Toggle the compact titlebar window-actions popup for this frame.
-     * Only the border mode's dots handle calls this; other states keep their
-     * titlebar hidden so no popup is reachable there.
+     * The border mode's dots and the fullscreen escape handle both call this;
+     * other states keep their titlebar hidden so no popup is reachable there.
      */
     toggleCompactPopup() {
         if (this._destroyed || this._closing)
@@ -539,9 +538,38 @@ export class Frame {
             this._compactPopup.close();
             return;
         }
-        if (this._geometry.currentDecision().titlebarHidden)
+        if (!this.fullscreenHandleActive &&
+            this._geometry.currentDecision().titlebarHidden)
             return;
         this._ensureCompactPopup()?.open();
+    }
+
+    /** Follow a compact border window's fullscreen state. */
+    syncFullscreenHandle(active, rect, scale) {
+        if (this._destroyed || !this._fullscreenHandle)
+            return;
+        if (active)
+            this._fullscreenHandle.activate(rect, scale);
+        else
+            this._fullscreenHandle.deactivate();
+    }
+
+    get fullscreenHandleActive() {
+        return Boolean(this._fullscreenHandle?.active);
+    }
+
+    /** Start pointer polling for hover chrome or the fullscreen pill. */
+    syncHoverPolling() {
+        const hover = this._hoverController;
+        if (!hover || this._destroyed)
+            return;
+        const hoverMode = this._chromeActive &&
+            this._geometry.hoverPollMode() &&
+            Boolean(this._view?.actor?.visible);
+        if (hoverMode || this.fullscreenHandleActive)
+            hover.start();
+        else
+            hover.stop();
     }
 
     /** Close the compact titlebar popup if it is open. */
@@ -800,6 +828,8 @@ export class Frame {
         this._dragController?.endDrag();
         this._compactPopup?.destroy();
         this._compactPopup = null;
+        this._fullscreenHandle?.destroy();
+        this._fullscreenHandle = null;
         this._resizeController?.destroy();
         this._hoverController?.destroy();
         this._sampler?.destroy();
@@ -887,7 +917,9 @@ export class Frame {
         this._compactPopup = new CompactPopup({
             win: this.win,
             getAnchor: () => this._compactMenuAnchor(),
-            getWorkArea: rect => this._geometry.workAreaForRect(rect),
+            getWorkArea: rect => this._fullscreenHandle?.active
+                ? this._geometry.monitorRect()
+                : this._geometry.workAreaForRect(rect),
             getCapabilities: () => this._compactMenuCapabilities(),
             getState: () => ({
                 maximized: isWindowMaximized(this.win),
@@ -907,6 +939,9 @@ export class Frame {
 
     /** The border strip rect the popup anchors under; falls back to geometry. */
     _compactMenuAnchor() {
+        const fullscreen = this._fullscreenHandle?.rect;
+        if (fullscreen)
+            return fullscreen;
         const titlebar = this._view?.titlebar;
         if (titlebar?.visible && titlebar.get_transformed_position) {
             try {
@@ -933,9 +968,9 @@ export class Frame {
                 Boolean(this._dragController?.canTile('left')),
             tileRight: !dialog &&
                 Boolean(this._dragController?.canTile('right')),
-            minimize: controls.minimize,
+            minimize: controls.minimize && !fullscreen,
             maximize: controls.maximize && !fullscreen,
-            fullscreen: !dialog,
+            fullscreen: !dialog || fullscreen,
             close: controls.close,
         };
     }
@@ -972,6 +1007,14 @@ export class Frame {
         });
         this._titlebar = new FrameTitlebar(this);
 
+        this._fullscreenHandle = new FullscreenHandle({
+            win,
+            onClick: () => this.toggleCompactPopup(),
+            isMenuOpen: () => Boolean(this._compactPopup?.isOpen),
+            animationsEnabled: () => this.animationsEnabled,
+            isDestroyed: () => this._destroyed || this._closing,
+        });
+
         this._hoverController = new HoverController({
             win,
             getView: () => this._view,
@@ -985,6 +1028,9 @@ export class Frame {
             isTitlebarOverlayActive: () =>
                 this._geometry.currentDecision().titlebarOverlayActive,
             isTitlebarHidden: () => this._geometry.currentDecision().titlebarHidden,
+            isFullscreenHandleActive: () => this.fullscreenHandleActive,
+            onFullscreenPointer: (x, y) =>
+                this._fullscreenHandle?.updatePointer(x, y),
             animationsEnabled: () => this.animationsEnabled,
             relayout: force => {
                 if (this._destroyed)
@@ -1119,9 +1165,7 @@ export class Frame {
             this._layout();
             this.syncFocus();
             this.sync();
-            if (this._chromeActive && this._geometry.hoverPollMode() &&
-                this._view?.actor?.visible)
-                this._hoverController.start();
+            this.syncHoverPolling();
             if (this._autoColors)
                 this._sampler.scheduleSample();
         } else {

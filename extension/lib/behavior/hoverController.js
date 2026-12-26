@@ -80,6 +80,8 @@ export class HoverController {
      * @param {() => boolean} options.isHoverPollMode whether polling is needed
      * @param {() => boolean} options.isTitlebarOverlayActive overlay geometry
      * @param {() => boolean} options.isTitlebarHidden titlebar hidden policy
+     * @param {() => boolean} options.isFullscreenHandleActive fullscreen pill
+     * @param {(x: number, y: number) => void} options.onFullscreenPointer
      * @param {() => number} options.getScale monitor scale getter
      * @param {() => boolean} options.animationsEnabled reduced-motion policy
      * @param {(force: boolean) => void} options.relayout frame relayout hook
@@ -99,6 +101,9 @@ export class HoverController {
         this._isTitlebarOverlayActive =
             options.isTitlebarOverlayActive ?? (() => false);
         this._isTitlebarHidden = options.isTitlebarHidden ?? (() => false);
+        this._isFullscreenHandleActive =
+            options.isFullscreenHandleActive ?? (() => false);
+        this._onFullscreenPointer = options.onFullscreenPointer ?? null;
         this._getScale = options.getScale ?? (() => 1);
         this._animationsEnabled =
             options.animationsEnabled ?? (() => true);
@@ -115,9 +120,11 @@ export class HoverController {
         this._destroyed = false;
     }
 
-    /** Start polling when the current mode needs it. */
+    /** Start polling when the current mode or fullscreen handle needs it. */
     start() {
-        if (this._active || this._destroyed || !this._isHoverPollMode())
+        if (this._active || this._destroyed ||
+            (!this._isHoverPollMode() &&
+                !this._isFullscreenHandleActive()))
             return;
         this._active = true;
         this._dirty = true;
@@ -155,10 +162,16 @@ export class HoverController {
             if (!dragging)
                 this._dirty = true;
         }
-        if (!this._active || (!moved && !this._dirty))
+        const fullscreenHandle = this._isFullscreenHandleActive();
+        if (!this._active ||
+            (!moved && !this._dirty && !fullscreenHandle))
             return;
+        if (fullscreenHandle)
+            this._onFullscreenPointer?.(x, y);
         const view = this._getView();
         if (!this._isHoverPollMode() || !view?.actor?.visible)
+            return;
+        if (!moved && !this._dirty)
             return;
         this._dirty = false;
         const consumed = this._getMode()?.onPointer(

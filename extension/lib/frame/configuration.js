@@ -187,10 +187,7 @@ export class FrameConfiguration {
         frame.requestLayout();
         frame.restack();
         frame.sync();
-        if (frame.geometry.hoverPollMode() && frame.view?.actor?.visible)
-            frame.hoverController.start();
-        else
-            frame.hoverController.stop();
+        frame.syncHoverPolling();
         debugLog(`[window-tweaks] chrome ${frame.win.get_id()} ` +
             `${frame.chromeMode} reserved=${frame.reserved}`);
     }

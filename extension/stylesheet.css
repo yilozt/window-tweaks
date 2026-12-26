@@ -92,6 +92,46 @@
 }
 
 /* The compact border's drag handle: three dots centred in the small pill. */
+.ssd-fullscreen-handle {
+    padding: 0;
+    border-radius: 9999px;
+    border: 1px solid rgba(0, 0, 0, 0.10);
+    background-color: #ffffff;
+    box-shadow: 0 2px 8px 1px rgba(0, 0, 0, 0.28);
+}
+
+.ssd-fullscreen-handle:hover {
+    background-color: #f6f6f6;
+}
+
+.ssd-fullscreen-handle.ssd-frame-dark {
+    border-color: rgba(255, 255, 255, 0.10);
+    background-color: #363636;
+    box-shadow: 0 2px 10px 1px rgba(0, 0, 0, 0.50);
+}
+
+.ssd-fullscreen-handle.ssd-frame-dark:hover {
+    background-color: #3d3d3d;
+}
+
+.ssd-fullscreen-handle.ssd-frame-hc {
+    border-color: #ffffff;
+    background-color: #000000;
+    box-shadow: none;
+}
+
+.ssd-fullscreen-handle .ssd-frame-dot {
+    background-color: rgba(0, 0, 0, 0.55);
+}
+
+.ssd-fullscreen-handle.ssd-frame-dark .ssd-frame-dot {
+    background-color: rgba(255, 255, 255, 0.65);
+}
+
+.ssd-fullscreen-handle.ssd-frame-hc .ssd-frame-dot {
+    background-color: #ffffff;
+}
+
 .ssd-frame-dot {
     background-color: rgba(0, 0, 0, 0.55);
     border-radius: 9999px;

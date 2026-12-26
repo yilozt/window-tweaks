@@ -18,6 +18,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {boxLayout} from '../compat/layout.js';
 import {
     connectThemeSignals,
+    currentThemeMode,
     disconnectThemeSignals,
 } from '../compat/theme.js';
 import {debugLog} from '../infra/log.js';
@@ -74,15 +75,6 @@ function popupGicon(key) {
     }
     giconCache.set(key, gicon);
     return gicon;
-}
-
-function currentThemeMode() {
-    const settings = St.Settings.get();
-    const scheme = St.SystemColorScheme;
-    const dark = scheme
-        ? settings.colorScheme === scheme.PREFER_DARK
-        : true;
-    return settings.highContrast ? 'hc' : (dark ? 'dark' : 'light');
 }
 
 export class CompactPopup {
@@ -159,9 +151,7 @@ export class CompactPopup {
         root.scale_x = 1;
         root.scale_y = 1;
 
-        this._panel.ensure_style();
-        const [, panelW] = this._panel.get_preferred_width(-1);
-        const [, panelH] = this._panel.get_preferred_height(panelW);
+        const {width: panelW, height: panelH} = this._measurePanel();
         if (!(panelW > 0) || !(panelH > 0)) {
             this._abortOpen();
             return false;
@@ -569,11 +559,20 @@ export class CompactPopup {
     _relayout() {
         if (!this._open || !this._panel)
             return;
-        this._panel.ensure_style();
-        const [, panelW] = this._panel.get_preferred_width(-1);
-        const [, panelH] = this._panel.get_preferred_height(panelW);
+        const {width: panelW, height: panelH} = this._measurePanel();
         if (panelW > 0 && panelH > 0)
             this._position(panelW, panelH);
+    }
+
+    _measurePanel() {
+        // The panel is explicitly sized when shown; clear that size so action
+        // visibility changes are reflected in the next measurement.
+        this._panel.set_width(-1);
+        this._panel.set_height(-1);
+        this._panel.ensure_style();
+        const [, width] = this._panel.get_preferred_width(-1);
+        const [, height] = this._panel.get_preferred_height(width);
+        return {width, height};
     }
 
     /* input and actions */

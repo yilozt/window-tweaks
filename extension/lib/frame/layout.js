@@ -246,6 +246,19 @@ export class FrameLayout {
         return monitor === null ? this.workArea() : this.workArea(monitor);
     }
 
+    /** The full monitor rectangle for the fullscreen handle. */
+    monitorRect(monitor = this.monitor()) {
+        const count = global.display.get_n_monitors();
+        if (monitor < 0 || count <= 0)
+            return null;
+        try {
+            return global.display.get_monitor_geometry(
+                Math.min(monitor, count - 1));
+        } catch (_e) {
+            return null;
+        }
+    }
+
     monitorScale() {
         const cache = this._cache;
         if (cache && cache.scale !== null)

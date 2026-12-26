@@ -475,7 +475,7 @@ export class DragController {
     canTile(side) {
         if (this._isDestroyed() || !this._win ||
             (side !== 'left' && side !== 'right') ||
-            this._isWindowFullActive())
+            this._isWindowFullActive() || this._win.is_fullscreen())
             return false;
         const name = side === 'left'
             ? 'toggle-tiled-left' : 'toggle-tiled-right';

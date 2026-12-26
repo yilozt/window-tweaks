@@ -39,9 +39,12 @@ anchored under the strip. It offers icon buttons for left and right split,
 minimize, maximize/restore, fullscreen and close. Split replays the current
 Mutter tile shortcuts through the shared virtual keyboard; the popup follows
 the light, dark and high-contrast theme classes, closes on an outside click or
-Escape, and navigates its buttons with the arrow keys and Return. The popup is
-only reachable from the normal compact bar; maximized, tiled and fullscreen
-windows keep their strip hidden as before.
+Escape, and navigates its buttons with the arrow keys and Return. Maximized and
+tiled windows keep their strip hidden as before. A native fullscreen window
+that uses the compact mode hides the frame as well, but a small floating
+three-dot pill peeks briefly at the top centre and reappears when the pointer
+reaches the top edge or the pill's corridor. Its popup offers exit fullscreen
+(and the remaining valid actions) so fullscreen is never a one-way state.
 
 ### `sliding`
 

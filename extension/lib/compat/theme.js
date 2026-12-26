@@ -53,6 +53,16 @@ export function systemAccent() {
     }
 }
 
+/** Current Shell theme bucket used by the frame CSS classes. */
+export function currentThemeMode() {
+    const settings = St.Settings.get();
+    const scheme = St.SystemColorScheme;
+    const dark = scheme
+        ? settings.colorScheme === scheme.PREFER_DARK
+        : true;
+    return settings.highContrast ? 'hc' : (dark ? 'dark' : 'light');
+}
+
 /**
  * Connect theme-change signals, including accent-color only on 47+.
  * Returns [settings, handlerId] records suitable for cleanup.

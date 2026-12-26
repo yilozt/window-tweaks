@@ -33,3 +33,19 @@ export function x11DialogWatchAllowed({
 } = {}) {
     return Boolean(enabled) && Boolean(supported) && Boolean(available);
 }
+
+/**
+ * Whether an X11 dialog may bypass Mutter's skip-taskbar flag. The helper
+ * only accepts skip-taskbar dialogs with a resolving transient parent, so
+ * parentless skip-taskbar dialogs stay with Mutter like the rest of its
+ * ignore set.
+ */
+export function x11DialogWatchBypass({
+    enabled = false,
+    supported = false,
+    available = true,
+    transient = false,
+} = {}) {
+    return x11DialogWatchAllowed({enabled, supported, available}) &&
+        Boolean(transient);
+}

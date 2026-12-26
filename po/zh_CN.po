@@ -41,6 +41,9 @@ msgstr "应用程序"
 msgid "Applications launched from the Shell use the Window Tweaks proxy while it is running. D-Bus services are not affected."
 msgstr "从 Shell 启动的应用会使用 Window Tweaks 代理，D-Bus 服务不受影响。"
 
+msgid "Applies the Shell frame to eligible X11 windows. Turning this off restores Mutter's decorations and avoids starting the helper that connects to Xwayland."
+msgstr "为符合条件的 X11 窗口应用 Shell 窗口装饰。关闭此项会恢复 Mutter 的窗口装饰，并避免启动用于连接 Xwayland 的辅助进程。"
+
 msgid "Check again"
 msgstr "再次检查"
 
@@ -76,6 +79,9 @@ msgstr "自定义半径"
 
 msgid "Debug logging"
 msgstr "调试日志"
+
+msgid "Decorate X11 windows"
+msgstr "装饰 X11 窗口"
 
 msgid "Detailed extension and proxy events for troubleshooting. Enabling this can write many lines to the system journal."
 msgstr "用于排查问题的扩展和代理详细事件。启用后会向系统日志写入大量内容。"
@@ -173,6 +179,9 @@ msgstr "带拖动圆点的细条"
 msgid "Slim strip with three centred drag dots"
 msgstr "居中显示三个拖动圆点的细条"
 
+msgid "Takes over Mutter's frame for eligible X11 windows"
+msgstr "为符合条件的 X11 窗口接管 Mutter 的窗口边框"
+
 msgid "Theme colours"
 msgstr "主题颜色"
 
@@ -238,6 +247,9 @@ msgstr "窗口阴影"
 
 msgid "Writes layout, mode transitions, colour sampling and proxy events to the journal"
 msgstr "将布局、模式切换、颜色采样和代理事件写入系统日志"
+
+msgid "X11 and XWayland"
+msgstr "X11 与 XWayland"
 
 msgid "Application"
 msgstr "应用"

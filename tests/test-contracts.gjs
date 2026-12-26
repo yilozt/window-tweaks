@@ -13,6 +13,7 @@ import {
 } from '../extension/lib/features/contracts.js';
 import {
     x11DialogWatchAllowed,
+    x11DialogWatchBypass,
     x11SkipReason,
 } from '../extension/lib/features/x11Decorations/gating.js';
 import {
@@ -180,6 +181,42 @@ function throws(fn, pattern, label) {
         supported: true,
         available: false,
     }), false, 'x11 dialog watch disabled without a live helper');
+
+    check(x11DialogWatchBypass({
+        enabled: true,
+        supported: true,
+        available: true,
+        transient: true,
+    }), true, 'x11 dialog bypass allowed for a transient dialog');
+    check(x11DialogWatchBypass({
+        enabled: true,
+        supported: true,
+        available: true,
+        transient: false,
+    }), false, 'x11 dialog bypass rejected without a transient parent');
+    check(x11DialogWatchBypass({
+        enabled: true,
+        supported: true,
+        available: true,
+    }), false, 'x11 dialog bypass defaults to no transient parent');
+    check(x11DialogWatchBypass({
+        enabled: false,
+        supported: true,
+        available: true,
+        transient: true,
+    }), false, 'x11 dialog bypass disabled with setting off');
+    check(x11DialogWatchBypass({
+        enabled: true,
+        supported: false,
+        available: true,
+        transient: true,
+    }), false, 'x11 dialog bypass disabled on unsupported Shell');
+    check(x11DialogWatchBypass({
+        enabled: true,
+        supported: true,
+        available: false,
+        transient: true,
+    }), false, 'x11 dialog bypass disabled without a live helper');
 
     check(buildCapabilities('45').x11Decorations, false,
         'Shell 45 has no X11 decoration takeover');
@@ -622,9 +659,10 @@ function throws(fn, pattern, label) {
     const pidAffected = index.applyDelta(610, [pidMoved], []);
     check(pidAffected.join(','), 'xid:273',
         'incremental PID metadata change affects only the XID key');
-    check(index.entriesForMatchKey('pid:900').length, 0 &&
-        index.entriesForMatchKey('pid:912').length, 0, true,
-    'XID entry PID metadata never creates PID buckets');
+    check(index.entriesForMatchKey('pid:900').length, 0,
+        'XID PID metadata leaves the old PID bucket empty');
+    check(index.entriesForMatchKey('pid:912').length, 0,
+        'XID PID metadata leaves the new PID bucket empty');
     check(index.entriesForMatchKey('xid:273').length, 1,
         'XID bucket keeps the updated entry');
 
@@ -696,9 +734,10 @@ function throws(fn, pattern, label) {
         'overlap delta reports only the XID key');
     check(overlapCache.entriesFor(610).length, 0,
         'cache overlap final state is removed');
-    check(overlapIndex.entriesForMatchKey('xid:1092').length, 0 &&
-        overlapIndex.entriesForMatchKey('pid:950').length, 0, true,
-    'index overlap final state agrees with cache removal');
+    check(overlapIndex.entriesForMatchKey('xid:1092').length, 0,
+        'index overlap final state removes the XID key');
+    check(overlapIndex.entriesForMatchKey('pid:950').length, 0,
+        'index overlap final state agrees with cache removal');
 
     const reverse = new ProxyTagIndex();
     const second = make(700, 1, 2, 800, 'ssd-frame:csd');

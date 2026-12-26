@@ -25,6 +25,7 @@ export class CsdRounderFeature extends Feature {
         const rounder = new CsdRounder(ctx.settings);
         rounder.setModeLookup(win => ctx.lookupFrame(win));
         rounder.setTagLookup(win => ctx.tagForWindow(win));
+        rounder.setChromeSuppressed(win => ctx.isChromeSuppressed(win));
         rounder.setStyle(theme.userStyle, theme.systemStyle);
         this._rounder = rounder;
         this._syncSettings();
@@ -68,8 +69,9 @@ export class CsdRounderFeature extends Feature {
 
     onSettingsChanged(_config) {
         const changed = this._syncSettings();
-        // Unchanged controls still re-evaluate windows after any settings
-        // reload, but a controlled change already synced in one pass.
+        // A controlled change already resynced in one pass; unchanged
+        // controls still re-evaluate windows, including app-rule chrome
+        // suppression changes against the live rule lookup.
         if (!changed)
             this._rounder?.resync();
     }

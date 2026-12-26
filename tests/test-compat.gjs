@@ -113,21 +113,22 @@ function throws(fn, pattern, label) {
         'modernGrab',
         'modernMaximized',
         'nativeWindowTags',
+        'x11Decorations',
         'coglUniformArrays',
         'externalConstraint',
         'nativeCursor',
     ];
     const expected = [
-        ['46', false, false, false, false, false, false, false, false, false],
-        ['47', true, true, false, false, false, false, false, false, false],
-        ['48.0', true, true, true, false, false, false, false, false, false],
-        ['48.5', true, true, true, false, false, false, false, false, false],
-        ['48.6', true, true, true, false, false, false, true, false, false],
-        ['48.9', true, true, true, false, false, false, true, false, false],
-        ['49.0', true, true, true, true, true, true, false, false, false],
-        ['49.1', true, true, true, true, true, true, true, false, false],
-        ['50', true, true, true, true, true, true, true, true, true],
-        ['51', true, true, true, true, true, true, true, true, true],
+        ['46', false, false, false, false, false, false, true, false, false, false],
+        ['47', true, true, false, false, false, false, true, false, false, false],
+        ['48.0', true, true, true, false, false, false, true, false, false, false],
+        ['48.5', true, true, true, false, false, false, true, false, false, false],
+        ['48.6', true, true, true, false, false, false, true, true, false, false],
+        ['48.9', true, true, true, false, false, false, true, true, false, false],
+        ['49.0', true, true, true, true, true, true, true, false, false, false],
+        ['49.1', true, true, true, true, true, true, true, true, false, false],
+        ['50', true, true, true, true, true, true, true, true, true, true],
+        ['51', true, true, true, true, true, true, true, true, true, true],
     ];
     for (const [version, ...flags] of expected) {
         const caps = buildCapabilities(version);

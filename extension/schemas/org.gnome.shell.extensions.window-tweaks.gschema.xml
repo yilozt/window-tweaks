@@ -69,7 +69,7 @@
     <key name="x11-decorations" type="b">
       <default>true</default>
       <summary>Decorate X11 and XWayland windows</summary>
-      <description>On GNOME Shell 49+ and newer, let the X11 helper clear Mutter's X11 frame and draw the Shell frame around eligible X11 windows. Turning this off stops the helper, restores Mutter's decorations and avoids starting the helper that connects to Xwayland.</description>
+      <description>On GNOME Shell 46–51, let the X11 helper clear Mutter's X11 frame and draw the Shell frame around eligible X11 windows; on 46–48 the helper publishes tags over its tag channel, while 49–51 Mutter reads the property tag natively. Turning this off stops the helper, restores Mutter's decorations and avoids starting the helper that connects to Xwayland.</description>
     </key>
     <key name="debug-logging" type="b">
       <default>false</default>
@@ -79,7 +79,7 @@
     <key name="app-rules" type="s">
       <default>'[]'</default>
       <summary>Per-app rules</summary>
-      <description>JSON array of {"glob": "*app*", "chrome": "none"|"full"|"always"|"border"|"sliding"|"capsule"|"hover-transparent", "colors": false} entries, matched against wm_class, instance and application ids. A mode overrides the global chrome mode for that application; full follows the global mode and none drops the chrome. colors=false keeps the theme colours for that app when window colour sampling is on.</description>
+      <description>JSON array of {"glob": "*app*", "chrome": "none"|"full"|"always"|"border"|"sliding"|"capsule"|"hover-transparent", "colors": false} entries, matched against wm_class, instance and application ids. A mode overrides the global chrome mode for that application; full follows the global mode; none drops the Shell chrome and also suppresses CSD rounding and the theme shadow. colors=false keeps the theme colours for that app when window colour sampling is on.</description>
     </key>
   </schema>
 </schemalist>

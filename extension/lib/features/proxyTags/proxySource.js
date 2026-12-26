@@ -9,7 +9,14 @@
 // update replaces only that owner's entries, and window changes trigger a
 // match for that window's PID.
 
-import {matchProxyTags, normalizeAppId} from '../../core/tagMatcher.js';
+import {
+    diffProxyTagEntries,
+    matchProxyTags,
+    normalizeAppId,
+    proxyTagEntryKey,
+    proxyTagEntryMatchPid,
+    proxyTagEntryOwnerPid,
+} from '../../core/tagMatcher.js';
 import {
     subscribeTagChannel,
     tagChannelEntriesFor,
@@ -60,14 +67,8 @@ function positivePid(value) {
     return Number.isInteger(pid) && pid > 0 ? pid : 0;
 }
 
-function entryOwnerPid(entry) {
-    return positivePid(entry?.proxyPid) || positivePid(entry?.pid);
-}
-
-function entryMatchPid(entry) {
-    return positivePid(entry?.matchPid) ||
-        positivePid(entry?.proxyPid) ||
-        positivePid(entry?.pid);
+function ownerEntryKey(ownerPid, entry) {
+    return `${ownerPid}:${proxyTagEntryKey(entry)}`;
 }
 
 function refreshGeometry(snapshot) {
@@ -124,27 +125,42 @@ export class ProxyTagSource {
         this._entriesByMatchPid.clear();
     }
 
+    _addEntryToIndex(ownerPid, entry) {
+        const pid = proxyTagEntryMatchPid(entry);
+        if (!pid)
+            return;
+        let byKey = this._entriesByMatchPid.get(pid);
+        if (!byKey) {
+            byKey = new Map();
+            this._entriesByMatchPid.set(pid, byKey);
+        }
+        byKey.set(ownerEntryKey(ownerPid, entry), entry);
+    }
+
+    _removeEntryFromIndex(ownerPid, entry) {
+        const pid = proxyTagEntryMatchPid(entry);
+        if (!pid)
+            return;
+        const byKey = this._entriesByMatchPid.get(pid);
+        if (!byKey)
+            return;
+        byKey.delete(ownerEntryKey(ownerPid, entry));
+        if (byKey.size === 0)
+            this._entriesByMatchPid.delete(pid);
+    }
+
     _rebuildEntryIndex() {
         this._entriesByMatchPid.clear();
-        for (const entries of this._entriesByOwner.values()) {
-            for (const entry of entries) {
-                const pid = entryMatchPid(entry);
-                if (!pid)
-                    continue;
-                let list = this._entriesByMatchPid.get(pid);
-                if (!list) {
-                    list = [];
-                    this._entriesByMatchPid.set(pid, list);
-                }
-                list.push(entry);
-            }
+        for (const [ownerPid, entries] of this._entriesByOwner) {
+            for (const entry of entries)
+                this._addEntryToIndex(ownerPid, entry);
         }
     }
 
     _loadEntries(entries) {
         this._entriesByOwner.clear();
         for (const entry of entries) {
-            const ownerPid = entryOwnerPid(entry);
+            const ownerPid = proxyTagEntryOwnerPid(entry);
             if (!ownerPid)
                 continue;
             let list = this._entriesByOwner.get(ownerPid);
@@ -158,29 +174,25 @@ export class ProxyTagSource {
     }
 
     /**
-     * Replace one channel owner's cached entries and return every match PID
-     * affected by either the old or the new entries.
+     * Replace one channel owner's cached entries incrementally and return
+     * only the match PIDs affected by added, removed or changed entries.
      */
     _replaceOwnerEntries(ownerPid, entries) {
-        const affected = new Set();
         const previous = this._entriesByOwner.get(ownerPid) ?? [];
-        for (const entry of previous) {
-            const pid = entryMatchPid(entry);
-            if (pid)
-                affected.add(pid);
-        }
-        if (entries.length > 0) {
+        const diff = diffProxyTagEntries(previous, entries);
+        if (entries.length > 0)
             this._entriesByOwner.set(ownerPid, entries);
-            for (const entry of entries) {
-                const pid = entryMatchPid(entry);
-                if (pid)
-                    affected.add(pid);
-            }
-        } else {
+        else
             this._entriesByOwner.delete(ownerPid);
+        for (const entry of diff.removed)
+            this._removeEntryFromIndex(ownerPid, entry);
+        for (const {previous: oldEntry, next: newEntry} of diff.changed) {
+            this._removeEntryFromIndex(ownerPid, oldEntry);
+            this._addEntryToIndex(ownerPid, newEntry);
         }
-        this._rebuildEntryIndex();
-        return [...affected];
+        for (const entry of diff.added)
+            this._addEntryToIndex(ownerPid, entry);
+        return diff.affectedPids;
     }
 
     tagFor(win) {
@@ -268,6 +280,8 @@ export class ProxyTagSource {
             return;
         const entries = tagChannelEntriesFor(ownerPid);
         const affected = this._replaceOwnerEntries(ownerPid, entries);
+        if (affected.length === 0)
+            return;
         for (const pid of affected)
             this._refreshGeometryForProxy(pid);
         const changed = [];
@@ -288,7 +302,8 @@ export class ProxyTagSource {
         const set = this._byPid.get(proxyPid);
         if (!set || set.size === 0)
             return [];
-        const entries = this._entriesByMatchPid.get(proxyPid) ?? [];
+        const byKey = this._entriesByMatchPid.get(proxyPid);
+        const entries = byKey ? [...byKey.values()] : [];
         const windows = Array.from(set);
         const matched = entries.length
             ? matchProxyTags(entries, windows)

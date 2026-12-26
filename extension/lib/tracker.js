@@ -40,7 +40,7 @@ import {DisableGuardFeature} from './features/disableGuard/index.js';
 import {ProxySessionFeature} from './features/proxy/sessionFeature.js';
 import {X11DecorationsFeature} from './features/x11Decorations/index.js';
 import {x11DialogWatchAllowed} from './features/x11Decorations/gating.js';
-import {x11DecorationsActive, x11HelperAlive}
+import {subscribeX11DecorationsState, x11HelperAlive}
     from './features/x11Decorations/process.js';
 import {CsdRounderFeature} from './features/csdRounder/index.js';
 import {OverviewMirrorFeature} from './features/overviewMirror/index.js';
@@ -55,6 +55,7 @@ import {WorkspaceAnimationFeature} from './features/workspaceAnimation/index.js'
 const POLL_MS = 1000;
 const FALLBACK_SYNC_TICKS = 5;
 const TAG_TIMEOUT_US = 5_000_000;
+const X11_DECORATED_GRACE_MS = 300;
 // Fullscreen to Window is only registered when the runtime exposes a usable
 // Meta.ExternalConstraint rectangle setter; unsupported Shells skip both its
 // menu entry and its panel-visibility hook. The X11 helper runs on every
@@ -92,6 +93,9 @@ export class FrameTracker {
         this._layout = '';
         this._colorToken = 0;
         this._destroyed = false;
+        this._x11DialogWatch = false;
+        this._unsubscribeX11State = null;
+        this._decoratedGraceTimers = new Map();
         this._config = {
             chromeMode: 'always',
             height: DEFAULT_TITLEBAR_HEIGHT,
@@ -246,6 +250,7 @@ export class FrameTracker {
         this._loadSettings();
         for (const [win, frame] of [...this._frames]) {
             if (this._ruleFor(win)?.chrome === 'none') {
+                this._cancelDecoratedGrace(win);
                 this._frames.delete(win);
                 this._context.windowRemoved(win, frame);
                 frame.release();
@@ -277,6 +282,9 @@ export class FrameTracker {
             });
         }
         this._context.settingsChanged(this._config);
+        // A setting change can start the X11 helper after a dialog was
+        // skipped; rescan only after the feature dispatch started it.
+        this._syncX11DialogWatch();
         // A rule that was removed or changed to "full" may decorate a window
         // again; clear the skip marks and re-evaluate every watched window.
         for (const win of this._watched) {
@@ -293,6 +301,7 @@ export class FrameTracker {
         this._seenAt = new Map();
         this._skipped = new Set();
         this._dirty = new Set();
+        this._decoratedGraceTimers.clear();
         this._pollTicks = 0;
         this._sessionLocked = Boolean(Main.sessionMode.isLocked);
         this._syncDebugLogging();
@@ -324,6 +333,11 @@ export class FrameTracker {
         for (const FeatureClass of FEATURE_CLASSES)
             this._context.register(new FeatureClass());
         this._context.enable();
+        // Initialize after features enable so the X11 helper already spawned;
+        // later helper liveness transitions notify this subscription.
+        this._x11DialogWatch = this._x11DialogWatchAllowed();
+        this._unsubscribeX11State = subscribeX11DecorationsState(
+            () => this._onX11DecorationsStateChanged());
         this._config.radius = this._context.effectiveRadius();
         this._config.radiusOverride = this._context.hasRadiusOverride();
         this._context.setConfig(this._config);
@@ -421,6 +435,10 @@ export class FrameTracker {
 
     destroy() {
         this._destroyed = true;
+        this._unsubscribeX11State?.();
+        this._unsubscribeX11State = null;
+        this._x11DialogWatch = false;
+        this._clearDecoratedGrace();
         // Windows outlive the extension: drop their handlers before the
         // frames go, or a later signal would reach a half-torn-down tracker.
         for (const win of this._watched) {
@@ -522,11 +540,66 @@ export class FrameTracker {
         return x11DialogWatchAllowed({
             enabled: this._settings?.get_boolean('x11-decorations') === true,
             supported: supportsX11Decorations,
-            available: x11DecorationsActive(),
+            available: x11HelperAlive(),
         });
     }
 
+    _onX11DecorationsStateChanged() {
+        if (this._destroyed)
+            return;
+        this._syncX11DialogWatch();
+    }
+
+    /**
+     * A skipped transient X11 dialog can already exist when takeover becomes
+     * eligible (setting enabled or helper restarted). Rescan while the
+     * eligibility transition is false-to-true and rely on `_watch`'s set guard
+     * to keep the scan idempotent.
+     */
+    _syncX11DialogWatch() {
+        const allowed = this._x11DialogWatchAllowed();
+        const previous = this._x11DialogWatch;
+        this._x11DialogWatch = allowed;
+        if (!allowed || previous)
+            return;
+        for (const win of global.display.list_all_windows())
+            this._watch(win);
+    }
+
+    _armDecoratedGrace(win) {
+        if (this._decoratedGraceTimers.has(win))
+            return;
+        const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            X11_DECORATED_GRACE_MS, () => {
+                this._decoratedGraceTimers.delete(win);
+                if (this._destroyed || !this._watched.has(win))
+                    return GLib.SOURCE_REMOVE;
+                if (!isX11Window(win) || !win.decorated ||
+                    this._tag(win) !== TAG_SSD)
+                    return GLib.SOURCE_REMOVE;
+                this._dropFrame(win, 'decorated timeout');
+                this._maybeDecorate(win);
+                return GLib.SOURCE_REMOVE;
+            });
+        this._decoratedGraceTimers.set(win, id);
+    }
+
+    _cancelDecoratedGrace(win) {
+        const id = this._decoratedGraceTimers.get(win);
+        if (!id)
+            return;
+        GLib.source_remove(id);
+        this._decoratedGraceTimers.delete(win);
+    }
+
+    _clearDecoratedGrace() {
+        for (const id of this._decoratedGraceTimers.values())
+            GLib.source_remove(id);
+        this._decoratedGraceTimers.clear();
+    }
+
     _dropFrame(win, reason) {
+        this._cancelDecoratedGrace(win);
         const frame = this._frames.get(win);
         if (!frame)
             return;
@@ -560,13 +633,21 @@ export class FrameTracker {
     _onDecorated(win) {
         if (!isX11Window(win))
             return;
+        const tag = this._tag(win);
+        const alive = x11HelperAlive();
         // A client rewriting its motif hints can briefly raise decorated while
-        // the live helper re-forces them; keep the frame while the SSD tag
-        // remains so the titlebar does not flicker. Once the helper is
-        // stopping or dead the tag may be stale: drop the Shell frame instead
-        // of stacking a second titlebar over Mutter's decoration.
-        if (this._tag(win) !== TAG_SSD || !x11HelperAlive())
+        // the live helper re-forces them; keep the frame during a short grace
+        // so a healthy helper does not flicker. If decorated stays true (the
+        // helper is hung/SIGSTOPped) or the helper is stopping/dead, drop the
+        // Shell frame instead of stacking two titlebars.
+        if (tag !== TAG_SSD || !alive) {
+            this._cancelDecoratedGrace(win);
             this._dropFrame(win, 'decorated');
+        } else if (win.decorated) {
+            this._armDecoratedGrace(win);
+        } else {
+            this._cancelDecoratedGrace(win);
+        }
         this._maybeDecorate(win);
     }
 
@@ -635,6 +716,7 @@ export class FrameTracker {
     }
 
     _forget(win) {
+        this._cancelDecoratedGrace(win);
         this._tagSource?.removeWindow(win);
         this._watched.delete(win);
         this._seenAt.delete(win);

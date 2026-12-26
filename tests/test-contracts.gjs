@@ -17,8 +17,11 @@ import {
 } from '../extension/lib/features/x11Decorations/gating.js';
 import {
     ProxyTagCache,
+    diffProxyTagEntries,
     matchProxyTags,
     parseProxyTagFrame,
+    proxyTagEntryMatchPid,
+    sameProxyTagEntry,
 } from '../extension/lib/core/tagMatcher.js';
 
 let checks = 0;
@@ -174,7 +177,7 @@ function throws(fn, pattern, label) {
         enabled: true,
         supported: true,
         available: false,
-    }), false, 'x11 dialog watch disabled without active takeover');
+    }), false, 'x11 dialog watch disabled without a live helper');
 
     check(buildCapabilities('45').x11Decorations, false,
         'Shell 45 has no X11 decoration takeover');
@@ -279,6 +282,95 @@ function throws(fn, pattern, label) {
     check(multi.entriesFor(600).length, 1,
         'proxy channel survives the X11 disconnect');
     check(multi.entriesFor(610).length, 0, 'closed X11 entries are gone');
+}
+
+// Owner entry diffing only reports changed records and their match PIDs.
+{
+    const entry = (proxyPid, client, win, pid, tag, matchBy = null) => {
+        const frame = parseProxyTagFrame(JSON.stringify({
+            version: 1,
+            proxy_pid: proxyPid,
+            full: true,
+            entries: [{
+                client,
+                win,
+                pid,
+                app_id: 'org.example.App',
+                title: 'Example',
+                geometry: [0, 0, 320, 220],
+                tag,
+            }],
+        }), matchBy ? {matchBy} : {});
+        return frame.entries[0];
+    };
+    const wayland = entry(600, 2, 7, 900, 'ssd-frame:ssd');
+    const waylandSame = entry(600, 2, 7, 900, 'ssd-frame:ssd');
+    const waylandChanged = entry(600, 2, 7, 900, 'ssd-frame:none');
+    const x11 = entry(610, 3, 8, 910, 'ssd-frame:ssd', 'client');
+    const x11Other = entry(610, 3, 9, 911, 'ssd-frame:ssd', 'client');
+    const x11PidChanged = entry(610, 3, 8, 912, 'ssd-frame:ssd', 'client');
+
+    check(proxyTagEntryMatchPid(wayland), 600,
+        'Wayland entry matches by proxy pid');
+    check(proxyTagEntryMatchPid(x11), 910,
+        'X11 entry matches by client pid');
+    check(sameProxyTagEntry(wayland, waylandSame), true,
+        'identical entries compare equal');
+    check(sameProxyTagEntry(wayland, {...wayland, matchPid: 900}), false,
+        'match pid participates in entry equality');
+
+    const unchanged = diffProxyTagEntries([wayland, x11],
+        [waylandSame, x11]);
+    check(unchanged.affectedPids.length, 0,
+        'unchanged entries affect no match pid');
+    check(unchanged.changed.length, 0, 'unchanged entries have no diff');
+    check(unchanged.added.length + unchanged.removed.length, 0,
+        'unchanged entries are neither added nor removed');
+
+    const mixed = diffProxyTagEntries([wayland, x11],
+        [waylandChanged, x11]);
+    check(mixed.affectedPids.length, 1,
+        'mixed update affects one owner pid');
+    check(mixed.affectedPids[0], 600,
+        'mixed update affects only the changed Wayland pid');
+    check(mixed.changed.length, 1, 'mixed update reports one changed entry');
+    check(mixed.changed[0].previous, wayland,
+        'diff records the previous entry');
+    check(mixed.changed[0].next, waylandChanged,
+        'diff records the next entry');
+
+    const changedX11 = diffProxyTagEntries([x11, x11Other],
+        [entry(610, 3, 8, 910, 'ssd-frame:csd', 'client'), x11Other]);
+    check(changedX11.affectedPids.length, 1,
+        'X11 update affects one client pid');
+    check(changedX11.affectedPids[0], 910,
+        'X11 update does not rematch unchanged client windows');
+
+    const pidChange = diffProxyTagEntries([x11], [x11PidChanged]);
+    check(pidChange.affectedPids.length, 2,
+        'client pid change affects old and new match pids');
+    check(pidChange.affectedPids.includes(910), true,
+        'client pid change includes the old pid');
+    check(pidChange.affectedPids.includes(912), true,
+        'client pid change includes the new pid');
+
+    const removed = diffProxyTagEntries([x11, x11Other], [x11Other]);
+    check(removed.removed.length, 1, 'removed entry reported');
+    check(removed.removed[0], x11, 'removed entry identity kept');
+    check(removed.affectedPids.length, 1, 'removed entry affects its pid');
+    check(removed.affectedPids[0], 910, 'removed entry affects its client');
+
+    const added = diffProxyTagEntries([x11Other], [x11, x11Other]);
+    check(added.added.length, 1, 'added entry reported');
+    check(added.added[0], x11, 'added entry identity kept');
+    check(added.affectedPids.length, 1, 'added entry affects its pid');
+    check(added.affectedPids[0], 910, 'added entry affects its client');
+
+    const cleared = diffProxyTagEntries([x11], []);
+    check(cleared.removed.length, 1, 'clearing an owner removes its entries');
+    check(cleared.affectedPids[0], 910, 'clear affects the removed entry pid');
+    check(diffProxyTagEntries([], []).affectedPids.length, 0,
+        'empty owner diff is empty');
 }
 
 console.log(`contracts: ${checks} checks passed`);

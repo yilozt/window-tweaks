@@ -292,6 +292,8 @@ const shapeRow = find(window, 'ssd-prefs-corner-shape');
 check('the window has a corner shape selector', shapeRow !== null);
 check('the corner shape starts on round', shapeRow?.selected === 0 &&
     settings.get_string('corner-shape') === 'round');
+check('the round corner shape has its own description',
+    shapeRow?.subtitle === 'Circular arcs that follow the corner radius');
 const squirclePreview = renderPreview('always', false,
     {titlebarHeight: 37, radius: 15, cornerStyle: 'squircle'});
 check('the preview draws the squircle shape differently',
@@ -299,6 +301,8 @@ check('the preview draws the squircle shape differently',
 shapeRow.selected = 1;
 check('choosing squircle writes the setting',
     settings.get_string('corner-shape') === 'squircle');
+check('the squircle corner shape has its own description',
+    shapeRow?.subtitle === 'Uses an n=4 superellipse');
 check('the preview follows the corner shape',
     preview?.getMetrics?.().cornerStyle === 'squircle');
 check('the CSD preview follows the corner shape',
@@ -320,6 +324,9 @@ check('the continuous preview fills the bottom-right corner',
 shapeRow.selected = 2;
 check('choosing continuous writes the setting',
     settings.get_string('corner-shape') === 'continuous');
+check('the continuous corner shape has its own description',
+    shapeRow?.subtitle ===
+        'Smooth superellipse approximating macOS continuous corners');
 check('the preview follows the continuous corner shape',
     preview?.getMetrics?.().cornerStyle === 'continuous');
 check('the CSD preview follows the continuous corner shape',
@@ -337,6 +344,8 @@ check('the CSD continuous preview fills the bottom-right corner',
 shapeRow.selected = 0;
 check('switching back to round writes the setting',
     settings.get_string('corner-shape') === 'round');
+check('switching back to round restores its description',
+    shapeRow?.subtitle === 'Circular arcs that follow the corner radius');
 
 const showIcon = find(window, 'ssd-prefs-show-icon');
 check('the icon switch mirrors the setting', showIcon?.active === true);

@@ -50,6 +50,9 @@ msgstr "再次检查"
 msgid "Choose a running application"
 msgstr "选择正在运行的应用"
 
+msgid "Circular arcs that follow the corner radius"
+msgstr "跟随圆角半径的标准圆弧"
+
 msgid "Colour source for this application"
 msgstr "此应用的颜色来源"
 
@@ -188,11 +191,11 @@ msgstr "带拖动圆点的细条"
 msgid "Slim strip with three centred drag dots"
 msgstr "居中显示三个拖动圆点的细条"
 
+msgid "Smooth superellipse approximating macOS continuous corners"
+msgstr "平滑超椭圆，近似 macOS 的连续圆角"
+
 msgid "Squircle"
 msgstr "超椭圆"
-
-msgid "Squircle uses a superellipse; Continuous approximates macOS continuous corners"
-msgstr "超椭圆使用四次超椭圆；连续圆角近似 macOS 的连续圆角"
 
 msgid "Takes over Mutter's frame for eligible X11 windows"
 msgstr "为符合条件的 X11 窗口接管 Mutter 的窗口边框"
@@ -226,6 +229,9 @@ msgstr "指针到达窗口顶部时，在内容上方显示透明标题栏"
 
 msgid "Use default"
 msgstr "使用默认值"
+
+msgid "Uses an n=4 superellipse"
+msgstr "使用四次超椭圆"
 
 msgid "Uses the system corner radius"
 msgstr "使用系统圆角半径"

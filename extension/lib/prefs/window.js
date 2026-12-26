@@ -163,12 +163,16 @@ function buildInheritSlider({
 }
 
 const CORNER_SHAPE_CHOICES = ['round', 'squircle', 'continuous'];
+const CORNER_SHAPE_DESCRIPTIONS = Object.freeze({
+    round: _('Circular arcs that follow the corner radius'),
+    squircle: _('Uses an n=4 superellipse'),
+    continuous: _('Smooth superellipse approximating macOS continuous ' +
+        'corners'),
+});
 
 function buildCornerShapeRow({settings, group, cleanup}) {
     const row = new Adw.ComboRow({
         title: _('Corner shape'),
-        subtitle: _('Squircle uses a superellipse; Continuous approximates ' +
-            'macOS continuous corners'),
         model: Gtk.StringList.new([
             _('Round'), _('Squircle'), _('Continuous'),
         ]),
@@ -179,7 +183,10 @@ function buildCornerShapeRow({settings, group, cleanup}) {
         syncing = true;
         const index = CORNER_SHAPE_CHOICES.indexOf(
             settings.get_string('corner-shape'));
-        row.selected = index >= 0 ? index : 0;
+        const selected = index >= 0 ? index : 0;
+        row.selected = selected;
+        row.subtitle = CORNER_SHAPE_DESCRIPTIONS[
+            CORNER_SHAPE_CHOICES[selected]];
         syncing = false;
     };
     row.connect('notify::selected', () => {

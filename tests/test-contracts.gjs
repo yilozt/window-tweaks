@@ -23,6 +23,8 @@ import {
     proxyTagEntryMatchPid,
     sameProxyTagEntry,
 } from '../extension/lib/core/tagMatcher.js';
+import {ProxyTagIndex}
+    from '../extension/lib/features/proxyTags/entryIndex.js';
 
 let checks = 0;
 
@@ -371,6 +373,221 @@ function throws(fn, pattern, label) {
     check(cleared.affectedPids[0], 910, 'clear affects the removed entry pid');
     check(diffProxyTagEntries([], []).affectedPids.length, 0,
         'empty owner diff is empty');
+}
+
+// Client-matched fallback keeps rename/reclass tags and rejects ambiguity.
+{
+    const makeEntry = (title, appId, tag = 'ssd-frame:ssd', win = 11) =>
+        parseProxyTagFrame(JSON.stringify({
+            version: 1,
+            proxy_pid: 700,
+            full: true,
+            entries: [{
+                client: 4,
+                win,
+                pid: 900,
+                app_id: appId,
+                title,
+                geometry: [0, 0, 320, 220],
+                tag,
+            }],
+        }), {matchBy: 'client'}).entries[0];
+    const oldEntry = makeEntry('Old Title', 'org.example.App');
+    const newEntry = makeEntry('New Title', 'org.example.App');
+    const oldWin = {key: 'win', order: 1, pid: 900,
+        appIds: ['org.example.app'], title: 'Old Title',
+        width: 320, height: 220};
+    const newWin = {...oldWin, title: 'New Title'};
+
+    check(matchProxyTags([oldEntry], [newWin]).get('win'),
+        'ssd-frame:ssd',
+        'Shell-first title refresh keeps the tag via fallback');
+    check(matchProxyTags([newEntry], [oldWin]).get('win'),
+        'ssd-frame:ssd',
+        'helper-first title update keeps the tag via fallback');
+    check(matchProxyTags([oldEntry], [oldWin]).get('win'),
+        'ssd-frame:ssd', 'exact title match still works');
+
+    const oldClass = makeEntry('Same Title', 'org.example.Old');
+    const newClass = makeEntry('Same Title', 'org.example.New');
+    const oldClassWin = {...oldWin, title: 'Same Title',
+        appIds: ['org.example.old']};
+    const newClassWin = {...oldClassWin, appIds: ['org.example.new']};
+    check(matchProxyTags([oldClass], [newClassWin]).get('win'),
+        'ssd-frame:ssd', 'Shell-first class refresh keeps the tag');
+    check(matchProxyTags([newClass], [oldClassWin]).get('win'),
+        'ssd-frame:ssd', 'helper-first class update keeps the tag');
+
+    const entryA = makeEntry('A1', 'org.example.App');
+    const entryB2 = makeEntry('B1', 'org.example.App',
+        'ssd-frame:csd', 12);
+    const winA = {key: 'A', order: 1, pid: 900,
+        appIds: ['org.example.app'], title: 'A2',
+        width: 320, height: 220};
+    const winB = {key: 'B', order: 2, pid: 900,
+        appIds: ['org.example.app'], title: 'B1',
+        width: 320, height: 220};
+    const multi = matchProxyTags([entryA, entryB2], [winA, winB]);
+    check(multi.get('A'), 'ssd-frame:ssd',
+        'same-pid rename keeps the renamed window tag');
+    check(multi.get('B'), 'ssd-frame:csd',
+        'same-pid rename keeps the sibling exact tag');
+
+    const ambiguous = matchProxyTags([entryA, entryB2], [
+        {...winA, key: 'A', title: 'Other A'},
+        {...winB, key: 'B', title: 'Other B'},
+    ]);
+    check(ambiguous.size, 0,
+        'ambiguous same-pid fallback does not mis-tag siblings');
+
+    const siblingWin = {key: 'sibling', order: 3, pid: 900,
+        appIds: ['org.example.app'], title: 'Sibling',
+        width: 320, height: 220};
+    const otherAppSibling = {...siblingWin,
+        appIds: ['org.example.Other']};
+    const uniqueFallback = matchProxyTags([entryA],
+        [winA, otherAppSibling]);
+    check(uniqueFallback.get('A'), 'ssd-frame:ssd',
+        'fallback tags the unique same-pid window');
+    check(uniqueFallback.has('sibling'), false,
+        'fallback does not tag a CSD sibling with another app');
+    check(matchProxyTags([entryA], [winA, siblingWin]).size, 0,
+        'same-app sibling ambiguity skips fallback tagging');
+    check(matchProxyTags([], [newWin]).size, 0,
+        'entry release clears the tag immediately');
+}
+
+// Deterministic entry ordering keeps tie-breaks stable across updates.
+{
+    const makeEntries = (title, width) => {
+        const frame = parseProxyTagFrame(JSON.stringify({
+            version: 1,
+            proxy_pid: 700,
+            full: true,
+            entries: [
+                {client: 1, win: 1, pid: 900, app_id: 'app',
+                    title, geometry: [0, 0, width, 200],
+                    tag: 'ssd-frame:ssd'},
+                {client: 1, win: 2, pid: 900, app_id: 'app',
+                    title, geometry: [0, 0, width, 200],
+                    tag: 'ssd-frame:csd'},
+            ],
+        }), {matchBy: 'client'});
+        return frame.entries;
+    };
+    const windows = (title, width) => [
+        {key: 'w1', order: 1, pid: 900, appIds: ['app'],
+            title, width, height: 200},
+        {key: 'w2', order: 2, pid: 900, appIds: ['app'],
+            title, width, height: 200},
+    ];
+    const first = makeEntries('Same', 320);
+    const initial = matchProxyTags(first, windows('Same', 320));
+    check(initial.get('w1'), 'ssd-frame:ssd',
+        'initial tie assigns the first sorted entry to the first window');
+    check(initial.get('w2'), 'ssd-frame:csd',
+        'initial tie assigns the second sorted entry to the second window');
+
+    const updated = makeEntries('Renamed', 400);
+    const reversed = [updated[1], updated[0]];
+    const after = matchProxyTags(reversed, windows('Renamed', 400));
+    check(after.get('w1'), 'ssd-frame:ssd',
+        'repeated title/geometry update keeps the first window tag');
+    check(after.get('w2'), 'ssd-frame:csd',
+        'repeated title/geometry update keeps the second window tag');
+}
+
+// Pure owner index handles incremental frames, full replacement and disconnects.
+{
+    const make = (proxyPid, client, win, pid, tag, matchBy = null,
+        title = 'Example') => parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: proxyPid,
+        full: true,
+        entries: [{
+            client,
+            win,
+            pid,
+            app_id: 'org.example.App',
+            title,
+            geometry: [0, 0, 320, 220],
+            tag,
+        }],
+    }), matchBy ? {matchBy} : {}).entries[0];
+
+    const wayland = make(600, 1, 1, 500, 'ssd-frame:ssd');
+    const x11a = make(610, 2, 20, 900, 'ssd-frame:ssd', 'client');
+    const x11b = make(610, 2, 30, 910, 'ssd-frame:ssd', 'client');
+    const index = new ProxyTagIndex();
+    index.load([wayland, x11a, x11b]);
+    check(index.entriesForMatchPid(600).length, 1,
+        'index loads the Wayland proxy pid');
+    check(index.entriesForMatchPid(900)[0].tag, 'ssd-frame:ssd',
+        'index loads the first X11 client pid');
+    check(index.entriesForMatchPid(910)[0].tag, 'ssd-frame:ssd',
+        'index loads the second X11 client pid');
+
+    const updatedA = make(610, 2, 20, 900, 'ssd-frame:csd', 'client',
+        'Renamed');
+    const affected = index.applyDelta(610, [updatedA], []);
+    check(affected.length, 1,
+        'incremental update affects only one match pid');
+    check(affected[0], 900, 'incremental update affects the changed client');
+    check(index.entriesForMatchPid(900)[0].tag, 'ssd-frame:csd',
+        'incremental update replaces the changed entry');
+    check(index.entriesForMatchPid(900)[0].title, 'Renamed',
+        'incremental update replaces changed metadata');
+    check(index.entriesForMatchPid(910)[0].title, 'Example',
+        'incremental update leaves the other client untouched');
+    check(index.entriesForMatchPid(600)[0].tag, 'ssd-frame:ssd',
+        'incremental update leaves the other owner untouched');
+
+    const removed = index.applyDelta(610, [], [{client: 2, win: 20}]);
+    check(removed.length, 1, 'incremental removal affects one match pid');
+    check(removed[0], 900, 'incremental removal affects the removed client');
+    check(index.entriesForMatchPid(900).length, 0,
+        'incremental removal drops the entry');
+    check(index.entriesForMatchPid(910).length, 1,
+        'incremental removal keeps the sibling');
+
+    const pidMove = make(610, 2, 30, 912, 'ssd-frame:ssd', 'client');
+    const moved = index.applyDelta(610, [pidMove], []);
+    check(moved.includes(910) && moved.includes(912), true,
+        'incremental pid change affects old and new client pids');
+    check(index.entriesForMatchPid(910).length, 0,
+        'incremental pid change clears the old bucket');
+    check(index.entriesForMatchPid(912).length, 1,
+        'incremental pid change fills the new bucket');
+
+    const x11c = make(610, 2, 40, 920, 'ssd-frame:ssd', 'client');
+    const replaced = index.replaceOwner(610, [x11c]);
+    check(replaced.includes(912) && replaced.includes(920), true,
+        'full frame replacement reports removed and added pids');
+    check(index.entriesForMatchPid(912).length, 0,
+        'full frame replacement drops old entries');
+    check(index.entriesForMatchPid(920).length, 1,
+        'full frame replacement installs new entries');
+    check(index.entriesForMatchPid(600).length, 1,
+        'full frame replacement leaves other owners untouched');
+
+    const disconnected = index.removeOwner(610);
+    check(disconnected.length, 1,
+        'owner disconnect affects the owner match pid');
+    check(disconnected[0], 920, 'owner disconnect reports the lost pid');
+    check(index.entriesForMatchPid(920).length, 0,
+        'owner disconnect drops the owner entries');
+    check(index.entriesForMatchPid(600).length, 1,
+        'owner disconnect keeps the other owner');
+
+    const reverse = new ProxyTagIndex();
+    const second = make(700, 1, 2, 930, 'ssd-frame:csd', 'client');
+    const first = make(700, 1, 1, 930, 'ssd-frame:ssd', 'client');
+    reverse.load([second, first]);
+    const sorted = reverse.entriesForMatchPid(930);
+    check(sorted[0].tag, 'ssd-frame:ssd',
+        'index sorts entries deterministically by key');
+    check(sorted[1].tag, 'ssd-frame:csd',
+        'index keeps the second deterministic entry');
 }
 
 console.log(`contracts: ${checks} checks passed`);

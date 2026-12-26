@@ -5,13 +5,14 @@
 // and receives full/incremental frames from both. Wayland entries match by
 // proxy PID (what Mutter reports for proxied surfaces); X11 helper entries
 // match by their X11 client PID (`win.get_pid()`, from X-Resource).
-// app_id/title and geometry break ties. Matching is push-driven: a channel
-// update replaces only that owner's entries, and window changes trigger a
-// match for that window's PID.
+// app_id/title and geometry break ties. Matching is push-driven: incremental
+// channel frames index only their changed entries, and window changes trigger
+// a match for that window's PID. A previously matched client-entry window
+// keeps its association across title/WM_CLASS transitions until the helper
+// releases the entry or changes its tag.
 
 import {
-    diffProxyTagEntries,
-    matchProxyTags,
+    matchProxyTagEntries,
     normalizeAppId,
     proxyTagEntryKey,
     proxyTagEntryMatchPid,
@@ -22,6 +23,7 @@ import {
     tagChannelEntriesFor,
     tagChannelSnapshot,
 } from './channel.js';
+import {ProxyTagIndex} from './entryIndex.js';
 
 function snapshotWindow(win, order) {
     let pid = 0;
@@ -67,8 +69,8 @@ function positivePid(value) {
     return Number.isInteger(pid) && pid > 0 ? pid : 0;
 }
 
-function ownerEntryKey(ownerPid, entry) {
-    return `${ownerPid}:${proxyTagEntryKey(entry)}`;
+function associationKey(ownerPid, key) {
+    return `${ownerPid}:${key}`;
 }
 
 function refreshGeometry(snapshot) {
@@ -95,8 +97,8 @@ export class ProxyTagSource {
         this._tags = new Map();
         this._snapshots = new Map();
         this._byPid = new Map();
-        this._entriesByOwner = new Map();
-        this._entriesByMatchPid = new Map();
+        this._index = new ProxyTagIndex();
+        this._associations = new Map();
         this._unsubscribe = null;
     }
 
@@ -105,9 +107,9 @@ export class ProxyTagSource {
         this._clear();
         const entries = tagChannelSnapshot();
         if (entries.length)
-            this._loadEntries(entries);
-        this._unsubscribe = subscribeTagChannel(proxyPid =>
-            this._onProxyChanged(proxyPid));
+            this._index.load(entries);
+        this._unsubscribe = subscribeTagChannel((proxyPid, change) =>
+            this._onProxyChanged(proxyPid, change));
     }
 
     disable() {
@@ -121,78 +123,8 @@ export class ProxyTagSource {
         this._tags.clear();
         this._snapshots.clear();
         this._byPid.clear();
-        this._entriesByOwner.clear();
-        this._entriesByMatchPid.clear();
-    }
-
-    _addEntryToIndex(ownerPid, entry) {
-        const pid = proxyTagEntryMatchPid(entry);
-        if (!pid)
-            return;
-        let byKey = this._entriesByMatchPid.get(pid);
-        if (!byKey) {
-            byKey = new Map();
-            this._entriesByMatchPid.set(pid, byKey);
-        }
-        byKey.set(ownerEntryKey(ownerPid, entry), entry);
-    }
-
-    _removeEntryFromIndex(ownerPid, entry) {
-        const pid = proxyTagEntryMatchPid(entry);
-        if (!pid)
-            return;
-        const byKey = this._entriesByMatchPid.get(pid);
-        if (!byKey)
-            return;
-        byKey.delete(ownerEntryKey(ownerPid, entry));
-        if (byKey.size === 0)
-            this._entriesByMatchPid.delete(pid);
-    }
-
-    _rebuildEntryIndex() {
-        this._entriesByMatchPid.clear();
-        for (const [ownerPid, entries] of this._entriesByOwner) {
-            for (const entry of entries)
-                this._addEntryToIndex(ownerPid, entry);
-        }
-    }
-
-    _loadEntries(entries) {
-        this._entriesByOwner.clear();
-        for (const entry of entries) {
-            const ownerPid = proxyTagEntryOwnerPid(entry);
-            if (!ownerPid)
-                continue;
-            let list = this._entriesByOwner.get(ownerPid);
-            if (!list) {
-                list = [];
-                this._entriesByOwner.set(ownerPid, list);
-            }
-            list.push(entry);
-        }
-        this._rebuildEntryIndex();
-    }
-
-    /**
-     * Replace one channel owner's cached entries incrementally and return
-     * only the match PIDs affected by added, removed or changed entries.
-     */
-    _replaceOwnerEntries(ownerPid, entries) {
-        const previous = this._entriesByOwner.get(ownerPid) ?? [];
-        const diff = diffProxyTagEntries(previous, entries);
-        if (entries.length > 0)
-            this._entriesByOwner.set(ownerPid, entries);
-        else
-            this._entriesByOwner.delete(ownerPid);
-        for (const entry of diff.removed)
-            this._removeEntryFromIndex(ownerPid, entry);
-        for (const {previous: oldEntry, next: newEntry} of diff.changed) {
-            this._removeEntryFromIndex(ownerPid, oldEntry);
-            this._addEntryToIndex(ownerPid, newEntry);
-        }
-        for (const entry of diff.added)
-            this._addEntryToIndex(ownerPid, entry);
-        return diff.affectedPids;
+        this._index.clear();
+        this._associations.clear();
     }
 
     tagFor(win) {
@@ -231,6 +163,7 @@ export class ProxyTagSource {
     removeWindow(win) {
         if (!this._enabled || !win)
             return [];
+        this._associations.delete(win);
         const snapshot = this._snapshots.get(win);
         if (!snapshot)
             return [];
@@ -272,14 +205,21 @@ export class ProxyTagSource {
             refreshGeometry(snapshot);
     }
 
-    _onProxyChanged(proxyPid) {
+    _onProxyChanged(proxyPid, change = undefined) {
         if (!this._enabled)
             return;
         const ownerPid = positivePid(proxyPid);
         if (!ownerPid)
             return;
-        const entries = tagChannelEntriesFor(ownerPid);
-        const affected = this._replaceOwnerEntries(ownerPid, entries);
+        let affected;
+        if (change && Array.isArray(change.entries) &&
+            Array.isArray(change.removed)) {
+            affected = this._index.applyDelta(ownerPid, change.entries,
+                change.removed);
+        } else {
+            affected = this._index.replaceOwner(ownerPid,
+                tagChannelEntriesFor(ownerPid));
+        }
         if (affected.length === 0)
             return;
         for (const pid of affected)
@@ -302,17 +242,65 @@ export class ProxyTagSource {
         const set = this._byPid.get(proxyPid);
         if (!set || set.size === 0)
             return [];
-        const byKey = this._entriesByMatchPid.get(proxyPid);
-        const entries = byKey ? [...byKey.values()] : [];
+        const entries = this._index.entriesForMatchPid(proxyPid);
         const windows = Array.from(set);
-        const matched = entries.length
-            ? matchProxyTags(entries, windows)
-            : null;
+        const sticky = new Map();
+        const reserved = new Set();
+        if (entries.length && windows.length) {
+            const byAssociation = new Map();
+            for (const entry of entries) {
+                if (!positivePid(entry?.matchPid))
+                    continue;
+                const ownerPid = proxyTagEntryOwnerPid(entry);
+                if (!ownerPid)
+                    continue;
+                byAssociation.set(associationKey(ownerPid,
+                    proxyTagEntryKey(entry)), entry);
+            }
+            for (const snapshot of windows) {
+                const win = snapshot.key;
+                const association = this._associations.get(win);
+                if (!association)
+                    continue;
+                const key = associationKey(association.ownerPid,
+                    association.key);
+                if (reserved.has(key))
+                    continue;
+                const entry = byAssociation.get(key);
+                if (!entry || proxyTagEntryMatchPid(entry) !== snapshot.pid)
+                    continue;
+                reserved.add(key);
+                sticky.set(win, entry);
+            }
+        }
+        const remainingEntries = entries.filter(entry => {
+            if (!positivePid(entry?.matchPid))
+                return true;
+            const ownerPid = proxyTagEntryOwnerPid(entry);
+            if (!ownerPid)
+                return true;
+            return !reserved.has(associationKey(ownerPid,
+                proxyTagEntryKey(entry)));
+        });
+        const remainingWindows = windows.filter(snapshot =>
+            !sticky.has(snapshot.key));
+        const matched = remainingEntries.length && remainingWindows.length
+            ? matchProxyTagEntries(remainingEntries, remainingWindows)
+            : new Map();
         const changed = [];
         for (const snapshot of windows) {
             const win = snapshot.key;
+            const entry = sticky.get(win) ?? matched.get(win) ?? null;
+            if (entry && positivePid(entry.matchPid)) {
+                this._associations.set(win, {
+                    ownerPid: proxyTagEntryOwnerPid(entry),
+                    key: proxyTagEntryKey(entry),
+                });
+            } else {
+                this._associations.delete(win);
+            }
             const previous = this._tags.get(win) ?? null;
-            const next = matched?.get(win) ?? null;
+            const next = entry?.tag ?? null;
             if (previous === next)
                 continue;
             if (next === null)

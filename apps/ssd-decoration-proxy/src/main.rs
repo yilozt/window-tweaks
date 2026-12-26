@@ -53,6 +53,7 @@ mod probe;
 mod readiness;
 mod serve;
 mod tags;
+mod x11;
 
 pub(crate) use logging::{debug_logging, debugln, errln, outln};
 
@@ -97,6 +98,7 @@ fn exit_with_parent_setup() -> Result<(), String> {
 #[derive(Default)]
 struct ModeArgs {
     listen: Option<String>,
+    x11_decorations: bool,
     exit_with_parent: bool,
     program: Vec<String>,
 }
@@ -114,6 +116,10 @@ fn parse_args(args: &[String]) -> ModeArgs {
                     parsed.listen = Some("wayland-ssd".into());
                     i += 1;
                 }
+            }
+            "--x11-decorations" => {
+                parsed.x11_decorations = true;
+                i += 1;
             }
             "--exit-with-parent" => {
                 parsed.exit_with_parent = true;
@@ -175,6 +181,7 @@ fn main() {
 
     let ModeArgs {
         listen,
+        x11_decorations,
         exit_with_parent,
         program,
     } = parse_args(&args);
@@ -185,13 +192,26 @@ fn main() {
         exit(2);
     }
 
+    if x11_decorations {
+        if listen.is_some() || !program.is_empty() {
+            errln!("usage: ssd-decoration-proxy --x11-decorations [--exit-with-parent]");
+            exit(2);
+        }
+        if let Err(error) = x11::run() {
+            errln!("[decor] {error}");
+            exit(1);
+        }
+        return;
+    }
+
     // Session mode: listen on a fixed socket (or the socket inherited from a
     // supervisor) and proxy every client that connects. SSD_DECORATION_UPSTREAM
     // names Mutter's display; WAYLAND_DISPLAY is the fallback.
     if listen.is_none() && program.is_empty() {
         errln!(
             "usage: ssd-decoration-proxy \
-             [--listen [NAME] [--exit-with-parent] | --check [--display NAME] | -- <program> [args...]]"
+             [--listen [NAME] [--exit-with-parent] | --x11-decorations [--exit-with-parent] \
+             | --check [--display NAME] | -- <program> [args...]]"
         );
         exit(2);
     }
@@ -309,5 +329,19 @@ mod tests {
 
         let parsed = parse_args(&["--listen".into(), "wayland-custom".into()]);
         assert_eq!(parsed.listen.as_deref(), Some("wayland-custom"));
+    }
+
+    #[test]
+    fn x11_mode_accepts_exit_with_parent_in_either_order() {
+        for args in [
+            ["--x11-decorations", "--exit-with-parent"],
+            ["--exit-with-parent", "--x11-decorations"],
+        ] {
+            let parsed = parse_args(&args.map(String::from));
+            assert!(parsed.x11_decorations);
+            assert!(parsed.exit_with_parent);
+            assert!(parsed.listen.is_none());
+            assert!(parsed.program.is_empty());
+        }
     }
 }

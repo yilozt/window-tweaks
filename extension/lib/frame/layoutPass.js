@@ -27,6 +27,7 @@ export class FrameLayoutPass {
         this._lastLayout = null;
         this._layoutSignature = null;
         this._inputSnapshot = null;
+        this._inputScratch = [];
         this._inputKey = null;
         this._transitionMode = null;
         this._transitionKeys = null;
@@ -94,7 +95,9 @@ export class FrameLayoutPass {
     inputSignature({rect, width, height, buffer, decision}) {
         const frame = this._frame;
         const area = frame.geometry.workArea();
-        const snapshot = [
+        const snapshot = this._inputScratch;
+        snapshot.length = 0;
+        snapshot.push(
             frame.chromeMode,
             frame.mode?.id ?? '',
             rect.x, rect.y, width, height,
@@ -131,7 +134,7 @@ export class FrameLayoutPass {
             frame.square ? 1 : 0,
             frame.appearance.borderWidth(),
             frame.titlebarOverlap,
-        ];
+        );
         this._appendTransitionState(snapshot, frame);
         snapshot.push(
             frame.appearance.styleVersion,
@@ -144,7 +147,9 @@ export class FrameLayoutPass {
             snapshotEquals(snapshot, this._inputSnapshot))
             return this._inputKey;
         const signature = stateKey(snapshot);
+        const previous = this._inputSnapshot;
         this._inputSnapshot = snapshot;
+        this._inputScratch = previous ?? [];
         this._inputKey = signature;
         return signature;
     }

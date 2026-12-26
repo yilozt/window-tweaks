@@ -47,10 +47,12 @@ sets `_NET_WM_WINDOW_TAG=ssd-frame:ssd`; Mutter applies both as live property
 changes, drops its own X11 frame and `Meta.Window.decorated` becomes false.
 The existing native tag source reads the tag through `get_tag()`, and the
 Shell draws its normal frame, reserved titlebar, modes, controls, rounded
-corners/shadow and colour sampling around the client. The client stays a
-normal `Meta.Window`/XWayland surface, so input, focus, overview and workspace
-clones, drag, resize, maximize, tile and fullscreen reuse the existing paths.
-GNOME Shell 46–48 has no X11 tag atom, so X11 windows are left untouched.
+corners/shadow and colour sampling around the client. Transient dialogs that
+Mutter marks skip-taskbar are still tracked and framed like any other tagged
+window. The client stays a normal `Meta.Window`/XWayland surface, so input,
+focus, overview and workspace clones, drag, resize, maximize, tile and
+fullscreen reuse the existing paths. GNOME Shell 46–48 has no X11 tag atom,
+so X11 windows are left untouched.
 
 Chrome lives in `global.window_group` as Shell actors and is painted during
 the Shell's normal window composition.
@@ -72,15 +74,20 @@ The Shell extension decorates only `ssd-frame:ssd`. Everything else is left as
 an ordinary Mutter window.
 
 On GNOME Shell 49–51 the same binary also runs as an X11 helper
-(`--x11-decorations --exit-with-parent`). It connects to Xwayland through
-`DISPLAY`/`XAUTHORITY` as an ordinary X11 client, not a window manager or
-stream proxy. For windows Mutter would decorate it backs up
-`_MOTIF_WM_HINTS` in a private property, clears the X11 frame request and sets
-`_NET_WM_WINDOW_TAG=ssd-frame:ssd`; release clears the tag before restoring the
-hints. X11 CSD/frameless, override-redirect and skip-taskbar windows are left
+(`--x11-decorations --exit-with-parent`) when the `x11-decorations` setting
+is on (the default). It connects to Xwayland through `DISPLAY`/`XAUTHORITY`
+as an ordinary X11 client, not a window manager or stream proxy. It backs up
+`_MOTIF_WM_HINTS` in `_WINDOW_TWEAKS_ORIG_MOTIF`, clears the X11 frame request
+and sets `_NET_WM_WINDOW_TAG=ssd-frame:ssd`; release clears the tag before
+restoring the hints. Normal and dialog windows at least 120×80 are eligible,
+including transient dialogs that Mutter marks skip-taskbar; the Shell tracks
+those dialogs and frames them consistently. X11 CSD/frameless,
+override-redirect, normal skip-taskbar and other window types are left
 untouched. Startup reconciles existing windows, crash recovery restores hints
 from the backup property, and the extension restarts an unexpectedly exited
-helper with bounded backoff. See the proxy
+helper with bounded backoff. On disable the supervisor stops the helper and
+runs the one-shot `--x11-restore` when needed, so tags and hints are restored
+even if the helper is dead or force-exited. See the proxy
 [README](../apps/ssd-decoration-proxy/README.md) for the full rules and
 [`session.md`](session.md) for lifecycle and disable behavior.
 
@@ -133,8 +140,9 @@ disable. The rest of the extension is split into explicit layers:
   its toolkit, Rounded Window Corners deferral, radius and shadow-look policy.
 - `lib/features/` holds non-mode responsibilities. Self-contained features are
   single files; features with their own implementation live in a directory
-  with the feature lifecycle in `index.js` (CSD rounding, disable guard,
-  overview and workspace mirrors) or as a shared domain (`features/proxy/`).
+  with the feature lifecycle in `index.js` (CSD rounding, disable guard, X11
+  decorations, overview and workspace mirrors) or as a shared domain
+  (`features/proxy/`).
   `windowMenu.js` owns the single Shell window-menu patch; features contribute
   entries through its `windowMenu` service instead of patching the menu
   themselves. `features/contracts.js` holds the pure service registry, theme
@@ -203,9 +211,10 @@ running Shell, the proxy withholds server-side decorations before the client's
 first commit, so the client falls back to client-side decoration or an
 undecorated window. There is no fallback to a nested compositor.
 
-The X11 helper is optional in the same way. Where it is absent, stopped or
-unsupported (GNOME Shell 46–48), X11 windows keep Mutter's decorations.
-Stopping the helper restores original tags and hints and leaves X11 clients
-running.
+The X11 helper is optional in the same way and is gated by the
+`x11-decorations` setting. Where it is off, absent, stopped or unsupported
+(GNOME Shell 46–48), X11 windows keep Mutter's decorations. Stopping the
+helper restores original tags and hints and leaves X11 clients running; the
+one-shot `--x11-restore` covers a dead, killed or force-exited helper.
 
 See [`session.md`](session.md) for the runtime lifecycle.

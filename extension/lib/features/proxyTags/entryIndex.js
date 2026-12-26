@@ -3,8 +3,9 @@
 // Full channel frames replace one owner's entry set; incremental frames apply
 // only their changed entries and removals, touching only the affected
 // namespaced match-key buckets (`xid:<id>` / `pid:<id>`) without scanning the
-// owner. This module has no GI imports so contract tests can exercise
-// incremental updates, full replacement and owner disconnect directly.
+// owner. XID helper entries populate only `xid:<id>`; Wayland proxy entries
+// populate only `pid:<id>`. This module has no GI imports so contract tests
+// can exercise incremental updates, replacement and disconnect directly.
 
 import {
     compareProxyTagEntries,

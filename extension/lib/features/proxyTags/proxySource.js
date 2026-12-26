@@ -5,12 +5,12 @@
 // and receives full/incremental frames from both. Wayland entries match by
 // proxy PID (what Mutter reports for proxied surfaces); X11 helper entries
 // carry the client XID (`matchXid`) and match `win.xwindow` exactly, so a
-// title/WM_CLASS change never affects the tag. Windows are indexed by both
-// `pid:<id>` and `xid:<id>` when positive, and incremental channel updates
-// touch only the affected keys/windows. When `win.xwindow` is unavailable
-// (`xid === 0`, X11 window only), the conservative PID/identity fallback in
-// the matcher may use the helper entry's optional client PID; entries without
-// a PID cannot match such a window.
+// title/WM_CLASS change never affects the tag. X11 windows with a positive
+// XID are indexed only by `xid:<id>`; non-X11 and XID-unavailable windows by
+// `pid:<id>`. XID helper entries never match by PID, so incremental XID
+// updates touch only their XID window. This requires the undocumented
+// `MetaWindowX11.xwindow` property; if it is unavailable (`xid === 0`), XID
+// entries do not match that window.
 
 import {isX11Window} from '../../compat/window.js';
 import {
@@ -58,6 +58,8 @@ function snapshotWindow(win, order) {
     }
     let xid = 0;
     if (isX11) {
+        // Undocumented MetaWindowX11 property required for XID matching; if
+        // it is missing or invalid, XID helper entries cannot match this window.
         try {
             const raw = win.xwindow;
             if (raw !== undefined && raw !== null) {
@@ -91,12 +93,11 @@ function positivePid(value) {
 }
 
 function snapshotKeys(snapshot) {
-    const keys = [];
-    if (positivePid(snapshot.pid))
-        keys.push(`pid:${positivePid(snapshot.pid)}`);
-    if (positivePid(snapshot.xid))
-        keys.push(`xid:${positivePid(snapshot.xid)}`);
-    return keys;
+    const xid = positivePid(snapshot.xid);
+    if (snapshot.isX11 && xid)
+        return [`xid:${xid}`];
+    const pid = positivePid(snapshot.pid);
+    return pid ? [`pid:${pid}`] : [];
 }
 
 function refreshGeometry(snapshot) {
@@ -208,12 +209,16 @@ export class ProxyTagSource {
         return this._rematchKeys(keys, true);
     }
 
-    /** Re-read a window's identity/geometry/XID. */
+    /** Re-read a window's identity/geometry/XID when it can affect matching. */
     refreshWindow(win) {
         if (!this._enabled || !win)
             return [];
         const previous = this._snapshots.get(win);
         if (!previous)
+            return [];
+        // An X11 window with a positive XID matches solely by `xid:<id>`;
+        // title/WM_CLASS/geometry refreshes cannot change its tag.
+        if (previous.isX11 && positivePid(previous.xid))
             return [];
         const snapshot = snapshotWindow(win, previous.order);
         const keys = new Set([
@@ -263,32 +268,14 @@ export class ProxyTagSource {
     }
 
     /**
-     * Rematch every window sharing one of the affected namespaced keys. The
-     * keys expand to all keys of those windows so a window's XID and PID
-     * buckets are considered together, with XID entries taking precedence.
+     * Rematch every window sharing one of the affected namespaced keys. XID
+     * windows are indexed only under `xid:<id>` and non-X11/XID-unavailable
+     * windows only under `pid:<id>`, so no sibling keys are expanded.
      */
     _rematchKeys(keys, notify = true) {
-        const expanded = new Set(keys);
-        let added = true;
-        while (added) {
-            added = false;
-            for (const key of [...expanded]) {
-                const set = this._byKey.get(key);
-                if (!set)
-                    continue;
-                for (const snapshot of set) {
-                    for (const ownKey of snapshotKeys(snapshot)) {
-                        if (expanded.has(ownKey))
-                            continue;
-                        expanded.add(ownKey);
-                        added = true;
-                    }
-                }
-            }
-        }
         const windows = new Set();
         const entries = new Set();
-        for (const key of expanded) {
+        for (const key of new Set(keys)) {
             const set = this._byKey.get(key);
             if (set) {
                 for (const snapshot of set)

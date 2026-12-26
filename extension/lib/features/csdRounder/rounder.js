@@ -42,15 +42,28 @@ function normalizeCornerRadius(radius) {
 }
 
 /** A window has a client shadow when its buffer is larger/offset from its frame. */
-function hasClientShadow(win) {
+function hasClientShadow(win, frame = null) {
     try {
-        const frame = win.get_frame_rect();
+        const rect = frame ?? win.get_frame_rect();
         const buffer = win.get_buffer_rect();
-        return frame.x !== buffer.x || frame.y !== buffer.y ||
-            frame.width !== buffer.width || frame.height !== buffer.height;
+        return rect.x !== buffer.x || rect.y !== buffer.y ||
+            rect.width !== buffer.width || rect.height !== buffer.height;
     } catch (_e) {
         return false;
     }
+}
+
+/** Whether two radius/scale snapshots hold the same values. */
+function sameValues(a, b) {
+    if (a === b)
+        return true;
+    if (!a || !b || a.length !== b.length)
+        return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i])
+            return false;
+    }
+    return true;
 }
 
 /**
@@ -206,18 +219,41 @@ export class CsdRounder {
                     systemStyle.radius, systemStyle.radius] : null))
             : null;
         const radii = fromStyle ?? fromSystem;
-        if (radii) {
-            this._logicalRadii = radii.map(value =>
-                Math.min(Math.max(Number(value) || 0, 0), 64));
-        }
-        this._userShadow = style?.shadow ?? null;
-        this._userBackdropShadow = style?.backdropShadow ?? null;
-        this._userOutline = style?.outline ?? null;
-        this._systemShadow = systemStyle?.shadow ?? null;
-        this._systemBackdropShadow = systemStyle?.backdropShadow ?? null;
-        this._systemContrastShadow = systemStyle?.contrastShadow ?? null;
-        this._systemOutline = systemStyle?.outline ?? null;
-        this._systemContrastOutline = systemStyle?.contrastOutline ?? null;
+        const nextRadii = radii
+            ? radii.map(value =>
+                Math.min(Math.max(Number(value) || 0, 0), 64))
+            : null;
+        const next = {
+            userShadow: style?.shadow ?? null,
+            userBackdropShadow: style?.backdropShadow ?? null,
+            userOutline: style?.outline ?? null,
+            systemShadow: systemStyle?.shadow ?? null,
+            systemBackdropShadow: systemStyle?.backdropShadow ?? null,
+            systemContrastShadow: systemStyle?.contrastShadow ?? null,
+            systemOutline: systemStyle?.outline ?? null,
+            systemContrastOutline: systemStyle?.contrastOutline ?? null,
+        };
+        if ((nextRadii === null ||
+                sameValues(nextRadii, this._logicalRadii)) &&
+            next.userShadow === this._userShadow &&
+            next.userBackdropShadow === this._userBackdropShadow &&
+            next.userOutline === this._userOutline &&
+            next.systemShadow === this._systemShadow &&
+            next.systemBackdropShadow === this._systemBackdropShadow &&
+            next.systemContrastShadow === this._systemContrastShadow &&
+            next.systemOutline === this._systemOutline &&
+            next.systemContrastOutline === this._systemContrastOutline)
+            return;
+        if (nextRadii)
+            this._logicalRadii = nextRadii;
+        this._userShadow = next.userShadow;
+        this._userBackdropShadow = next.userBackdropShadow;
+        this._userOutline = next.userOutline;
+        this._systemShadow = next.systemShadow;
+        this._systemBackdropShadow = next.systemBackdropShadow;
+        this._systemContrastShadow = next.systemContrastShadow;
+        this._systemOutline = next.systemOutline;
+        this._systemContrastOutline = next.systemContrastOutline;
         this._shadowLookCache.clear();
         this._syncAll();
     }
@@ -268,8 +304,8 @@ export class CsdRounder {
         };
     }
 
-    _shadowLook(focused) {
-        const input = this._shadowLookInput(focused);
+    _shadowLook(focused, input = null) {
+        input ??= this._shadowLookInput(focused);
         const cached = this._shadowLookCache.get(input.key);
         if (cached)
             return cached;
@@ -311,12 +347,20 @@ export class CsdRounder {
             probing: true,
             syncSignature: null,
             overviewActive: false,
+            geometry: null,
+            contentState: null,
+            chromeState: null,
+            chromeRestacked: false,
+            chromeVisible: false,
+            bufferState: null,
         };
         this._windows.set(win, record);
+        // Window and actor geometry notifications can arrive in either
+        // order; both use the local-geometry fast path to coalesce.
         win.connectObject(
             'notify::tag', () => this._sync(record),
-            'size-changed', () => this._sync(record),
-            'position-changed', () => this._sync(record),
+            'size-changed', () => this._syncGeometry(record),
+            'position-changed', () => this._syncGeometry(record),
             'notify::appears-focused', () => this._sync(record),
             'notify::maximized-horizontally', () => this._sync(record),
             'notify::maximized-vertically', () => this._sync(record),
@@ -325,8 +369,8 @@ export class CsdRounder {
             'unmanaged', () => this.forgetWindow(win),
             this);
         actor.connectObject(
-            'notify::size', () => this._sync(record),
-            'notify::position', () => this._sync(record),
+            'notify::size', () => this._syncGeometry(record),
+            'notify::position', () => this._syncGeometry(record),
             // The Shell hides a window actor at the end of a workspace slide
             // or when it leaves the active workspace; the chrome must follow
             // in the same turn instead of waiting for the tracker poll.
@@ -402,6 +446,10 @@ export class CsdRounder {
                 continue;
             record.surface.reset();
             record.syncSignature = null;
+            record.contentState = null;
+            record.chromeState = null;
+            record.chromeRestacked = false;
+            record.bufferState = null;
             this._sync(record);
         }
     }
@@ -423,7 +471,7 @@ export class CsdRounder {
         }
     }
 
-    _isRoundable(record) {
+    _isRoundable(record, frame = null) {
         const win = record.win;
         if (this._destroyed || !this._enabled || this._suspendedLogged)
             return false;
@@ -441,7 +489,7 @@ export class CsdRounder {
         if (win.minimized || isWindowMaximized(win) ||
             win.maximized_horizontally || win.maximized_vertically)
             return false;
-        if (isQuarterTiledRect(win.get_frame_rect(),
+        if (isQuarterTiledRect(frame ?? win.get_frame_rect(),
             this._workAreaForWindow(win)))
             return false;
         if (win.is_fullscreen() && !this._modeLookup?.(win)?.windowFullscreen)
@@ -452,7 +500,7 @@ export class CsdRounder {
             return !win.decorated;
         // A CSD window has a client shadow margin; a bare undecorated
         // surface (a game, a video) has none and stays square.
-        return !win.decorated && hasClientShadow(win);
+        return !win.decorated && hasClientShadow(win, frame);
     }
 
     _workAreaForWindow(win) {
@@ -475,7 +523,12 @@ export class CsdRounder {
         return readNativeWindowTag(win);
     }
 
-    _sync(record) {
+    /**
+     * Follow a move/resize with a local geometry comparison: a pure move
+     * only lays out the chrome actor at the new frame origin instead of
+     * recomputing radii, shadow looks, effects and buffers.
+     */
+    _syncGeometry(record) {
         if (this._destroyed || this._windows.get(record.win) !== record)
             return;
         const actor = record.actor;
@@ -483,12 +536,59 @@ export class CsdRounder {
             this._removeEffect(record);
             return;
         }
-        if (!this._isRoundable(record)) {
+        const win = record.win;
+        const frame = win.get_frame_rect();
+        if (!this._isRoundable(record, frame)) {
+            this._removeEffect(record);
+            return;
+        }
+        const actorWidth = Math.max(1, actor.width);
+        const actorHeight = Math.max(1, actor.height);
+        if (actorWidth <= 1 || actorHeight <= 1)
+            return;
+        const offsetX = Math.round(frame.x - actor.x);
+        const offsetY = Math.round(frame.y - actor.y);
+        const texelScale = actor.get_resource_scale() || 1;
+        const geometry = record.geometry;
+        const surface = record.surface;
+        if (!geometry || !surface?.hasEffect || !surface?.hasChrome) {
+            this._sync(record, frame);
+            return;
+        }
+        const sameLocal = geometry.actorWidth === actorWidth &&
+            geometry.actorHeight === actorHeight &&
+            geometry.offsetX === offsetX &&
+            geometry.offsetY === offsetY &&
+            geometry.width === frame.width &&
+            geometry.height === frame.height &&
+            geometry.texelScale === texelScale;
+        if (!sameLocal) {
+            this._sync(record, frame);
+            return;
+        }
+        if (geometry.frameX !== frame.x || geometry.frameY !== frame.y) {
+            surface.layoutChrome(frame, {texelScale});
+            geometry.frameX = frame.x;
+            geometry.frameY = frame.y;
+        }
+        geometry.actorX = actor.x;
+        geometry.actorY = actor.y;
+    }
+
+    _sync(record, frameHint = null) {
+        if (this._destroyed || this._windows.get(record.win) !== record)
+            return;
+        const actor = record.actor;
+        if (!actor || actor.is_destroyed?.()) {
             this._removeEffect(record);
             return;
         }
         const win = record.win;
-        const frame = win.get_frame_rect();
+        const frame = frameHint ?? win.get_frame_rect();
+        if (!this._isRoundable(record, frame)) {
+            this._removeEffect(record);
+            return;
+        }
         const actorWidth = Math.max(1, actor.width);
         const actorHeight = Math.max(1, actor.height);
         if (actorWidth <= 1 || actorHeight <= 1)
@@ -521,8 +621,7 @@ export class CsdRounder {
         // Skip every style parse, effect update and chrome state/geometry
         // rebuild while the window, actor, style and visibility are steady.
         const signature = stateKey([
-            actorWidth, actorHeight, actor.x, actor.y,
-            frame.x, frame.y, frame.width, frame.height,
+            actorWidth, actorHeight, frame.width, frame.height,
             offsetX, offsetY, radii, texelScale,
             focused ? 1 : 0, lookInput.key,
             minimized ? 1 : 0, maximized ? 1 : 0,
@@ -537,7 +636,10 @@ export class CsdRounder {
             record.surface?.hasChrome ? 1 : 0,
             record.toolkit ?? '',
         ]);
-        if (record.syncSignature === signature)
+        const geometry = record.geometry;
+        if (record.syncSignature === signature && geometry &&
+            geometry.actorX === actor.x && geometry.actorY === actor.y &&
+            geometry.frameX === frame.x && geometry.frameY === frame.y)
             return;
 
         const surface = record.surface;
@@ -549,44 +651,111 @@ export class CsdRounder {
                 `toolkit=${record.toolkit ?? 'unknown'} ` +
                 `radius=${Math.round(radii[0])}`);
         }
-        // A zero radius still masks the frame as a square through the shader,
-        // clipping the application's own square shadow margin. Clip the
-        // offscreen mask to the visible frame rect so a CSD client's square
-        // shadow margin is neither rendered nor buffered.
-        const clip = [offsetX, offsetY, offsetX + frame.width,
-            offsetY + frame.height];
-        surface.updateContent({
-            attached: true,
-            enabled: true,
+        const localChanged = !geometry ||
+            geometry.actorWidth !== actorWidth ||
+            geometry.actorHeight !== actorHeight ||
+            geometry.offsetX !== offsetX ||
+            geometry.offsetY !== offsetY ||
+            geometry.width !== frame.width ||
+            geometry.height !== frame.height ||
+            geometry.texelScale !== texelScale;
+        const contentState = record.contentState;
+        const contentChanged = effectCreated || localChanged || !contentState ||
+            !sameValues(contentState.radii, radii);
+        if (contentChanged) {
+            // A zero radius still masks the frame as a square through the
+            // shader, clipping the application's own square shadow margin.
+            // Clip the offscreen mask to the visible frame rect so a CSD
+            // client's square shadow margin is neither rendered nor buffered.
+            const clip = [offsetX, offsetY, offsetX + frame.width,
+                offsetY + frame.height];
+            surface.updateContent({
+                attached: true,
+                enabled: true,
+                actorWidth,
+                actorHeight,
+                offsetX,
+                offsetY,
+                width: frame.width,
+                height: frame.height,
+                radii,
+                texelScale,
+                clip,
+            });
+            record.contentState = {radii: [...radii]};
+        }
+
+        // One chrome actor above the window carries the theme shadow and
+        // outline for every CSD window, replacing the app's square shadow.
+        const look = this._shadowLook(focused, lookInput);
+        const hadChrome = surface.hasChrome;
+        surface.ensureChrome();
+        if (!hadChrome)
+            record.chromeRestacked = false;
+        const rectChanged = !geometry ||
+            geometry.frameX !== frame.x ||
+            geometry.frameY !== frame.y ||
+            geometry.width !== frame.width ||
+            geometry.height !== frame.height;
+        const scaleChanged = !geometry ||
+            geometry.texelScale !== texelScale;
+        const needLayout = !hadChrome || rectChanged || scaleChanged;
+        const chromeState = record.chromeState;
+        const stateChanged = !hadChrome || !chromeState ||
+            chromeState.lookKey !== look.key ||
+            chromeState.drawShadow !== this._drawShadow ||
+            !sameValues(chromeState.radii, radii);
+        if (stateChanged || needLayout) {
+            surface.updateChrome(stateChanged ? {
+                active: true,
+                radii,
+                outlineColor: look.outlineColor,
+                outlineCss: look.outlineCss,
+                outlineWidth: look.outlineWidth,
+                layers: this._drawShadow ? look.layers : [],
+            } : null, needLayout
+                ? {x: frame.x, y: frame.y,
+                    width: frame.width, height: frame.height}
+                : null, {texelScale});
+            if (stateChanged) {
+                record.chromeState = {
+                    lookKey: look.key,
+                    drawShadow: this._drawShadow,
+                    radii: [...radii],
+                };
+            }
+        }
+        if (record.chromeVisible !== visible) {
+            surface.setChromeVisible(visible);
+            record.chromeVisible = visible;
+        }
+        if (visible && !record.chromeRestacked) {
+            surface.restackChrome(actor);
+            record.chromeRestacked = true;
+        } else if (!visible) {
+            record.chromeRestacked = false;
+        }
+        const buffers = record.bufferState;
+        if (!buffers || buffers.overviewActive !== overviewActive ||
+            buffers.visible !== visible ||
+            buffers.minimized !== minimized || overviewClosed) {
+            surface.syncBuffers({overviewActive, overviewClosed, visible,
+                minimized});
+            record.bufferState = {overviewActive, visible, minimized};
+        }
+        record.geometry = {
             actorWidth,
             actorHeight,
             offsetX,
             offsetY,
+            actorX: actor.x,
+            actorY: actor.y,
+            frameX: frame.x,
+            frameY: frame.y,
             width: frame.width,
             height: frame.height,
-            radii,
             texelScale,
-            clip,
-        });
-
-        // One chrome actor above the window carries the theme shadow and
-        // outline for every CSD window, replacing the app's square shadow.
-        const look = this._shadowLook(focused);
-        surface.ensureChrome();
-        surface.updateChrome({
-            active: true,
-            radii,
-            outlineColor: look.outlineColor,
-            outlineCss: look.outlineCss,
-            outlineWidth: look.outlineWidth,
-            layers: this._drawShadow ? look.layers : [],
-        }, {x: frame.x, y: frame.y, width: frame.width, height: frame.height},
-        {texelScale});
-        surface.setChromeVisible(visible);
-        if (visible)
-            surface.restackChrome(actor);
-        surface.syncBuffers({overviewActive, overviewClosed, visible,
-            minimized});
+        };
         record.syncSignature = signature;
     }
 
@@ -615,8 +784,17 @@ export class CsdRounder {
     }
 
     _removeEffect(record) {
+        if (!record.syncSignature && !record.surface?.hasEffect &&
+            !record.surface?.hasChrome)
+            return;
         record.surface?.clear();
         record.syncSignature = null;
+        record.geometry = null;
+        record.contentState = null;
+        record.chromeState = null;
+        record.chromeRestacked = false;
+        record.chromeVisible = false;
+        record.bufferState = null;
     }
 
     _syncAll() {

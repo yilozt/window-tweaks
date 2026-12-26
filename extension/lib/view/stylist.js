@@ -19,6 +19,8 @@ const CAPSULE_GAP = 6;
 const CAPSULE_PAD_X = 12;
 const CAPSULE_PAD_Y = 6;
 const CAPSULE_CONTENT_GAP = 6;
+const MAX_PARSE_CACHE = 16;
+const NO_OUTLINE = {parsed: null, shader: [0, 0, 0, 0]};
 
 /** Read a CSS padding/margin shorthand as physical top/right/bottom/left. */
 function cssBox(value, fallback = {top: 0, right: 0, bottom: 0, left: 0}) {
@@ -88,6 +90,11 @@ export class Stylist {
         this._themeClasses = null;
         this._controlsThemeStyle = null;
         this._controlsKey = null;
+        // Pure parses keyed by raw CSS text; callers only read the values.
+        this._shadowCache = new Map();
+        this._outlineCache = new Map();
+        this._controlInputs = null;
+        this._controlStructure = null;
     }
 
     /** Drop the cached titlebar style; the next pass re-applies it. */
@@ -97,11 +104,15 @@ export class Stylist {
         this._appLabelStyle = null;
         this._controlsThemeStyle = null;
         this._controlsKey = null;
+        this._controlInputs = null;
+        this._controlStructure = null;
     }
 
     /** Drop the cached shadow log key; the next pass logs and applies it. */
     invalidateShadow() {
         this._shadowSource = null;
+        this._shadowCache.clear();
+        this._outlineCache.clear();
     }
 
     destroy() {
@@ -119,6 +130,10 @@ export class Stylist {
         this._themeClasses = null;
         this._controlsThemeStyle = null;
         this._controlsKey = null;
+        this._shadowCache.clear();
+        this._outlineCache.clear();
+        this._controlInputs = null;
+        this._controlStructure = null;
     }
 
     libadwaitaPalette(state) {
@@ -243,6 +258,131 @@ export class Stylist {
         }
     }
 
+    /** Compare the primitive control-style inputs without building a key. */
+    _controlInputsMatch(view, themeStyle, sampledColors, state) {
+        const prev = this._controlInputs;
+        if (!prev || prev.themeStyle !== themeStyle ||
+            this._controlsThemeStyle !== themeStyle)
+            return false;
+        const styles = state.themeMode === 'hc'
+            ? null : themeStyle?.controls;
+        const metrics = themeStyle?.metrics;
+        const opacity = themeStyle?.contentOpacity ?? 0.5;
+        const foreground = this.effectiveForeground(themeStyle,
+            sampledColors, state);
+        const controlsPlace = view.controls === view.startBox ? 's'
+            : view.controls === view.endBox ? 'e'
+                : view.controls === view.controlsPill ? 'p' : 'o';
+        return prev.themeMode === (state.themeMode ?? '') &&
+            prev.focused === (state.focused ? 1 : 0) &&
+            prev.maximized === (state.maximized ? 1 : 0) &&
+            prev.scale === (state.scale ?? '') &&
+            prev.capsuleMode === (state.capsuleMode ? 1 : 0) &&
+            prev.controlsSide === (state.controlsSide ?? '') &&
+            prev.hasStyles === (styles ? 1 : 0) &&
+            prev.opacity === opacity &&
+            prev.foreground === (foreground ?? '') &&
+            prev.padding === (metrics?.controlsPadding ?? '') &&
+            prev.margin === (metrics?.controlsMargin ?? '') &&
+            prev.spacing === controlSpacing(themeStyle) &&
+            prev.direction ===
+                (view.titlebar?.get_text_direction?.() ?? '') &&
+            prev.controlsPlace === controlsPlace &&
+            prev.iconSide === (view.getDecorationSide(view.icon) ?? '');
+    }
+
+    /** Compare control placement without allocating per-call key arrays. */
+    _controlStructureMatches(view) {
+        const prev = this._controlStructure;
+        if (!prev || view.buttons.size !== prev.buttons.length)
+            return false;
+        let index = 0;
+        for (const [name, button] of view.buttons) {
+            const entry = prev.buttons[index++];
+            if (!entry || entry.name !== name ||
+                entry.side !== (view.getDecorationSide(button) ?? ''))
+                return false;
+            const parent = button.get_parent?.();
+            const place = parent === view.startBox ? 's'
+                : parent === view.endBox ? 'e'
+                    : parent === view.controlsPill ? 'p'
+                        : parent === view.controls ? 'c' : 'o';
+            if (entry.place !== place)
+                return false;
+        }
+        const controlsChildren = view.controls?.get_children?.() ?? [];
+        let childIndex = 0;
+        for (const child of controlsChildren) {
+            if (!(child instanceof WindowControl))
+                continue;
+            const entry = prev.controls[childIndex++];
+            if (!entry || entry.name !== child.controlName ||
+                entry.side !== (view.getDecorationSide(child) ?? ''))
+                return false;
+        }
+        if (childIndex !== prev.controls.length)
+            return false;
+        const iconParent = view.icon?.get_parent?.();
+        const iconPlace = iconParent === view.titlePill ? 'p'
+            : iconParent === view.dragBox ? 'd'
+                : iconParent === view.capsuleText ? 'c' : 'o';
+        return prev.iconPlace === iconPlace;
+    }
+
+    /** Record inputs/structure after a control pass for the fast path. */
+    _rememberControlState(view, themeStyle, sampledColors, state) {
+        const styles = state.themeMode === 'hc'
+            ? null : themeStyle?.controls;
+        const metrics = themeStyle?.metrics;
+        const controls = [];
+        for (const child of view.controls?.get_children?.() ?? []) {
+            if (child instanceof WindowControl) {
+                controls.push({
+                    name: child.controlName,
+                    side: view.getDecorationSide(child) ?? '',
+                });
+            }
+        }
+        const iconParent = view.icon?.get_parent?.();
+        const iconPlace = iconParent === view.titlePill ? 'p'
+            : iconParent === view.dragBox ? 'd'
+                : iconParent === view.capsuleText ? 'c' : 'o';
+        this._controlInputs = {
+            themeStyle,
+            themeMode: state.themeMode ?? '',
+            focused: state.focused ? 1 : 0,
+            maximized: state.maximized ? 1 : 0,
+            scale: state.scale ?? '',
+            capsuleMode: state.capsuleMode ? 1 : 0,
+            controlsSide: state.controlsSide ?? '',
+            hasStyles: styles ? 1 : 0,
+            opacity: themeStyle?.contentOpacity ?? 0.5,
+            foreground: this.effectiveForeground(themeStyle,
+                sampledColors, state) ?? '',
+            padding: metrics?.controlsPadding ?? '',
+            margin: metrics?.controlsMargin ?? '',
+            spacing: controlSpacing(themeStyle),
+            direction: view.titlebar?.get_text_direction?.() ?? '',
+            controlsPlace: view.controls === view.startBox ? 's'
+                : view.controls === view.endBox ? 'e'
+                    : view.controls === view.controlsPill ? 'p' : 'o',
+            iconSide: view.getDecorationSide(view.icon) ?? '',
+        };
+        const buttons = [];
+        for (const [name, button] of view.buttons) {
+            const parent = button.get_parent?.();
+            buttons.push({
+                name,
+                side: view.getDecorationSide(button) ?? '',
+                place: parent === view.startBox ? 's'
+                    : parent === view.endBox ? 'e'
+                        : parent === view.controlsPill ? 'p'
+                            : parent === view.controls ? 'c' : 'o',
+            });
+        }
+        this._controlStructure = {buttons, controls, iconPlace};
+    }
+
     /**
      * Inputs that determine every control's appearance. Comparing them lets a
      * repeated apply (focus, sync, titlebar relayout) skip the whole group
@@ -305,13 +445,20 @@ export class Stylist {
     applyControlStyles(view, themeStyle, sampledColors, state) {
         if (!view || view.destroyed || !view.buttons)
             return;
+        if (this._controlInputsMatch(view, themeStyle, sampledColors,
+            state) && this._controlStructureMatches(view))
+            return;
         const key = this._controlStyleKey(view, themeStyle,
             sampledColors, state);
         if (this._controlsThemeStyle === themeStyle &&
-            this._controlsKey === key)
+            this._controlsKey === key) {
+            this._rememberControlState(view, themeStyle, sampledColors,
+                state);
             return;
+        }
         this._controlsThemeStyle = themeStyle;
         this._controlsKey = key;
+        this._rememberControlState(view, themeStyle, sampledColors, state);
         this.applyControlBoxStyle(view, themeStyle, state);
         const styles = state.themeMode === 'hc'
             ? null : themeStyle?.controls;
@@ -695,6 +842,40 @@ export class Stylist {
             state.systemStyle?.outline;
     }
 
+    /** Parse and cache a shadow text value; callers only read its layers. */
+    _parseShadow(value) {
+        if (typeof value !== 'string' || !value)
+            return parseShadowText(value);
+        const cached = this._shadowCache.get(value);
+        if (cached !== undefined)
+            return cached;
+        const layers = parseShadowText(value);
+        if (this._shadowCache.size >= MAX_PARSE_CACHE)
+            this._shadowCache.clear();
+        this._shadowCache.set(value, layers);
+        return layers;
+    }
+
+    /** Parse a CSS outline colour once and cache its shader tuple. */
+    _outlineColor(value) {
+        if (typeof value !== 'string')
+            return NO_OUTLINE;
+        const cached = this._outlineCache.get(value);
+        if (cached !== undefined)
+            return cached;
+        const parsed = parseCssColor(value);
+        const entry = {
+            parsed,
+            shader: parsed
+                ? [parsed.r / 255, parsed.g / 255, parsed.b / 255, parsed.a]
+                : [0, 0, 0, 0],
+        };
+        if (this._outlineCache.size >= MAX_PARSE_CACHE)
+            this._outlineCache.clear();
+        this._outlineCache.set(value, entry);
+        return entry;
+    }
+
     /**
      * A shadow for a system without a readable libadwaita stylesheet and
      * without a user gtk.css shadow, so a window never ends up flat.
@@ -766,12 +947,12 @@ export class Stylist {
             sampledColors, state);
         const sampledShadow = this.sampledBorderShadow(sampledBorder,
             focused);
-        const themeRing = this.shiftedRingColor(themeStyle, null, state);
-        const rimColor = this.rimColor(themeStyle, state);
         let ring = null;
         let layerCount = 0;
         let chromeState;
         if (state.compactMode) {
+            const themeRing = this.shiftedRingColor(themeStyle, null,
+                state);
             // The compact border is painted outside the client, so a selected
             // theme outline is composited over that scheme's window background
             // instead of landing raw on the desktop. The scheme's shadow
@@ -796,20 +977,19 @@ export class Stylist {
                             ? 'rgba(255, 255, 255, 0.14)'
                             : 'rgba(0, 0, 0, 0.20)')));
             ring = color;
-            const parsed = parseCssColor(color);
+            const {parsed, shader} = this._outlineColor(color);
             // The compact chrome carries the selected theme shadow; only the
             // strip above the content is gone. Its border is the outer outline
             // band, measured in actor pixels so it fills the frame expansion
             // on scaled monitors.
-            const layers = parseShadowText(sampledShadow ?? shadowText);
+            const layers = this._parseShadow(sampledShadow ?? shadowText);
             chromeState = {
                 active: true,
                 radii: [
                     radii[0] + compactBorder, radii[1] + compactBorder,
                     radii[2] + compactBorder, radii[3] + compactBorder,
                 ],
-                outlineColor: parsed ? [parsed.r / 255, parsed.g / 255,
-                    parsed.b / 255, parsed.a] : [0, 0, 0, 0],
+                outlineColor: shader,
                 outlineCss: color,
                 outlineWidth: compactBorder,
                 layers,
@@ -831,18 +1011,17 @@ export class Stylist {
             // other themes can draw several borders on the same window.
             const borderColor = sampledBorder
                 ? (sampledBorder.outline ?? sampledBorder.borderColor)
-                : rimColor;
+                : this.rimColor(themeStyle, state);
             ring = borderColor;
-            const layers = parseShadowText(sampledShadow ?? shadowText);
-            const parsed = parseCssColor(borderColor);
+            const layers = this._parseShadow(sampledShadow ?? shadowText);
+            const {parsed, shader} = this._outlineColor(borderColor);
             const borderWidth = sampledBorder
                 ? Math.max(1, sampledBorder.outlineWidth ?? outlineWidth)
                 : outlineWidth;
             chromeState = {
                 active: Boolean(parsed || layers.length),
                 radii,
-                outlineColor: parsed ? [parsed.r / 255, parsed.g / 255,
-                    parsed.b / 255, parsed.a] : [0, 0, 0, 0],
+                outlineColor: shader,
                 outlineCss: borderColor ?? '',
                 outlineWidth: parsed ? borderWidth : 0,
                 layers,

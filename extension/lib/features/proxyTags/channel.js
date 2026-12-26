@@ -18,7 +18,7 @@ export const TAG_FD_TARGET = 3;
 export const TAG_FD_ENV = 'SSD_FRAME_TAG_FD';
 
 const tagChannelListeners = new Set();
-let tagChannel = null;
+const tagChannels = new Set();
 
 function notifyTagChannel(proxyPid) {
     for (const listener of [...tagChannelListeners]) {
@@ -42,14 +42,29 @@ export function subscribeTagChannel(listener) {
     return () => tagChannelListeners.delete(listener);
 }
 
-/** The cached tag entries of every live proxy. */
-export function tagChannelSnapshot() {
-    return tagChannel?.snapshot() ?? [];
+function compareEntries(a, b) {
+    return a.proxyPid - b.proxyPid ||
+        a.client - b.client ||
+        a.win - b.win ||
+        (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0);
 }
 
-/** The cached tag entries of one proxy PID. */
+/** The cached tag entries of every live proxy and helper channel. */
+export function tagChannelSnapshot() {
+    const entries = [];
+    for (const channel of tagChannels)
+        entries.push(...channel.snapshot());
+    entries.sort(compareEntries);
+    return entries;
+}
+
+/** The cached tag entries of one proxy PID across every live channel. */
 export function tagChannelEntriesFor(proxyPid) {
-    return tagChannel?.entriesFor(proxyPid) ?? [];
+    const entries = [];
+    for (const channel of tagChannels)
+        entries.push(...channel.entriesFor(proxyPid));
+    entries.sort(compareEntries);
+    return entries;
 }
 
 /** Close a tag-channel descriptor. */
@@ -126,8 +141,9 @@ export function createTagChannelPair() {
  * channel disconnects.
  */
 class TagChannel {
-    constructor(readFd, proxyPid) {
+    constructor(readFd, proxyPid, {matchBy = 'proxy'} = {}) {
         this._proxyPid = Number(proxyPid) || 0;
+        this._matchBy = matchBy === 'client' ? 'client' : 'proxy';
         this._proxyPids = new Set();
         this._cache = new ProxyTagCache();
         this._stream = null;
@@ -173,7 +189,10 @@ class TagChannel {
     }
 
     _onLine(line) {
-        const frame = parseProxyTagFrame(line, {proxyPid: this._proxyPid});
+        const frame = parseProxyTagFrame(line, {
+            proxyPid: this._proxyPid,
+            matchBy: this._matchBy,
+        });
         if (!frame)
             return;
         const proxyPid = frame.proxyPid;
@@ -182,10 +201,15 @@ class TagChannel {
             notifyTagChannel(proxyPid);
     }
 
+    get closed() {
+        return this._closed;
+    }
+
     close() {
         if (this._closed)
             return;
         this._closed = true;
+        tagChannels.delete(this);
         try {
             this._input?.close(null);
         } catch (_e) {
@@ -205,8 +229,6 @@ class TagChannel {
                 notifyTagChannel(proxyPid);
         }
         this._cache.clear();
-        if (tagChannel === this)
-            tagChannel = null;
     }
 
     snapshot() {
@@ -218,9 +240,14 @@ class TagChannel {
     }
 }
 
-/** Attach the read end of a newly spawned proxy's tag channel. */
-export function attachTagChannel(readFd, proxyPid) {
-    const channel = new TagChannel(readFd, proxyPid);
-    tagChannel = channel;
+/**
+ * Attach the read end of a newly spawned proxy or X11 helper tag channel.
+ * `matchBy: 'client'` entries carry their client PID as `matchPid`; the
+ * default keeps the Wayland proxy's owner-PID matching.
+ */
+export function attachTagChannel(readFd, proxyPid, {matchBy = 'proxy'} = {}) {
+    const channel = new TagChannel(readFd, proxyPid, {matchBy});
+    if (!channel.closed)
+        tagChannels.add(channel);
     return channel;
 }

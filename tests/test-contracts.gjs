@@ -4,13 +4,22 @@
 // Run with: gjs -m tests/test-contracts.gjs
 // No GNOME Shell, GI module, display or Shell config is touched.
 
+import {buildCapabilities}
+    from '../extension/lib/compat/version.js';
 import {
     DisableHandoff,
     FeatureServices,
     ThemeState,
 } from '../extension/lib/features/contracts.js';
-import {x11SkipReason}
-    from '../extension/lib/features/x11Decorations/gating.js';
+import {
+    x11DialogWatchAllowed,
+    x11SkipReason,
+} from '../extension/lib/features/x11Decorations/gating.js';
+import {
+    ProxyTagCache,
+    matchProxyTags,
+    parseProxyTagFrame,
+} from '../extension/lib/core/tagMatcher.js';
 
 let checks = 0;
 
@@ -150,6 +159,126 @@ function throws(fn, pattern, label) {
         'x11 helper needs the proxy binary');
     check(x11SkipReason({enabled: true, display: ':0', binary: true}),
         null, 'x11 helper starts when all conditions hold');
+}
+
+// Transient X11 dialog watch gate requires the setting, supported Shell and
+// an available takeover path.
+{
+    check(x11DialogWatchAllowed({enabled: true, supported: true}), true,
+        'x11 dialog watch allowed when setting and Shell support hold');
+    check(x11DialogWatchAllowed({enabled: false, supported: true}), false,
+        'x11 dialog watch disabled with setting off');
+    check(x11DialogWatchAllowed({enabled: true, supported: false}), false,
+        'x11 dialog watch disabled on unsupported Shell 45');
+    check(x11DialogWatchAllowed({
+        enabled: true,
+        supported: true,
+        available: false,
+    }), false, 'x11 dialog watch disabled without active takeover');
+
+    check(buildCapabilities('45').x11Decorations, false,
+        'Shell 45 has no X11 decoration takeover');
+    check(buildCapabilities('46').x11Decorations, true,
+        'Shell 46 supports X11 decoration takeover');
+    check(buildCapabilities('48').x11Decorations, true,
+        'Shell 48 supports X11 decoration takeover');
+    check(buildCapabilities('51').x11Decorations, true,
+        'Shell 51 supports X11 decoration takeover');
+    check(buildCapabilities('52').x11Decorations, false,
+        'Shell 52 is outside the supported takeover range');
+}
+
+// Mixed Wayland-proxy and X11-helper tag entries match by their own identity.
+{
+    const proxyFrame = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 600,
+        full: true,
+        entries: [{
+            client: 2,
+            win: 7,
+            pid: 900,
+            app_id: 'org.example.App',
+            title: 'Shared',
+            geometry: [0, 0, 320, 220],
+            tag: 'ssd-frame:ssd',
+        }],
+    }));
+    const clientFrame = parseProxyTagFrame(JSON.stringify({
+        version: 1,
+        proxy_pid: 610,
+        full: true,
+        entries: [{
+            client: 3,
+            win: 8,
+            pid: 910,
+            app_id: 'org.example.App',
+            title: 'Shared',
+            geometry: [0, 0, 320, 220],
+            tag: 'ssd-frame:csd',
+        }],
+    }), {matchBy: 'client'});
+    check('matchPid' in proxyFrame.entries[0], false,
+        'default proxy frame keeps the legacy entry shape');
+    check(proxyFrame.entries[0].proxyPid, 600,
+        'default proxy entry keeps its proxy pid');
+    check(clientFrame.entries[0].proxyPid, 610,
+        'client entry keeps the helper proxy pid');
+    check(clientFrame.entries[0].matchPid, 910,
+        'client entry carries its X11 client match pid');
+
+    const matched = matchProxyTags(
+        [...proxyFrame.entries, ...clientFrame.entries],
+        [
+            {key: 'wayland', order: 1, pid: 600,
+                appIds: ['org.example.app'], title: 'Shared',
+                width: 320, height: 220},
+            {key: 'x11', order: 2, pid: 910,
+                appIds: ['org.example.app'], title: 'Shared',
+                width: 320, height: 220},
+        ]);
+    check(matched.get('wayland'), 'ssd-frame:ssd',
+        'Wayland proxy entry matches the proxy pid');
+    check(matched.get('x11'), 'ssd-frame:csd',
+        'X11 helper entry matches the client pid');
+    check(matched.size, 2, 'mixed entries match their own windows');
+
+    const sameRaw = {
+        version: 1,
+        proxy_pid: 777,
+        full: true,
+        entries: [{
+            client: 1,
+            win: 2,
+            pid: 700,
+            app_id: '',
+            title: '',
+            geometry: null,
+            tag: 'ssd-frame:ssd',
+        }],
+    };
+    const cache = new ProxyTagCache();
+    const clientSame = parseProxyTagFrame(JSON.stringify(sameRaw),
+        {matchBy: 'client'});
+    check(cache.applyFrame(clientSame), true,
+        'cache accepts a client-matched entry');
+    check(cache.applyFrame(parseProxyTagFrame(JSON.stringify(sameRaw))), true,
+        'cache detects a match identity change');
+    check('matchPid' in cache.entriesFor(777)[0], false,
+        'proxy-matched cache entry drops matchPid');
+
+    const multi = new ProxyTagCache();
+    check(multi.applyFrame(proxyFrame), true,
+        'multi cache adds proxy channel');
+    check(multi.applyFrame(clientFrame), true,
+        'multi cache adds X11 channel');
+    check(multi.entriesFor(600).length, 1, 'proxy channel entries kept');
+    check(multi.entriesFor(610).length, 1, 'X11 channel entries kept');
+    check(multi.snapshot().length, 2, 'snapshot aggregates both channels');
+    check(multi.removeProxy(610), true, 'X11 channel disconnect removes proxy');
+    check(multi.entriesFor(600).length, 1,
+        'proxy channel survives the X11 disconnect');
+    check(multi.entriesFor(610).length, 0, 'closed X11 entries are gone');
 }
 
 console.log(`contracts: ${checks} checks passed`);

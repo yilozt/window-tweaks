@@ -4,7 +4,9 @@
 // connects to Xwayland through the inherited DISPLAY/XAUTHORITY, clears
 // Mutter's X11 frame with _MOTIF_WM_HINTS and sets _NET_WM_WINDOW_TAG on
 // eligible windows so the Shell draws their frame through the same native
-// Meta.Window tag path as Wayland toplevels.
+// Meta.Window tag path as Wayland toplevels. On GNOME Shell 46-51 it also
+// writes the tag entries over an inherited channel (FD 3) so 46-48, which
+// have no native X11 tag property, use the same Shell frame.
 //
 // Unlike the Wayland proxy, stopping the helper closes no clients: it clears
 // tags and restores the X11 hints so Mutter decorates the windows again.
@@ -16,33 +18,59 @@
 // already exited or had to be force-killed. It is idempotent and guarantees
 // that windows left behind by a dead helper regain Mutter's decorations. A
 // re-enable waits for the restore to exit before a new helper starts, so the
-// restore cannot delete a freshly acquired tag.
+// restore cannot delete a freshly acquired tag. Failed restores stay pending
+// and retry with bounded backoff; a hung restore is killed after a timeout and
+// releases the queued start through a fallback cleanup.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {supportsNativeWindowTags} from '../../compat/tags.js';
 import {debugLog, isDebugLoggingEnabled} from '../../infra/log.js';
+import {
+    TAG_FD_ENV,
+    TAG_FD_TARGET,
+    attachTagChannel,
+    closeTagChannelFd,
+    createTagChannelPair,
+} from '../proxyTags/channel.js';
 
 const RESTART_MIN_MS = 1000;
 const RESTART_MAX_MS = 5000;
 const STOP_GRACE_MS = 1000;
 const RESTORE_FALLBACK_MS = 250;
+const RESTORE_TIMEOUT_MS = 5000;
+const RESTORE_RETRY_MIN_MS = 1000;
+const RESTORE_RETRY_MAX_MS = 5000;
 const SIGTERM = 15;
 const HELPER_ARGS = ['--x11-decorations', '--exit-with-parent'];
-const RESTORE_ARGS = ['--x11-restore'];
+const RESTORE_ARGS = ['--x11-restore', '--exit-with-parent'];
 
 class X11DecorationSupervisor {
     constructor(binary) {
         this._binary = binary;
         this._proc = null;
+        this._tagChannel = null;
         this._enabled = false;
         this._stopping = false;
         this._needsRestore = false;
         this._restartId = 0;
         this._restartDelay = RESTART_MIN_MS;
         this._stopTimerId = 0;
-        this._restoreFallbackId = 0;
+        this._stopFallbackId = 0;
         this._restoreProc = null;
+        this._restoreTimeoutId = 0;
+        this._restoreExitFallbackId = 0;
+        this._restoreRetryId = 0;
+        this._restoreRetryDelay = RESTORE_RETRY_MIN_MS;
+    }
+
+    isEnabled() {
+        return this._enabled;
+    }
+
+    isHelperAlive() {
+        return Boolean(this._enabled && this._proc && !this._stopping);
     }
 
     start(binary) {
@@ -56,7 +84,7 @@ class X11DecorationSupervisor {
         if (this._proc || this._restoreProc)
             return;
         this._stopping = false;
-        this._spawn();
+        this._flushStart();
     }
 
     stop() {
@@ -73,6 +101,7 @@ class X11DecorationSupervisor {
             this._beginStop(proc);
             return;
         }
+        this._closeTagChannel();
         if (this._restoreProc)
             return;
         this._requestRestore();
@@ -100,21 +129,34 @@ class X11DecorationSupervisor {
                     } catch (_e) {
                         // already gone
                     }
-                    this._scheduleRestoreFallback(proc);
+                    this._scheduleStopFallback(proc);
                     return GLib.SOURCE_REMOVE;
                 });
         }
     }
 
-    _scheduleRestoreFallback(proc) {
-        if (this._restoreFallbackId)
+    _scheduleStopFallback(proc) {
+        if (this._stopFallbackId)
             return;
-        this._restoreFallbackId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+        this._stopFallbackId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
             RESTORE_FALLBACK_MS, () => {
-                this._restoreFallbackId = 0;
+                this._stopFallbackId = 0;
                 this._finishHelperExit(proc);
                 return GLib.SOURCE_REMOVE;
             });
+    }
+
+    _closeTagChannel() {
+        const channel = this._tagChannel;
+        this._tagChannel = null;
+        channel?.close();
+    }
+
+    _cancelRestoreRetry() {
+        if (!this._restoreRetryId)
+            return;
+        GLib.source_remove(this._restoreRetryId);
+        this._restoreRetryId = 0;
     }
 
     _launch(args) {
@@ -140,18 +182,80 @@ class X11DecorationSupervisor {
     }
 
     _spawn() {
-        if (this._proc || !this._enabled)
+        if (this._proc || !this._enabled || this._restoreProc)
             return;
+        let readFd = -1;
+        let writeFd = -1;
+        if (!supportsNativeWindowTags) {
+            try {
+                [readFd, writeFd] = createTagChannelPair();
+            } catch (e) {
+                debugLog(`[window-tweaks] x11 tag channel unavailable: ${e}`);
+                this._scheduleRestart();
+                return;
+            }
+        }
         let proc = null;
+        let launcher = null;
         try {
-            proc = this._launch(HELPER_ARGS);
+            launcher = new Gio.SubprocessLauncher({
+                flags: Gio.SubprocessFlags.STDOUT_PIPE |
+                    Gio.SubprocessFlags.STDERR_PIPE,
+            });
+            launcher.setenv('SSD_DECORATION_DEBUG',
+                isDebugLoggingEnabled() ? '1' : '0', true);
+            if (writeFd >= 0) {
+                launcher.take_fd(writeFd, TAG_FD_TARGET);
+                writeFd = -1;
+                launcher.setenv(TAG_FD_ENV, String(TAG_FD_TARGET), true);
+            }
+            proc = launcher.spawnv([this._binary, ...HELPER_ARGS]);
+            launcher.run_dispose?.();
+            launcher = null;
         } catch (e) {
+            try {
+                launcher?.run_dispose?.();
+            } catch (_e2) {
+                // already disposed
+            }
+            if (writeFd >= 0)
+                closeTagChannelFd(writeFd);
+            if (readFd >= 0)
+                closeTagChannelFd(readFd);
             debugLog(`[window-tweaks] could not start x11 decorations: ${e}`);
             this._scheduleRestart();
             return;
         }
         this._proc = proc;
         this._needsRestore = true;
+        this._restoreRetryDelay = RESTORE_RETRY_MIN_MS;
+        this._cancelRestoreRetry();
+        if (readFd >= 0) {
+            this._closeTagChannel();
+            let channel = null;
+            try {
+                channel = attachTagChannel(readFd, proc.get_identifier(),
+                    {matchBy: 'client'});
+                readFd = -1;
+                this._tagChannel = channel;
+            } catch (e) {
+                debugLog(`[window-tweaks] x11 tag channel attach failed: ` +
+                    `${e}`);
+                if (readFd >= 0) {
+                    closeTagChannelFd(readFd);
+                    readFd = -1;
+                }
+            }
+            if (!channel || channel.closed) {
+                debugLog('[window-tweaks] x11 tag channel unavailable; ' +
+                    'stopping helper');
+                try {
+                    proc.force_exit();
+                } catch (_e) {
+                    // already gone
+                }
+            }
+        }
         debugLog(`[window-tweaks] x11 decorations started ${this._binary}`);
         proc.wait_async(null, (_process, result) =>
             this._onExit(proc, result));
@@ -210,13 +314,14 @@ class X11DecorationSupervisor {
         if (this._proc !== proc)
             return;
         this._proc = null;
+        this._closeTagChannel();
         if (this._stopTimerId) {
             GLib.source_remove(this._stopTimerId);
             this._stopTimerId = 0;
         }
-        if (this._restoreFallbackId) {
-            GLib.source_remove(this._restoreFallbackId);
-            this._restoreFallbackId = 0;
+        if (this._stopFallbackId) {
+            GLib.source_remove(this._stopFallbackId);
+            this._stopFallbackId = 0;
         }
         const stopping = this._stopping;
         this._stopping = false;
@@ -238,7 +343,10 @@ class X11DecorationSupervisor {
     _requestRestore() {
         if (this._restoreProc || !this._needsRestore)
             return;
-        this._needsRestore = false;
+        if (this._restoreRetryId) {
+            GLib.source_remove(this._restoreRetryId);
+            this._restoreRetryId = 0;
+        }
         if (!GLib.getenv('DISPLAY') || !this._binary) {
             debugLog('[window-tweaks] x11 restore skipped: ' +
                 'no DISPLAY or proxy binary');
@@ -249,35 +357,110 @@ class X11DecorationSupervisor {
             proc = this._launch(RESTORE_ARGS);
         } catch (e) {
             debugLog(`[window-tweaks] could not start x11 restore: ${e}`);
+            this._scheduleRestoreRetry();
             return;
         }
         this._restoreProc = proc;
         debugLog('[window-tweaks] x11 restore started');
+        this._armRestoreTimeout(proc);
         proc.wait_async(null, (_process, result) =>
             this._onRestoreExit(proc, result));
         this._readOutput(proc.get_stdout_pipe());
         this._readOutput(proc.get_stderr_pipe());
     }
 
+    _armRestoreTimeout(proc) {
+        if (this._restoreTimeoutId) {
+            GLib.source_remove(this._restoreTimeoutId);
+            this._restoreTimeoutId = 0;
+        }
+        this._restoreTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            RESTORE_TIMEOUT_MS, () => {
+                this._restoreTimeoutId = 0;
+                if (this._restoreProc !== proc)
+                    return GLib.SOURCE_REMOVE;
+                debugLog('[window-tweaks] x11 restore timed out; killing');
+                try {
+                    proc.force_exit();
+                } catch (_e) {
+                    // already gone
+                }
+                this._scheduleRestoreExitFallback(proc);
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    _scheduleRestoreExitFallback(proc) {
+        if (this._restoreExitFallbackId)
+            return;
+        this._restoreExitFallbackId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT, RESTORE_FALLBACK_MS, () => {
+                this._restoreExitFallbackId = 0;
+                this._finishRestoreExit(proc, false, 'timed out');
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
     _onRestoreExit(proc, result) {
-        let status = 'finished';
+        let successful = false;
+        let status = 'failed';
         try {
             proc.wait_finish(result);
-            if (!(proc.get_successful?.() ?? true))
-                status = 'failed';
+            successful = Boolean(proc.get_successful?.() ?? true);
+            status = successful ? 'finished' : 'failed';
         } catch (e) {
             status = `failed: ${e}`;
         }
+        this._finishRestoreExit(proc, successful, status);
+    }
+
+    _finishRestoreExit(proc, successful, status) {
         if (this._restoreProc !== proc)
             return;
         this._restoreProc = null;
+        if (this._restoreTimeoutId) {
+            GLib.source_remove(this._restoreTimeoutId);
+            this._restoreTimeoutId = 0;
+        }
+        if (this._restoreExitFallbackId) {
+            GLib.source_remove(this._restoreExitFallbackId);
+            this._restoreExitFallbackId = 0;
+        }
         debugLog(`[window-tweaks] x11 restore ${status}`);
+        if (successful) {
+            this._needsRestore = false;
+            this._restoreRetryDelay = RESTORE_RETRY_MIN_MS;
+        } else {
+            this._scheduleRestoreRetry();
+        }
         this._flushStart();
+    }
+
+    _scheduleRestoreRetry() {
+        if (this._restoreRetryId || !this._needsRestore)
+            return;
+        const delay = this._restoreRetryDelay;
+        this._restoreRetryDelay = Math.min(delay * 2,
+            RESTORE_RETRY_MAX_MS);
+        this._restoreRetryId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            delay, () => {
+                this._restoreRetryId = 0;
+                if (!this._needsRestore || this._restoreProc)
+                    return GLib.SOURCE_REMOVE;
+                if (this._enabled && this._proc)
+                    return GLib.SOURCE_REMOVE;
+                this._requestRestore();
+                return GLib.SOURCE_REMOVE;
+            });
     }
 
     _flushStart() {
         if (!this._enabled || this._proc || this._stopping ||
             this._restoreProc)
+            return;
+        if (this._needsRestore && !this._restoreRetryId)
+            this._requestRestore();
+        if (this._restoreProc)
             return;
         this._spawn();
     }
@@ -290,7 +473,8 @@ class X11DecorationSupervisor {
         this._restartId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay,
             () => {
                 this._restartId = 0;
-                if (this._enabled && !this._proc && !this._stopping)
+                if (this._enabled && !this._proc && !this._stopping &&
+                    !this._restoreProc)
                     this._spawn();
                 return GLib.SOURCE_REMOVE;
             });
@@ -309,4 +493,14 @@ export function startX11Decorations(binary) {
 /** Stop the helper and guarantee a restore of X11 tags and hints. */
 export function stopX11Decorations() {
     supervisor?.stop();
+}
+
+/** Whether the X11 decoration helper is enabled for the current settings. */
+export function x11DecorationsActive() {
+    return Boolean(supervisor?.isEnabled());
+}
+
+/** Whether a live helper (not stopping/exited) currently owns X11 windows. */
+export function x11HelperAlive() {
+    return Boolean(supervisor?.isHelperAlive());
 }

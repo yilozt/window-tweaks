@@ -5,8 +5,9 @@
 // Mutter's X11 frame with _MOTIF_WM_HINTS and sets _NET_WM_WINDOW_TAG on
 // eligible windows so the Shell draws their frame through the same native
 // Meta.Window tag path as Wayland toplevels. On GNOME Shell 46-48, which have
-// no native X11 tag property, it also publishes the tag entries over an
-// inherited channel (FD 3); 49-51 read `_NET_WM_WINDOW_TAG` natively.
+// no native X11 tag property, it also publishes tag entries over an inherited
+// channel (FD 3) keyed by the X11 window XID; 49-51 read
+// `_NET_WM_WINDOW_TAG` natively.
 //
 // Unlike the Wayland proxy, stopping the helper closes no clients: it clears
 // tags and restores the X11 hints so Mutter decorates the windows again.
@@ -275,7 +276,7 @@ class X11DecorationSupervisor {
             let channel = null;
             try {
                 channel = attachTagChannel(readFd, proc.get_identifier(),
-                    {matchBy: 'client'});
+                    {matchBy: 'xid'});
                 readFd = -1;
                 this._tagChannel = channel;
             } catch (e) {

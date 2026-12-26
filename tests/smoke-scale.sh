@@ -284,6 +284,53 @@ check 'the drag crosses onto the scaled monitor' \
 check 'the dragged window follows the pointer across the scale change' \
     "$([ "$DRAG_Y" = "$EXPECTED_DRAG_Y" ] && echo 1 || echo 0)" \
     "y=$DRAG_Y pointer=$POINTER_Y expected=$EXPECTED_DRAG_Y"
+
+echo "== overlapping SSD windows on the fractional monitor =="
+# The back window keeps its own cached edge strips and direct middle while
+# another SSD window covers part of it. A full-window scratch buffer shared
+# between effects let the front window's paint replace the back content.
+call "$HOOK.WindowMove" probe-default 1400 120
+sleep 0.5
+spawn_group env -u SSD_DECORATION_TEST_SIDEBAR \
+    WAYLAND_DISPLAY="$PROXY_DISPLAY" \
+    SSD_DECORATION_TEST_PHOTO=1 SSD_DECORATION_TEST_NAME=probe-overlap \
+    "$CLIENT" >"$STATE/overlap.log" 2>&1
+OVERLAP_PID=$SPAWNED_PID
+wait_field OVERLAP_FRAME 10 \
+    "sum(1 for f in d.get('frames', []) if f.get('title') == 'probe-overlap')" \
+    1 || true
+call "$HOOK.WindowMove" probe-overlap 1500 150
+sleep 0.6
+call "$HOOK.Focus" probe-overlap
+sleep 0.5
+call "$HOOK.CaptureStage" "$STATE/overlap.png"
+read -r BACK_X BACK_Y BACK_H <<<"$(info | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+r = next(w["frame_rect"] for w in d["windows"]
+         if w["title"] == "probe-default")
+print(r["x"], r["y"], r["height"])
+')"
+MON0_W=$(field 'd["monitors"][0]["width"]')
+MON2_X=$(field 'd["monitors"][1]["x"]')
+read -r OVERLAP_X OVERLAP_Y <<<"$(python3 - "$MON0_W" "$MON2_X" \
+    "$SCALE3" "$BACK_X" "$BACK_Y" "$BACK_H" <<'PY_OVERLAP'
+import sys
+mon0_w, mon2_x, scale, back_x, back_y, back_h = map(float, sys.argv[1:])
+# The full-stage screenshot uses the fractional monitor scale in stage
+# pixels; the back window's exposed left sidebar is 22% of its 540 px content.
+x = (mon0_w + back_x + 30 - mon2_x) * scale
+y = (back_y + back_h / 2) * scale
+print(round(x), round(y))
+PY_OVERLAP
+)"
+check 'the back SSD window keeps its own content under another window' \
+    "$(shot_check pixel "$STATE/overlap.png" "$OVERLAP_X" "$OVERLAP_Y" \
+        29 35 41 6 && echo 1 || echo 0)" \
+    "pixel=$OVERLAP_X,$OVERLAP_Y"
+call "$HOOK.WindowClose" probe-overlap
+stop_spawned "$OVERLAP_PID"
+OVERLAP_PID=
 call "$HOOK.WindowClose" probe-default
 sleep 0.3
 

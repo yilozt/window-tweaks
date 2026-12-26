@@ -13,18 +13,17 @@
 //! never stalls a Wayland client thread.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     fs::File,
     io::Write,
-    os::fd::{AsRawFd, FromRawFd},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+        mpsc::{self, SyncSender},
     },
     thread,
-    time::Duration,
 };
 
 use crate::debugln;
@@ -47,13 +46,14 @@ struct Entry {
 #[derive(Default)]
 struct Inner {
     entries: BTreeMap<(u64, u64), Entry>,
+    dirty: BTreeSet<(u64, u64)>,
 }
 
 /// Shared publisher for one proxy process. Cloned into every client thread.
 #[derive(Clone)]
 pub(crate) struct TagPublisher {
     inner: Arc<Mutex<Inner>>,
-    notify: Option<SyncSender<()>>,
+    wake: Option<Arc<OwnedFd>>,
     waiters: Arc<Mutex<Vec<SyncSender<()>>>>,
     broken: Arc<AtomicBool>,
     enabled: bool,
@@ -74,7 +74,7 @@ impl TagPublisher {
     fn disabled() -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner::default())),
-            notify: None,
+            wake: None,
             waiters: Arc::new(Mutex::new(Vec::new())),
             broken: Arc::new(AtomicBool::new(false)),
             enabled: false,
@@ -89,8 +89,8 @@ impl TagPublisher {
         let inner = publisher.inner.clone();
         let waiters = publisher.waiters.clone();
         let broken = publisher.broken.clone();
-        if let Some(notify) = spawn_writer(fd, std::process::id(), inner, waiters, broken) {
-            publisher.notify = Some(notify);
+        if let Some(wake) = spawn_writer(fd, std::process::id(), inner, waiters, broken) {
+            publisher.wake = Some(wake);
             publisher.enabled = true;
         } else {
             publisher.broken.store(true, Ordering::Release);
@@ -154,17 +154,20 @@ impl TagPublisher {
         });
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let key = (client, win);
-        if inner.entries.get(&key) == entry.as_ref() {
-            return;
-        }
         match entry {
             Some(entry) => {
+                if inner.entries.get(&key) == Some(&entry) {
+                    return;
+                }
                 inner.entries.insert(key, entry);
             }
             None => {
-                inner.entries.remove(&key);
+                if inner.entries.remove(&key).is_none() {
+                    return;
+                }
             }
         }
+        inner.dirty.insert(key);
         drop(inner);
         self.notify();
     }
@@ -173,10 +176,12 @@ impl TagPublisher {
         if !self.enabled || client == 0 || win == 0 {
             return;
         }
+        let key = (client, win);
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.entries.remove(&(client, win)).is_none() {
+        if inner.entries.remove(&key).is_none() {
             return;
         }
+        inner.dirty.insert(key);
         drop(inner);
         self.notify();
     }
@@ -186,20 +191,27 @@ impl TagPublisher {
             return;
         }
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let before = inner.entries.len();
-        inner.entries.retain(|(owner, _), _| *owner != client);
-        if inner.entries.len() == before {
+        let removed: Vec<(u64, u64)> = inner
+            .entries
+            .keys()
+            .filter(|(owner, _)| *owner == client)
+            .copied()
+            .collect();
+        if removed.is_empty() {
             return;
+        }
+        for key in removed {
+            inner.entries.remove(&key);
+            inner.dirty.insert(key);
         }
         drop(inner);
         self.notify();
     }
 
     fn notify(&self) {
-        if let Some(notify) = &self.notify {
-            // A notification already pending is enough: the writer always
-            // diffs the latest map against what it last sent.
-            let _ = notify.try_send(());
+        if let Some(wake) = &self.wake {
+            // A pending byte is enough: the writer drains every dirty key.
+            let _ = uapi::write(wake.as_raw_fd(), &1u8);
         }
     }
 }
@@ -222,16 +234,22 @@ fn spawn_writer(
     inner: Arc<Mutex<Inner>>,
     waiters: Arc<Mutex<Vec<SyncSender<()>>>>,
     broken: Arc<AtomicBool>,
-) -> Option<SyncSender<()>> {
-    let (tx, rx) = mpsc::sync_channel::<()>(1);
+) -> Option<Arc<OwnedFd>> {
     // The supervisor transfers ownership of the connected socket to this
     // process; the writer thread closes it when the channel breaks.
     let file = unsafe { File::from_raw_fd(fd) };
+    let (wake_rx, wake_tx) = match uapi::pipe2(uapi::c::O_CLOEXEC | uapi::c::O_NONBLOCK) {
+        Ok(pair) => pair,
+        Err(error) => {
+            debugln!("[tags] could not create tag wake pipe: {error}");
+            return None;
+        }
+    };
     let spawned = thread::Builder::new()
         .name("tag-writer".into())
-        .spawn(move || writer_loop(file, proxy_pid, inner, waiters, broken, rx));
+        .spawn(move || writer_loop(file, proxy_pid, inner, waiters, broken, wake_rx.into()));
     match spawned {
-        Ok(_) => Some(tx),
+        Ok(_) => Some(Arc::new(wake_tx.into())),
         Err(error) => {
             debugln!("[tags] could not start tag writer: {error}");
             None
@@ -253,16 +271,22 @@ fn acknowledge_waiters(pending: Vec<SyncSender<()>>) {
     }
 }
 
-fn socket_closed(file: &File) -> bool {
-    let mut pollfd = uapi::c::pollfd {
-        fd: file.as_raw_fd(),
-        events: 0,
-        revents: 0,
-    };
-    match uapi::poll(std::slice::from_mut(&mut pollfd), 0) {
-        Ok(_) => pollfd.revents & (uapi::c::POLLHUP | uapi::c::POLLERR | uapi::c::POLLNVAL) != 0,
-        Err(error) => error != uapi::Errno(uapi::c::EINTR),
+fn drain_wake(fd: i32) {
+    let mut buffer = [0u8; 64];
+    loop {
+        match uapi::read(fd, &mut buffer) {
+            Ok(read) if read.is_empty() => break,
+            Ok(_) => continue,
+            Err(error) if error == uapi::Errno(uapi::c::EINTR) => continue,
+            Err(_) => break,
+        }
     }
+}
+
+struct FrameBatch {
+    full: bool,
+    entries: Vec<Entry>,
+    removed: Vec<(u64, u64)>,
 }
 
 fn writer_loop(
@@ -271,68 +295,119 @@ fn writer_loop(
     inner: Arc<Mutex<Inner>>,
     waiters: Arc<Mutex<Vec<SyncSender<()>>>>,
     broken: Arc<AtomicBool>,
-    rx: Receiver<()>,
+    wake_rx: OwnedFd,
 ) {
-    let mut last: Option<BTreeMap<(u64, u64), Entry>> = None;
+    let socket_fd = file.as_raw_fd();
+    let wake_fd = wake_rx.as_raw_fd();
+    let mut sent_full = false;
+    let mut last: BTreeMap<(u64, u64), Entry> = BTreeMap::new();
     loop {
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(()) => {}
-            Err(RecvTimeoutError::Timeout) => {
-                if socket_closed(&file) {
-                    broken.store(true, Ordering::Release);
-                    break;
-                }
-                continue;
+        let mut fds = [
+            uapi::c::pollfd {
+                fd: socket_fd,
+                events: 0,
+                revents: 0,
+            },
+            uapi::c::pollfd {
+                fd: wake_fd,
+                events: uapi::c::POLLIN,
+                revents: 0,
+            },
+        ];
+        match uapi::poll(&mut fds, -1) {
+            Ok(_) => {}
+            Err(error) if error == uapi::Errno(uapi::c::EINTR) => continue,
+            Err(_) => {
+                broken.store(true, Ordering::Release);
+                break;
             }
-            Err(RecvTimeoutError::Disconnected) => break,
         }
-        while rx.try_recv().is_ok() {}
-        // Only waiters registered before this snapshot are acknowledged after
-        // the frame is written; a flush arriving during the write is handled
-        // by the next notification iteration.
-        let pending_waiters = take_waiters(&waiters);
-        let current = inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entries
-            .clone();
-        let frame = match &last {
-            None => {
-                if current.is_empty() {
-                    acknowledge_waiters(pending_waiters);
-                    continue;
-                }
-                let entries: Vec<Entry> = current.values().cloned().collect();
-                Some(serialize_frame(proxy_pid, true, &entries, &[]))
-            }
-            Some(previous) => {
-                let removed: Vec<(u64, u64)> = previous
-                    .keys()
-                    .filter(|key| !current.contains_key(*key))
-                    .copied()
-                    .collect();
-                let changed: Vec<Entry> = current
-                    .iter()
-                    .filter(|(key, entry)| previous.get(*key) != Some(*entry))
-                    .map(|(_, entry)| entry.clone())
-                    .collect();
-                if changed.is_empty() && removed.is_empty() {
-                    acknowledge_waiters(pending_waiters);
-                    continue;
-                }
-                Some(serialize_frame(proxy_pid, false, &changed, &removed))
-            }
-        };
-        if let Some(frame) = frame
-            && file.write_all(frame.as_bytes()).is_err()
-        {
-            // The extension went away or the socket was closed: record the
-            // failure so channel users can restore and exit.
+        if fds[0].revents & (uapi::c::POLLHUP | uapi::c::POLLERR | uapi::c::POLLNVAL) != 0 {
             broken.store(true, Ordering::Release);
             break;
         }
-        last = Some(current);
-        acknowledge_waiters(pending_waiters);
+        let wake_readable = fds[1].revents & uapi::c::POLLIN != 0;
+        let wake_closed =
+            fds[1].revents & (uapi::c::POLLHUP | uapi::c::POLLERR | uapi::c::POLLNVAL) != 0;
+        if !wake_readable && !wake_closed {
+            continue;
+        }
+        if wake_readable {
+            drain_wake(wake_fd);
+            // Waiters registered before this batch are acknowledged after the
+            // frame is written; a later flush uses its own wake byte.
+            let pending_waiters = take_waiters(&waiters);
+            let batch = {
+                let mut inner = inner.lock().unwrap_or_else(|e| e.into_inner());
+                if !sent_full {
+                    if inner.entries.is_empty() {
+                        inner.dirty.clear();
+                        None
+                    } else {
+                        let entries: Vec<Entry> = inner.entries.values().cloned().collect();
+                        inner.dirty.clear();
+                        Some(FrameBatch {
+                            full: true,
+                            entries,
+                            removed: Vec::new(),
+                        })
+                    }
+                } else {
+                    let dirty = std::mem::take(&mut inner.dirty);
+                    let mut entries = Vec::new();
+                    let mut removed = Vec::new();
+                    for key in dirty {
+                        match inner.entries.get(&key) {
+                            Some(entry) => {
+                                if last.get(&key) != Some(entry) {
+                                    entries.push(entry.clone());
+                                }
+                            }
+                            None => {
+                                if last.contains_key(&key) {
+                                    removed.push(key);
+                                }
+                            }
+                        }
+                    }
+                    if entries.is_empty() && removed.is_empty() {
+                        None
+                    } else {
+                        Some(FrameBatch {
+                            full: false,
+                            entries,
+                            removed,
+                        })
+                    }
+                }
+            };
+            if let Some(batch) = batch {
+                let frame = serialize_frame(proxy_pid, batch.full, &batch.entries, &batch.removed);
+                if file.write_all(frame.as_bytes()).is_err() {
+                    // The extension went away or the socket was closed: record
+                    // the failure so channel users can restore and exit.
+                    broken.store(true, Ordering::Release);
+                    break;
+                }
+                if batch.full {
+                    for entry in batch.entries {
+                        last.insert((entry.client, entry.win), entry);
+                    }
+                    sent_full = true;
+                } else {
+                    for key in batch.removed {
+                        last.remove(&key);
+                    }
+                    for entry in batch.entries {
+                        last.insert((entry.client, entry.win), entry);
+                    }
+                }
+            }
+            acknowledge_waiters(pending_waiters);
+        }
+        if wake_closed {
+            break;
+        }
     }
 }
 
@@ -529,6 +604,84 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(publisher.is_broken());
+    }
+
+    #[test]
+    fn incremental_publisher_updates_only_dirty_entries() {
+        let (reader, writer) = UnixStream::pair().unwrap();
+        reader
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let publisher = TagPublisher::from_fd(Some(writer.into_raw_fd()));
+        let guard = publisher.client_guard(1);
+        let mut lines = BufReader::new(reader).lines();
+
+        publisher.set_entry(
+            1,
+            1,
+            10,
+            Some("App"),
+            Some("One"),
+            Some([0, 0, 100, 100]),
+            Some("ssd-frame:ssd"),
+        );
+        publisher.flush();
+        let first = lines.next().unwrap().unwrap();
+        assert!(first.contains("\"full\":true"));
+        assert!(first.contains("\"win\":1"));
+        assert!(!first.contains("\"win\":2"));
+
+        publisher.set_entry(
+            1,
+            2,
+            11,
+            Some("App"),
+            Some("Two"),
+            Some([10, 10, 120, 120]),
+            Some("ssd-frame:ssd"),
+        );
+        publisher.flush();
+        let second = lines.next().unwrap().unwrap();
+        assert!(second.contains("\"full\":false"));
+        assert!(second.contains("\"win\":2"));
+        assert!(!second.contains("\"win\":1"));
+
+        publisher.set_entry(
+            1,
+            1,
+            10,
+            Some("App"),
+            Some("One renamed"),
+            Some([0, 0, 100, 100]),
+            Some("ssd-frame:ssd"),
+        );
+        publisher.flush();
+        let third = lines.next().unwrap().unwrap();
+        assert!(third.contains("\"title\":\"One renamed\""));
+        assert!(!third.contains("\"win\":2"));
+
+        publisher.remove(1, 1);
+        publisher.flush();
+        let fourth = lines.next().unwrap().unwrap();
+        assert!(fourth.contains("\"entries\":[]"));
+        assert!(fourth.contains("\"removed\":[[1,1]]"));
+
+        drop(guard);
+        publisher.flush();
+        let fifth = lines.next().unwrap().unwrap();
+        assert!(fifth.contains("\"removed\":[[1,2]]"));
+        drop(publisher);
+        assert!(lines.next().is_none());
+    }
+
+    #[test]
+    fn disabled_publisher_has_no_wake_fd_or_writer() {
+        let publisher = TagPublisher::from_fd(None);
+        assert!(!publisher.is_enabled());
+        assert!(!publisher.is_broken());
+        assert!(publisher.wake.is_none());
+        publisher.set_entry(1, 1, 10, None, None, None, Some("ssd-frame:ssd"));
+        assert!(publisher.inner.lock().unwrap().entries.is_empty());
     }
 
     #[test]

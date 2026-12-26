@@ -7,6 +7,7 @@
 
 import {debugLog} from '../infra/log.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {usesImplicitCornerShape} from '../core/cornerStyle.js';
 import {snapshotEquals, stateKey} from '../core/stateKey.js';
 
 function sameOwnKeys(object, keys) {
@@ -308,10 +309,10 @@ export class FrameLayoutPass {
         frame.mode.apply(frame.modeContext);
         appearance.layoutPartition();
 
-        // The squircle titlebar background is masked by the content shader;
+        // Non-circular titlebar backgrounds are masked by the content shader;
         // the circular path keeps the plain CSS radius.
         const topRadii = frame.effectRadii();
-        const clipTitlebar = frame.cornerStyle === 'squircle' &&
+        const clipTitlebar = usesImplicitCornerShape(frame.cornerStyle) &&
             !decision.capsuleMode && !decision.floatingBar &&
             !decision.flatTitlebar && !decision.sliding &&
             !decision.titlebarOverlayActive &&

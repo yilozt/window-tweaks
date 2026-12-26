@@ -11,6 +11,7 @@ import St from 'gi://St';
 
 import {borderShift, chromeContrast, parseCssColor,
     shiftColor} from '../style/contentColors.js';
+import {usesImplicitCornerShape} from '../core/cornerStyle.js';
 import {stateKey} from '../core/stateKey.js';
 import {parseShadowText} from '../chrome/windowChrome.js';
 import {WindowControl} from './windowControl.js';
@@ -580,12 +581,13 @@ export class Stylist {
         const left = segments[0];
         const right = segments[segments.length - 1];
         const line = segments.length > 2 ? segments[1] : null;
-        // Match applyTitlebar(): the squircle mask owns the top corners, so
-        // the bands must not pre-clip them with circular CSS radii.
-        const squircleClip = state.cornerStyle === 'squircle' &&
+        // Match applyTitlebar(): the implicit-corner mask owns the top
+        // corners, so the bands must not pre-clip them with circular CSS
+        // radii.
+        const implicitClip = usesImplicitCornerShape(state.cornerStyle) &&
             !state.capsuleMode && !state.floatingBar &&
             !state.flatTitlebar && !state.titlebarOverlayActive;
-        const radii = state.flatTitlebar || squircleClip ? [0, 0]
+        const radii = state.flatTitlebar || implicitClip ? [0, 0]
             : [state.radii[0], state.radii[1]];
         const rgb = colour =>
             `rgb(${colour.r}, ${colour.g}, ${colour.b})`;
@@ -731,9 +733,10 @@ export class Stylist {
         // keep the CSS palette there.
         const contrast = state.themeMode === 'hc' ? null : chromeContrast(fg);
         this.setTitlebarContrast(view, contrast);
-        // The squircle mask effect clips the titlebar background in layout,
-        // so its CSS background cannot keep a circular radius underneath.
-        const squircleClip = state.cornerStyle === 'squircle' &&
+        // The implicit-corner mask effect clips the titlebar background in
+        // layout, so its CSS background cannot keep a circular radius
+        // underneath.
+        const implicitClip = usesImplicitCornerShape(state.cornerStyle) &&
             !state.floatingBar && !state.flatTitlebar && !overlayTitlebar;
         if (capsule) {
             view.setTitlebarBackdrop?.({visible: false});
@@ -792,14 +795,14 @@ export class Stylist {
                     bg,
                     radii: [topR0, topR1],
                     height: stripHeight,
-                    flatCorners: squircleClip,
+                    flatCorners: implicitClip,
                 });
             } else {
                 view.setTitlebarBackdrop?.({visible: false});
             }
             const radius = state.floatingBar
                 ? `border-radius: ${Math.round(state.height / 2)}px;`
-                : state.flatTitlebar || squircleClip
+                : state.flatTitlebar || implicitClip
                     ? 'border-radius: 0;'
                     : `border-radius: ${state.radii[0]}px ` +
                         `${state.radii[1]}px 0 0;`;

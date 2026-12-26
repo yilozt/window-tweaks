@@ -38,8 +38,14 @@ import {
     stripRefreshPlan,
 } from '../extension/lib/chrome/contentInterior.js';
 import {parseAccelerator} from '../extension/lib/compat/keyboardPure.js';
-import {CORNER_STYLES, SQUIRCLE_RADIUS_SCALE, scaleCornerRadii}
-    from '../extension/lib/core/cornerStyle.js';
+import {
+    CONTINUOUS_RADIUS_SCALE,
+    CORNER_STYLES,
+    SQUIRCLE_RADIUS_SCALE,
+    normalizeCornerStyle,
+    scaleCornerRadii,
+    usesImplicitCornerShape,
+} from '../extension/lib/core/cornerStyle.js';
 import {DECORATION_SHADERS} from '../extension/lib/chrome/decorationShader.js';
 import {
     MAX_SHADOW_LAYERS,
@@ -97,8 +103,21 @@ function throws(fn, pattern, label) {
         'squircle radii scaled');
     checkArray(scaleCornerRadii([15], 'squircle'),
         [15 * SQUIRCLE_RADIUS_SCALE], 'single squircle radius');
+    checkArray(scaleCornerRadii([4, 6, 16, 20], 'continuous'),
+        [4 * CONTINUOUS_RADIUS_SCALE, 6 * CONTINUOUS_RADIUS_SCALE,
+            16 * CONTINUOUS_RADIUS_SCALE, 20 * CONTINUOUS_RADIUS_SCALE],
+        'continuous radii scaled');
     checkArray(scaleCornerRadii([-4, 0, 8], 'squircle'),
         [0, 0, 8 * SQUIRCLE_RADIUS_SCALE], 'negative radius clamps to zero');
+    check(normalizeCornerStyle('continuous'), 'continuous',
+        'continuous corner style is valid');
+    check(normalizeCornerStyle('unknown'), 'round',
+        'unknown corner style falls back to round');
+    check(usesImplicitCornerShape('round'), false,
+        'round corners keep the CSS circular mask');
+    check(usesImplicitCornerShape('squircle') &&
+        usesImplicitCornerShape('continuous'), true,
+        'implicit corner shapes own the titlebar mask');
 }
 
 // Version parsing uses numeric segments, not floating point.
@@ -922,6 +941,12 @@ for (const style of CORNER_STYLES) {
             assert(/inversesqrt\(max\(u6\.x \+ u6\.y/.test(declarations) &&
                 /sqrt\(sqrt\(max\(1\.0 - t4/.test(declarations),
             `${label} uses the superellipse corner and arc`);
+        }
+        if (style === 'continuous') {
+            assert(/inversesqrt\(max\(dot\(g, g\), 1e-12\)\)/.test(declarations) &&
+                /inversesqrt\(max\(2\.0 \* a \* n/.test(declarations) &&
+                /max\(sqrt\(disc\) - b, 0\.0\)/.test(declarations),
+            `${label} uses the symmetric continuous corner and arc`);
         }
     }
 }

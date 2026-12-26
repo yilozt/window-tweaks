@@ -3,7 +3,10 @@
 // No GI imports: plain gjs tests load this module to validate declarations and
 // the scalar/direct uniform rewrite against the real shader sources.
 
-import {CORNER_STYLES} from '../core/cornerStyle.js';
+import {CONTINUOUS_CORNERS, CORNER_STYLES}
+    from '../core/cornerStyle.js';
+
+const {C: CONT_C, C2: CONT_C2, D: CONT_D, E: CONT_E} = CONTINUOUS_CORNERS;
 
 const DECLARATIONS = `
 uniform vec2 actorSize;
@@ -50,6 +53,34 @@ float cornerDistance(vec2 p, vec2 halfSize, float r) {
 }
 `;
 
+// Apple-like continuous corner fitted by a degree-6 implicit curve in w=u.x^2,
+// z=u.y^2. sym = w+z and prod = wz keep the distance and gradient short.
+const CONTINUOUS_SHAPE = `
+float cornerDistance(vec2 p, vec2 halfSize, float r) {
+    vec2 q = abs(p) - halfSize + r;
+    if (r <= 0.0 || q.x <= 0.0 || q.y <= 0.0)
+        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+    vec2 u = q / r;
+    vec2 w = u * u;
+    float sym = w.x + w.y;
+    float prod = w.x * w.y;
+    float k = ${CONT_C2} + (${CONT_D}) * sym + ${CONT_E} * prod;
+    float f = sym * (sym - 1.0) + prod * k;
+    float g0 = 2.0 * sym - 1.0 + (${CONT_D}) * prod;
+    float g1 = k + ${CONT_E} * prod;
+    vec2 g = vec2(
+        u.x * (g0 + w.y * g1),
+        u.y * (g0 + w.x * g1));
+    return r * 0.5 * f * inversesqrt(max(dot(g, g), 1e-12));
+}
+`;
+
+const SHAPES = {
+    round: ROUND_SHAPE,
+    squircle: SQUIRCLE_SHAPE,
+    continuous: CONTINUOUS_SHAPE,
+};
+
 const CODE = `
 // fboMap is the shader buffer in actor coordinates:
 // actorPixel = fboMap.xy + texCoord * fboMap.zw.
@@ -63,8 +94,7 @@ cogl_color_out *= coverage(d);
 
 function buildShader(style) {
     return Object.freeze({
-        declarations: DECLARATIONS +
-            (style === 'squircle' ? SQUIRCLE_SHAPE : ROUND_SHAPE),
+        declarations: DECLARATIONS + SHAPES[style],
         code: CODE,
     });
 }

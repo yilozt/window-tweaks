@@ -68,6 +68,9 @@ msgstr "圆角"
 msgid "Corner rounding is paused while Rounded Window Corners is active"
 msgstr "Rounded Window Corners 已启用，圆角处理已暂停"
 
+msgid "Continuous"
+msgstr "连续圆角"
+
 msgid "Corner shape"
 msgstr "圆角形状"
 
@@ -188,8 +191,8 @@ msgstr "居中显示三个拖动圆点的细条"
 msgid "Squircle"
 msgstr "超椭圆"
 
-msgid "Squircle uses continuous superellipse corners like macOS and iOS"
-msgstr "超椭圆使用类似 macOS 和 iOS 的连续超椭圆圆角"
+msgid "Squircle uses a superellipse; Continuous approximates macOS continuous corners"
+msgstr "超椭圆使用四次超椭圆；连续圆角近似 macOS 的连续圆角"
 
 msgid "Takes over Mutter's frame for eligible X11 windows"
 msgstr "为符合条件的 X11 窗口接管 Mutter 的窗口边框"

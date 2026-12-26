@@ -162,26 +162,31 @@ function buildInheritSlider({
     return {switchRow, detailRow, scale, apply};
 }
 
+const CORNER_SHAPE_CHOICES = ['round', 'squircle', 'continuous'];
+
 function buildCornerShapeRow({settings, group, cleanup}) {
     const row = new Adw.ComboRow({
         title: _('Corner shape'),
-        subtitle: _('Squircle uses continuous superellipse corners ' +
-            'like macOS and iOS'),
-        model: Gtk.StringList.new([_('Round'), _('Squircle')]),
+        subtitle: _('Squircle uses a superellipse; Continuous approximates ' +
+            'macOS continuous corners'),
+        model: Gtk.StringList.new([
+            _('Round'), _('Squircle'), _('Continuous'),
+        ]),
     });
     row.set_name('ssd-prefs-corner-shape');
     let syncing = false;
     const apply = () => {
         syncing = true;
-        row.selected = settings.get_string('corner-shape') === 'squircle'
-            ? 1 : 0;
+        const index = CORNER_SHAPE_CHOICES.indexOf(
+            settings.get_string('corner-shape'));
+        row.selected = index >= 0 ? index : 0;
         syncing = false;
     };
     row.connect('notify::selected', () => {
         if (syncing)
             return;
         settings.set_string('corner-shape',
-            row.selected === 1 ? 'squircle' : 'round');
+            CORNER_SHAPE_CHOICES[row.selected] ?? 'round');
     });
     const changedId = settings.connect('changed::corner-shape', apply);
     cleanup.push(() => settings.disconnect(changedId));

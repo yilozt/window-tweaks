@@ -9,7 +9,8 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk?version=4.0';
 
-import {scaleCornerRadii} from '../core/cornerStyle.js';
+import {CONTINUOUS_CORNERS, normalizeCornerStyle, scaleCornerRadii}
+    from '../core/cornerStyle.js';
 
 // Fallback colours for pure callers and tests that render without a widget.
 // The live widgets derive their palette from the GTK style context instead.
@@ -204,6 +205,47 @@ function squircleCorner(cr, ox, oy, sx, sy, radius, from, to) {
     }
 }
 
+function continuousCorner(cr, ox, oy, sx, sy, radius) {
+    const steps = 16;
+    const {C, D, E} = CONTINUOUS_CORNERS;
+    for (let i = 1; i <= steps; i++) {
+        const u = i / steps;
+        const w = u * u;
+        const a = 1 + D * w + E * w * w;
+        const b = C * w - 1 + D * w * w;
+        const c = w * w - w;
+        const disc = Math.max(b * b - 4 * a * c, 0);
+        const z = Math.max(0, 0.5 * (-b + Math.sqrt(disc)) / a);
+        const v = Math.sqrt(z);
+        cr.lineTo(ox + sx * radius * (1 - u),
+            oy + sy * radius * (1 - v));
+    }
+}
+
+function continuousPath(cr, x, y, width, height, radii) {
+    const [tl, tr, br, bl] = scaleCornerRadii(radii, 'continuous');
+    const limit = Math.min(width, height) / 2;
+    const a = Math.min(Math.max(tl, 0), limit);
+    const b = Math.min(Math.max(tr, 0), limit);
+    const c = Math.min(Math.max(br, 0), limit);
+    const d = Math.min(Math.max(bl, 0), limit);
+    cr.newSubPath();
+    cr.moveTo(x + a, y);
+    cr.lineTo(x + width - b, y);
+    if (b > 0)
+        continuousCorner(cr, x + width, y, -1, 1, b);
+    cr.lineTo(x + width, y + height - c);
+    if (c > 0)
+        continuousCorner(cr, x + width, y + height, -1, -1, c);
+    cr.lineTo(x + d, y + height);
+    if (d > 0)
+        continuousCorner(cr, x, y + height, 1, -1, d);
+    cr.lineTo(x, y + a);
+    if (a > 0)
+        continuousCorner(cr, x, y, 1, 1, a);
+    cr.closePath();
+}
+
 function squirclePath(cr, x, y, width, height, radii) {
     const [tl, tr, br, bl] = scaleCornerRadii(radii, 'squircle');
     const limit = Math.min(width, height) / 2;
@@ -232,6 +274,10 @@ function squirclePath(cr, x, y, width, height, radii) {
 function roundedPath(cr, x, y, width, height, radii, shape = 'round') {
     if (shape === 'squircle') {
         squirclePath(cr, x, y, width, height, radii);
+        return;
+    }
+    if (shape === 'continuous') {
+        continuousPath(cr, x, y, width, height, radii);
         return;
     }
     const [tl, tr, br, bl] = Array.isArray(radii)
@@ -296,7 +342,7 @@ export function drawChromePreview(cr, width, height, mode, dark = false,
     palette ??= PREVIEW_PALETTES[dark ? 'dark' : 'light'];
     const showIcon = metrics.showIcon !== false;
     const showTitle = metrics.showTitle !== false;
-    const cornerShape = metrics.cornerStyle === 'squircle' ? 'squircle' : 'round';
+    const cornerShape = normalizeCornerStyle(metrics.cornerStyle);
     drawPreviewStage(cr, width, height, palette);
 
     const winWidth = Math.round(width * 0.87);
@@ -487,8 +533,7 @@ class ChromeModePreview extends Gtk.DrawingArea {
         this._metrics = {
             titlebarHeight: clamp(metrics.titlebarHeight ?? 37, 0, 64),
             radius: clamp(metrics.radius ?? 15, 0, 32),
-            cornerStyle: metrics.cornerStyle === 'squircle'
-                ? 'squircle' : 'round',
+            cornerStyle: normalizeCornerStyle(metrics.cornerStyle),
         };
         this._content = {
             showIcon: metrics.showIcon !== false,
@@ -524,8 +569,7 @@ class ChromeModePreview extends Gtk.DrawingArea {
         const next = {
             titlebarHeight: clamp(metrics.titlebarHeight ?? 37, 0, 64),
             radius: clamp(metrics.radius ?? 15, 0, 32),
-            cornerStyle: metrics.cornerStyle === 'squircle'
-                ? 'squircle' : 'round',
+            cornerStyle: normalizeCornerStyle(metrics.cornerStyle),
         };
         if (next.titlebarHeight === this._metrics.titlebarHeight &&
             next.radius === this._metrics.radius &&
@@ -566,7 +610,7 @@ class ChromeModePreview extends Gtk.DrawingArea {
 export function drawCsdPreview(cr, width, height, options = {}) {
     const {radius = 15, shadow = true, enabled = true, dark = false,
         cornerStyle = 'round'} = options;
-    const cornerShape = cornerStyle === 'squircle' ? 'squircle' : 'round';
+    const cornerShape = normalizeCornerStyle(cornerStyle);
     const palette = options.palette ?? PREVIEW_PALETTES[dark ? 'dark' : 'light'];
     drawPreviewStage(cr, width, height, palette);
     const winWidth = Math.round(Math.max(120, Math.min(width - 64, 300)));
@@ -646,8 +690,7 @@ class CsdPreview extends Gtk.DrawingArea {
             radius: clamp(options.radius ?? 15, 0, 32),
             shadow: options.shadow !== false,
             enabled: options.enabled !== false,
-            cornerStyle: options.cornerStyle === 'squircle'
-                ? 'squircle' : 'round',
+            cornerStyle: normalizeCornerStyle(options.cornerStyle),
         };
         this.set_draw_func((area, cr, width, height) => {
             drawCsdPreview(cr, width, height, {
@@ -667,7 +710,7 @@ class CsdPreview extends Gtk.DrawingArea {
             enabled: options.enabled !== undefined
                 ? Boolean(options.enabled) : this._options.enabled,
             cornerStyle: options.cornerStyle !== undefined
-                ? (options.cornerStyle === 'squircle' ? 'squircle' : 'round')
+                ? normalizeCornerStyle(options.cornerStyle)
                 : this._options.cornerStyle,
         };
         if (next.radius === this._options.radius &&

@@ -304,6 +304,24 @@ const squircleCsd = renderCsd({radius: 15, shadow: true, enabled: true,
     cornerStyle: 'squircle'});
 check('the CSD preview draws the squircle shape differently',
     checksum(squircleCsd) !== checksum(csdRounded));
+const continuousPreview = renderPreview('always', false,
+    {titlebarHeight: 37, radius: 15, cornerStyle: 'continuous'});
+check('the preview draws the continuous shape differently',
+    checksum(continuousPreview) !== checksum(alwaysShot) &&
+    checksum(continuousPreview) !== checksum(squirclePreview));
+shapeRow.selected = 2;
+check('choosing continuous writes the setting',
+    settings.get_string('corner-shape') === 'continuous');
+check('the preview follows the continuous corner shape',
+    preview?.getMetrics?.().cornerStyle === 'continuous');
+check('the CSD preview follows the continuous corner shape',
+    find(window, 'ssd-prefs-csd-preview')?.getOptions?.()
+        .cornerStyle === 'continuous');
+const continuousCsd = renderCsd({radius: 15, shadow: true, enabled: true,
+    cornerStyle: 'continuous'});
+check('the CSD preview draws the continuous shape differently',
+    checksum(continuousCsd) !== checksum(csdRounded) &&
+    checksum(continuousCsd) !== checksum(squircleCsd));
 shapeRow.selected = 0;
 check('switching back to round writes the setting',
     settings.get_string('corner-shape') === 'round');

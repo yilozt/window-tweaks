@@ -153,6 +153,25 @@ check 'the squircle content mask uses the scaled radii' \
     "$([ "$SHAPE_EFFECT_RADII" = '0|0|24|30' ] && echo 1 || echo 0)" \
     "radii=${SHAPE_EFFECT_RADII:-none}"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks \
+    corner-shape continuous
+sleep 0.7
+CONT_CHROME=$(field 'next(f.get("chrome", {}).get("corner_style") for f in d.get("frames", []) if f.get("title") == "probe-default")')
+CONT_EFFECT=$(field 'next(w.get("effect_state", {}).get("corner_style") for w in d.get("windows", []) if w.get("title") == "probe-default")')
+CONT_TITLE=$(field 'next(f.get("titlebar_style", "") for f in d.get("frames", []) if f.get("title") == "probe-default")')
+check 'the continuous corner shape reaches both shaders' \
+    "$([ "$CONT_CHROME" = continuous ] && [ "$CONT_EFFECT" = continuous ] &&
+        printf '%s' "$CONT_TITLE" | grep -qF 'border-radius: 0;' &&
+        echo 1 || echo 0)" \
+    "chrome=${CONT_CHROME:-none} effect=${CONT_EFFECT:-none} titlebar=${CONT_TITLE:-none}"
+CONT_MASK=$(field "next(('ok' if e and len(e['radii']) == 4 and abs(e['radii'][0] - 6.11466) < 0.01 and abs(e['radii'][1] - 9.17199) < 0.01 and len(e['window']) == 2 and e['window'][1] > e['actor'][1] and e['window'][1] >= 2 * e['radii'][0] else 'no') for f in d.get('frames', []) if f.get('title') == 'probe-default' for e in [f.get('titlebar_corner_effect')])")
+check 'the continuous titlebar mask scales radii and keeps the full window height' \
+    "$([ "$CONT_MASK" = ok ] && echo 1 || echo 0)" \
+    "mask=${CONT_MASK:-$(field "next(str(f.get('titlebar_corner_effect')) for f in d.get('frames', []) if f.get('title') == 'probe-default')")}"
+CONT_EFFECT_RADII=$(field 'next("|".join(str(round(float(x))) for x in w.get("effect_window", {}).get("radii", [])) for w in d.get("windows", []) if w.get("title") == "probe-default")')
+check 'the continuous content mask uses the scaled radii' \
+    "$([ "$CONT_EFFECT_RADII" = '0|0|24|31' ] && echo 1 || echo 0)" \
+    "radii=${CONT_EFFECT_RADII:-none}"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks \
     corner-shape round
 sleep 0.7
 ROUND_CHROME=$(field 'next(f.get("chrome", {}).get("corner_style") for f in d.get("frames", []) if f.get("title") == "probe-default")')

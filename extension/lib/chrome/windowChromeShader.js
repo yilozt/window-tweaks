@@ -3,7 +3,10 @@
 // No GI imports: plain gjs tests load this module to validate every uniform
 // declaration and the scalar/direct rewrite against the real shader sources.
 
-import {CORNER_STYLES} from '../core/cornerStyle.js';
+import {CONTINUOUS_CORNERS, CORNER_STYLES}
+    from '../core/cornerStyle.js';
+
+const {C: CONT_C, C2: CONT_C2, D: CONT_D, E: CONT_E} = CONTINUOUS_CORNERS;
 
 export const MAX_SHADOW_LAYERS = 8;
 
@@ -32,6 +35,27 @@ float cornerDistance(vec2 p, vec2 halfSize, float r) {
     return r * (root4 - 1.0) * root4 * root2 * invG;
 }
 `,
+    continuous: `
+// Degree-6 implicit continuous-corner approximation. sym and prod are the
+// symmetric invariants of w=(q/r)^2, keeping the gradient evaluation short.
+float cornerDistance(vec2 p, vec2 halfSize, float r) {
+    vec2 q = abs(p) - halfSize + r;
+    if (r <= 0.0 || q.x <= 0.0 || q.y <= 0.0)
+        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+    vec2 u = q / r;
+    vec2 w = u * u;
+    float sym = w.x + w.y;
+    float prod = w.x * w.y;
+    float k = ${CONT_C2} + (${CONT_D}) * sym + ${CONT_E} * prod;
+    float f = sym * (sym - 1.0) + prod * k;
+    float g0 = 2.0 * sym - 1.0 + (${CONT_D}) * prod;
+    float g1 = k + ${CONT_E} * prod;
+    vec2 g = vec2(
+        u.x * (g0 + w.y * g1),
+        u.y * (g0 + w.x * g1));
+    return r * 0.5 * f * inversesqrt(max(dot(g, g), 1e-12));
+}
+`,
 };
 
 const CORNER_ARCS = {
@@ -41,6 +65,15 @@ const CORNER_ARCS = {
         float t2 = t * t;
         float t4 = t2 * t2;
         float x = qr * (1.0 - sqrt(sqrt(max(1.0 - t4, 0.0))));`,
+    continuous: `
+        float z = t * t;
+        float a = 1.0 + z * (${CONT_D} + ${CONT_E} * z);
+        float b = z * (${CONT_C} + (${CONT_D}) * z) - 1.0;
+        float c0 = z * (z - 1.0);
+        float disc = max(b * b - 4.0 * a * c0, 0.0);
+        float n = max(sqrt(disc) - b, 0.0);
+        float u = n * inversesqrt(max(2.0 * a * n, 1e-20));
+        float x = qr * (1.0 - u);`,
 };
 
 function shadowHelpers(style) {

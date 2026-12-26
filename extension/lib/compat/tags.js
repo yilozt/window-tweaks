@@ -1,9 +1,10 @@
 // Native window tag compatibility across Shell 46-51.
 //
 // Runtime: imports runtime.js (CAPS). GNOME Shell 49+ implements
-// xdg_toplevel_tag_manager_v1 and exposes Meta.Window.get_tag(); older
-// versions have no native tag API. The proxy tag-channel backend lives in
-// features/proxyTags/ and keeps its matching logic in core/tagMatcher.js.
+// xdg_toplevel_tag_manager_v1 and exposes Meta.Window.get_tag(); X11 windows
+// reach the same property through _NET_WM_WINDOW_TAG. Older versions have no
+// native tag API. The proxy tag-channel backend lives in features/proxyTags/
+// and keeps its matching logic in core/tagMatcher.js.
 
 import {CAPS} from './runtime.js';
 

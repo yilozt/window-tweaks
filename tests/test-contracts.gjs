@@ -9,6 +9,8 @@ import {
     FeatureServices,
     ThemeState,
 } from '../extension/lib/features/contracts.js';
+import {x11SkipReason}
+    from '../extension/lib/features/x11Decorations/gating.js';
 
 let checks = 0;
 
@@ -135,6 +137,19 @@ function throws(fn, pattern, label) {
     theme.setUserStyle(null);
     check(theme.userStyle, null, 'user style clears to null');
     check(theme.accent, '', 'cleared style resets accent');
+}
+
+// X11 decoration helper gating: native tags, DISPLAY and binary are required.
+{
+    check(x11SkipReason({nativeTags: false, display: ':0', binary: true}),
+        'native window tags unavailable', 'x11 helper needs native tags');
+    check(x11SkipReason({nativeTags: true, display: '', binary: true}),
+        'no DISPLAY', 'x11 helper needs DISPLAY');
+    check(x11SkipReason({nativeTags: true, display: ':0', binary: false}),
+        'ssd-decoration-proxy binary not found',
+        'x11 helper needs the proxy binary');
+    check(x11SkipReason({nativeTags: true, display: ':0', binary: true}),
+        null, 'x11 helper starts when all conditions hold');
 }
 
 console.log(`contracts: ${checks} checks passed`);

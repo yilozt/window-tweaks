@@ -1,8 +1,10 @@
 // Native window tag source for GNOME Shell 49+.
 //
-// The tag is delivered by xdg_toplevel_tag_manager_v1, so window identity
-// changes need no fallback matching. The no-op window bookkeeping keeps the
-// same interface as the proxy tag source with zero extra work.
+// Wayland tags arrive through xdg_toplevel_tag_manager_v1; the X11 helper
+// sets _NET_WM_WINDOW_TAG, which Mutter exposes through the same property.
+// Window identity changes need no fallback matching, and the no-op window
+// bookkeeping keeps the same interface as the proxy tag source with zero
+// extra work.
 
 import {readNativeWindowTag} from '../../compat/tags.js';
 

@@ -12,6 +12,7 @@ import St from 'gi://St';
 
 import {Feature} from '../feature.js';
 import {DisableHandoff} from '../contracts.js';
+import {isX11Window} from '../../compat/window.js';
 import {TAG_CSD, TAG_NONE, TAG_SSD} from '../../core/tags.js';
 import {DisableGuard, captureRelaunch, scheduleRelaunch}
     from './guard.js';
@@ -46,10 +47,14 @@ export class DisableGuardFeature extends Feature {
      * for the disable confirmation dialog. Every proxy toplevel carries an
      * `ssd-frame:` tag; SSDs get the Shell frame, CSD/frameless ones keep
      * their own chrome but still lose their Wayland connection on stop.
+     * X11 windows are restyled in place by the helper and regain Mutter's
+     * decorations on disable, so they stay open and are not listed.
      */
     _managedApps() {
         const groups = new Map();
         for (const win of this.ctx.watchedWindows()) {
+            if (isX11Window(win))
+                continue;
             let tag;
             try {
                 tag = this.ctx.tagForWindow(win) ?? null;

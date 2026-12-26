@@ -47,7 +47,11 @@ function find(widget, name) {
     return findAll(widget, name)[0] ?? null;
 }
 
-const settings = new Gio.Settings({schema_id: SCHEMA_ID});
+const keyfile = GLib.build_filenamev([GLib.get_tmp_dir(),
+    `ssd-prefs-check-${GLib.get_monotonic_time()}.ini`]);
+const backend = Gio.keyfile_settings_backend_new(keyfile, '/', null);
+const settings = Gio.Settings.new_with_backend_and_path(
+    SCHEMA_ID, backend, '/org/gnome/shell/extensions/window-tweaks/');
 const RESET_KEYS = ['chrome-mode', 'titlebar-height', 'corner-radius',
     'corner-shape', 'show-icon', 'show-title', 'auto-colors',
     'resample-colors', 'round-csd-windows', 'csd-theme-shadow',
@@ -545,6 +549,7 @@ try {
 settings.set_string('app-rules', '[]');
 for (const key of RESET_KEYS)
     settings.reset(key);
+GLib.unlink(keyfile);
 
 if (failures > 0) {
     print(`failures: ${failures}`);

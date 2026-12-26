@@ -7,8 +7,8 @@
 # GNOME Shell 49+ uses the native _NET_WM_WINDOW_TAG property through
 # Meta.Window.get_tag(); 46-48 receive the tag from the helper's proxy tag
 # channel while the helper still writes the same X11 property. Shell frames,
-# decorated state and the probe's X11 property dump are asserted on all
-# versions; the native hook tag is required on 49+ and optional on 46-48.
+# decorated state, the probe's X11 property dump and the hook's live tracker
+# tag are asserted on all versions.
 #
 # Preconditions: GNOME Shell 46-51, ssd-decoration-proxy build (including
 # --x11-restore), Xlib development files for tests/build-x11-probe.sh, and
@@ -39,22 +39,26 @@ fixture_build_proxy
 # Wrap the proxy for this case so the supervisor's --x11-restore retry path
 # can be exercised deterministically. Every non-restore invocation (Wayland
 # proxy, X11 helper) execs the real binary unchanged. A restore only fails
-# when the test arms the fail flag file; a delay flag keeps a retry in flight
-# long enough to observe that helper startup stays blocked while it is pending.
+# when the test arms the fail flag file; a gate flag holds a retry in flight
+# until the test has observed that helper startup stays blocked while it is
+# pending.
 REAL_PROXY=$PROBE
 WRAPPER_BIN=$STATE/bin/ssd-decoration-proxy
 WRAPPER_FAIL_FLAG=$STATE/x11-restore-fail-next
-WRAPPER_DELAY_FLAG=$STATE/x11-restore-delay
+WRAPPER_GATE_FLAG=$STATE/x11-restore-gate
 WRAPPER_FAILED_COUNT=$STATE/x11-restore-failed
 WRAPPER_LOG=$STATE/x11-restore-wrapper.log
 mkdir -p "$STATE/bin"
+# State may be reused across runs via --name/SSD_FRAME_TEST_STATE.
+rm -f "$WRAPPER_FAIL_FLAG" "$WRAPPER_FAIL_FLAG.used" \
+    "$WRAPPER_GATE_FLAG" "$WRAPPER_FAILED_COUNT"
 : > "$WRAPPER_LOG"
 {
     printf '#!/bin/bash\n'
     printf 'set -u\n'
     printf 'real_proxy=%q\n' "$REAL_PROXY"
     printf 'fail_flag=%q\n' "$WRAPPER_FAIL_FLAG"
-    printf 'delay_flag=%q\n' "$WRAPPER_DELAY_FLAG"
+    printf 'gate_flag=%q\n' "$WRAPPER_GATE_FLAG"
     printf 'failed_count=%q\n' "$WRAPPER_FAILED_COUNT"
     printf 'wrapper_log=%q\n' "$WRAPPER_LOG"
     cat <<'SH'
@@ -80,9 +84,16 @@ if [ "$is_restore" = 1 ]; then
         sleep 0.3
         exit 1
     fi
-    if [ -e "$delay_flag" ]; then
+    if [ -e "$gate_flag" ]; then
         printf 'restore-pass-start\n' >> "$wrapper_log"
-        sleep 0.6
+        SECONDS=0
+        while [ -e "$gate_flag" ] && [ "$SECONDS" -lt 30 ]; do
+            sleep 0.05
+        done
+        if [ -e "$gate_flag" ]; then
+            printf 'restore-gate-timeout\n' >> "$wrapper_log"
+            exit 1
+        fi
     fi
     printf 'restore-delegate\n' >> "$wrapper_log"
 fi
@@ -180,43 +191,18 @@ probe_state_value_is() {
 
 hook_tag_allows() {
     local actual=$1 expected=$2
-    if [ "${SHELL_MAJOR:-0}" -lt 49 ] && [ "$expected" = ssd-frame:ssd ]; then
-        [ -z "$actual" ] || [ "$actual" = "$expected" ]
-        return
-    fi
     [ "$actual" = "$expected" ]
 }
 
 # wait_for_hook_tag VAR TIMEOUT TITLE EXPECTED
 #
-# On GNOME Shell 49+ the native tag must match exactly. On 46-48 the hook
-# reads the extension's tracker fallback, but the tag may not be exposed while
-# the channel cache settles; a positive ssd-frame:ssd wait accepts either an
-# empty hook value or ssd-frame:ssd because the probe's X11 tag property and
-# the Shell Frame are the authoritative source checks. Release waits still
-# require the hook tag to be empty.
+# The hook reads the extension's live tracker tag on every supported Shell
+# version: native on 49+, from the proxy tag channel cache on 46-48. Require
+# the exact non-empty expected tag so tracker/channel exposure is exercised.
 wait_for_hook_tag() {
     local var=$1 timeout=$2 title=$3 expected=$4
-    local -n _hook_tag_out=$var
-    local expr actual deadline
+    local expr
     expr="next((w.get(\"tag\", \"\") for w in d[\"windows\"] if w[\"title\"] == \"$title\"), \"\")"
-    if [ "${SHELL_MAJOR:-0}" -lt 49 ] && [ "$expected" = ssd-frame:ssd ]; then
-        deadline=$(( $(_now_ms) + $(_timeout_ms "$timeout") ))
-        actual=''
-        while :; do
-            actual=$(field "$expr" 2>/dev/null || true)
-            _hook_tag_out=$actual
-            if [ -z "$actual" ] || [ "$actual" = "$expected" ]; then
-                return 0
-            fi
-            if [ "$(_now_ms)" -ge "$deadline" ]; then
-                echo "!! timed out after ${timeout}s waiting for hook tag of $title" >&2
-                echo "   expected: empty or ${expected}, actual: ${actual:-<empty>}" >&2
-                return 1
-            fi
-            sleep "${WAIT_INTERVAL:-0.1}"
-        done
-    fi
     wait_field "$var" "$timeout" "$expr" "$expected"
 }
 
@@ -475,7 +461,7 @@ check 'the X11 SSD client content paints inside its Shell Frame' \
 echo "== an X11 CSD/frameless window is left alone =="
 CSD_LOG=$STATE/x11-csd.log
 spawn_group "$X11_PROBE" --title x11-csd-probe \
-    --class org.example.X11Probe --instance x11-probe-csd \
+    --class org.example.X11CsdProbe --instance x11-probe-csd \
     --geometry 360x240+620+180 --undecorated --frame-extents 0,0,30,30 \
     >"$CSD_LOG" 2>&1
 X11_CSD_PID=$SPAWNED_PID
@@ -502,6 +488,10 @@ CSD_MOTIF_PROP=$P_MOTIF
 CSD_TAG_PROP=$P_TAG
 CSD_BACKUP_PROP=$P_BACKUP
 CSD_ROUNDER=$(field 'next((w.get("csd_rounder_watched") for w in d["windows"] if w["title"] == "x11-csd-probe"), None)')
+CSD_ROUNDABLE=
+wait_field CSD_ROUNDABLE 10 \
+    'next((w.get("csd_rounder_roundable") for w in d["windows"] if w["title"] == "x11-csd-probe"), None)' \
+    True || true
 check 'the X11 CSD window is not tagged ssd-frame:ssd' \
     "$([ -z "$CSD_TAG" ] && echo 1 || echo 0)" \
     "tag=${CSD_TAG:-none}"
@@ -522,6 +512,9 @@ check 'the CSD probe stays mapped as an X11 client' \
 check 'the CSD rounder tracks the untagged X11 CSD window' \
     "$([ "$CSD_ROUNDER" = True ] && echo 1 || echo 0)" \
     "watched=${CSD_ROUNDER:-none}"
+check 'the CSD rounder rounds the untagged X11 CSD window' \
+    "$([ "$CSD_ROUNDABLE" = True ] && echo 1 || echo 0)" \
+    "roundable=${CSD_ROUNDABLE:-none}"
 
 call "$HOOK.CaptureStage" "$STATE/x11-csd.png"
 read -r CSD_CX CSD_CY <<<"$(field 'next("%d %d" % (w["frame_rect"]["x"] + w["frame_rect"]["width"] // 2, w["frame_rect"]["y"] + w["frame_rect"]["height"] // 2) for w in d["windows"] if w["title"] == "x11-csd-probe")')"
@@ -529,6 +522,84 @@ check 'the X11 CSD client keeps its own painted content' \
     "$(shot_check pixel "$STATE/x11-csd.png" "$CSD_CX" "$CSD_CY" 36 52 71 8 &&
         echo 1 || echo 0)" \
     "pixel=$CSD_CX,$CSD_CY"
+
+CSD_RULES_LOG=$STATE/x11-csd-rules.log
+if "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks \
+    app-rules '[{"glob":"*X11CsdProbe*","chrome":"none"}]' \
+    >"$CSD_RULES_LOG" 2>&1; then
+    CSD_RULES_SET=1
+else
+    CSD_RULES_SET=0
+fi
+check 'a chrome none app rule can be set for the CSD probe' "$CSD_RULES_SET" \
+    "$(tail -n 1 "$CSD_RULES_LOG")"
+CSD_ROUNDABLE_SUPPRESSED=
+wait_field CSD_ROUNDABLE_SUPPRESSED 10 \
+    'next((w.get("csd_rounder_roundable") for w in d["windows"] if w["title"] == "x11-csd-probe"), None)' \
+    False || true
+CSD_ROUNDER_SUPPRESSED=
+wait_field CSD_ROUNDER_SUPPRESSED 10 \
+    'next((w.get("csd_rounder_watched") for w in d["windows"] if w["title"] == "x11-csd-probe"), None)' \
+    True || true
+check 'a chrome none app rule stops CSD rounding while the rounder keeps watching' \
+    "$([ "$CSD_ROUNDABLE_SUPPRESSED" = False ] &&
+        [ "$CSD_ROUNDER_SUPPRESSED" = True ] && echo 1 || echo 0)" \
+    "roundable=${CSD_ROUNDABLE_SUPPRESSED:-none} watched=${CSD_ROUNDER_SUPPRESSED:-none}"
+
+: > "$CSD_RULES_LOG"
+if "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks \
+    app-rules '[]' >"$CSD_RULES_LOG" 2>&1; then
+    CSD_RULES_CLEARED=1
+else
+    CSD_RULES_CLEARED=0
+fi
+check 'the chrome none app rule can be cleared' "$CSD_RULES_CLEARED" \
+    "$(tail -n 1 "$CSD_RULES_LOG")"
+CSD_ROUNDABLE_RESTORED=
+wait_field CSD_ROUNDABLE_RESTORED 10 \
+    'next((w.get("csd_rounder_roundable") for w in d["windows"] if w["title"] == "x11-csd-probe"), None)' \
+    True || true
+check 'clearing the app rule restores CSD rounding' \
+    "$([ "$CSD_ROUNDABLE_RESTORED" = True ] && echo 1 || echo 0)" \
+    "roundable=${CSD_ROUNDABLE_RESTORED:-none}"
+
+echo "== _GTK_FRAME_EXTENTS is ignored for an eligible decorated window =="
+FRAME_EXTENTS_LOG=$STATE/x11-frame-extents.log
+spawn_group "$X11_PROBE" --title x11-frame-extents-probe \
+    --class org.example.X11Probe --instance x11-probe-frame-extents \
+    --geometry 360x240+620+180 --decorated --frame-extents 0,0,30,30 \
+    >"$FRAME_EXTENTS_LOG" 2>&1
+FRAME_EXTENTS_PID=$SPAWNED_PID
+wait_log_contains "$FRAME_EXTENTS_LOG" '^x11-probe ready xid=' 5 || true
+check 'the decorated _GTK_FRAME_EXTENTS probe maps its window' \
+    "$(grep -q '^x11-probe ready xid=' "$FRAME_EXTENTS_LOG" && echo 1 || echo 0)"
+wait_field FRAME_EXTENTS_WINDOWS 10 \
+    'sum(1 for w in d["windows"] if w["title"] == "x11-frame-extents-probe")' 1 || true
+check 'the decorated _GTK_FRAME_EXTENTS window appears in the Shell window list' \
+    "$([ "$FRAME_EXTENTS_WINDOWS" = 1 ] && echo 1 || echo 0)" \
+    "windows=${FRAME_EXTENTS_WINDOWS:-none}"
+FRAME_EXTENTS_TAG=
+wait_acquired "$FRAME_EXTENTS_LOG" "$FRAME_EXTENTS_PID" x11-frame-extents-probe FRAME_EXTENTS_TAG 10
+wait_field FRAME_EXTENTS_DECORATED 10 \
+    'next((w.get("decorated") for w in d["windows"] if w["title"] == "x11-frame-extents-probe"), None)' \
+    False || true
+wait_field FRAME_EXTENTS_FRAMES 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-frame-extents-probe")' \
+    1 || true
+probe_read_state "$FRAME_EXTENTS_LOG" "$FRAME_EXTENTS_PID"
+FRAME_EXTENTS_TAG_PROP=$P_TAG
+FRAME_EXTENTS_BACKUP=$P_BACKUP
+FRAME_EXTENTS_MOTIF=$P_MOTIF
+check 'an eligible decorated X11 window with _GTK_FRAME_EXTENTS is taken over and framed' \
+    "$([ "$FRAME_EXTENTS_WINDOWS" = 1 ] &&
+        [ "$FRAME_EXTENTS_TAG_PROP" = ssd-frame:ssd ] &&
+        hook_tag_allows "$FRAME_EXTENTS_TAG" ssd-frame:ssd &&
+        [ "$FRAME_EXTENTS_DECORATED" = False ] &&
+        [ "$FRAME_EXTENTS_FRAMES" = 1 ] &&
+        [ "$FRAME_EXTENTS_MOTIF" = "$FORCED_MOTIF_STATE" ] &&
+        [ -n "$FRAME_EXTENTS_BACKUP" ] && [ "$FRAME_EXTENTS_BACKUP" != absent ] &&
+        echo 1 || echo 0)" \
+    "windows=${FRAME_EXTENTS_WINDOWS:-none} tag=${FRAME_EXTENTS_TAG_PROP:-none} hook_tag=${FRAME_EXTENTS_TAG:-none} decorated=${FRAME_EXTENTS_DECORATED:-none} frames=${FRAME_EXTENTS_FRAMES:-none} motif=${FRAME_EXTENTS_MOTIF:-none} backup=${FRAME_EXTENTS_BACKUP:-none}"
 
 echo "== runtime motif hints release and reacquire =="
 SSD_LOG_MARK=$(wc -l < "$SSD_LOG")
@@ -1174,6 +1245,10 @@ wait_field RENAME_WINDOWS_NEW 10 \
     'sum(1 for w in d["windows"] if w["title"] == "x11-renamed-probe")' 1 || true
 wait_field RENAME_WINDOWS_OLD 10 \
     'sum(1 for w in d["windows"] if w["title"] == "x11-rename-probe")' 0 || true
+RENAME_CLASS=
+wait_field RENAME_CLASS 10 \
+    'next((w.get("wm_class") for w in d["windows"] if w["title"] == "x11-renamed-probe"), "")' \
+    org.example.X11RenamedProbe || true
 wait_until 10 'the helper tag property stays ssd after the rename' \
     probe_state_value_is "$RENAME_LOG" "$RENAME_PID" tag ssd-frame:ssd || true
 RENAME_TAG=
@@ -1195,12 +1270,13 @@ check 'the renamed window stays tagged and framed under its refreshed app id and
     "$([ "$RENAME_TAG_PROP" = ssd-frame:ssd ] &&
         hook_tag_allows "$RENAME_TAG" ssd-frame:ssd &&
         [ "$RENAME_WINDOWS_NEW" = 1 ] && [ "$RENAME_WINDOWS_OLD" = 0 ] &&
+        [ "$RENAME_CLASS" = org.example.X11RenamedProbe ] &&
         [ "$RENAME_FRAMES_NEW" = 1 ] && [ "$RENAME_FRAMES_OLD_AFTER" = 0 ] &&
         [ "$RENAME_DECORATED" = False ] &&
         [ "$RENAME_BACKUP_AFTER" = "$ORIG_BACKUP_STATE" ] &&
         [ "$RENAME_MOTIF_AFTER" = "$ORIG_FORCED_MOTIF_STATE" ] &&
         echo 1 || echo 0)" \
-    "windows=${RENAME_WINDOWS_OLD:-none}/${RENAME_WINDOWS_NEW:-none} frames=${RENAME_FRAMES_OLD_AFTER:-none}/${RENAME_FRAMES_NEW:-none} decorated=${RENAME_DECORATED:-none} motif=${RENAME_MOTIF_AFTER:-none} tag=${RENAME_TAG_PROP:-none} hook_tag=${RENAME_TAG:-none} backup=${RENAME_BACKUP_AFTER:-none}"
+    "windows=${RENAME_WINDOWS_OLD:-none}/${RENAME_WINDOWS_NEW:-none} class=${RENAME_CLASS:-none} frames=${RENAME_FRAMES_OLD_AFTER:-none}/${RENAME_FRAMES_NEW:-none} decorated=${RENAME_DECORATED:-none} motif=${RENAME_MOTIF_AFTER:-none} tag=${RENAME_TAG_PROP:-none} hook_tag=${RENAME_TAG:-none} backup=${RENAME_BACKUP_AFTER:-none}"
 
 RENAME_XWINDOW_NEW=$(field 'next((w.get("xwindow") for w in d["windows"] if w["title"] == "x11-renamed-probe"), 0)')
 RENAME_FRAME_XWINDOW_NEW=$(field 'next((f.get("xwindow") for f in d.get("frames", []) if f.get("title") == "x11-renamed-probe"), 0)')
@@ -1346,6 +1422,14 @@ check 'the X11 helper is live before the dead-helper disable' \
     "helper=${DEAD_HELPER:-none}"
 DISABLE_MARK=$(wc -l < "$LOG")
 kill -KILL "$DEAD_HELPER"
+wait_log_since "$LOG" "$DISABLE_MARK" \
+    '\[window-tweaks\] x11 decorations exited; restarting' 5 || true
+check 'the supervisor schedules a restart after the SIGKILLed helper exits' \
+    "$(tail -n +$((DISABLE_MARK + 1)) "$LOG" |
+        grep -q '\[window-tweaks\] x11 decorations exited; restarting' &&
+        echo 1 || echo 0)"
+wait_until 5 'the killed helper exits before the dead-helper disable' \
+    _helper_old_gone "$DEAD_HELPER" || true
 gnome-extensions disable "$EXT_UUID" >"$STATE/disable-dead.log" 2>&1 || true
 wait_log_since "$LOG" "$DISABLE_MARK" '\[window-tweaks\] disabled' 10 || true
 wait_until 10 'the dead-helper disable restores the explicit original motif hints' \
@@ -1354,6 +1438,8 @@ wait_until 10 'the dead-helper disable restores the no-hints probe' \
     probe_restored "$ABSENT_LOG" "$ABSENT_PID" absent || true
 wait_until 10 'the dead-helper disable restores the runtime-toggled SSD probe' \
     probe_restored "$SSD_LOG" "$X11_SSD_PID" "$MAIN_MOTIF_STATE" || true
+wait_until 10 'the dead-helper disable restores the _GTK_FRAME_EXTENTS probe' \
+    probe_restored "$FRAME_EXTENTS_LOG" "$FRAME_EXTENTS_PID" absent || true
 probe_read_state "$ORIG_LOG" "$X11_ORIG_PID"
 ORIG_TAG_AFTER=$P_TAG
 ORIG_BACKUP_AFTER=$P_BACKUP
@@ -1382,25 +1468,23 @@ check 'the dead-helper disable restores the runtime-toggled motif hints' \
         [ "$MAIN_MOTIF_AFTER" = "$MAIN_MOTIF_STATE" ] && echo 1 || echo 0)" \
     "motif=${MAIN_MOTIF_AFTER:-none} tag=${MAIN_TAG_AFTER:-none} backup=${MAIN_BACKUP_AFTER:-none} expected=$MAIN_MOTIF_STATE"
 wait_field DEAD_DECORATED 10 \
-    'sum(1 for w in d["windows"] if w["title"] in ("x11-ssd-probe", "x11-absent-probe", "x11-orig-probe", "x11-setting-disabled") and w.get("decorated") == True)' \
-    4 || true
+    'sum(1 for w in d["windows"] if w["title"] in ("x11-ssd-probe", "x11-absent-probe", "x11-orig-probe", "x11-setting-disabled", "x11-frame-extents-probe") and w.get("decorated") == True)' \
+    5 || true
 wait_field DEAD_FRAMES 10 \
-    'sum(1 for f in d.get("frames", []) if f.get("title") in ("x11-ssd-probe", "x11-absent-probe", "x11-orig-probe", "x11-dialog-probe", "x11-setting-dialog", "x11-restart-dialog", "x11-renamed-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small"))' \
+    'sum(1 for f in d.get("frames", []) if f.get("title") in ("x11-ssd-probe", "x11-absent-probe", "x11-orig-probe", "x11-dialog-probe", "x11-setting-dialog", "x11-restart-dialog", "x11-renamed-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small", "x11-frame-extents-probe"))' \
     0 || true
 check 'the dead-helper disable restores Mutter frames and removes Shell frames' \
-    "$([ "$DEAD_DECORATED" = 4 ] && [ "$DEAD_FRAMES" = 0 ] && echo 1 || echo 0)" \
+    "$([ "$DEAD_DECORATED" = 5 ] && [ "$DEAD_FRAMES" = 0 ] && echo 1 || echo 0)" \
     "decorated=${DEAD_DECORATED:-none} frames=${DEAD_FRAMES:-none}"
 check 'the dead-helper disable leaves the X11 clients open' \
     "$([ -e "/proc/$X11_SSD_PID" ] && [ -e "/proc/$ABSENT_PID" ] &&
         [ -e "/proc/$X11_ORIG_PID" ] && echo 1 || echo 0)" \
     "ssd=${X11_SSD_PID} absent=${ABSENT_PID} orig=${X11_ORIG_PID}"
-wait_until 5 'the killed helper exits after the dead-helper disable' \
-    _helper_old_gone "$DEAD_HELPER" || true
 wait_until 5 'no helper runs immediately after the dead-helper disable' \
     _helper_absent || true
-# Supervisor restart backoff is at least 1s; stay past it to prove a disabled
-# extension does not start another helper.
-sleep 1.5
+# The supervisor restart delay is bounded by RESTART_MAX_MS (5s); stay past it
+# to prove the disabled extension cancelled the pending restart.
+sleep 5.5
 HELPERS_AFTER=$(x11_helper_pids | tr '\n' ' ')
 check 'no helper restarts while the extension is disabled' \
     "$([ -z "$HELPERS_AFTER" ] && echo 1 || echo 0)" \
@@ -2024,9 +2108,9 @@ wait_field RETRY_WINDOWS 10 \
 
 : > "$WRAPPER_LOG"
 rm -f "$WRAPPER_FAIL_FLAG" "$WRAPPER_FAIL_FLAG.used" \
-    "$WRAPPER_DELAY_FLAG" "$WRAPPER_FAILED_COUNT"
+    "$WRAPPER_GATE_FLAG" "$WRAPPER_FAILED_COUNT"
 : > "$WRAPPER_FAIL_FLAG"
-: > "$WRAPPER_DELAY_FLAG"
+: > "$WRAPPER_GATE_FLAG"
 RETRY_DISABLE_MARK=$(wc -l < "$LOG")
 gnome-extensions disable "$EXT_UUID" >"$STATE/disable-restore-retry.log" 2>&1 || true
 wait_log_since "$LOG" "$RETRY_DISABLE_MARK" '\[window-tweaks\] disabled' 10 || true
@@ -2057,6 +2141,12 @@ check 're-enabling does not start a helper while the restore retry is pending' \
         [ -z "$RETRY_HELPERS_DURING" ] && echo 1 || echo 0)" \
     "pass_before=${RETRY_PASS_BEFORE:-none} pass_count=${RETRY_PASS_COUNT:-none} delegate_before=${RETRY_DELEGATE_BEFORE:-none} helpers_enabled=${RETRY_HELPERS_ENABLED:-none} helpers_during=${RETRY_HELPERS_DURING:-none}"
 
+# Release the gated restore only after asserting helper startup stayed blocked
+# while the retry was in flight.
+rm -f "$WRAPPER_GATE_FLAG"
+wait_until 10 'the gated restore retry delegates to the real proxy' \
+    grep -q '^restore-delegate$' "$WRAPPER_LOG" || true
+
 wait_until 10 'the supervisor starts the helper after the restore retry succeeds' \
     _helper_replaced "$RETRY_HELPER" || true
 RETRY_NEW_HELPER=$(x11_helper_pid)
@@ -2083,7 +2173,7 @@ check 'the restore retry succeeds and the helper reacquires the X11 window' \
         [ "$RETRY_DELEGATES" = 1 ] && echo 1 || echo 0)" \
     "helper=${RETRY_NEW_HELPER:-none} old=${RETRY_HELPER:-none} delegates=${RETRY_DELEGATES:-none} tag=${RETRY_TAG_PROP:-none} backup=${RETRY_BACKUP:-none} motif=${RETRY_MOTIF:-none} decorated=${RETRY_DECORATED:-none} frames=${RETRY_FRAMES:-none}"
 
-rm -f "$WRAPPER_DELAY_FLAG" "$WRAPPER_FAIL_FLAG" "$WRAPPER_FAIL_FLAG.used"
+rm -f "$WRAPPER_GATE_FLAG" "$WRAPPER_FAIL_FLAG" "$WRAPPER_FAIL_FLAG.used"
 RETRY_FINAL_DISABLE_MARK=$(wc -l < "$LOG")
 gnome-extensions disable "$EXT_UUID" >/dev/null 2>&1 || true
 wait_log_since "$LOG" "$RETRY_FINAL_DISABLE_MARK" '\[window-tweaks\] disabled' 10 || true
@@ -2163,6 +2253,14 @@ SIBLING_SECOND_FRAME_ID_OLD=$(field 'next((f.get("frame_id") for f in d.get("fra
 SIBLING_MAIN_RECT_OLD=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "x11-sibling-probe")')
 SIBLING_SECOND_RECT_OLD=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "x11-sibling-second")')
 SIBLING_SECOND_FRAME_RECT_OLD=$(field 'next("%d %d %d %d" % (f.get("x", 0), f.get("y", 0), f.get("width", 0), f.get("height", 0)) for f in d.get("frames", []) if f.get("title") == "x11-sibling-second")')
+SIBLING_MAIN_CLASS_OLD=$(field 'next((w.get("wm_class") for w in d["windows"] if w["title"] == "x11-sibling-probe"), "")')
+SIBLING_SECOND_CLASS_OLD=$(field 'next((w.get("wm_class") for w in d["windows"] if w["title"] == "x11-sibling-second"), "")')
+SIBLING_SECOND_INSTANCE_OLD=$(field 'next((w.get("wm_class_instance") for w in d["windows"] if w["title"] == "x11-sibling-second"), "")')
+check 'the same-PID probe windows expose their initial WM_CLASS values' \
+    "$([ "$SIBLING_MAIN_CLASS_OLD" = org.example.X11SiblingProbe ] &&
+        [ "$SIBLING_SECOND_CLASS_OLD" = org.example.X11SecondProbe ] &&
+        echo 1 || echo 0)" \
+    "main=${SIBLING_MAIN_CLASS_OLD:-none} second=${SIBLING_SECOND_CLASS_OLD:-none}"
 check 'both same-PID X11 windows receive tags and Shell Frames by XID' \
     "$(hook_tag_allows "$SIBLING_TAG_MAIN" ssd-frame:ssd &&
         hook_tag_allows "$SIBLING_TAG_SECOND" ssd-frame:ssd &&
@@ -2187,6 +2285,12 @@ wait_field SIBLING_WINDOWS_NEW 10 \
     'sum(1 for w in d["windows"] if w["title"] == "x11-sibling-renamed")' 1 || true
 wait_field SIBLING_WINDOWS_OLD 10 \
     'sum(1 for w in d["windows"] if w["title"] == "x11-sibling-probe")' 0 || true
+SIBLING_MAIN_CLASS_NEW=
+wait_field SIBLING_MAIN_CLASS_NEW 10 \
+    'next((w.get("wm_class") for w in d["windows"] if w["title"] == "x11-sibling-renamed"), "")' \
+    org.example.X11SiblingRenamed || true
+SIBLING_SECOND_CLASS_NEW=$(field 'next((w.get("wm_class") for w in d["windows"] if w["title"] == "x11-sibling-second"), "")')
+SIBLING_SECOND_INSTANCE_NEW=$(field 'next((w.get("wm_class_instance") for w in d["windows"] if w["title"] == "x11-sibling-second"), "")')
 wait_until 10 'the helper tag property stays ssd for the renamed sibling' \
     probe_state_value_is "$SIBLING_LOG" "$SIBLING_PID" tag ssd-frame:ssd || true
 SIBLING_TAG_MAIN_AFTER=
@@ -2218,6 +2322,9 @@ check 'renaming one same-PID window keeps its tag and leaves its sibling unchang
         hook_tag_allows "$SIBLING_TAG_MAIN_AFTER" ssd-frame:ssd &&
         hook_tag_allows "$SIBLING_TAG_SECOND_AFTER" ssd-frame:ssd &&
         [ "$SIBLING_WINDOWS_NEW" = 1 ] && [ "$SIBLING_WINDOWS_OLD" = 0 ] &&
+        [ "$SIBLING_MAIN_CLASS_NEW" = org.example.X11SiblingRenamed ] &&
+        [ "$SIBLING_SECOND_CLASS_NEW" = "$SIBLING_SECOND_CLASS_OLD" ] &&
+        [ "$SIBLING_SECOND_INSTANCE_NEW" = "$SIBLING_SECOND_INSTANCE_OLD" ] &&
         [ "$SIBLING_MAIN_FRAMES_NEW" = 1 ] &&
         [ "$SIBLING_MAIN_FRAMES_OLD" = 0 ] &&
         [ "$SIBLING_SECOND_FRAMES_AFTER" = 1 ] &&
@@ -2231,7 +2338,7 @@ check 'renaming one same-PID window keeps its tag and leaves its sibling unchang
         [ "$SIBLING_SECOND_RECT_NEW" = "$SIBLING_SECOND_RECT_OLD" ] &&
         [ "$SIBLING_SECOND_FRAME_RECT_NEW" = "$SIBLING_SECOND_FRAME_RECT_OLD" ] &&
         echo 1 || echo 0)" \
-    "tag=${SIBLING_TAG_PROP:-none} hook_tag=${SIBLING_TAG_MAIN_AFTER:-none}/${SIBLING_TAG_SECOND_AFTER:-none} windows=${SIBLING_WINDOWS_OLD:-none}/${SIBLING_WINDOWS_NEW:-none} frames=${SIBLING_MAIN_FRAMES_NEW:-none}/${SIBLING_SECOND_FRAMES_AFTER:-none} xid=${SIBLING_MAIN_XWINDOW_NEW:-none}/${SIBLING_SECOND_XWINDOW_NEW:-none} rect=${SIBLING_MAIN_RECT_OLD:-none}->${SIBLING_MAIN_RECT_NEW:-none} sibling=${SIBLING_SECOND_RECT_OLD:-none}->${SIBLING_SECOND_RECT_NEW:-none}"
+    "tag=${SIBLING_TAG_PROP:-none} hook_tag=${SIBLING_TAG_MAIN_AFTER:-none}/${SIBLING_TAG_SECOND_AFTER:-none} windows=${SIBLING_WINDOWS_OLD:-none}/${SIBLING_WINDOWS_NEW:-none} class=${SIBLING_MAIN_CLASS_OLD:-none}->${SIBLING_MAIN_CLASS_NEW:-none} sibling=${SIBLING_SECOND_CLASS_OLD:-none}->${SIBLING_SECOND_CLASS_NEW:-none}/${SIBLING_SECOND_INSTANCE_OLD:-none}->${SIBLING_SECOND_INSTANCE_NEW:-none} frames=${SIBLING_MAIN_FRAMES_NEW:-none}/${SIBLING_SECOND_FRAMES_AFTER:-none} xid=${SIBLING_MAIN_XWINDOW_NEW:-none}/${SIBLING_SECOND_XWINDOW_NEW:-none} rect=${SIBLING_MAIN_RECT_OLD:-none}->${SIBLING_MAIN_RECT_NEW:-none} sibling=${SIBLING_SECOND_RECT_OLD:-none}->${SIBLING_SECOND_RECT_NEW:-none}"
 
 SIBLING_FRAME_PROBE_RAW=$(gdbus call --session --dest org.gnome.Shell \
     --object-path "$HOOK_PATH" --method "$HOOK.StopFrameIdentityProbe")
@@ -2303,7 +2410,7 @@ KEEPALIVE_PID=$SPAWNED_PID
 wait_log_contains "$KEEPALIVE_LOG" '^x11-probe ready xid=' 5 || true
 SSD_LOG_MARK=$(wc -l < "$SSD_LOG")
 CSD_LOG_MARK=$(wc -l < "$CSD_LOG")
-EXTRA_LOGS=("$ORIG_LOG" "$ABSENT_LOG" "$DIALOG_LOG" "$SET_DIALOG_LOG" "$SET_DISABLED_LOG" "$SKIP_LOG" "$SMALL_LOG" "$SHUTDOWN_LOG" "$RESTART_DIALOG_LOG" "$RENAME_LOG")
+EXTRA_LOGS=("$ORIG_LOG" "$ABSENT_LOG" "$DIALOG_LOG" "$SET_DIALOG_LOG" "$SET_DISABLED_LOG" "$SKIP_LOG" "$SMALL_LOG" "$SHUTDOWN_LOG" "$RESTART_DIALOG_LOG" "$RENAME_LOG" "$FRAME_EXTENTS_LOG")
 EXTRA_MARKS=()
 for extra_log in "${EXTRA_LOGS[@]}"; do
     EXTRA_MARKS+=("$(wc -l < "$extra_log")")
@@ -2320,6 +2427,7 @@ call "$HOOK.WindowClose" x11-small
 call "$HOOK.WindowClose" x11-shutdown-probe
 call "$HOOK.WindowClose" x11-restart-dialog
 call "$HOOK.WindowClose" x11-renamed-probe
+call "$HOOK.WindowClose" x11-frame-extents-probe
 stop_spawned "$OVERRIDE_PID"
 wait_log_since "$SSD_LOG" "$SSD_LOG_MARK" '^x11-probe closing$' 5 || true
 wait_log_since "$CSD_LOG" "$CSD_LOG_MARK" '^x11-probe closing$' 5 || true
@@ -2343,20 +2451,22 @@ check 'the remaining X11 probes close through WM_DELETE_WINDOW' \
 
 REMAINING_WINDOWS=
 wait_field REMAINING_WINDOWS 5 \
-    'sum(1 for w in d["windows"] if w["title"] in ("x11-ssd-probe", "x11-csd-probe", "x11-orig-probe", "x11-absent-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small", "x11-shutdown-probe", "x11-renamed-probe"))' \
+    'sum(1 for w in d["windows"] if w["title"] in ("x11-ssd-probe", "x11-csd-probe", "x11-orig-probe", "x11-absent-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small", "x11-shutdown-probe", "x11-renamed-probe", "x11-frame-extents-probe"))' \
     0 || true
 check 'the X11 windows disappear from the Shell window list' \
     "$([ "$REMAINING_WINDOWS" = 0 ] && echo 1 || echo 0)" \
     "windows=${REMAINING_WINDOWS:-unknown}"
 REMAINING_FRAMES=
 wait_field REMAINING_FRAMES 5 \
-    'sum(1 for f in d.get("frames", []) if f.get("title") in ("x11-ssd-probe", "x11-csd-probe", "x11-orig-probe", "x11-absent-probe", "x11-dialog-probe", "x11-setting-dialog", "x11-restart-dialog", "x11-renamed-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small", "x11-shutdown-probe"))' \
+    'sum(1 for f in d.get("frames", []) if f.get("title") in ("x11-ssd-probe", "x11-csd-probe", "x11-orig-probe", "x11-absent-probe", "x11-dialog-probe", "x11-setting-dialog", "x11-restart-dialog", "x11-renamed-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small", "x11-shutdown-probe", "x11-frame-extents-probe"))' \
     0 || true
 check 'the Shell Frames are gone after close' \
     "$([ "$REMAINING_FRAMES" = 0 ] && echo 1 || echo 0)" \
     "frames=${REMAINING_FRAMES:-unknown}"
 # Match JS errors by their own stack block so unrelated GNOME Shell errors
-# (for example dash.js on headless 51) do not mask extension failures.
+# (for example dash.js on headless 51) do not mask extension failures. Only
+# real GJS stack frames continue a block; unrelated log lines can contain `@`
+# (for example `comm="... window-tweaks@yilozt"`).
 EXT_ERRORS=$(tail -n +$((ERROR_MARK + 1)) "$LOG" | awk '
     /Gjs-CRITICAL|JS ERROR/ {
         active = 1
@@ -2364,7 +2474,7 @@ EXT_ERRORS=$(tail -n +$((ERROR_MARK + 1)) "$LOG" | awk '
         if ($0 ~ /window-tweaks|ssd-frame|\[decor\]/) found = block
         next
     }
-    active && (/^#/ || /@/ || /Stack trace/) {
+    active && (/^#/ || /@(resource|file):\/\// || /Stack trace/) {
         block = block $0 "\n"
         if ($0 ~ /window-tweaks|ssd-frame|\[decor\]/) found = block
         next
@@ -2391,6 +2501,7 @@ stop_spawned "$SMALL_PID"
 stop_spawned "$SHUTDOWN_PID"
 stop_spawned "$RESTART_DIALOG_PID"
 stop_spawned "$RENAME_PID"
+stop_spawned "$FRAME_EXTENTS_PID"
 # Stop the Shell before the keepalive client: on Mutter 51, dropping the last
 # X11 client while the Shell is alive terminates Xwayland and logs a fatal
 # Xwayland-exit error during teardown.

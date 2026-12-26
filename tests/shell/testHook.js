@@ -235,12 +235,10 @@ function windowTag(win) {
                 return tag;
         }
     } catch (_e) {
-        // fall through to the extension cache
+        // fall through to the live tracker
     }
     try {
-        const tracker = Main.extensionManager
-            ?.lookup?.(WINDOW_TWEAKS_UUID)?.stateObj?._tracker;
-        return tracker?._tag?.(win) ?? '';
+        return extensionTracker()?._tag?.(win) ?? '';
     } catch (_e) {
         return '';
     }
@@ -255,11 +253,19 @@ function extensionTracker() {
     }
 }
 
+function csdRounderService() {
+    try {
+        return extensionTracker()?._context
+            ?.getService?.('csdRounder') ?? null;
+    } catch (_e) {
+        return null;
+    }
+}
+
 /** Whether the live CSD rounder is tracking this window (re-add checks). */
 function csdRounderWatching(win) {
     try {
-        const rounder = extensionTracker()?._context
-            ?.getService?.('csdRounder') ?? null;
+        const rounder = csdRounderService();
         if (!rounder)
             return false;
         if (typeof rounder.isWatching === 'function')
@@ -269,6 +275,18 @@ function csdRounderWatching(win) {
         return false;
     } catch (_e) {
         return false;
+    }
+}
+
+/** Whether the live CSD rounder currently rounds this window. */
+function csdRounderRoundable(win) {
+    try {
+        const rounder = csdRounderService();
+        if (!rounder || typeof rounder.isRoundable !== 'function')
+            return null;
+        return Boolean(rounder.isRoundable(win));
+    } catch (_e) {
+        return null;
     }
 }
 
@@ -748,6 +766,7 @@ export class TestHook {
                 chrome: chromeInfo(debugStateOf(
                     win.get_compositor_private?.())?.windowChrome ?? null),
                 csd_rounder_watched: csdRounderWatching(win),
+                csd_rounder_roundable: csdRounderRoundable(win),
             }));
 
         return {

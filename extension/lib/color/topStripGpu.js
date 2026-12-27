@@ -157,10 +157,18 @@ function drawPass(target, template, source, uniforms) {
  * Reduce a clipped top-strip texture to the sample object used by the
  * colour controller, or null when the GPU path is unavailable or fails.
  *
+ * The full path reads a per-column summary to trim transparent padding and
+ * detect a sidebar partition, then reads the 16 x 4 grid. Continuous-damage
+ * updates pass `fast` with the previous accepted `trim` and `partition` so
+ * only the grid is drawn and read back once; a moving top edge then costs
+ * one small readback instead of two.
+ *
  * @param {Cogl.Texture} texture the clipped client top-strip texture
  * @param {Meta.WindowActor} actor the window actor owning the texture
+ * @param {?{trim: object, partition: ?object}} [fast] cached full-sample
+ *   trim and partition for a one-readback update
  */
-export async function sampleTopStripGpu(texture, actor) {
+export async function sampleTopStripGpu(texture, actor, fast = null) {
     if (!texture || !actor || actor.is_destroyed?.())
         return null;
     return exclusiveGpu(async () => {
@@ -179,29 +187,58 @@ export async function sampleTopStripGpu(texture, actor) {
                 logFailure('pipeline setup failed', e);
                 return null;
             }
-            const summaryTarget = ensureTarget(state, 'summary', sourceWidth,
-                3, state.context);
             state.sourceSize[0] = sourceWidth;
             state.sourceSize[1] = sourceHeight;
-            state.summaryOutput[0] = sourceWidth;
-            drawPass(summaryTarget, state.columnTemplate, texture,
-                state.summaryUniforms);
-            const summary = await compositeTextureToPixbuf(
-                summaryTarget.texture, sourceWidth, 3);
-            const analyzed = analyzeStripSummary(summary);
-            if (!analyzed)
-                return null;
-            const gridTarget = ensureTarget(state, 'grid', STRIP_GRID_WIDTH,
-                STRIP_GRID_HEIGHT, state.context);
-            state.gridTrim[0] = analyzed.trim.x;
-            state.gridTrim[1] = analyzed.trim.y;
-            state.gridTrim[2] = analyzed.trim.width;
-            state.gridTrim[3] = analyzed.trim.height;
-            drawPass(gridTarget, state.gridTemplate, texture,
-                state.gridUniforms);
-            const grid = await compositeTextureToPixbuf(gridTarget.texture,
-                STRIP_GRID_WIDTH, STRIP_GRID_HEIGHT);
-            const sample = analyzeTopStripGrid(grid, analyzed.partition);
+            const readGrid = async (trim, partition) => {
+                const gridTarget = ensureTarget(state, 'grid',
+                    STRIP_GRID_WIDTH, STRIP_GRID_HEIGHT, state.context);
+                state.gridTrim[0] = trim.x;
+                state.gridTrim[1] = trim.y;
+                state.gridTrim[2] = trim.width;
+                state.gridTrim[3] = trim.height;
+                drawPass(gridTarget, state.gridTemplate, texture,
+                    state.gridUniforms);
+                const grid = await compositeTextureToPixbuf(
+                    gridTarget.texture, STRIP_GRID_WIDTH, STRIP_GRID_HEIGHT);
+                return analyzeTopStripGrid(grid, partition);
+            };
+            let sample = null;
+            let trim = null;
+            if (fast?.trim) {
+                const cached = fast.trim;
+                const valid = Number.isFinite(cached.x) &&
+                    Number.isFinite(cached.y) &&
+                    Number.isFinite(cached.width) &&
+                    Number.isFinite(cached.height) &&
+                    cached.x >= 0 && cached.y >= 0 &&
+                    cached.width > 0 && cached.height > 0 &&
+                    cached.x + cached.width <= sourceWidth &&
+                    cached.y + cached.height <= sourceHeight;
+                if (valid) {
+                    trim = {...cached};
+                    sample = await readGrid(trim, fast.partition ?? null);
+                    if (sample) {
+                        sample.trim = trim;
+                        sample.fast = true;
+                    }
+                }
+            }
+            if (!sample) {
+                const summaryTarget = ensureTarget(state, 'summary',
+                    sourceWidth, 3, state.context);
+                state.summaryOutput[0] = sourceWidth;
+                drawPass(summaryTarget, state.columnTemplate, texture,
+                    state.summaryUniforms);
+                const summary = await compositeTextureToPixbuf(
+                    summaryTarget.texture, sourceWidth, 3);
+                const analyzed = analyzeStripSummary(summary);
+                if (!analyzed)
+                    return null;
+                trim = {...analyzed.trim};
+                sample = await readGrid(trim, analyzed.partition);
+                if (sample)
+                    sample.trim = trim;
+            }
             if (sample && !readyLogged) {
                 readyLogged = true;
                 debugLog('[window-tweaks] strip shader ready');

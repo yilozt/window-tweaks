@@ -8,6 +8,7 @@
 // failure.
 
 import {
+    clipTouchesBand,
     redrawClip,
     stageAlignedBasis,
 } from '../extension/lib/chrome/paintClip.js';
@@ -73,6 +74,35 @@ check('throwing paint context returns null',
         null);
 check('un-aligned paint transform declines the clip',
     redrawClip(context(normalRegion), actor(), {aligned: false}) === null);
+
+function touches(result, width = 100, top = 3, height = 4) {
+    let probed = null;
+    const clip = {
+        ox: 20, oy: 30, sx: 1, sy: 1,
+        region: {
+            is_empty: () => false,
+            contains_rectangle: rect => {
+                probed = {x: rect.x, y: rect.y,
+                    width: rect.width, height: rect.height};
+                return result;
+            },
+        },
+    };
+    const touched = clipTouchesBand(clip, {x: 0, y: 0, width: 0, height: 0},
+        width, top, height);
+    return {touched, probed};
+}
+const outBand = touches(0);
+check('a clip outside the sampled band is skipped',
+    outBand.touched === false);
+check('the band is mapped to stage coordinates',
+    outBand.probed.x === 20 && outBand.probed.y === 33 &&
+        outBand.probed.width === 100 && outBand.probed.height === 4);
+check('a clip overlapping the sampled band is sampled',
+    touches(1).touched === true && touches(2).touched === true);
+check('an unknown clip is sampled conservatively',
+    clipTouchesBand(null, {x: 0, y: 0, width: 0, height: 0},
+        100, 3, 4) === true);
 
 check('translated projection is stage-aligned',
     stageAlignedBasis(20, 30, 120, 30, 20, 130));

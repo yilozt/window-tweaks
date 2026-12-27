@@ -203,8 +203,8 @@ msgstr "为符合条件的 X11 窗口接管 Mutter 的窗口边框"
 msgid "Theme colours"
 msgstr "主题颜色"
 
-msgid "Tints the titlebar from the window's top edge. Images, video and translucent content keep the theme titlebar."
-msgstr "根据窗口顶部边缘的颜色为标题栏着色。图片、视频和半透明内容保持主题标题栏。"
+msgid "Tints the titlebar from the window's top edge. Images and video use the sampled overall colour; translucent content follows its sampled shade."
+msgstr "根据窗口顶部边缘的颜色为标题栏着色。图片和视频使用采样的整体颜色；半透明内容跟随采样的色调。"
 
 msgid "Title and controls in two pills"
 msgstr "标题与控制按钮分为两枚胶囊"

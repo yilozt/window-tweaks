@@ -455,35 +455,32 @@ GSETTINGS=(gsettings --schemadir "$SCHEMA_DIR")
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
 wait_log_since "$LOG" "$MARK" 'colours [0-9]+ ' 4 || true
-SAMPLER_PENDING=
-wait_field SAMPLER_PENDING 3 \
-    'next(f.get("sampler", {}).get("pending") for f in d["frames"] if f.get("title") == "probe-default")' \
-    True || true
-check 'sampling schedules a sample while the window is visible' \
-    "$([ "$SAMPLER_PENDING" = True ] && echo 1 || echo 0)" \
-    "pending=${SAMPLER_PENDING:-unknown}"
-call "$HOOK.SetFullscreen" probe-default true
-SAMPLER_PENDING=
-wait_field SAMPLER_PENDING 3 \
-    'next(f.get("sampler", {}).get("pending") for f in d["frames"] if f.get("title") == "probe-default")' \
-    False || true
-check 'fullscreen cancels colour sampling timers' \
-    "$([ "$SAMPLER_PENDING" = False ] && echo 1 || echo 0)" \
-    "pending=${SAMPLER_PENDING:-unknown}"
 SAMPLER_DAMAGED=$(field 'next(f.get("sampler", {}).get("damaged") for f in d["frames"] if f.get("title") == "probe-default")')
+check 'sampling listens for surface damage while the window is visible' \
+    "$([ "$SAMPLER_DAMAGED" = True ] && echo 1 || echo 0)" \
+    "damaged=${SAMPLER_DAMAGED:-unknown}"
+call "$HOOK.SetFullscreen" probe-default true
+wait_field SAMPLER_DAMAGED 3 \
+    'next(f.get("sampler", {}).get("damaged") for f in d["frames"] if f.get("title") == "probe-default")' \
+    False || true
 check 'fullscreen drops the sampler damage handler' \
     "$([ "$SAMPLER_DAMAGED" = False ] && echo 1 || echo 0)" \
     "damaged=${SAMPLER_DAMAGED:-unknown}"
+SAMPLER_SAMPLES_BEFORE=$(field 'next(f.get("sampler", {}).get("samples", 0) for f in d["frames"] if f.get("title") == "probe-default")')
 call "$HOOK.SetFullscreen" probe-default false
-SAMPLER_PENDING=
-wait_field SAMPLER_PENDING 3 \
-    'next(f.get("sampler", {}).get("pending") for f in d["frames"] if f.get("title") == "probe-default")' \
+SAMPLER_DAMAGED=
+wait_field SAMPLER_DAMAGED 3 \
+    'next(f.get("sampler", {}).get("damaged") for f in d["frames"] if f.get("title") == "probe-default")' \
     True || true
-SAMPLER_DAMAGED=$(field 'next(f.get("sampler", {}).get("damaged") for f in d["frames"] if f.get("title") == "probe-default")')
+SAMPLER_SAMPLES_AFTER=
+wait_field_ge SAMPLER_SAMPLES_AFTER 3 \
+    'next(f.get("sampler", {}).get("samples", 0) for f in d["frames"] if f.get("title") == "probe-default")' \
+    "$((SAMPLER_SAMPLES_BEFORE + 1))" || true
 check 'leaving fullscreen resumes colour sampling' \
-    "$([ "$SAMPLER_PENDING" = True ] && [ "$SAMPLER_DAMAGED" = True ] &&
+    "$([ "$SAMPLER_DAMAGED" = True ] &&
+        [ "${SAMPLER_SAMPLES_AFTER:-0}" -gt "$SAMPLER_SAMPLES_BEFORE" ] &&
         echo 1 || echo 0)" \
-    "pending=${SAMPLER_PENDING:-unknown} damaged=${SAMPLER_DAMAGED:-unknown}"
+    "damaged=${SAMPLER_DAMAGED:-unknown} samples=$SAMPLER_SAMPLES_BEFORE->${SAMPLER_SAMPLES_AFTER:-unknown}"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
 
 finish_checks "$STATE"

@@ -2,19 +2,20 @@
 //
 // The window actor is painted into an offscreen Clutter content (the same
 // call the Shell's own screenshot UI uses for its window selector). The
-// top-edge sampler clips that paint to the strip it needs, then lets the strip
-// shader reduce it to a column summary and a 16x4 grid; the full-strip pixbuf
-// path remains the fallback. No other window can leak into the sample: only
-// the client actor is painted, with its embedded frame child hidden for the
-// readback.
+// top-edge sampler clips that paint to the middle band it needs, then lets
+// the strip shader reduce it to a column summary and a 16x4 grid (or only the
+// grid for a continuous-damage update); the pixbuf path remains the fallback.
+// No other window can leak into the sample: only the client actor is painted,
+// with its embedded frame child hidden for the readback.
 //
 // Two readers share that paint path:
 //   * sampleWindowColor() averages the whole content for the one-shot API;
 //   * sampleWindowTop() reads only the window's top edge. If that strip has
-//     one dominant colour, the chrome can use it (the sampled titlebar); a
-//     photo or a video has no dominant colour and keeps the theme background.
-// Both force a client repaint, so the frame samples the top strip on a timer,
-// not on every damage.
+//     one dominant colour, the chrome uses it (the sampled titlebar); a
+//     photo, video or other pattern has no single dominant colour and uses
+//     the sample's overall average colour so the bar follows its brightness.
+// Both force a client repaint, so the sampler runs them on damage, coalesced
+// rather than on every frame.
 
 import {debugLog} from '../infra/log.js';
 import Mtk from 'gi://Mtk';
@@ -57,8 +58,10 @@ async function paintActor(actor, suspend = [], clip = null, hide = []) {
         return null;
     } finally {
         for (const state of states) {
+            // The offscreen paint never changed the stage image, so restoring
+            // the effect must not queue a full actor repaint of its own.
             if (state.bypass)
-                state.effect.setBypassed(false);
+                state.effect.setBypassed(false, false);
             else
                 state.effect.enabled = state.enabled;
         }
@@ -88,25 +91,30 @@ export async function sampleWindowColor(actor, suspend = [], hide = []) {
  * The colour of the window's top edge.
  *
  * @param {Clutter.Actor} actor the window actor
- * @param {number} stripHeight the sampled strip in texture pixels (the caller
+ * @param {number} stripHeight the sampled band in texture pixels (the caller
  *   converts window pixels with the actor's resource scale)
+ * @param {Array<object>} [suspend] effects bypassed during the readback
  * @param {Array<object>} [hide] child actors hidden during the readback
+ * @param {number} [topInset] logical pixels skipped below the client's top
+ *   edge before the sampled band starts
+ * @param {?{trim: object, partition: ?object}} [fast] cached full-sample
+ *   trim and partition for a one-readback continuous-damage update
  * @returns {Promise<{color: {r,g,b,a}, average: {r,g,b,a}, alpha: number,
- *   uniform: boolean, coverage: number}|null>}
+ *   uniform: boolean, stable: string, coverage: number, trim?: object}|null>}
  */
 export async function sampleWindowTop(actor, stripHeight, suspend = [],
-    hide = []) {
+    hide = [], topInset = 0, fast = null) {
     if (!actor || actor.is_destroyed?.())
         return null;
     const scale = actor.get_resource_scale() || 1;
     const actorWidth = Math.max(1, Math.ceil(actor.width || 0));
     // The clip rectangle is in actor coordinates while stripHeight is in
     // texture pixels. Clipping the offscreen paint keeps Mutter from rendering
-    // the whole window just to read its top few rows.
+    // the whole window just to read a narrow band below the client's top edge.
     const clipHeight = Math.max(1, Math.round(stripHeight / scale));
     const clip = new Mtk.Rectangle({
         x: Math.floor(actor.x || 0),
-        y: Math.floor(actor.y || 0),
+        y: Math.floor(actor.y || 0) + Math.max(0, Math.round(topInset || 0)),
         width: actorWidth,
         height: clipHeight,
     });
@@ -118,7 +126,7 @@ export async function sampleWindowTop(actor, stripHeight, suspend = [],
         Math.max(1, Math.round(stripHeight)));
     if (width < 1 || height < 1)
         return null;
-    const gpuSample = await sampleTopStripGpu(texture, actor);
+    const gpuSample = await sampleTopStripGpu(texture, actor, fast);
     if (gpuSample)
         return gpuSample;
     try {

@@ -350,6 +350,9 @@ export class FrameLayoutPass {
                 debugLog(`[window-tweaks] effect ${frame.win.get_id()} ` +
                     `${effectAttached ? 'on' : 'off'}`);
             }
+            // Whether the colour sampler can observe top-band damage depends
+            // on the effect being attached and enabled.
+            frame.syncSamplerDamage();
         }
 
         const key = `${frame.chromeMode}:${overlay}:` +

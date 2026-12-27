@@ -517,8 +517,8 @@ export function buildPreferencesWindow(window, settings) {
     const colorsRow = new Adw.SwitchRow({
         title: _('Match window colours'),
         subtitle: _('Tints the titlebar from the window\'s top edge. ' +
-            'Images, video and translucent content keep the theme ' +
-            'titlebar.'),
+            'Images and video use the sampled overall colour; translucent ' +
+            'content follows its sampled shade.'),
     });
     colorsRow.set_name('ssd-prefs-auto-colors');
     settings.bind('auto-colors', colorsRow, 'active',

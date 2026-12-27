@@ -57,7 +57,7 @@
     <key name="auto-colors" type="b">
       <default>false</default>
       <summary>Sample the window colours</summary>
-      <description>Sample the window's top edge and tint the reserved titlebar with it. A fixed opaque colour, including a leading colour clearly ahead of the rest, tints the bar; a photo, a video or a translucent strip keeps the reserved strip and the theme titlebar. Only the first 6 window pixels are sampled while the window is visible, and one odd sample is confirmed by the next before the colour changes. The sampled colours replace the theme's titlebar and rim colours; geometry, spacing and control art still come from the theme. resample-colors asks for an immediate sample.</description>
+      <description>Sample the window's top edge and tint the reserved titlebar with it. A fixed opaque colour, including a leading colour clearly ahead of the rest, tints the bar with that colour; a photo, video or other busy strip uses its sampled overall colour so the bar follows the content's brightness, with readable text and the matching light or dark border set. The middle 4 px (rows 3–6) of the top 10 px are sampled when surface damage reaches them; no periodic sample runs while the window is idle. Active damage is sampled at about 20 Hz using a one-readback grid update, while settled bursts, focus changes and resample-colors take the full sample. One odd sample is confirmed by the next before the colour changes. The sampled colours replace the theme's titlebar and rim colours; geometry, spacing and control art still come from the theme.</description>
     </key>
     <key name="resample-colors" type="i">
       <default>0</default>

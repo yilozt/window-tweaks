@@ -23,6 +23,8 @@
 //                                  corner (shader clipping checks)
 //   SSD_DECORATION_TEST_PHOTO=1         draw a photo-like multi-colour top
 //                                  edge on window A (non-uniform sampling)
+//   SSD_DECORATION_TEST_BAND=1          draw a 3 px top border, a flat 4 px
+//                                  middle band and body colour below it
 //   SSD_DECORATION_TEST_TRANSLUCENT=1  draw window A with a half-transparent
 //                                  background (alpha-aware sampling)
 //   SSD_DECORATION_TEST_SIDEBAR=1       draw a flat sidebar + divider +
@@ -237,6 +239,30 @@ function addPartialPatches(content) {
     return overlay;
 }
 
+function addTopBand(content) {
+    const overlay = new Gtk.Overlay();
+    const band = new Gtk.DrawingArea();
+    band.set_hexpand(true);
+    band.set_valign(Gtk.Align.START);
+    band.set_content_height(12);
+    band.set_can_target(false);
+    band.set_draw_func((_area, cr, width, height) => {
+        // 0..2 px border, 3..6 px middle band, 7..11 px body colour.
+        cr.setSourceRGB(0xc0 / 255, 0x1c / 255, 0x28 / 255);
+        cr.rectangle(0, 0, width, Math.min(3, height));
+        cr.fill();
+        cr.setSourceRGB(0x1e / 255, 0x8a / 255, 0x3c / 255);
+        cr.rectangle(0, 3, width, Math.max(0, Math.min(7, height) - 3));
+        cr.fill();
+        cr.setSourceRGB(0xf5 / 255, 0xc2 / 255, 0x11 / 255);
+        cr.rectangle(0, 7, width, Math.max(0, height - 7));
+        cr.fill();
+    });
+    overlay.set_child(content);
+    overlay.add_overlay(band);
+    return overlay;
+}
+
 function addVideoDamage(content) {
     const overlay = new Gtk.Overlay();
     const stage = new Gtk.DrawingArea();
@@ -293,6 +319,8 @@ function newWindow(app, title, cssClass, body, hint) {
     let content = makeBody(body, hint);
     if (env('PARTIAL') && cssClass === 'a')
         content = addPartialPatches(content);
+    if (env('BAND') && cssClass === 'a')
+        content = addTopBand(content);
     if (env('VIDEO') && cssClass === 'a')
         content = addVideoDamage(content);
     win.set_child(content);

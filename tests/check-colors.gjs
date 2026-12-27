@@ -17,12 +17,9 @@ import {
     stripVerdict,
 } from '../extension/lib/color/colourSample.js';
 import {
-    DAMAGE_SAMPLE_MIN_MS,
-    FALLBACK_SAMPLE_MS,
-    STABLE_FALLBACK_AFTER,
-    STABLE_FALLBACK_SAMPLE_MS,
+    DAMAGE_SETTLE_MS,
+    REALTIME_SAMPLE_MS,
     damageSampleDelay,
-    periodicFallbackDelay,
 } from '../extension/lib/color/sampleCadence.js';
 import {
     borderShift,
@@ -31,6 +28,7 @@ import {
     luminance,
     mix,
     parseCssColor,
+    sampledChromePalette,
     shiftColor,
     toHex,
 } from '../extension/lib/style/contentColors.js';
@@ -61,6 +59,40 @@ same('the light titlebar uses dark text', light.titlebarFg, '#1e1e1e');
 const black = deriveChromeColors({r: 0, g: 0, b: 0});
 check('black content is dark chrome', black.dark === true);
 same('black content keeps a black titlebar', black.titlebarBg, '#000000');
+
+const fixedPalette = sampledChromePalette({
+    color: {r: 36, g: 52, b: 71},
+    average: {r: 200, g: 200, b: 200},
+    coverage: 0.8,
+}, true);
+check('a fixed strip uses its leading shade', fixedPalette.titlebarBg === '#243447' &&
+    fixedPalette.uniform === true && fixedPalette.dark === true);
+const busyPalette = sampledChromePalette({
+    color: {r: 0, g: 0, b: 0},
+    average: {r: 128, g: 128, b: 128},
+    coverage: 0.2,
+}, false);
+check('a busy strip uses its overall average shade',
+    busyPalette.titlebarBg === '#535353' &&
+    busyPalette.titlebarFg === '#ffffff' &&
+    busyPalette.dark === true && busyPalette.uniform === false);
+const lightBusyPalette = sampledChromePalette({
+    color: {r: 0, g: 0, b: 0},
+    average: {r: 255, g: 204, b: 0},
+    coverage: 0.2,
+}, false);
+check('a light busy strip picks the light palette',
+    lightBusyPalette.titlebarBg === '#ffe680' &&
+    lightBusyPalette.titlebarFg === '#1e1e1e' &&
+    lightBusyPalette.dark === false);
+const partitionMarker = {segments: []};
+const partitionPalette = sampledChromePalette({
+    color: {r: 36, g: 52, b: 71},
+    average: {r: 36, g: 52, b: 71},
+    coverage: 0.8,
+}, true, partitionMarker);
+check('a partition palette keeps its partition data',
+    partitionPalette.partition === partitionMarker);
 
 const yellow = deriveChromeColors({r: 255, g: 204, b: 0});
 check('yellow content is light chrome', yellow.dark === false);
@@ -635,11 +667,34 @@ check('a forced cadence moving uniform frame is held, not fast-accepted',
     forcedMoving.confirmed.votes === 1);
 const thirdFrame = analyzeTopStrip(strip(0x48, 0x34, 0x20));
 const forcedFlip = decideSample(forcedMoving.confirmed.kind,
-    forcedMoving.confirmed.votes, thirdFrame, videoFrame.cells, true, false);
+    forcedMoving.confirmed.votes, thirdFrame, videoFrame.cells, true, false,
+    nextFrame.cells);
 check('a second forced cadence different flat frame flips to pattern',
     forcedFlip.verdict.stable === 'pattern' &&
     forcedFlip.confirmed.accept === true &&
     forcedFlip.confirmed.kind === 'pattern');
+// A window switching from one flat top strip to another (a game screen or
+// page switch) keeps repainting while the new strip stays flat. The held
+// sample must not turn that persistent flat strip into the theme pattern.
+const persistentFlat = decideSample(forcedMoving.confirmed.kind,
+    forcedMoving.confirmed.votes, nextFrame, videoFrame.cells, true, false,
+    nextFrame.cells);
+check('a persistent flat strip confirms as fixed in two samples',
+    persistentFlat.verdict.stable === 'uniform' &&
+    persistentFlat.confirmed.accept === true &&
+    persistentFlat.confirmed.kind === 'uniform' &&
+    persistentFlat.confirmed.votes === 0);
+// An odd flat animation frame followed by the previous normal strip keeps
+// that look instead of confirming motion.
+const oddFlat = decideSample('uniform', 0, nextFrame, videoFrame.cells,
+    true, false);
+const backFromOdd = decideSample(oddFlat.confirmed.kind,
+    oddFlat.confirmed.votes, videoFrame, videoFrame.cells, true, false,
+    nextFrame.cells);
+check('a held flat frame then the previous strip keeps the fixed look',
+    backFromOdd.verdict.stable === 'uniform' &&
+    backFromOdd.confirmed.accept === true &&
+    backFromOdd.confirmed.kind === 'uniform');
 const settledUniform = decideSample('uniform', 0, nextFrame,
     videoFrame.cells, true, true);
 check('a settled damage uniform frame fast-accepts in one readback',
@@ -647,45 +702,27 @@ check('a settled damage uniform frame fast-accepts in one readback',
     settledUniform.confirmed.kind === 'uniform' &&
     settledUniform.confirmed.votes === 0);
 
-// Damage cadence: a settled titlebar/tab burst reads once, continuous video
-// is coalesced but forced onto the regular cadence, and close samples keep a
-// small gap so a rapid stream cannot thrash the strip readback.
-check('a first burst is not sampled before its quiet window ends',
-    damageSampleDelay(1050, 1020, 0, 800, 1000) === 20);
-check('continuous damage from the first burst waits for the cadence',
-    damageSampleDelay(1790, 1780, 0, 800, 1000) === 10);
-check('continuous damage from the first burst is forced at the cadence',
-    damageSampleDelay(1800, 1790, 0, 800, 1000) === 0);
-check('a fresh burst after an idle gap still waits to settle',
-    damageSampleDelay(5050, 5020, 1000, 800, 5000) === 20);
-check('a settled damage burst is ready after the quiet delay',
-    damageSampleDelay(1000, 900, 0, 800) === 0);
-check('a burst still arriving waits for its quiet window',
-    damageSampleDelay(1000, 980, 900, 800) === 30);
-check('continuous damage is forced at the regular cadence',
-    damageSampleDelay(1800, 1790, 1000, 800) === 0);
-check('a steady state burst waits on the latest sample cadence bound',
-    damageSampleDelay(2000, 1990, 1800, 800, 1000) === 40);
-check('a steady state burst is forced at the latest sample cadence bound',
-    damageSampleDelay(2600, 2590, 1800, 800, 1000) === 0);
-check('the cadence bound clamps a wait shorter than the quiet window',
-    damageSampleDelay(1000, 990, 1000, 20) === 20);
-check('settled damage keeps the minimum spacing between samples',
-    damageSampleDelay(1000, 900, 900, 800) ===
-        DAMAGE_SAMPLE_MIN_MS - 100);
-check('damage after the spacing gap is sampled immediately',
-    damageSampleDelay(1000 + DAMAGE_SAMPLE_MIN_MS, 900,
-        1000, 800) === 0);
-same('periodic fallback keeps its cadence before damage is seen',
-    periodicFallbackDelay(800, false), 800);
-same('periodic fallback stretches once damage covers changes',
-    periodicFallbackDelay(800, true), FALLBACK_SAMPLE_MS);
-same('unchanged samples keep the safety cadence until settled',
-    periodicFallbackDelay(800, true, STABLE_FALLBACK_AFTER - 1),
-    FALLBACK_SAMPLE_MS);
-same('settled unchanged samples use the long safety cadence',
-    periodicFallbackDelay(800, true, STABLE_FALLBACK_AFTER),
-    STABLE_FALLBACK_SAMPLE_MS);
+// Damage cadence: sampling is event driven. A burst coalesces for the settle
+// window; continuous damage is paced at the fast realtime interval after its
+// first sample, and a quiet burst is read immediately.
+same('the settle window coalesces a fresh burst',
+    damageSampleDelay(1000, 1000, 0, 1000), DAMAGE_SETTLE_MS);
+same('a still-arriving burst waits for its settle window',
+    damageSampleDelay(1030, 1020, 0, 1000), 20);
+same('a continuous burst is first sampled once it has lasted settle',
+    damageSampleDelay(1050, 1040, 0, 1000), 0);
+same('a quiet burst is sampled immediately',
+    damageSampleDelay(1100, 1040, 0, 1000), 0);
+same('continuous damage is paced from the previous sample',
+    damageSampleDelay(1070, 1060, 1052, 1000),
+    REALTIME_SAMPLE_MS - 18);
+same('a paced continuous sample is due after the interval',
+    damageSampleDelay(1052 + REALTIME_SAMPLE_MS,
+        1052 + REALTIME_SAMPLE_MS - 10, 1052, 1000), 0);
+same('a new burst after an idle gap waits to settle again',
+    damageSampleDelay(2050, 2050, 1052, 2050), DAMAGE_SETTLE_MS);
+same('a draw with no damage schedules no sample',
+    damageSampleDelay(5000, 0, 1052, 0), 0);
 
 if (failures > 0) {
     print(`failures: ${failures}`);

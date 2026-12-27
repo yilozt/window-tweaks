@@ -1,33 +1,38 @@
 // Colour sampling controller for one frame.
 //
-// Owns the sampling timers and state machine: the coalesced surface-damage
-// sample, the slow periodic fallback, the two-sample confirmation and the
-// manual resample request. It derives the chrome palette and hands it to the
-// frame through a callback; it never touches actors or styles itself.
+// Owns the sampling timers and state machine: damage-driven coalesced
+// sampling (including the one-readback continuous-damage fast path), the
+// two-sample confirmation and the manual resample request. It derives the
+// chrome palette and hands it to the frame through a callback; it never
+// touches actors or styles itself.
 
-import {debugLog} from '../infra/log.js';
 import GLib from 'gi://GLib';
+import Mtk from 'gi://Mtk';
 
+import {clipTouchesBand} from '../chrome/paintClip.js';
+import {debugLog} from '../infra/log.js';
 import {stateKey} from '../core/stateKey.js';
-import {deriveChromeColors, toHex} from '../style/contentColors.js';
+import {sampledChromePalette, toHex} from '../style/contentColors.js';
 import {decideSample} from '../color/colourSample.js';
-import {DAMAGE_SAMPLE_DELAY_MS, STABLE_FALLBACK_AFTER, damageSampleDelay,
-    periodicFallbackDelay} from '../color/sampleCadence.js';
+import {CONFIRM_SAMPLE_DELAY_MS, DAMAGE_SETTLE_MS,
+    REALTIME_SAMPLE_MS, damageSampleDelay} from '../color/sampleCadence.js';
 import {sampleWindowTop} from '../color/windowColors.js';
 
-const SAMPLE_DELAY_MS = 300;
 const SAMPLE_RETRY_MS = 600;
-// Coalesce damage bursts into one bounded top-edge readback; the delay and
-// throttling policy live in sampleCadence.js.
-// A sampled titlebar follows the colour of the window's top edge. Continuous
-// damage is bounded to this cadence so a playing video does not stale the
-// tint while staying far below a per-frame readback; the same interval spaces
-// two-sample confirmation and the pre-damage periodic fallback.
-const TOP_SAMPLE_MS = 800;
-// The sample reads the first six window pixels of the client, not the whole
-// strip the titlebar reserves: the bar sits next to that edge, and a toolbar
-// lower down is not what it should blend with.
-const CONTENT_SAMPLE_HEIGHT = 6;
+// Retry an unready first sample quickly before falling back to the slow
+// retry: a frame created before its client painted must not show the theme
+// titlebar for the first paint.
+const FIRST_SAMPLE_RETRY_MS = 50;
+const FIRST_SAMPLE_RETRIES = 4;
+// If the effect never paints a damage frame (it can be bypassed or detached
+// between layout passes), sample once rather than losing the update.
+const DAMAGE_PAINT_TIMEOUT_MS = DAMAGE_SETTLE_MS * 2;
+// Skip the outer 3 px of the top 10 px and sample the middle 4 px: the outer
+// rows can hold a top highlight, border or rounded-corner antialias, while
+// the titlebar background sits just inside that edge.
+const CONTENT_SAMPLE_HEIGHT = 10;
+const CONTENT_SAMPLE_BAND = 4;
+const CONTENT_SAMPLE_EDGE = (CONTENT_SAMPLE_HEIGHT - CONTENT_SAMPLE_BAND) / 2;
 
 function nowMs() {
     return Math.floor(GLib.get_monotonic_time() / 1000);
@@ -74,24 +79,57 @@ export class ColorSampler {
         this._sampleVotes = 0;
         this._sampleId = 0;
         this._dirtySampleId = 0;
+        this._damageWaitId = 0;
         this._dirtyPending = false;
+        this._damageAwaitingPaint = false;
+        this._observingDamage = false;
         this._sampling = false;
         this._resamplePending = false;
+        this._needsSampleOnShow = false;
         this._sampleKey = null;
+        this._sampleCount = 0;
         // The previous sample's cells, for the motion check between samples.
         this._sampleCells = null;
-        this._damageSeen = false;
-        this._stableSamples = 0;
+        // The cells of the held candidate sample, so a flat strip that
+        // repeats after a colour change confirms as a fixed strip and not as
+        // moving content.
+        this._pendingCells = null;
+        // Consecutive empty first samples before stopping retries.
+        this._emptySamples = 0;
+        // The accepted full sample's trim and (absent) partition, used by
+        // continuous-damage updates to skip the summary readback.
+        this._fastCache = null;
         this._lastFocused = Boolean(win.appears_focused);
         this._lastDamageAt = 0;
         this._lastSampleAt = 0;
         this._burstStartAt = 0;
+        this._damageProbe = Mtk.Rectangle.new(0, 0, 1, 1);
     }
 
     /** Whether a sample timer or readback is currently pending. */
     get pending() {
         return Boolean(this._sampleId || this._dirtySampleId ||
-            this._sampling);
+            this._damageWaitId || this._sampling);
+    }
+
+    /** Number of top-edge readbacks that returned a sample. */
+    get sampleCount() {
+        return this._sampleCount;
+    }
+
+    /**
+     * Whether the frame's content effect reports which damage reached the
+     * top edge. When false, every damage notification triggers a sample.
+     */
+    setDamageObservable(observable) {
+        if (this._destroyed)
+            return;
+        const next = Boolean(observable);
+        if (this._observingDamage === next)
+            return;
+        this._observingDamage = next;
+        if (!next && this._damageAwaitingPaint)
+            this._flushUnpaintedDamage();
     }
 
     /** Enable sampling after an explicit switch-on, resetting confirmation. */
@@ -112,6 +150,7 @@ export class ColorSampler {
         this._cancelSample();
         this._resamplePending = false;
         this._sampleKey = null;
+        this._fastCache = null;
     }
 
     /** Cancel timers while the frame is hidden; ensureSample() resumes. */
@@ -120,14 +159,20 @@ export class ColorSampler {
             return;
         this._cancelSample();
         this._resamplePending = false;
+        this._fastCache = null;
+        this._needsSampleOnShow = true;
     }
 
     _resetConfirmation() {
         this._sampleKind = 'uniform';
         this._sampleVotes = 0;
         this._sampleCells = null;
-        this._damageSeen = false;
-        this._stableSamples = 0;
+        this._pendingCells = null;
+        this._emptySamples = 0;
+        this._fastCache = null;
+        this._damageAwaitingPaint = false;
+        this._needsSampleOnShow = false;
+        this._cancelDamageWait();
         this._lastFocused = Boolean(this.win.appears_focused);
         this._lastDamageAt = 0;
         this._lastSampleAt = 0;
@@ -143,9 +188,15 @@ export class ColorSampler {
             return;
         this._sampleKey = null;
         // A refresh starts a new motion baseline; the content may have
-        // changed a lot since the previous timer sample.
+        // changed a lot since the previous sample.
         this._sampleCells = null;
-        this._stableSamples = 0;
+        this._pendingCells = null;
+        this._emptySamples = 0;
+        this._fastCache = null;
+        this._damageAwaitingPaint = false;
+        this._cancelDamageWait();
+        this._lastDamageAt = 0;
+        this._burstStartAt = 0;
         if (this._sampling) {
             this._resamplePending = true;
             this._dirtyPending = true;
@@ -154,7 +205,16 @@ export class ColorSampler {
         this._requestSample(0);
     }
 
+    _cancelDamageWait() {
+        if (!this._damageWaitId)
+            return;
+        GLib.source_remove(this._damageWaitId);
+        this._damageWaitId = 0;
+    }
+
     _cancelSample() {
+        this._cancelDamageWait();
+        this._damageAwaitingPaint = false;
         if (this._dirtySampleId) {
             GLib.source_remove(this._dirtySampleId);
             this._dirtySampleId = 0;
@@ -189,8 +249,8 @@ export class ColorSampler {
     /**
      * Coalesce a burst of surface damage into one top-edge readback. Keep
      * one timer armed while the burst runs; the callback decides whether the
-     * burst settled or continuous damage (a playing video) hit the bounded
-     * sampling cadence, instead of recreating the timer on every frame.
+     * burst settled or continuous damage (a playing video) is ready for its
+     * next fast readback, instead of recreating the timer on every frame.
      */
     _armDirtySample() {
         if (this._destroyed || this._isClosing() || !this._active ||
@@ -200,7 +260,9 @@ export class ColorSampler {
             this._dirtyPending = true;
             return;
         }
-        this._armDirtyTimer(DAMAGE_SAMPLE_DELAY_MS);
+        const delay = damageSampleDelay(nowMs(), this._lastDamageAt,
+            this._lastSampleAt, this._burstStartAt);
+        this._armDirtyTimer(delay);
     }
 
     _armDirtyTimer(delay) {
@@ -222,46 +284,105 @@ export class ColorSampler {
         }
         const now = nowMs();
         const delay = damageSampleDelay(now, this._lastDamageAt,
-            this._lastSampleAt, this._nextSampleDelay(),
-            this._burstStartAt);
+            this._lastSampleAt, this._burstStartAt);
         if (delay > 0) {
             this._armDirtyTimer(delay);
             return;
         }
         // A burst quiet for the settle delay is a headerbar/tab refresh; a
-        // sample forced by the cadence bound during continuous damage must
-        // still pass motion detection and two-sample confirmation.
-        const settled = now - this._lastDamageAt >= DAMAGE_SAMPLE_DELAY_MS;
+        // sample during continuous damage keeps the motion check and
+        // two-sample confirmation.
+        const settled = now - this._lastDamageAt >= DAMAGE_SETTLE_MS;
         this._dirtyPending = false;
         this._requestSample(0, true, settled);
     }
 
-    /** A coalesced sample request from actor surface damage. */
-    onWindowDamaged() {
+    _cancelPendingSampleTimer() {
+        if (!this._sampleId)
+            return;
+        GLib.source_remove(this._sampleId);
+        this._sampleId = 0;
+    }
+
+    /** Queue a damage-driven sample when the sampled top band changed. */
+    _queueDamageSample() {
         if (this._destroyed || this._isClosing() || !this._active ||
             !this._isVisible())
             return;
         const now = nowMs();
         if (!this._burstStartAt ||
-            now - this._lastDamageAt > DAMAGE_SAMPLE_DELAY_MS)
+            now - this._lastDamageAt > DAMAGE_SETTLE_MS)
             this._burstStartAt = now;
-        this._damageSeen = true;
-        this._stableSamples = 0;
         this._lastDamageAt = now;
         if (this._sampling) {
             this._dirtyPending = true;
             return;
         }
-        // Damage supersedes a pending periodic fallback so only the coalesced
-        // damage sample reads the strip for this change.
-        if (this._sampleId) {
-            GLib.source_remove(this._sampleId);
-            this._sampleId = 0;
-        }
+        if (this._dirtySampleId)
+            return;
+        // Damage supersedes a pending confirmation or retry timer.
+        this._cancelPendingSampleTimer();
         this._armDirtySample();
     }
 
-    /** Schedule the periodic fallback and any coalesced damage sample. */
+    /** A surface damage notification for this window. */
+    onWindowDamaged() {
+        if (this._destroyed || this._isClosing() || !this._active ||
+            !this._isVisible())
+            return;
+        if (this._observingDamage) {
+            // Wait for the content effect's next dirty paint to tell whether
+            // the damage reached the sampled top band.
+            this._damageAwaitingPaint = true;
+            if (!this._damageWaitId) {
+                this._damageWaitId = GLib.timeout_add(
+                    GLib.PRIORITY_DEFAULT, DAMAGE_PAINT_TIMEOUT_MS, () => {
+                        this._damageWaitId = 0;
+                        if (!this._destroyed && this._active &&
+                            this._damageAwaitingPaint)
+                            this._flushUnpaintedDamage();
+                        return GLib.SOURCE_REMOVE;
+                    });
+            }
+            return;
+        }
+        this._queueDamageSample();
+    }
+
+    _flushUnpaintedDamage() {
+        if (!this._damageAwaitingPaint)
+            return;
+        this._damageAwaitingPaint = false;
+        this._cancelDamageWait();
+        this._queueDamageSample();
+    }
+
+    /**
+     * Called by the content effect's dirty paint with its redraw clip. Only
+     * damage overlapping the sampled top band triggers a readback.
+     */
+    onDamagePainted(clip) {
+        if (this._destroyed || !this._active || !this._isVisible() ||
+            !this._damageAwaitingPaint)
+            return;
+        this._damageAwaitingPaint = false;
+        this._cancelDamageWait();
+        if (!this._touchesSampleBand(clip))
+            return;
+        this._queueDamageSample();
+    }
+
+    _touchesSampleBand(clip) {
+        try {
+            return clipTouchesBand(clip, this._damageProbe,
+                this.clientActor?.width ?? 1, CONTENT_SAMPLE_EDGE,
+                CONTENT_SAMPLE_BAND);
+        } catch (_e) {
+            return true;
+        }
+    }
+
+    /** Schedule a confirmation/retry timer and any pending damage sample. */
     _scheduleNextSample(delay, retried = false) {
         this.scheduleSample(delay, retried);
         if (this._dirtyPending)
@@ -269,7 +390,7 @@ export class ColorSampler {
     }
 
     /** Keep exactly one sample timer alive while sampling is on. */
-    scheduleSample(delay = SAMPLE_DELAY_MS, retried = false,
+    scheduleSample(delay = 0, retried = false,
         fromDamage = false, settled = false) {
         if (this._destroyed || !this._active || !this._isVisible())
             return;
@@ -287,31 +408,56 @@ export class ColorSampler {
         });
     }
 
-    /** Schedule a periodic sample when the frame becomes visible. */
+    /** Sample once after an enable, focus change or resume from hidden. */
     ensureSample() {
         if (!this._active || this._destroyed || !this._isVisible())
             return;
         const focused = Boolean(this.win.appears_focused);
         if (this._lastFocused !== focused) {
             this._lastFocused = focused;
-            this._stableSamples = 0;
+            this._needsSampleOnShow = false;
             this._requestSample(0);
             return;
         }
         if (this._sampleId || this._sampling || this._dirtySampleId)
             return;
-        this.scheduleSample(this._nextSampleDelay());
+        if (this._needsSampleOnShow) {
+            this._needsSampleOnShow = false;
+            this._requestSample(0);
+            return;
+        }
+        // A frame first shown has no palette to keep, so read it now
+        // instead of showing the theme titlebar until the first damage.
+        if (this._sampleKey === null)
+            this.scheduleSample(0);
     }
 
-    _nextSampleDelay() {
-        return this.win.appears_focused ? TOP_SAMPLE_MS : TOP_SAMPLE_MS * 3;
+    /**
+     * The previous full sample's trim for a one-readback continuous update.
+     * Only non-partitioned strips use it, because the grid cannot redetect a
+     * sidebar partition; layouts with one take the full path.
+     */
+    _fastOptions() {
+        const cache = this._fastCache;
+        if (!cache)
+            return null;
+        const actor = this.clientActor;
+        if (!actor || actor.is_destroyed?.())
+            return null;
+        const scale = actor.get_resource_scale() || 1;
+        const strip = Math.max(1, Math.round(CONTENT_SAMPLE_BAND * scale));
+        if (actor.width !== cache.width || actor.height !== cache.height ||
+            scale !== cache.scale || strip !== cache.strip)
+            return null;
+        return {trim: cache.trim, partition: cache.partition};
     }
 
     /**
      * Read the window's top edge and derive the titlebar palette. A uniform
      * strip tints the reserved bar with its exact colour; a photo, video or
-     * translucent strip keeps the theme titlebar. The sample is repeated while
-     * the window is visible, because the content can change.
+     * other busy strip uses the sampled overall colour so the bar follows the
+     * content's brightness. Sampling is driven by surface damage, with the
+     * first palette checked once after enabling.
      */
     async _sampleContent(retried = false, fromDamage = false,
         settled = false) {
@@ -322,13 +468,15 @@ export class ColorSampler {
         this._sampling = true;
         let sample = null;
         // The content texture is allocated at the actor's resource scale (the
-        // ceil of the monitor scale), so six window pixels is that many
-        // times the scale.
-        const strip = Math.max(1, Math.round(CONTENT_SAMPLE_HEIGHT *
-            (this.clientActor.get_resource_scale() || 1)));
+        // ceil of the monitor scale), so the band is that many times the
+        // scale.
+        const scale = this.clientActor.get_resource_scale() || 1;
+        const strip = Math.max(1, Math.round(CONTENT_SAMPLE_BAND * scale));
+        const fast = fromDamage && !settled ? this._fastOptions() : null;
         try {
             sample = await sampleWindowTop(this.clientActor, strip,
-                this._suspendEffects(), this._suspendActors());
+                this._suspendEffects(), this._suspendActors(),
+                CONTENT_SAMPLE_EDGE, fast);
         } finally {
             this._sampling = false;
         }
@@ -343,55 +491,81 @@ export class ColorSampler {
         const resample = this._resamplePending;
         this._resamplePending = false;
         if (!sample?.color) {
-            if (resample || !retried)
+            this._emptySamples++;
+            if (this._sampleKey === null &&
+                this._emptySamples <= FIRST_SAMPLE_RETRIES) {
+                this._scheduleNextSample(FIRST_SAMPLE_RETRY_MS, true);
+            } else if (this._sampleKey === null &&
+                this._emptySamples === FIRST_SAMPLE_RETRIES + 1) {
+                this._scheduleNextSample(SAMPLE_RETRY_MS, true);
+            } else if (resample || !retried) {
                 this._scheduleNextSample(SAMPLE_RETRY_MS, !resample);
-            else
-                this._scheduleNextSample(this._nextSampleDelay());
+            } else if (this._dirtyPending) {
+                this._dirtyPending = false;
+                this._armDirtySample();
+            }
             return;
         }
+        this._sampleCount++;
+        this._emptySamples = 0;
         // A lone different frame is a menu, a blink or a repaint, not a new
         // look. Hold it until the next sample agrees, so the bar does not
         // jump between a sampled and a theme palette. A playing video can
         // look like a fixed band in one frame; comparing the cells with the
         // previous sample tells it apart from a titlebar. Only a settled
         // damage burst fast-accepts a uniform strip in one readback; a
-        // forced cadence sample during continuous damage, a periodic sample
-        // and a manual resample keep the usual confirmation.
+        // continuous-damage fast sample and a manual resample keep the usual
+        // confirmation.
         const {verdict, confirmed} = decideSample(this._sampleKind,
             this._sampleVotes, sample, this._sampleCells, fromDamage,
-            settled);
+            settled, this._pendingCells);
         this._sampleKind = confirmed.kind;
         this._sampleVotes = confirmed.votes;
         if (!confirmed.accept) {
-            this._scheduleNextSample(this._nextSampleDelay());
+            // Remember the held sample so the next one can tell a persistent
+            // flat strip from a moving picture whose next frame differs.
+            this._pendingCells = sample.cells ?? null;
+            // Confirm soon instead of leaving the look unconfirmed until the
+            // next damage; a one-off popup still needs two samples.
+            this._scheduleNextSample(CONFIRM_SAMPLE_DELAY_MS);
             return;
         }
+        this._pendingCells = null;
         // The rejected frame does not become the motion baseline: an odd
         // animation followed by the normal band must not look like two moving
         // samples in a row and flip the bar.
         this._sampleCells = sample.cells ?? null;
+        if (sample.fast) {
+            // A one-readback continuous update reused the cached full trim.
+        } else if (sample.trim && !sample.partition) {
+            this._fastCache = {
+                width: this.clientActor.width,
+                height: this.clientActor.height,
+                scale,
+                strip,
+                trim: {...sample.trim},
+                partition: null,
+            };
+        } else {
+            this._fastCache = null;
+        }
         // The accepted look, not the raw sample, decides the palette: an
         // unclear sample only refreshes the current colour.
         const uniform = confirmed.kind === 'uniform';
         const partition = uniform && sample.partition
             ? sample.partition : null;
-        const derived = deriveChromeColors(sample.color);
-        const titlebarBg = uniform
-            ? toHex(sample.color) : 'theme';
-        const titlebarFg = derived.dark ? '#ffffff' : '#1e1e1e';
-        // A fixed top edge tints the reserved bar. A picture, video or
-        // translucent strip keeps the reserved bar and the theme palette;
-        // only the explicit hover-transparent mode floats it over content.
-        const contentColors = uniform ? {
-            ...derived,
-            titlebarBg,
-            titlebarFg,
-            uniform,
-            partition,
-            coverage: sample.coverage,
-            average: sample.average,
-        } : null;
-        const dark = derived.dark;
+        // A fixed top edge tints the reserved bar with its leading shade; a
+        // pattern (photo, video, game or busy top edge) uses the sampled
+        // overall colour so the bar follows the content's brightness instead
+        // of leaving a light theme strip over dark content. Only the explicit
+        // hover-transparent mode floats the bar over content.
+        const contentColors = sampledChromePalette(sample, uniform,
+            partition);
+        const titlebarBg = contentColors.titlebarBg;
+        const titlebarFg = contentColors.titlebarFg;
+        const dark = contentColors.dark;
+        const sampledColor = uniform ? sample.color
+            : (sample.average ?? sample.color);
         const partitionKey = partition
             ? partition.segments.map(segment => [
                 segment.role,
@@ -410,14 +584,17 @@ export class ColorSampler {
                   `${segment.start.toFixed(4)}-${segment.end.toFixed(4)}`)
                   .join('/')}`
             : '';
+        // Both looks are sampled now: a fixed strip and a pattern's overall
+        // colour both change the palette, so the key covers the painted
+        // titlebar and its border scheme.
         const key = stateKey([titlebarBg, titlebarFg, dark, partitionKey]);
+        const firstPalette = this._sampleKey === null;
         const changed = resample || key !== this._sampleKey;
         if (changed) {
             this._sampleKey = key;
-            this._stableSamples = 0;
             debugLog(`[window-tweaks] colours ${this.win.get_id()} ` +
                 `${titlebarBg} ${dark ? 'dark' : 'light'} ` +
-                `rgb=${sample.color.r},${sample.color.g},${sample.color.b} ` +
+                `rgb=${sampledColor.r},${sampledColor.g},${sampledColor.b} ` +
                 `fg=${titlebarFg} ` +
                 `uniform=${uniform ? 'yes' : 'no'} ` +
                 `coverage=${sample.coverage.toFixed(2)} ` +
@@ -427,13 +604,17 @@ export class ColorSampler {
                 `alpha=${Number(sample.alpha ?? 1).toFixed(2)} ` +
                 `strip=${strip}` +
                 `${fromDamage ? ' source=damage' : ''}${partitionLog}`);
-        } else if (this._stableSamples < STABLE_FALLBACK_AFTER) {
-            this._stableSamples++;
         }
         this._onPalette(contentColors, changed);
-        this._scheduleNextSample(periodicFallbackDelay(
-            this._nextSampleDelay(), this._damageSeen,
-            this._stableSamples));
+        if (this._dirtyPending) {
+            this._dirtyPending = false;
+            this._armDirtySample();
+        } else if (firstPalette) {
+            // Verify the very first palette soon: the first paint can still
+            // be partial or a transient frame. A different frame is confirmed
+            // by the normal hold and quick-confirmation path.
+            this._scheduleNextSample(CONFIRM_SAMPLE_DELAY_MS);
+        }
     }
 
     /** Stop all timers and release references. */
@@ -446,8 +627,9 @@ export class ColorSampler {
         this._resamplePending = false;
         this._sampleKey = null;
         this._sampleCells = null;
-        this._damageSeen = false;
-        this._stableSamples = 0;
+        this._pendingCells = null;
+        this._fastCache = null;
+        this._emptySamples = 0;
         this._lastDamageAt = 0;
         this._lastSampleAt = 0;
         this._burstStartAt = 0;

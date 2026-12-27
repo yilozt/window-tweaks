@@ -114,6 +114,19 @@ class RoundedContentEffect extends Clutter.Effect {
         this._highDamageAt = 0;
         // Geometry updates suppress the full-window route until a resize settles.
         this._geometryChanged = 0;
+        this._damageObserver = null;
+    }
+
+    /**
+     * Observe the redraw clip of dirty paints. The colour sampler uses this
+     * to tell whether surface damage reached its sampled top band before
+     * reading any pixels back. Pass null to detach. The clip is null when the
+     * paint transform is not a simple stage-aligned translation; observers
+     * must treat that as "touch everything" to stay conservative.
+     */
+    setDamageObserver(observer) {
+        this._damageObserver = typeof observer === 'function'
+            ? observer : null;
     }
 
     /**
@@ -282,6 +295,8 @@ class RoundedContentEffect extends Clutter.Effect {
         const place = this._placement(framebuffer);
         const clip = redrawClip(paintContext, this.get_actor(),
             {aligned: place.stageAligned});
+        if (dirty && this._damageObserver)
+            this._damageObserver(clip);
         if (this._paintInterior(node, place, clip))
             return;
         if (this._paintTiled(node, place, dirty, framebuffer, clip))

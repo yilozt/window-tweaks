@@ -19,6 +19,7 @@ export class FrameBindings {
         this._windowConnected = false;
         this._clientVisibleId = 0;
         this._damagedId = 0;
+        this._damageObserver = false;
         this._grabBeginId = 0;
         this._grabEndId = 0;
     }
@@ -103,6 +104,22 @@ export class FrameBindings {
         if (frame.destroyed)
             return;
         const active = frame.autoColors && frame.windowVisible;
+        const effect = frame.surface?.effect;
+        if (active && effect && !this._damageObserver) {
+            effect.setDamageObserver?.(clip => {
+                if (!frame.destroyed && !frame.closing)
+                    frame.sampler?.onDamagePainted(clip);
+            });
+            this._damageObserver = true;
+        } else if (!active && this._damageObserver) {
+            effect?.setDamageObserver?.(null);
+            this._damageObserver = false;
+        }
+        // The redraw clip is available whenever the rounded-content effect
+        // paints. If the effect is detached (square/fullscreen) or disabled,
+        // fall back to treating every surface damage as top-band damage.
+        frame.sampler?.setDamageObservable(Boolean(active && effect &&
+            frame.surface.effectAttached && effect.enabled));
         if (active && !this._damagedId) {
             try {
                 this._damagedId = frame.clientActor.connect('damaged', () => {
@@ -112,7 +129,6 @@ export class FrameBindings {
             } catch (_e) {
                 this._damagedId = 0;
             }
-            return;
         }
         if (!active && this._damagedId) {
             try {
@@ -149,6 +165,14 @@ export class FrameBindings {
                 // the actor is already gone
             }
             this._damagedId = 0;
+        }
+        if (this._damageObserver) {
+            try {
+                frame.surface?.effect?.setDamageObserver?.(null);
+            } catch (_e) {
+                // the effect is already gone
+            }
+            this._damageObserver = false;
         }
         for (const id of [this._grabBeginId, this._grabEndId]) {
             if (!id)

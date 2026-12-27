@@ -881,10 +881,21 @@ export function confirmSampleKind(accepted, votes, uniform, stable = null) {
  * manual resample keep the normal stripVerdict and confirmSampleKind rules,
  * so a moving picture that happens to be flat in one frame is held and then
  * flips the bar to the pattern look.
+ *
+ * `pendingCells` are the cells of the previous held sample. A structurally
+ * uniform strip that repeats that held strip is a new fixed top edge (a page
+ * or game screen switch), not motion, so it confirms the sampled look in two
+ * samples instead of flipping the bar to the theme pattern in between. A
+ * moving picture's next frame changes those cells and still confirms as a
+ * pattern.
  */
 export function decideSample(accepted, votes, sample, previousCells,
-    fromDamage = false, settled = false) {
-    const verdict = stripVerdict(sample, previousCells);
+    fromDamage = false, settled = false, pendingCells = null) {
+    const raw = stripVerdict(sample, previousCells);
+    const holdsFlat = sample?.stable === 'uniform' && pendingCells &&
+        sample.cells &&
+        stripMotion(pendingCells, sample.cells) < MOTION_SHARE;
+    const verdict = holdsFlat ? {...raw, stable: 'uniform'} : raw;
     let confirmed = confirmSampleKind(accepted, votes, sample.uniform,
         verdict.stable);
     if (fromDamage && settled && sample.uniform && accepted === 'uniform')

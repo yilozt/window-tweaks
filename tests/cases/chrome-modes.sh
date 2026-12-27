@@ -639,9 +639,9 @@ check 'the sampled top strip is logged as uniform' \
 check 'a static titlebar has no motion between samples' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q 'colours .* motion=0\.00' && echo 1 || echo 0)"
-check 'only the window top edge is sampled' \
+check 'only the middle band of the window top edge is sampled' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -q 'colours .* strip=6' && echo 1 || echo 0)"
+        grep -q 'colours .* strip=4' && echo 1 || echo 0)"
 check 'the top strip is reduced by the shader' \
     "$(grep -qF '[window-tweaks] strip shader ready' "$LOG" &&
         echo 1 || echo 0)"
@@ -692,9 +692,21 @@ check 'the sampled shadow stays below the client' \
     "$(shot_check pixel "$STATE/sampled.png" "$SHOT_X" "$SHOT_Y" 36 52 71 6 &&
         echo 1 || echo 0)" "pixel=$SHOT_X,$SHOT_Y"
 
-# Restart the periodic sample with a fresh readback first: an overdue fallback
-# must not win the race between the client repaint and the 50 ms coalesced
-# damage sample, or the source=damage line would never be logged.
+# No timer wakes the Shell while the window is idle: after the sample
+# settles, the readback count stays unchanged.
+sleep 0.5
+IDLE_SAMPLES_BEFORE=$(field 'next(f.get("sampler", {}).get("samples", 0) for f in d["frames"] if f.get("title") == "probe-default")')
+sleep 1.2
+IDLE_SAMPLES_AFTER=$(field 'next(f.get("sampler", {}).get("samples", 0) for f in d["frames"] if f.get("title") == "probe-default")')
+check 'an idle window is not sampled on a timer' \
+    "$([ -n "$IDLE_SAMPLES_BEFORE" ] &&
+        [ "$IDLE_SAMPLES_AFTER" = "$IDLE_SAMPLES_BEFORE" ] &&
+        echo 1 || echo 0)" \
+    "samples=$IDLE_SAMPLES_BEFORE->${IDLE_SAMPLES_AFTER:-unknown}"
+
+# Restart the sampling with a fresh readback first: an overdue retry must not
+# win the race between the client repaint and the 50 ms coalesced damage
+# sample, or the source=damage line would never be logged.
 MARK=$(wc -l < "$LOG")
 TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.window-tweaks resample-colors)
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks resample-colors \
@@ -702,9 +714,8 @@ TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.window-tweaks resample-
 wait_log_since "$LOG" "$MARK" 'colours .* rgb=' 2 || true
 
 # Surface damage drives a coalesced sample: change the client's top-edge
-# colour and wait for a sample that carries source=damage, so this check
-# cannot pass on the periodic fallback. The generous window covers the
-# client's own poll/commit delay on a loaded CI runner.
+# colour and wait for a sample that carries source=damage. The generous window
+# covers the client's own poll/commit delay on a loaded CI runner.
 MARK=$(wc -l < "$LOG")
 START_NS=$(date +%s%N)
 rm -f "$STATE/recolor"
@@ -806,14 +817,26 @@ check 'a photo top keeps the reserved titlebar strip' \
 check 'the photo top is sampled as non-uniform' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q 'colours .* uniform=no' && echo 1 || echo 0)"
-check 'only the photo top edge is sampled' \
+check 'only the middle band of the photo top edge is sampled' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -q 'colours .* strip=6' && echo 1 || echo 0)"
+        grep -q 'colours .* strip=4' && echo 1 || echo 0)"
 PHOTO_STYLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f["title"] == "probe-photo"), "")')
-check 'a non-uniform photo top keeps the theme titlebar' \
-    "$(printf '%s' "$PHOTO_STYLE" | grep -qF 'background-color: #' &&
-        ! printf '%s' "$PHOTO_STYLE" | grep -qF 'background-color: transparent' &&
-        echo 1 || echo 0)" "$PHOTO_STYLE"
+PHOTO_SAMPLE=$(tail -n +$((MARK + 1)) "$LOG" |
+    grep -E 'colours [0-9]+ #[0-9a-f]{6} .* uniform=no' | tail -n 1)
+PHOTO_BG=$(printf '%s\n' "$PHOTO_SAMPLE" |
+    sed -n 's/.*colours [0-9]* \(#[0-9a-f]\{6\}\) .*/\1/p')
+PHOTO_TONE=$(printf '%s\n' "$PHOTO_SAMPLE" |
+    sed -n 's/.*colours [0-9]* #[0-9a-f]\{6\} \(dark\|light\) .*/\1/p')
+check 'a non-uniform photo top tints the titlebar with its sampled colour' \
+    "$([ -n "$PHOTO_BG" ] && [ "$PHOTO_BG" != '#7a1f1f' ] &&
+        printf '%s' "$PHOTO_STYLE" | grep -qF "background-color: $PHOTO_BG" &&
+        echo 1 || echo 0)" \
+    "bg=$PHOTO_BG tone=$PHOTO_TONE style=$PHOTO_STYLE"
+check 'the photo titlebar follows the sampled brightness' \
+    "$([ "$PHOTO_TONE" = dark ] &&
+        printf '%s' "$PHOTO_STYLE" | grep -qF 'color: #ffffff' &&
+        echo 1 || echo 0)" \
+    "tone=$PHOTO_TONE style=$PHOTO_STYLE"
 
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
@@ -923,6 +946,46 @@ WINDOWS=1
 wait_field WINDOWS 3 'len(d["windows"])' 1 || true
 : "$WINDOWS"
 
+echo "== sampled middle band =="
+MARK=$(wc -l < "$LOG")
+spawn_group env -u SSD_DECORATION_TEST_RECOLOR_FILE \
+    WAYLAND_DISPLAY="$PROXY_DISPLAY" \
+    SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
+    SSD_DECORATION_TEST_BAND=1 \
+    SSD_DECORATION_TEST_NAME=probe-band \
+    "$CLIENT" >"$STATE/probe-band.log" 2>&1
+BAND_PROXY_PID=$SPAWNED_PID
+wait_field_ge WINDOWS 10 'len(d["windows"])' 2 || true
+wait_field WINDOWS 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-band")' 1 || true
+call "$HOOK.WindowMove" probe-band 620 140
+call "$HOOK.SetOverview" false
+call "$HOOK.Focus" probe-band
+sleep 0.8
+# Read the settled window once: the first frame may still be arriving while
+# the window is created, so the manual refresh is what checks the band rows.
+MARK=$(wc -l < "$LOG")
+TOKEN=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.window-tweaks resample-colors)
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks resample-colors \
+    $((TOKEN + 1))
+wait_log_since "$LOG" "$MARK" \
+    'colours .* rgb=30,138,60 .*strip=4' 4 || true
+BAND_SAMPLE=$(tail -n +$((MARK + 1)) "$LOG" |
+    grep -E 'colours .* rgb=30,138,60 .*strip=4' | head -n 1)
+check 'the middle band of the top edge is sampled' \
+    "$([ -n "$BAND_SAMPLE" ] && echo 1 || echo 0)" \
+    "sample=${BAND_SAMPLE:-none}"
+check 'the rows outside the middle band are not sampled' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE 'colours .* rgb=(192,28,40|245,194,17) ' && echo 0 || echo 1)"
+call "$HOOK.WindowClose" probe-band
+sleep 0.4
+stop_spawned "$BAND_PROXY_PID"
+BAND_PROXY_PID=
+WINDOWS=1
+wait_field WINDOWS 3 'len(d["windows"])' 1 || true
+: "$WINDOWS"
+
 echo "== sampled sidebar + border + content layout =="
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks corner-shape squircle
@@ -1025,6 +1088,39 @@ for ORIENTATION in ltr rtl; do
     wait_field WINDOWS 3 'len(d["windows"])' 1 || true
     : "$WINDOWS"
 done
+
+echo "== damage-driven sampling =="
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks corner-shape round
+sleep 0.4
+spawn_group env WAYLAND_DISPLAY="$PROXY_DISPLAY" \
+    SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
+    SSD_DECORATION_TEST_VIDEO=1 SSD_DECORATION_TEST_NAME=probe-video \
+    "$CLIENT" >"$STATE/probe-video.log" 2>&1
+VIDEO_PROXY_PID=$SPAWNED_PID
+wait_field_ge WINDOWS 10 'len(d["windows"])' 2 || true
+wait_field WINDOWS 10 \
+    'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-video")' 1 || true
+call "$HOOK.WindowMove" probe-video 620 140
+call "$HOOK.SetOverview" false
+call "$HOOK.Focus" probe-video
+wait_field_ge VIDEO_SAMPLES 8 \
+    'next(f.get("sampler", {}).get("samples", 0) for f in d["frames"] if f.get("title") == "probe-video")' \
+    1 || true
+sleep 0.3
+VIDEO_BEFORE=$(field 'next(f.get("sampler", {}).get("samples", 0) for f in d["frames"] if f.get("title") == "probe-video")')
+sleep 1
+VIDEO_AFTER=$(field 'next(f.get("sampler", {}).get("samples", 0) for f in d["frames"] if f.get("title") == "probe-video")')
+check 'continuous top-edge damage is sampled in near real time' \
+    "$([ -n "$VIDEO_BEFORE" ] && [ "${VIDEO_AFTER:-0}" -ge "$((VIDEO_BEFORE + 10))" ] &&
+        echo 1 || echo 0)" "samples=$VIDEO_BEFORE->${VIDEO_AFTER:-unknown}"
+call "$HOOK.WindowClose" probe-video
+sleep 0.4
+stop_spawned "$VIDEO_PROXY_PID"
+VIDEO_PROXY_PID=
+WINDOWS=1
+wait_field WINDOWS 3 'len(d["windows"])' 1 || true
+: "$WINDOWS"
 
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks corner-shape round

@@ -49,6 +49,26 @@ export function redrawClip(paintContext, actor, {aligned = true} = {}) {
 }
 
 /**
+ * Whether a redraw clip touches an actor-local horizontal band. A null or
+ * unmeasurable clip stays conservative and counts as touched.
+ *
+ * @param {?object} clip result of redrawClip()
+ * @param {object} probe reusable rectangle with x/y/width/height fields
+ * @param {number} width band width in actor pixels
+ * @param {number} top band top in actor pixels
+ * @param {number} height band height in actor pixels
+ * @returns {boolean} whether the clip may cover the band
+ */
+export function clipTouchesBand(clip, probe, width, top, height) {
+    if (!clip)
+        return true;
+    const overlap = clipRectangleOverlap(clip, probe, 0, top,
+        Math.max(1, width), top + height);
+    // Unknown geometry stays conservative; only an explicit OUT skips work.
+    return overlap === null || overlap !== 0;
+}
+
+/**
  * Probe whether an actor-local rectangle is inside, overlapping or outside
  * the redraw clip. The caller supplies a reusable rectangle result so paint
  * paths do not allocate one per strip. Returns null for invalid bounds.

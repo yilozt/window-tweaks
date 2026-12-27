@@ -172,3 +172,29 @@ export function deriveChromeColors(colour) {
         titlebarFg: dark ? DARK_TEXT : LIGHT_TEXT,
     };
 }
+
+/**
+ * The titlebar palette for an accepted sample. A fixed strip uses its leading
+ * shade directly; a pattern (a photo, video, game or other busy top edge)
+ * uses the sample's overall average colour, shaded so the titlebar follows
+ * the content's brightness with readable text instead of falling back to a
+ * theme palette that may be opposite in brightness.
+ *
+ * @param {object} sample analysed strip, with `color`, `average`, `coverage`
+ * @param {boolean} uniform whether the accepted look is a fixed strip
+ * @param {?object} [partition] sidebar partition to paint
+ * @returns {object} palette passed to the titlebar styles, `null` on opt-out
+ */
+export function sampledChromePalette(sample, uniform, partition = null) {
+    const overall = sample.average ?? sample.color;
+    const base = uniform ? sample.color : overall;
+    const derived = deriveChromeColors(base);
+    return {
+        ...derived,
+        titlebarBg: uniform ? toHex(sample.color) : derived.titlebarBg,
+        uniform,
+        partition,
+        coverage: sample.coverage,
+        average: sample.average,
+    };
+}

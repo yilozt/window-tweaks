@@ -444,6 +444,7 @@ export class Frame {
             sampler: {
                 pending: Boolean(this._sampler?.pending),
                 damaged: Boolean(this._bindings?._damagedId),
+                samples: this._sampler?.sampleCount ?? 0,
             },
         };
         if (partition && view?.partitionBg) {
@@ -1159,7 +1160,7 @@ export class Frame {
             this.sync();
             this.syncHoverPolling();
             if (this._autoColors)
-                this._sampler.scheduleSample();
+                this._sampler.scheduleSample(0);
         } else {
             // Dormant frames still remember the normal rect they would
             // restore to if "Fullscreen to Window" is turned on later.

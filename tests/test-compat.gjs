@@ -827,6 +827,21 @@ float helper(vec2 p) {
     const reservedCoverage = targetCoverage(reservedLayout, reservedOpts);
     check(`${reservedCoverage.missed},${reservedCoverage.doubled}`, '0,0',
         'reserved bottom-corner layout covers the window once');
+    const embeddedOpts = {
+        offsetX: 0, offsetY: -31, width: 640, height: 431,
+        radii: [16, 16, 16, 16], texelScale: 1,
+        densityX: 1, densityY: 1, baseLeft: 0, baseTop: -31,
+        boundsX: 0, boundsY: -31, actorWidth: 640, actorHeight: 431,
+    };
+    const embeddedLayout = validateLayout('embedded frame layout',
+        embeddedOpts);
+    const embeddedCoverage = targetCoverage(embeddedLayout, embeddedOpts);
+    check(`${embeddedCoverage.missed},${embeddedCoverage.doubled}`, '0,0',
+        'embedded frame layout covers the window once');
+    const embeddedTop = embeddedLayout.strips.find(strip =>
+        strip.id === 'top');
+    assert(embeddedTop && embeddedTop.y1 < 0,
+        'embedded frame top strip reaches above the client');
     const subpixelLayout = validateLayout('subpixel strip layout',
         stripBase(0.95, 0.95, 13.7, 21.3));
     check(subpixelLayout.strips.length, 4,

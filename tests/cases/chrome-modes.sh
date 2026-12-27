@@ -98,14 +98,14 @@ PY_RADIUS
 sleep 0.9
 DEFAULT_RADII=$(field 'next(("|".join(str(round(float(x))) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-default"), "")')
 check 'without a gtk.css radius the window uses libadwaita' \
-    "$([ "$DEFAULT_RADII" = "0|0|$ADW_DEFAULT_RADIUS|$ADW_DEFAULT_RADIUS" ] &&
+    "$([ "$DEFAULT_RADII" = "$ADW_DEFAULT_RADIUS|$ADW_DEFAULT_RADIUS|$ADW_DEFAULT_RADIUS|$ADW_DEFAULT_RADIUS" ] &&
         echo 1 || echo 0)" "radii=${DEFAULT_RADII:-none}"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks corner-radius 26
 sleep 0.5
 CUSTOM_RADII=$(field 'next(("|".join(str(round(float(x))) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-default"), "")')
 CUSTOM_TITLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
 check 'the corner radius setting reaches the window' \
-    "$([ "$CUSTOM_RADII" = '0|0|26|26' ] &&
+    "$([ "$CUSTOM_RADII" = '26|26|26|26' ] &&
         printf '%s' "$CUSTOM_TITLE" | grep -qF 'border-radius: 26px 26px 0 0' &&
         echo 1 || echo 0)" \
     "radii=${CUSTOM_RADII:-none} titlebar=${CUSTOM_TITLE:-none}"
@@ -114,7 +114,7 @@ sleep 0.9
 OVERRIDE_RADII=$(field 'next(("|".join(str(round(float(x))) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-default"), "")')
 OVERRIDE_TITLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
 check 'a custom corner radius setting overrides the gtk.css radius' \
-    "$([ "$OVERRIDE_RADII" = '0|0|26|26' ] &&
+    "$([ "$OVERRIDE_RADII" = '26|26|26|26' ] &&
         printf '%s' "$OVERRIDE_TITLE" | grep -qF 'border-radius: 26px 26px 0 0' &&
         echo 1 || echo 0)" \
     "radii=${OVERRIDE_RADII:-none} titlebar=${OVERRIDE_TITLE:-none}"
@@ -123,7 +123,7 @@ sleep 0.9
 CSS_RADII=$(field 'next(("|".join(str(round(float(x))) for x in w.get("content_radii", [])) for w in d["windows"] if w["title"] == "probe-default"), "")')
 CSS_TITLE=$(field 'next((f.get("titlebar_style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
 check 'resetting the corner radius returns to the gtk.css radius' \
-    "$([ "$CSS_RADII" = '0|0|16|20' ] &&
+    "$([ "$CSS_RADII" = '4|6|16|20' ] &&
         printf '%s' "$CSS_TITLE" | grep -qF 'border-radius: 4px 6px 0 0' &&
         echo 1 || echo 0)" \
     "radii=${CSS_RADII:-none} titlebar=${CSS_TITLE:-none}"
@@ -144,13 +144,13 @@ check 'the corner shape reaches the content shader' \
 check 'the squircle titlebar drops its circular CSS radius' \
     "$(printf '%s' "$SHAPE_TITLE" | grep -qF 'border-radius: 0;' && echo 1 || echo 0)" \
     "titlebar=${SHAPE_TITLE:-none}"
-SHAPE_MASK=$(field "next(('ok' if e and len(e['radii']) == 4 and e['radii'][0] == 6 and e['radii'][1] == 9 and len(e['window']) == 2 and e['window'][1] > e['actor'][1] and e['window'][1] >= 2 * e['radii'][0] else 'no') for f in d.get('frames', []) if f.get('title') == 'probe-default' for e in [f.get('titlebar_corner_effect')])")
-check 'the squircle titlebar mask scales radii and keeps the full window height' \
+SHAPE_MASK=$(field "next(('ok' if e and len(e['radii']) == 4 and e['radii'][0] == 6 and e['radii'][1] == 9 and len(e['window']) == 2 and e['window'][1] > e['actor'][1] and e['window'][1] >= 2 * e['radii'][0] else 'no') for w in d.get('windows', []) if w.get('title') == 'probe-default' for e in [w.get('effect_window')])")
+check 'the squircle window mask covers the full window with scaled radii' \
     "$([ "$SHAPE_MASK" = ok ] && echo 1 || echo 0)" \
-    "mask=${SHAPE_MASK:-$(field "next(str(f.get('titlebar_corner_effect')) for f in d.get('frames', []) if f.get('title') == 'probe-default')")}"
+    "mask=${SHAPE_MASK:-$(field "next(str(w.get('effect_window')) for w in d.get('windows', []) if w.get('title') == 'probe-default')")}"
 SHAPE_EFFECT_RADII=$(field 'next("|".join(str(round(float(x))) for x in w.get("effect_window", {}).get("radii", [])) for w in d.get("windows", []) if w.get("title") == "probe-default")')
-check 'the squircle content mask uses the scaled radii' \
-    "$([ "$SHAPE_EFFECT_RADII" = '0|0|24|30' ] && echo 1 || echo 0)" \
+check 'the squircle window mask uses all four scaled corner radii' \
+    "$([ "$SHAPE_EFFECT_RADII" = '6|9|24|30' ] && echo 1 || echo 0)" \
     "radii=${SHAPE_EFFECT_RADII:-none}"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks \
     corner-shape continuous
@@ -163,13 +163,13 @@ check 'the continuous corner shape reaches both shaders' \
         printf '%s' "$CONT_TITLE" | grep -qF 'border-radius: 0;' &&
         echo 1 || echo 0)" \
     "chrome=${CONT_CHROME:-none} effect=${CONT_EFFECT:-none} titlebar=${CONT_TITLE:-none}"
-CONT_MASK=$(field "next(('ok' if e and len(e['radii']) == 4 and abs(e['radii'][0] - 6.11466) < 0.01 and abs(e['radii'][1] - 9.17199) < 0.01 and len(e['window']) == 2 and e['window'][1] > e['actor'][1] and e['window'][1] >= 2 * e['radii'][0] else 'no') for f in d.get('frames', []) if f.get('title') == 'probe-default' for e in [f.get('titlebar_corner_effect')])")
-check 'the continuous titlebar mask scales radii and keeps the full window height' \
+CONT_MASK=$(field "next(('ok' if e and len(e['radii']) == 4 and abs(e['radii'][0] - 6.11466) < 0.01 and abs(e['radii'][1] - 9.17199) < 0.01 and len(e['window']) == 2 and e['window'][1] > e['actor'][1] and e['window'][1] >= 2 * e['radii'][0] else 'no') for w in d.get('windows', []) if w.get('title') == 'probe-default' for e in [w.get('effect_window')])")
+check 'the continuous window mask covers the full window with scaled radii' \
     "$([ "$CONT_MASK" = ok ] && echo 1 || echo 0)" \
-    "mask=${CONT_MASK:-$(field "next(str(f.get('titlebar_corner_effect')) for f in d.get('frames', []) if f.get('title') == 'probe-default')")}"
+    "mask=${CONT_MASK:-$(field "next(str(w.get('effect_window')) for w in d.get('windows', []) if w.get('title') == 'probe-default')")}"
 CONT_EFFECT_RADII=$(field 'next("|".join(str(round(float(x))) for x in w.get("effect_window", {}).get("radii", [])) for w in d.get("windows", []) if w.get("title") == "probe-default")')
-check 'the continuous content mask uses the scaled radii' \
-    "$([ "$CONT_EFFECT_RADII" = '0|0|24|31' ] && echo 1 || echo 0)" \
+check 'the continuous window mask uses all four scaled corner radii' \
+    "$([ "$CONT_EFFECT_RADII" = '6|9|24|31' ] && echo 1 || echo 0)" \
     "radii=${CONT_EFFECT_RADII:-none}"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks \
     corner-shape round
@@ -397,8 +397,8 @@ check 'hovering the top edge slides the titlebar out' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'slide .* open' && echo 1 || echo 0)"
 check 'the sliding bar floats over the content' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
-SLIDE_CORNER=$(field "next(('ok' if f.get('titlebar_corner_effect') is None and any(e['corner_style'] == 'squircle' and e['buffers'] > 0 and len(e.get('window', [])) == 2 and len(e.get('actor', [])) == 2 and e['window'][1] > e['actor'][1] for e in f.get('frame_effects', [])) else 'no') for f in d.get('frames', []) if f.get('title') == 'probe-default')")
-check 'the sliding squircle bar is masked once by the full-height slide clip' \
+SLIDE_CORNER=$(field "next(('ok' if not f.get('frame_effects') and (w.get('effect_state') or {}).get('corner_style') == 'squircle' and (w.get('effect_state') or {}).get('buffers', 0) > 0 else 'no') for f in d.get('frames', []) if f.get('title') == 'probe-default' for w in d.get('windows', []) if w.get('title') == 'probe-default')")
+check 'the sliding squircle window is masked once by the content effect' \
     "$([ "$SLIDE_CORNER" = ok ] && echo 1 || echo 0)" \
     "corner=${SLIDE_CORNER:-missing} effects=$(field "next(str(f.get('frame_effects')) for f in d.get('frames', []) if f.get('title') == 'probe-default')")"
 SLIDE_BELOW=$(field 'next((f.get("below") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')

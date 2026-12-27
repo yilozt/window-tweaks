@@ -26,6 +26,11 @@ export class FrameSyncPass {
         this._syncInput = null;
     }
 
+    /** Whether the frame is logically shown on the active desktop view. */
+    get visible() {
+        return this._visible;
+    }
+
     sync() {
         const frame = this._frame;
         if (frame.destroyed || frame.closing)
@@ -37,6 +42,7 @@ export class FrameSyncPass {
             if (view.actor) {
                 damageActor(view.actor);
                 view.actor.visible = false;
+                frame.clientActor?.invalidate_paint_volume?.();
             }
             frame.surface.setChromeVisible(false);
             if (view.resizeLayer)
@@ -133,6 +139,7 @@ export class FrameSyncPass {
             if (view.actor) {
                 damageActor(view.actor);
                 view.actor.visible = false;
+                frame.clientActor?.invalidate_paint_volume?.();
             }
             frame.surface.setChromeVisible(false);
             if (view.resizeLayer)
@@ -166,10 +173,13 @@ export class FrameSyncPass {
         const overviewClosed = this._overviewActive && !overviewActive;
         this._overviewActive = overviewActive;
         // A maximized window keeps an overlay strip; the titlebar is never
-        // moved into the top panel.
-        const visible = !win.minimized &&
-            (!win.is_fullscreen() || frame.fullscreen.enabled) &&
-            !overviewVisible && onScreen;
+        // moved into the top panel. The embedded frame child stays visible
+        // for window-actor clones while overview or another workspace hides
+        // the actual window actor; the parent actor and window_group own
+        // desktop visibility.
+        const windowVisible = !win.minimized &&
+            (!win.is_fullscreen() || frame.fullscreen.enabled);
+        const visible = windowVisible && !overviewVisible && onScreen;
         // Native fullscreen in the compact border mode hides the frame, so a
         // small top-centre pill keeps the compact popup reachable to exit it.
         const fullscreenHandle = !visible && win.is_fullscreen() &&
@@ -196,23 +206,26 @@ export class FrameSyncPass {
             hover.closeModeImmediate();
             hover.closeOverlayBar(true);
         }
-        if (view.actor.visible && !visible)
+        const visibilityChanged = visible !== this._visible;
+        if (visibilityChanged && !visible)
             damageActor(view.actor);
-        if (view.actor.visible !== visible) {
+        if (visibilityChanged) {
             debugLog(`[window-tweaks] state ${frame.win.get_id()} ` +
                 `visible=${visible} overview=${Main.overview.visible} ` +
                 `actor=${onScreen} ` +
                 `max=${isWindowMaximized(win)} full=${win.is_fullscreen()} ` +
                 `min=${win.minimized}`);
         }
-        view.actor.visible = visible;
+        this._visible = visible;
+        if (view.actor.visible !== windowVisible) {
+            view.actor.visible = windowVisible;
+            frame.clientActor?.invalidate_paint_volume?.();
+        }
         frame.syncSamplerDamage();
         if (!visible)
             frame.sampler.suspend();
         frame.surface.setChromeVisible(visible &&
             Boolean(view.chrome?.active));
-        const visibilityChanged = visible !== this._visible;
-        this._visible = visible;
         if (visibilityChanged && !Main.overview.visible)
             frame.restack();
         if (view.maximizeButton) {

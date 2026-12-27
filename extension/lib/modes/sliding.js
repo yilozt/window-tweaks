@@ -4,8 +4,9 @@
 //
 // The frame actor is the outline around the client while the bar is retracted.
 // While the bar is open it becomes the top strip above the client; the
-// titlebar is clipped to that strip and translated in from above it. A rounded
-// mask keeps the visible slice's top corners during the slide.
+// titlebar is clipped to that strip and translated in from above it. The
+// client actor's rounded window mask clips the titlebar corners during the
+// slide.
 
 import {debugLog} from '../infra/log.js';
 import {ChromeMode} from '../core/mode.js';
@@ -30,7 +31,6 @@ export class SlidingMode extends ChromeMode {
         super(ctx);
         this._slidingOpen = false;
         this._slideClosing = false;
-        this._slideClip = null;
         this._destroyed = false;
     }
 
@@ -79,7 +79,6 @@ export class SlidingMode extends ChromeMode {
                     view.titlebar.visible = visible;
             }
         }
-        this._syncSlideClip(ctx);
     }
 
     onPointer(ctx, x, y) {
@@ -99,7 +98,6 @@ export class SlidingMode extends ChromeMode {
         this._destroyed = true;
         this._slidingOpen = false;
         this._slideClosing = false;
-        this._destroySlideClip(ctx?.view);
         const view = ctx?.view;
         if (view?.actor)
             view.actor.clip_to_allocation = false;
@@ -214,60 +212,5 @@ export class SlidingMode extends ChromeMode {
                     `${ctx.win.get_id()} close`);
             },
         });
-    }
-
-    /**
-     * The sliding titlebar translates in from above the frame actor's strip,
-     * which clips it rectangularly. Mask the strip with the titlebar's top
-     * radii so the visible slice keeps rounded top corners during the slide
-     * instead of showing square corners at the clip edge.
-     */
-    _syncSlideClip(ctx) {
-        const view = ctx?.view;
-        if (!view?.actor || this._destroyed || ctx.destroyed)
-            return;
-        const source = ctx.radii ?? [0, 0, 0, 0];
-        const radii = [Math.max(0, source[0] ?? 0),
-            Math.max(0, source[1] ?? 0), 0, 0];
-        const active = (this._slidingOpen || this._slideClosing) &&
-            !ctx.squareState && (radii[0] > 0 || radii[1] > 0);
-        if (!active) {
-            if (this._slideClip)
-                this._slideClip.enabled = false;
-            return;
-        }
-        if (!this._slideClip) {
-            if (typeof ctx.createRoundedEffect !== 'function')
-                return;
-            this._slideClip = ctx.createRoundedEffect();
-            view.actor.add_effect(this._slideClip);
-        }
-        const texelScale = view.clientActor?.get_resource_scale?.() || 1;
-        const width = Math.max(1, Math.round(view.actor.width ?? 1));
-        const height = Math.max(1, Math.round(view.actor.height ?? 1));
-        // The clip actor is only the open strip; use the full client height
-        // for the window rect so its top radius is not clamped to half the
-        // strip height.
-        const windowHeight = Math.max(height, Math.round(
-            (ctx.frameRect ?? ctx.win?.get_frame_rect?.())?.height ?? height));
-        this._slideClip.setCornerStyle?.(ctx.cornerStyle);
-        this._slideClip.updateWindow(width, height, 0, 0, width,
-            windowHeight, radii, texelScale);
-        this._slideClip.enabled = true;
-    }
-
-    _destroySlideClip(view) {
-        const clip = this._slideClip;
-        this._slideClip = null;
-        if (!clip)
-            return;
-        clip.enabled = false;
-        if (!view?.actor)
-            return;
-        try {
-            view.actor.remove_effect(clip);
-        } catch (_e) {
-            // the actor is already gone
-        }
     }
 }

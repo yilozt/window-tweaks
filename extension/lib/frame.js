@@ -299,12 +299,13 @@ export class Frame {
         return this._geometry.compactMode();
     }
 
-    get titlebarOverlayActive() {
-        return this._geometry.titlebarOverlayActive();
+    /** Whether the frame is logically shown on the active desktop view. */
+    get windowVisible() {
+        return Boolean(this._syncPass?.visible);
     }
 
-    get frameAboveClient() {
-        return this._geometry.frameAboveClient();
+    get titlebarOverlayActive() {
+        return this._geometry.titlebarOverlayActive();
     }
 
     get rtl() {
@@ -587,8 +588,7 @@ export class Frame {
         if (!hover || this._destroyed)
             return;
         const hoverMode = this._chromeActive &&
-            this._geometry.hoverPollMode() &&
-            Boolean(this._view?.actor?.visible);
+            this._geometry.hoverPollMode() && this.windowVisible;
         if (hoverMode || this.fullscreenHandleActive)
             hover.start();
         else
@@ -726,10 +726,6 @@ export class Frame {
         this._fullscreen.rememberNormalRect(r, width, height);
     }
 
-    followActor(actor, offsetX, offsetY) {
-        this._follow.followActor(actor, offsetX, offsetY);
-    }
-
     syncChromeFollow() {
         this._follow.syncChromeFollow();
     }
@@ -742,49 +738,19 @@ export class Frame {
         this._layout();
     }
 
-    /** Keep the frame above the client, or below it for closed compact chrome. */
+    /**
+     * Keep the analytic chrome actor directly above this window's client
+     * actor and below any higher window.
+     */
     restack() {
         const view = this._view;
-        const frameActor = view?.actor;
-        if (this._destroyed || !frameActor || !frameActor.visible)
+        if (this._destroyed || !view?.actor || !this.windowVisible ||
+            !view.chrome)
             return;
-        const parent = frameActor.get_parent();
-        if (parent !== global.window_group)
+        const clientActor = this.clientActor;
+        if (!clientActor || clientActor.get_parent() !== global.window_group)
             return;
-        const actor = this.win.get_compositor_private();
-        if (!actor || actor.get_parent() !== parent)
-            return;
-        // The reserved titlebar extends two pixels over the client content,
-        // so its frame sits above the client in the normal chrome mode. The
-        // compact capsule and a revealed border/sliding bar also float over
-        // the content; their hidden frame stays below it.
-        const above = this.frameAboveClient;
-        // State changes and the display's restacked signal call this; reordering
-        // an already correct stack would still move the actor and queue a
-        // relayout, so check the neighbours first.
-        const children = parent.get_children();
-        const frameIndex = children.indexOf(frameActor);
-        const clientIndex = children.indexOf(actor);
-        if (frameIndex < 0 || clientIndex < 0)
-            return;
-        if (!(above ? frameIndex === clientIndex + 1
-            : frameIndex === clientIndex - 1)) {
-            try {
-                if (above)
-                    parent.set_child_above_sibling(frameActor, actor);
-                else
-                    parent.set_child_below_sibling(frameActor, actor);
-            } catch (_e) {
-                // Window actors move between groups during overview transitions.
-            }
-        }
-        // The chrome actor paints the shadow outside and the outline inside
-        // the window edge, so it sits directly above the upper of the frame
-        // and the client, and below any higher window in the stack.
-        if (view.chrome) {
-            const anchor = above ? frameActor : actor;
-            this._surface.restackChrome(anchor);
-        }
+        this._surface.restackChrome(clientActor);
     }
 
     sync() {
@@ -801,7 +767,7 @@ export class Frame {
             debugLog(`[window-tweaks] focus ${this.win.get_id()} ` +
                 `${focused ? 'true' : 'false'} handle=${opacity}`);
             // A video behind a focused window should update the tint soon.
-            if (focused && this._autoColors && this._view?.actor?.visible)
+            if (focused && this._autoColors && this.windowVisible)
                 this._sampler.scheduleSample(0);
         }
         // The headerbar background follows focused/backdrop as well.
@@ -1022,7 +988,8 @@ export class Frame {
             clientActor: this.clientActor,
             active: this._autoColors,
             suspendEffects: () => [this._surface?.effect ?? null],
-            isVisible: () => Boolean(this._view?.actor?.visible),
+            suspendActors: () => [this._view?.actor ?? null],
+            isVisible: () => this.windowVisible,
             isClosing: () => this._closing,
             onPalette: (palette, changed) => {
                 this._appearance?.setContentColors(palette, changed);
@@ -1046,6 +1013,7 @@ export class Frame {
             getRect: () => this._geometry.cachedFrameRect(),
             isDestroyed: () => this._destroyed,
             isClosing: () => this._closing,
+            isVisible: () => this.windowVisible,
             isDragging: () => Boolean(this._dragController?.dragging),
             isHoverPollMode: () => this._geometry.currentDecision().hoverPollMode,
             isTitlebarOverlayActive: () =>
@@ -1135,11 +1103,11 @@ export class Frame {
             },
             dormant: this._dormantView,
         });
-        // Glue the frame and chrome to the client actor's painted position. A
-        // BindConstraint is resolved in the same allocation pass as the actor
-        // it follows, so a window moved by the compositor during a grab cannot
-        // paint its chrome one frame behind its content.
-        this._follow.bind(this._view.actor);
+        // The frame actor is a child of the client actor, so it shares the
+        // client's allocation and transform. The chrome actor remains a
+        // window_group sibling; a BindConstraint resolves in the same
+        // allocation pass as the client, so a window moved by the compositor
+        // during a grab cannot paint its chrome one frame behind its content.
         if (this._view.chrome)
             this._follow.bind(this._view.chrome.actor);
 
@@ -1179,7 +1147,7 @@ export class Frame {
         }
 
         this._bindings.attach();
-        global.window_group.add_child(this._view.actor);
+        this.clientActor.add_child(this._view.actor);
         if (this._view.chrome)
             global.window_group.add_child(this._view.chrome.actor);
         this.applyTheme();

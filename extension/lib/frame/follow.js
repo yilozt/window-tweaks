@@ -1,9 +1,9 @@
 // Actor-follow constraints and last-layout frame bookkeeping for one Frame.
 //
-// The frame actor and analytic chrome actor are separate window_group nodes,
-// not children of the client actor. BindConstraints copy the client's painted
-// origin; the last layout supplies the per-layout offset from the client's
-// buffer rectangle and the shadow pads.
+// The analytic chrome actor is a window_group sibling of the client actor;
+// the frame actor is a child of the client actor and follows it directly.
+// BindConstraints copy the client's painted origin; the last layout supplies
+// the per-layout offset from the client's buffer rectangle and the shadow pads.
 
 import Clutter from 'gi://Clutter';
 
@@ -15,9 +15,9 @@ export class FrameFollow {
     }
 
     /**
-     * Bind an actor's origin to the client actor so a window moved by the
-     * compositor during a grab cannot paint its chrome one frame behind its
-     * content.
+     * Bind the chrome actor's origin to the client actor so a window moved by
+     * the compositor during a grab cannot paint its chrome one frame behind
+     * its content.
      */
     bind(actor) {
         const frame = this._frame;
@@ -45,7 +45,7 @@ export class FrameFollow {
         this._lastLayoutFrame = layoutFrame;
     }
 
-    /** Keep the chrome actor aligned with the frame plus its shadow pads. */
+    /** Keep the chrome actor aligned with the decorated window plus its pads. */
     syncChromeFollow() {
         const chrome = this._frame.view?.chrome;
         if (!chrome || !this._lastLayoutFrame)

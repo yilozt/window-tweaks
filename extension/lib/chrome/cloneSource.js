@@ -1,14 +1,15 @@
 // A temporary composite clone source for a decorated window.
 //
 // The Shell clones only Meta.WindowActor for overview previews and workspace
-// slides. The composite group contains a clone of the client content followed
-// by clones of every decoration layer supplied by `layers()` — titlebar/frame
-// clone, chrome shadow/outline clone, or a CSD chrome clone — all positioned
-// in the client actor's local coordinates. The group has the content size as
-// its preferred size, so the Shell's clone allocates and scales it exactly as
-// it did the window actor. It sits in uiGroup at zero opacity (mapped and
-// allocated, invisible on the desktop); Clutter.Clone overrides its opacity
-// when an overview clone paints it.
+// slides. The frame is a child of the client actor, so its clone already
+// carries the titlebar, border and rounded window mask; the composite group
+// adds clones of the remaining decoration layers supplied by `layers()` (the
+// analytic chrome shadow/outline actor), positioned in the client actor's
+// local coordinates. The group has the content size as its preferred size, so
+// the Shell's clone allocates and scales it exactly as it did the window
+// actor. It sits in uiGroup at zero opacity (mapped and allocated, invisible
+// on the desktop); Clutter.Clone overrides its opacity when an overview clone
+// paints it.
 
 import Clutter from 'gi://Clutter';
 import Shell from 'gi://Shell';
@@ -44,7 +45,6 @@ export class CloneSourceGroup {
             frame: options.frame ?? null,
             clientActor,
             content: this.content,
-            frameClone: null,
             chromeClone: null,
             layers: [],
         };
@@ -111,7 +111,6 @@ export class CloneSourceGroup {
             this.content.set_position(0, 0);
         const active = [];
         const activeActors = new Set();
-        let frameClone = null;
         let chromeClone = null;
         for (const layer of this._layers() ?? []) {
             const actor = layer?.actor;
@@ -125,8 +124,6 @@ export class CloneSourceGroup {
                 clone.set_position(x, y);
             active.push({layer, clone});
             activeActors.add(actor);
-            if (layer.kind === 'frame' && !frameClone)
-                frameClone = clone;
             if (layer.kind === 'chrome' && !chromeClone)
                 chromeClone = clone;
         }
@@ -135,7 +132,6 @@ export class CloneSourceGroup {
                 clone.visible = false;
         }
         const debug = this.group._debug;
-        debug.frameClone = frameClone;
         debug.chromeClone = chromeClone;
         const key = stateKey(active.map(({layer}) => [
             this._idOf(layer.actor), layer.kind, layer.above ? 1 : 0,

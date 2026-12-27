@@ -1,12 +1,12 @@
 // Mirror the window decorations into the Shell's workspace-switch animation.
 //
-// The workspace slide clones each Meta.WindowActor into a WorkspaceGroup and
-// never looks at the separate frame/chrome actors in window_group: the window
-// would slide alone with its titlebar, border and shadow left behind. For
-// every window clone, create a temporary decoration-only CloneSourceGroup
-// (frame/titlebar + chrome shadow/outline, or a CSD window's chrome actor),
-// add one clone of that group beside the window clone, and destroy the group
-// when the Shell tears its animation group down at the end of the switch.
+// The workspace slide clones each Meta.WindowActor into a WorkspaceGroup.
+// The frame is a child of the client actor and slides inside that clone, but
+// the analytic chrome actor is a window_group sibling and would be left
+// behind. For every window clone, create a temporary decoration-only
+// CloneSourceGroup (the chrome shadow/outline actor), add one clone of that
+// group beside the window clone, and destroy the group when the Shell tears
+// its animation group down at the end of the switch.
 
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';

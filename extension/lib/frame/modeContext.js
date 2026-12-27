@@ -7,7 +7,6 @@
 import Clutter from 'gi://Clutter';
 
 import {isWindowMaximized} from '../compat/window.js';
-import {RoundedContentEffect} from '../chrome/sharpContentEffect.js';
 
 export function createModeContext(frame) {
     return {
@@ -95,9 +94,6 @@ export function createModeContext(frame) {
         },
         get themeScale() {
             return frame.themeScale;
-        },
-        createRoundedEffect() {
-            return new RoundedContentEffect(frame.cornerStyle);
         },
         applyTitlebarStyle() {
             if (!frame.destroyed)

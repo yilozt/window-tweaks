@@ -13,6 +13,14 @@ export function borderWidthOf(state) {
     return Math.max(1, Math.round(outline * scale));
 }
 
+/** An actor's transformed position in the stage, as [x, y]. */
+export function actorStagePosition(actor) {
+    const pos = actor?.get_transformed_position?.();
+    if (Array.isArray(pos))
+        return pos;
+    return [pos?.x ?? 0, pos?.y ?? 0];
+}
+
 function barHeightOf(state, defaultBarHeight) {
     if (Number.isFinite(state?.height))
         return Math.max(0, state.height);

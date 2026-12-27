@@ -121,17 +121,18 @@ well.
 
 ## Rounded content
 
-A `Clutter.Effect` on the client actor clips the content to the per-corner
-rounded rectangle. Every paint partitions the actor on the paint target's
-pixel grid into cached rim strips and one direct rectangle: the left and right
-strips cover the corner columns over the full height, the top and bottom
-strips carry the thin antialias rim above and below, and the opaque middle is
-painted directly from the client through one ClipNode. A single direct paint
-matters for clients with compositor background blur: each paint samples the
-target framebuffer, so a second direct paint of the same actor would blur
-pixels the first paint already wrote into the rim. Windows with no fully
-opaque interior (such as an 8x8 window with radius 4) fall back to one
-full-actor offscreen strip.
+The frame actor is a child of the client actor, so one `Clutter.Effect` on the
+client actor clips the client content and the titlebar/frame together to the
+per-corner rounded window. Every paint partitions the actor and its frame
+child on the paint target's pixel grid into cached rim strips and one direct
+rectangle: the left and right strips cover the corner columns over the full
+height, the top and bottom strips carry the thin antialias rim above and
+below, and the opaque middle is painted directly from the client subtree
+through one ClipNode. A single direct paint matters for clients with
+compositor background blur: each paint samples the target framebuffer, so a
+second direct paint of the same actor would blur pixels the first paint
+already wrote into the rim. Windows with no fully opaque interior (such as an
+8x8 window with radius 4) fall back to one full-actor offscreen strip.
 The cached rim is stored in per-strip offscreen buffers per density, with
 per-strip validity. Only strips touched by the redraw clip, in Stage
 coordinates, are refreshed: each touched strip renders the actor once into
@@ -157,24 +158,23 @@ partial paint refills the strips.
 Corners are antialiased at the paint density. A new target density reuses the
 sharper cached strips and queues a follow-up paint that allocates its buffer
 once the place settles, so scale animations do not churn buffers and a static
-window still sharpens its cached strips. The top corners stay square while a
-reserved titlebar sits above them; compact modes round all four corners. In
-non-circular corner modes the reserved titlebar background is masked with the
-same corner shader, because St's CSS `border-radius` only draws circular
-corners; the mask uses the full decorated window rect so a radius taller than
-the titlebar is not clamped to half the strip height. Sliding mode keeps its
-background on the sliding titlebar and lets the slide clip mask that actor
-against the full client height, so no titlebar backdrop lingers behind the
+window still sharpens its cached strips. The mask uses the full decorated
+window rect, including the reserved titlebar strip, so a radius taller than
+the strip is not clamped to half the titlebar height; compact modes round all
+four corners. Sliding mode keeps its background on the sliding titlebar and
+clips it to the frame strip while the same window mask rounds the visible
+titlebar and content together, so no titlebar backdrop lingers behind the
 rounded content when the bar is retracted. Floating capsule pills and
-transparent overlay bars keep their own styling. Switching the shape drops strip
-buffers baked with the previous mask before repainting.
+transparent overlay bars keep their own styling. Switching the shape drops
+strip buffers baked with the previous mask before repainting.
 
 Fullscreen, maximized and natively tiled windows drop the content effect and
 stay square. Maximized, natively tiled and fullscreen states use the theme's
 square state rules. SSD frames and the CSD rounder drive the rounded content
 effect, paint-volume mask, chrome actor and overview buffer retention through
 the shared `chrome/decorationSurface.js` surface; geometry, chrome mode,
-toolkit and theme-look policy stay at the callers.
+toolkit and theme-look policy stay at the callers. CSD windows have no frame
+child, so their effect masks only the client actor as before.
 
 ## Lazy actor construction
 

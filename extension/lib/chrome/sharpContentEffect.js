@@ -56,6 +56,8 @@ const isWhole = v => Math.abs(v - Math.round(v)) < EPSILON;
 
 function samePlace(a, b) {
     return a.key === b.key && a.x1 === b.x1 && a.y1 === b.y1 &&
+        a.boundsX1 === b.boundsX1 && a.boundsY1 === b.boundsY1 &&
+        a.boundsX2 === b.boundsX2 && a.boundsY2 === b.boundsY2 &&
         a.shiftX === b.shiftX && a.shiftY === b.shiftY &&
         a.width === b.width && a.height === b.height;
 }
@@ -64,6 +66,8 @@ function sameLayoutPlace(a, b) {
     return a.key === b.key && a.aligned === b.aligned &&
         a.densityX === b.densityX && a.densityY === b.densityY &&
         a.x1 === b.x1 && a.y1 === b.y1 &&
+        a.boundsX1 === b.boundsX1 && a.boundsY1 === b.boundsY1 &&
+        a.boundsX2 === b.boundsX2 && a.boundsY2 === b.boundsY2 &&
         a.shiftX === b.shiftX && a.shiftY === b.shiftY &&
         a.width === b.width && a.height === b.height &&
         a.texelScale === b.texelScale;
@@ -369,15 +373,19 @@ class RoundedContentEffect extends Clutter.Effect {
         }
         x1 = Math.floor(x1);
         y1 = Math.floor(y1);
+        const boundsX2 = Math.ceil(x2);
+        const boundsY2 = Math.ceil(y2);
         const startX = ox + densityX * x1;
         const startY = oy + densityY * y1;
         return {
             key: `${densityX.toFixed(4)} ${densityY.toFixed(4)}`,
             aligned, densityX, densityY, x1, y1,
+            boundsX1: x1, boundsY1: y1,
+            boundsX2, boundsY2,
             shiftX: aligned ? Math.max(0, startX - Math.floor(startX + EPSILON)) : 0,
             shiftY: aligned ? Math.max(0, startY - Math.floor(startY + EPSILON)) : 0,
-            width: Math.ceil((Math.ceil(x2) - x1) * densityX - EPSILON) + 2,
-            height: Math.ceil((Math.ceil(y2) - y1) * densityY - EPSILON) + 2,
+            width: Math.ceil((boundsX2 - x1) * densityX - EPSILON) + 2,
+            height: Math.ceil((boundsY2 - y1) * densityY - EPSILON) + 2,
             texelScale: (densityX + densityY) / 2,
         };
     }
@@ -421,24 +429,38 @@ class RoundedContentEffect extends Clutter.Effect {
         return result;
     }
 
-    _outsideRectsFor(clip, actor, interior) {
+    _outsideRectsFor(clip, actor, interior, place = null) {
         const cache = this._outsideCache ??
             (this._outsideCache = {rects: null});
+        const boundsX1 = Number.isFinite(place?.boundsX1)
+            ? place.boundsX1 : 0;
+        const boundsY1 = Number.isFinite(place?.boundsY1)
+            ? place.boundsY1 : 0;
+        const boundsX2 = Number.isFinite(place?.boundsX2)
+            ? place.boundsX2 : actor.width;
+        const boundsY2 = Number.isFinite(place?.boundsY2)
+            ? place.boundsY2 : actor.height;
         if (cache.rects && cache.interior === interior &&
             cache.ox === clip.ox && cache.oy === clip.oy &&
             cache.sx === clip.sx && cache.sy === clip.sy &&
-            cache.actorWidth === actor.width &&
-            cache.actorHeight === actor.height)
+            cache.boundsX1 === boundsX1 && cache.boundsY1 === boundsY1 &&
+            cache.boundsX2 === boundsX2 && cache.boundsY2 === boundsY2)
             return cache.rects;
-        const rects = contentOutsideRects(clip.ox, clip.oy,
-            clip.sx, clip.sy, actor.width, actor.height, interior);
+        const rects = contentOutsideRects(
+            clip.ox + clip.sx * boundsX1,
+            clip.oy + clip.sy * boundsY1,
+            clip.sx, clip.sy,
+            Math.max(0, boundsX2 - boundsX1),
+            Math.max(0, boundsY2 - boundsY1), interior);
         cache.interior = interior;
         cache.ox = clip.ox;
         cache.oy = clip.oy;
         cache.sx = clip.sx;
         cache.sy = clip.sy;
-        cache.actorWidth = actor.width;
-        cache.actorHeight = actor.height;
+        cache.boundsX1 = boundsX1;
+        cache.boundsY1 = boundsY1;
+        cache.boundsX2 = boundsX2;
+        cache.boundsY2 = boundsY2;
         cache.rects = rects;
         return rects;
     }
@@ -458,7 +480,8 @@ class RoundedContentEffect extends Clutter.Effect {
         if (!interior)
             return false;
         try {
-            const rects = this._outsideRectsFor(clip, actor, interior);
+            const rects = this._outsideRectsFor(clip, actor, interior,
+                place);
             if (rects.length === 0)
                 return false;
             const rect = this._clipRect;
@@ -596,6 +619,14 @@ class RoundedContentEffect extends Clutter.Effect {
         const baseLeft = place.x1 - place.shiftX / dx;
         const baseTop = place.y1 - place.shiftY / dy;
         const actor = this.get_actor();
+        const boundsX1 = Number.isFinite(place.boundsX1)
+            ? place.boundsX1 : 0;
+        const boundsY1 = Number.isFinite(place.boundsY1)
+            ? place.boundsY1 : 0;
+        const boundsX2 = Number.isFinite(place.boundsX2)
+            ? place.boundsX2 : actor?.width ?? 0;
+        const boundsY2 = Number.isFinite(place.boundsY2)
+            ? place.boundsY2 : actor?.height ?? 0;
         const layout = contentStripLayout({
             offsetX: this._offsetX,
             offsetY: this._offsetY,
@@ -607,8 +638,10 @@ class RoundedContentEffect extends Clutter.Effect {
             densityY: dy,
             baseLeft,
             baseTop,
-            actorWidth: actor?.width ?? 0,
-            actorHeight: actor?.height ?? 0,
+            boundsX: boundsX1,
+            boundsY: boundsY1,
+            actorWidth: Math.max(0, boundsX2 - boundsX1),
+            actorHeight: Math.max(0, boundsY2 - boundsY1),
         });
         if (!layout)
             return null;

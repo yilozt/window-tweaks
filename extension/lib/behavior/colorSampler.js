@@ -41,6 +41,8 @@ export class ColorSampler {
      * @param {boolean} [options.active] whether sampling starts enabled
      * @param {() => Array<object>} [options.suspendEffects] effects to bypass
      *   during readback
+     * @param {() => Array<object>} [options.suspendActors] child actors to hide
+     *   during readback
      * @param {() => boolean} [options.isVisible] whether the frame actor is
      *   visible for sampling
      * @param {() => boolean} [options.isClosing] whether the window is closing
@@ -52,6 +54,7 @@ export class ColorSampler {
         clientActor,
         active = false,
         suspendEffects = () => [],
+        suspendActors = () => [],
         isVisible = () => true,
         isClosing = () => false,
         onPalette = () => {},
@@ -59,6 +62,7 @@ export class ColorSampler {
         this.win = win;
         this.clientActor = clientActor;
         this._suspendEffects = suspendEffects;
+        this._suspendActors = suspendActors;
         this._isVisible = isVisible;
         this._isClosing = isClosing;
         this._onPalette = onPalette;
@@ -324,7 +328,7 @@ export class ColorSampler {
             (this.clientActor.get_resource_scale() || 1)));
         try {
             sample = await sampleWindowTop(this.clientActor, strip,
-                this._suspendEffects());
+                this._suspendEffects(), this._suspendActors());
         } finally {
             this._sampling = false;
         }

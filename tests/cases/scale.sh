@@ -113,7 +113,7 @@ check 'the sidebar partition is sampled at the fractional scale' \
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
 # No gtk.css here, so the installed libadwaita window radius applies. Radii
 # are logical actor pixels and do not change with the monitor scale.
-EXPECTED_RADII="0 0 $ADW_DEFAULT_RADIUS $ADW_DEFAULT_RADIUS"
+EXPECTED_RADII="$ADW_DEFAULT_RADIUS $ADW_DEFAULT_RADIUS $ADW_DEFAULT_RADIUS $ADW_DEFAULT_RADIUS"
 check 'the content corner radii stay logical under a fractional scale' \
     "$([ "$RADII" = "$EXPECTED_RADII" ] && echo 1 || echo 0)" \
     "radii=${RADII:-none} expected=$EXPECTED_RADII"
@@ -151,7 +151,7 @@ check 'the live scale change is logged' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q "scale .* -> $SCALE3 bar=37" && echo 1 || echo 0)"
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
-EXPECTED_RADII="0 0 $ADW_DEFAULT_RADIUS $ADW_DEFAULT_RADIUS"
+EXPECTED_RADII="$ADW_DEFAULT_RADIUS $ADW_DEFAULT_RADIUS $ADW_DEFAULT_RADIUS $ADW_DEFAULT_RADIUS"
 check 'the content radii stay logical after a live scale change' \
     "$([ "$RADII" = "$EXPECTED_RADII" ] && echo 1 || echo 0)" \
     "radii=${RADII:-none} expected=$EXPECTED_RADII"
@@ -182,7 +182,7 @@ DOTS=$(field 'next(("yes" if f.get("dots_visible") and f.get("dot_count") == 3 a
 check 'the compact titlebar spans the window and shows three dots' \
     "$([ "$DOTS" = yes ] && echo 1 || echo 0)" "dots=$DOTS"
 RADII=$(field '" ".join(str(x) for x in d["windows"][0].get("content_radii", []))')
-EXPECTED_RADII="0 0 $ADW_DEFAULT_RADIUS $ADW_DEFAULT_RADIUS"
+EXPECTED_RADII="$ADW_DEFAULT_RADIUS $ADW_DEFAULT_RADIUS $ADW_DEFAULT_RADIUS $ADW_DEFAULT_RADIUS"
 check 'the compact content radii stay logical under the fractional scale' \
     "$([ "$RADII" = "$EXPECTED_RADII" ] && echo 1 || echo 0)" \
     "radii=${RADII:-none} expected=$EXPECTED_RADII"

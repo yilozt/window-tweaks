@@ -495,6 +495,25 @@ function debugStateOf(actor) {
     return actor?._debug ?? null;
 }
 
+/** Every ssd-frame actor embedded in a window actor of the group. */
+function frameActors(group = global.window_group) {
+    const frames = [];
+    for (const actor of group?.get_children?.() ?? []) {
+        for (const child of actor?.get_children?.() ?? []) {
+            if (hasStyleClass(child, 'ssd-frame'))
+                frames.push(child);
+        }
+    }
+    return frames;
+}
+
+function stagePositionOf(actor) {
+    const pos = actor?.get_transformed_position?.();
+    if (Array.isArray(pos))
+        return pos;
+    return [pos?.x ?? 0, pos?.y ?? 0];
+}
+
 function popupItems(menu) {
     if (!menu)
         return [];
@@ -974,9 +993,7 @@ export class TestHook {
             this._frameIdentityProbe = null;
         }
         const initial = [];
-        for (const top of global.window_group.get_children()) {
-            if (!hasStyleClass(top, 'ssd-frame'))
-                continue;
+        for (const top of frameActors()) {
             knownFrameActors.add(top);
             initial.push(frameProbeInfo(top));
         }
@@ -1019,9 +1036,7 @@ export class TestHook {
             // already gone
         }
         const final = [];
-        for (const top of global.window_group.get_children()) {
-            if (!hasStyleClass(top, 'ssd-frame'))
-                continue;
+        for (const top of frameActors()) {
             knownFrameActors.add(top);
             final.push(frameProbeInfo(top));
         }
@@ -1037,7 +1052,7 @@ export class TestHook {
         if (!probe)
             return;
         probe.samples++;
-        for (const top of global.window_group.get_children()) {
+        for (const top of frameActors()) {
             const frame = debugStateOf(top)?.frame;
             if (!frame || frame.destroyed || !top.visible ||
                 !frame.clientActor)
@@ -1062,8 +1077,10 @@ export class TestHook {
             const buffer = frame.win.get_buffer_rect();
             offsetX += visible.x - buffer.x;
             offsetY += visible.y - buffer.y;
-            const dx = Math.abs(top.x - (frame.clientActor.x + offsetX));
-            const dy = Math.abs(top.y - (frame.clientActor.y + offsetY));
+            const [fx, fy] = stagePositionOf(top);
+            const [cx, cy] = stagePositionOf(frame.clientActor);
+            const dx = Math.abs(fx - (cx + offsetX));
+            const dy = Math.abs(fy - (cy + offsetY));
             const worst = Math.max(dx, dy);
             if (worst > 0.5) {
                 probe.mismatched++;
@@ -1079,9 +1096,7 @@ export class TestHook {
      */
     _frames() {
         const frames = [];
-        for (const top of global.window_group.get_children()) {
-            if (!hasStyleClass(top, 'ssd-frame'))
-                continue;
+        for (const top of frameActors()) {
             const actorDebug = debugStateOf(top);
             const impl = actorDebug?.frame ?? null;
             const state = impl?.debugState({partition: true}) ?? null;
@@ -1134,29 +1149,6 @@ export class TestHook {
                 snap_preview_visible:
                     Boolean(state?.snapPreviewVisible),
                 style: top.get_style() ?? '',
-                titlebar_corner_effect: (() => {
-                    const effect = state?.view?._cornerClipEffect ?? null;
-                    if (!effect)
-                        return null;
-                    const uniform = name => {
-                        const value = effect._uniforms?.get?.(name);
-                        return value ? [...value] : [];
-                    };
-                    const direct = effect._layout?.direct ?? null;
-                    return {
-                        corner_style: effect._cornerStyle ?? 'round',
-                        buffers: effect._buffers?.length ?? 0,
-                        radii: uniform('radii'),
-                        actor: uniform('actorSize'),
-                        window: uniform('windowSize'),
-                        strips: (effect._layout?.strips ?? []).map(s => [
-                            s.id, s.x1, s.y1, s.x2, s.y2,
-                        ]),
-                        direct: direct
-                            ? [direct.x1, direct.y1, direct.x2, direct.y2]
-                            : null,
-                    };
-                })(),
                 frame_effects: (state?.view?.actor?.get_effects?.() ?? [])
                     .map(effect => {
                         const uniform = name => {
@@ -1171,8 +1163,8 @@ export class TestHook {
                             window: uniform('windowSize'),
                         };
                     }),
-                x: Math.round(top.x),
-                y: Math.round(top.y),
+                x: Math.round(stagePositionOf(top)[0]),
+                y: Math.round(stagePositionOf(top)[1]),
                 width: Math.round(top.width),
                 height: Math.round(top.height),
                 shadow_layers: (() => {
@@ -1272,30 +1264,34 @@ export class TestHook {
                 above: null,
             };
             // Which window actor sits directly below and above the frame, so a
-            // test can check the stacking the extension promises.
-            const siblings = top.get_parent()?.get_children() ?? [];
-            const index = siblings.indexOf(top);
+            // test can check the stacking the extension promises. An embedded
+            // frame paints directly above its own client content.
             const windowTitle = sibling => {
                 const win = sibling?.meta_window;
                 if (!win || typeof win.get_title !== 'function')
                     return null;
                 return win.get_title() ?? '';
             };
-            if (index > 0)
-                frame.below = windowTitle(siblings[index - 1]);
-            if (index >= 0 && index + 1 < siblings.length)
-                frame.above = windowTitle(siblings[index + 1]);
+            const parentActor = top.get_parent?.() ?? null;
+            if (parentActor?.meta_window) {
+                frame.below = windowTitle(parentActor);
+                const siblings = parentActor.get_parent()?.get_children() ?? [];
+                const index = siblings.indexOf(parentActor);
+                if (index >= 0 && index + 1 < siblings.length)
+                    frame.above = windowTitle(siblings[index + 1]);
+            } else {
+                const siblings = parentActor?.get_children?.() ?? [];
+                const index = siblings.indexOf(top);
+                if (index > 0)
+                    frame.below = windowTitle(siblings[index - 1]);
+                if (index >= 0 && index + 1 < siblings.length)
+                    frame.above = windowTitle(siblings[index + 1]);
+            }
             // The x property of a layout child stays 0: St allocates the
             // children instead of setting a fixed position. Read the
             // transformed stage position a mirroring check can compare. A test
             // has to warm the stage up first, or the actors carry no
             // allocation yet.
-            const stagePositionOf = actor => {
-                const pos = actor.get_transformed_position();
-                if (Array.isArray(pos))
-                    return pos;
-                return [pos?.x ?? 0, pos?.y ?? 0];
-            };
             const visit = actor => {
                 const [stageX, stageY] = stagePositionOf(actor);
                 if (actor instanceof St.Label &&
@@ -1645,15 +1641,15 @@ export class TestHook {
 
     /**
      * The overview preview clones: each framed window's preview should use
-     * the composite clone-source group (client content + frame + chrome)
-     * instead of the bare window actor, with the decoration clones aligned
-     * and stacked around the content clone inside the group.
+     * the composite clone-source group (client subtree with its embedded
+     * frame + chrome) instead of the bare window actor, with the chrome clone
+     * aligned and stacked around the content clone inside the group.
      */
     _overview() {
         const frames = new Map();
-        for (const top of global.window_group.get_children()) {
+        for (const top of frameActors()) {
             const frame = debugStateOf(top)?.frame;
-            if (hasStyleClass(top, 'ssd-frame') && frame?.clientActor)
+            if (frame?.clientActor)
                 frames.set(frame.clientActor, frame);
         }
         const decorations = [];
@@ -1695,11 +1691,11 @@ export class TestHook {
                                 index >= 0 && index < contentIndex) &&
                             aboveIndexes.every(index => index > contentIndex) &&
                             ordered(belowIndexes) && ordered(aboveIndexes);
-                        const frameLayers = layers.filter(layer =>
-                            layer.kind === 'frame');
                         const chromeLayers = layers.filter(layer =>
                             layer.kind === 'chrome');
-                        const frameClone = frameLayers[0]?.clone ?? null;
+                        const frameEmbedded = Boolean(
+                            client?.get_children?.().some(child =>
+                                hasStyleClass(child, 'ssd-frame')));
                         const chromeClone = chromeLayers[0]?.clone ?? null;
                         decorations.push({
                             window: win?.get_id() ?? 0,
@@ -1714,11 +1710,10 @@ export class TestHook {
                                 Math.round(client?.height ?? 0),
                             ],
                             content_clone: content?.source === client,
+                            frame_embedded: frameEmbedded,
                             layer_count: layers.length,
-                            frame_clone: Boolean(frameClone),
-                            frame_visible: frameLayers.length > 0 &&
-                                frameLayers.every(layer =>
-                                    Boolean(layer.clone?.visible)),
+                            frame_clone: Boolean(content && frameEmbedded),
+                            frame_visible: Boolean(content && frameEmbedded),
                             chrome_clone: Boolean(chromeClone),
                             chrome_visible: chromeLayers.length > 0 &&
                                 chromeLayers.every(layer =>
@@ -1799,9 +1794,9 @@ export class TestHook {
         }
         probe.groups_seen = Math.max(probe.groups_seen, animations.length);
         const frames = new Map();
-        for (const top of global.window_group.get_children()) {
+        for (const top of frameActors()) {
             const frame = debugStateOf(top)?.frame;
-            if (hasStyleClass(top, 'ssd-frame') && frame?.clientActor)
+            if (frame?.clientActor)
                 frames.set(frame.clientActor, frame);
         }
         if (frames.size === 0)
@@ -1847,10 +1842,10 @@ export class TestHook {
             const layers = cloneDebug?.layers ?? [];
             const expectedKinds = new Set(expectedLayers.map(layer =>
                 layer.kind));
-            const frameLayers = layers.filter(layer =>
-                layer.kind === 'frame');
             const chromeLayers = layers.filter(layer =>
                 layer.kind === 'chrome');
+            const frameEmbedded = Boolean(source?.get_children?.().some(
+                child => hasStyleClass(child, 'ssd-frame')));
             const active = layers.length > 0 && layers.every(layer =>
                 layer.clone && !layer.clone.is_destroyed?.() &&
                 layer.actor && !layer.actor.is_destroyed?.()) &&
@@ -1886,10 +1881,9 @@ export class TestHook {
                 },
                 deco_clone: Boolean(decoClone),
                 layer_kinds: layers.map(layer => layer.kind),
-                frame_clone: frameLayers.length > 0,
-                frame_visible: frameLayers.length > 0 &&
-                    frameLayers.every(layer =>
-                        Boolean(layer.clone?.visible)),
+                frame_embedded: frameEmbedded,
+                frame_clone: frameEmbedded,
+                frame_visible: frameEmbedded,
                 chrome_clone: chromeLayers.length > 0,
                 chrome_visible: chromeLayers.length > 0 &&
                     chromeLayers.every(layer =>
@@ -1927,9 +1921,9 @@ export class TestHook {
                     this._checkWorkspaceAnimation();
             });
         const tops = new Map();
-        for (const top of global.window_group.get_children()) {
+        for (const top of frameActors()) {
             const win = debugStateOf(top)?.window;
-            if (hasStyleClass(top, 'ssd-frame') && win)
+            if (win)
                 tops.set(win, top);
         }
         for (const actor of global.get_window_actors()) {
@@ -1949,7 +1943,7 @@ export class TestHook {
                     const topDebug = debugStateOf(top);
                     const entry = {
                         window: win.get_id(),
-                        frame_visible: Boolean(top.visible),
+                        frame_visible: Boolean(top.visible && top.mapped),
                         chrome_visible: Boolean(
                             topDebug?.chrome?.actor?.visible),
                         resize_visible: Boolean(

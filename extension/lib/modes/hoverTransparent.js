@@ -8,7 +8,8 @@
 
 import {debugLog} from '../infra/log.js';
 import {ChromeMode} from '../core/mode.js';
-import {frameBoxGeometry} from '../core/modeGeometry.js';
+import {actorStagePosition, frameBoxGeometry}
+    from '../core/modeGeometry.js';
 
 const FADE_MS = 120;
 
@@ -149,11 +150,13 @@ export class HoverTransparentMode extends ChromeMode {
             const g = this._overlayBarGeometry;
             const rects = g ? [g] : [];
             const frameActor = ctx.view?.actor;
+            const [frameX, frameY] = frameActor
+                ? actorStagePosition(frameActor) : [0, 0];
             const overBar = Boolean(frameActor) && rects.some(rect =>
-                x >= frameActor.x + rect.x &&
-                x < frameActor.x + rect.x + rect.width &&
-                y >= frameActor.y + rect.y &&
-                y < frameActor.y + rect.y + rect.height);
+                x >= frameX + rect.x &&
+                x < frameX + rect.x + rect.width &&
+                y >= frameY + rect.y &&
+                y < frameY + rect.y + rect.height);
             const band = Math.max(3, Math.round(8 * ctx.scale));
             if (!inside || (!overBar && !(y >= r.y && y < r.y + band)))
                 this._close(ctx);

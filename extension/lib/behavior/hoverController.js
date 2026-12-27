@@ -2,7 +2,7 @@
 //
 // One shared 50 ms timer watches the pointer while any active frame needs
 // hover input. A frame only joins the loop while its chrome mode needs
-// hover polling and its actor is visible. The timer reads the pointer once
+// hover polling and the window is shown. The timer reads the pointer once
 // and skips stationary windows unless a layout/state change marked them
 // dirty, so an idle desktop does not repeat expensive per-window work every
 // tick. The active mode gets the first chance to consume the pointer through
@@ -11,9 +11,11 @@
 // closes at the window's top edge. The mode files keep the open/close state
 // transitions themselves.
 
-import {debugLog} from '../infra/log.js';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+
+import {actorStagePosition} from '../core/modeGeometry.js';
+import {debugLog} from '../infra/log.js';
 
 const HOVER_POLL_MS = 50;
 const FADE_MS = 120;
@@ -76,6 +78,7 @@ export class HoverController {
      * @param {() => object} options.getRect cached frame rect getter
      * @param {() => boolean} options.isDestroyed whether the frame is gone
      * @param {() => boolean} options.isClosing whether the window is closing
+     * @param {() => boolean} options.isVisible whether the window is shown
      * @param {() => boolean} options.isDragging whether a titlebar drag is on
      * @param {() => boolean} options.isHoverPollMode whether polling is needed
      * @param {() => boolean} options.isTitlebarOverlayActive overlay geometry
@@ -96,6 +99,8 @@ export class HoverController {
             (() => this._win.get_frame_rect());
         this._isDestroyed = options.isDestroyed ?? (() => false);
         this._isClosing = options.isClosing ?? (() => false);
+        this._isVisible = options.isVisible ??
+            (() => Boolean(this._getView()?.actor?.visible));
         this._isDragging = options.isDragging ?? (() => false);
         this._isHoverPollMode = options.isHoverPollMode ?? (() => false);
         this._isTitlebarOverlayActive =
@@ -168,8 +173,7 @@ export class HoverController {
             return;
         if (fullscreenHandle)
             this._onFullscreenPointer?.(x, y);
-        const view = this._getView();
-        if (!this._isHoverPollMode() || !view?.actor?.visible)
+        if (!this._isHoverPollMode() || !this._isVisible())
             return;
         if (!moved && !this._dirty)
             return;
@@ -266,11 +270,13 @@ export class HoverController {
             const g = this._overlayBarGeometry;
             const rects = g ? [g] : [];
             const frameActor = this._getView()?.actor;
+            const [frameX, frameY] = frameActor
+                ? actorStagePosition(frameActor) : [0, 0];
             const overBar = Boolean(frameActor) && rects.some(rect =>
-                x >= frameActor.x + rect.x &&
-                x < frameActor.x + rect.x + rect.width &&
-                y >= frameActor.y + rect.y &&
-                y < frameActor.y + rect.y + rect.height);
+                x >= frameX + rect.x &&
+                x < frameX + rect.x + rect.width &&
+                y >= frameY + rect.y &&
+                y < frameY + rect.y + rect.height);
             const band = Math.max(3, Math.round(8 * this._getScale()));
             if (!inside || (!overBar && !(y >= r.y && y < r.y + band)))
                 this._closeOverlayBar();

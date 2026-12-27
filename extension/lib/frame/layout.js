@@ -190,10 +190,6 @@ export class FrameLayout {
         return this.decision(true).overlayMode;
     }
 
-    frameAboveClient() {
-        return this.decision().frameAboveClient;
-    }
-
     // A window keeps its old monitor number for a moment when a monitor is
     // unplugged, until Mutter moves it onto one that is left. Asking Mutter
     // for the scale or the work area of that stale index trips its own

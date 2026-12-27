@@ -195,22 +195,15 @@ function check(value, expected, label) {
         'sliding full overlay flag');
 }
 
-// Sliding mode pointer trigger, clip effect, animation and cleanup.
+// Sliding mode pointer trigger, animation and cleanup.
 {
     let overlayClass = null;
     let relayouts = 0;
-    const effects = [];
     const easings = [];
     const actor = {
         clip_to_allocation: false,
         width: 806,
         height: 606,
-        add_effect(effect) {
-            effects.push(effect);
-        },
-        remove_effect(effect) {
-            effects.splice(effects.indexOf(effect), 1);
-        },
     };
     const view = {
         actor,
@@ -244,15 +237,6 @@ function check(value, expected, label) {
         squareState: false,
         radii: [12, 12, 12, 12],
         animationMode: {EASE_OUT_QUAD: 2, EASE_IN_QUAD: 1},
-        createRoundedEffect() {
-            return {
-                enabled: false,
-                sized: [],
-                updateWindow(...args) {
-                    this.sized.push(args);
-                },
-            };
-        },
         get animationsEnabled() {
             return animationsEnabled;
         },
@@ -270,7 +254,6 @@ function check(value, expected, label) {
     check(overlayClass, false, 'sliding build clears overlay class');
     mode.apply(ctx);
     check(view.titlebar.visible, false, 'sliding apply hides closed bar');
-    check(effects.length, 0, 'sliding closed has no clip effect');
 
     check(mode.onPointer(ctx, 500, 102), true, 'sliding consumes pointer');
     check(mode.transitionState().slidingOpen, true, 'sliding top edge opens');
@@ -279,12 +262,6 @@ function check(value, expected, label) {
     check(relayouts, 1, 'sliding open forces relayout');
     check(ctx.lastForce, true, 'sliding relayout clears log key');
     check(easings.length, 0, 'reduced motion opens without easing');
-    check(effects.length, 1, 'sliding open creates clip effect');
-    check(effects[0].enabled, true, 'sliding clip is enabled');
-    check(effects[0].sized[0][0], 806, 'sliding clip frame width');
-    check(effects[0].sized[0][1], 606, 'sliding clip frame height');
-    check(effects[0].sized[0][6][0], 12, 'sliding clip top-left radius');
-    check(effects[0].sized[0][6][2], 0, 'sliding clip bottom-left square');
 
     animationsEnabled = true;
     view.titlebar.visible = false;
@@ -300,11 +277,9 @@ function check(value, expected, label) {
     check(mode.transitionState().slideClosing, false,
         'sliding close animation completes');
     check(view.titlebar.translation_y, 0, 'sliding close resets translation');
-    check(effects[0].enabled, false, 'sliding close disables clip');
 
     mode.destroy(ctx);
     check(actor.clip_to_allocation, false, 'sliding destroy clears clip');
-    check(effects.length, 0, 'sliding destroy removes clip effect');
     check(mode.onPointer(ctx, 500, 102), true,
         'destroyed sliding still consumes pointer');
     check(mode.transitionState().slidingOpen, false,
@@ -371,7 +346,12 @@ function check(value, expected, label) {
         },
     });
     const view = {
-        actor: {clip_to_allocation: true, x: 99, y: 99},
+        actor: {
+            clip_to_allocation: true,
+            x: 99,
+            y: 99,
+            get_transformed_position: () => [99, 99],
+        },
         titlebar: sized(),
         startBox: {visible: true, get_children: () => []},
         endBox: {visible: true, get_children: () => []},
@@ -543,7 +523,12 @@ function check(value, expected, label) {
             this.height = h;
         },
     };
-    const actor = {clip_to_allocation: true, x: 100, y: 100};
+    const actor = {
+        clip_to_allocation: true,
+        x: 100,
+        y: 100,
+        get_transformed_position: () => [100, 100],
+    };
     const view = {
         actor,
         titlebar,

@@ -2,11 +2,12 @@
 //
 // FrameView builds every St actor the frame draws and exposes stable handles
 // so Frame and the stylist can lay out or style the tree without knowing how
-// it was assembled. Optional mode-specific pieces (partition bands, hover
-// capsule pills, compact drag dots and resize handles) are built on first
-// use, and a dormant CSD mode frame builds only its root actor and title
-// label until the mode actually turns on. It owns no timers and no window
-// geometry policy.
+// it was assembled. The root actor is a child of the client actor, so the
+// client's rounded mask clips the frame together with the content. Optional
+// mode-specific pieces (partition bands, hover capsule pills, compact drag
+// dots and resize handles) are built on first use, and a dormant CSD mode
+// frame builds only its root actor and title label until the mode actually
+// turns on. It owns no timers and no window geometry policy.
 
 import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
@@ -19,7 +20,6 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {setActorCursor} from '../behavior/cursor.js';
 import {boxLayout} from '../compat/layout.js';
 import {damageActor} from '../chrome/redraw.js';
-import {RoundedContentEffect} from '../chrome/sharpContentEffect.js';
 import {WindowChrome} from '../chrome/windowChrome.js';
 import {WindowControl} from './windowControl.js';
 
@@ -136,8 +136,6 @@ export class FrameView {
         this._titlebarBackdropStyle = '';
         this._titlebarBackdropHeight = 0;
         this._titlebarBackdropClip = null;
-        this._cornerClipActor = null;
-        this._cornerClipEffect = null;
         this.capsuleLayer = null;
         this.titlePill = null;
         this.controlsPill = null;
@@ -366,54 +364,6 @@ export class FrameView {
     }
 
     /**
-     * Mask a titlebar background actor with the window's top corner shape.
-     * Only used for squircle corners; the circular path stays pure CSS.
-     */
-    resetTitlebarCornerClip() {
-        this._cornerClipEffect?.reset();
-    }
-
-    setTitlebarCornerClip({actor = null, width = 1, height = 1,
-        windowWidth = width, windowHeight = height,
-        radii = [0, 0, 0, 0], texelScale = 1, cornerStyle = 'round'} = {}) {
-        if (this._cornerClipActor &&
-            (this._cornerClipActor !== actor || !actor)) {
-            try {
-                this._cornerClipActor.remove_effect(this._cornerClipEffect);
-            } catch (_e) {
-                // actor already destroyed
-            }
-            this._cornerClipActor = null;
-            this._cornerClipEffect = null;
-        }
-        if (!actor || !radii || (radii[0] <= 0 && radii[1] <= 0))
-            return;
-        if (!this._cornerClipEffect) {
-            const effect = new RoundedContentEffect(cornerStyle);
-            try {
-                actor.add_effect(effect);
-            } catch (_e) {
-                return;
-            }
-            this._cornerClipActor = actor;
-            this._cornerClipEffect = effect;
-        } else {
-            this._cornerClipEffect.setCornerStyle?.(cornerStyle);
-        }
-        const w = Math.max(1, Math.round(width));
-        const h = Math.max(1, Math.round(height));
-        this._cornerClipEffect.updateWindow(w, h, 0, 0,
-            Math.max(w, Math.round(windowWidth)),
-            Math.max(h, Math.round(windowHeight)), radii, texelScale);
-    }
-
-    _clearTitlebarCornerClip() {
-        this.setTitlebarCornerClip({actor: null});
-        this._cornerClipActor = null;
-        this._cornerClipEffect = null;
-    }
-
-    /**
      * Hover capsule pieces: the two floating pills, the app label and the
      * title/app stack. Built the first time a frame enters capsule mode.
      */
@@ -629,7 +579,6 @@ export class FrameView {
         if (this._destroyed)
             return;
         this._destroyed = true;
-        this._clearTitlebarCornerClip();
         this.destroyResizeLayer();
         this.chrome?.destroy();
         this.chrome = null;
@@ -670,7 +619,5 @@ export class FrameView {
         this._titlebarBackdropStyle = '';
         this._titlebarBackdropHeight = 0;
         this._titlebarBackdropClip = null;
-        this._cornerClipActor = null;
-        this._cornerClipEffect = null;
     }
 }

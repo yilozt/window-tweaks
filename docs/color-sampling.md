@@ -7,7 +7,9 @@ Sampling never changes the window geometry.
 ## What is sampled
 
 The sampler clips the actor paint to the first few window pixels, so only that
-top strip is rendered offscreen. A shader pass reduces the strip to a
+top strip is rendered offscreen. The client's embedded frame child is hidden
+during the readback so an overlay titlebar or sliding bar cannot leak into the
+sample. A shader pass reduces the strip to a
 per-column summary (median colour, opaque-row count, agreement and row bounds)
 and a second pass produces the 16 x 4 grid from the trimmed strip; only those
 small textures are read back. That is the edge the titlebar sits next to, so a

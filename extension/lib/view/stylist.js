@@ -733,8 +733,8 @@ export class Stylist {
         // keep the CSS palette there.
         const contrast = state.themeMode === 'hc' ? null : chromeContrast(fg);
         this.setTitlebarContrast(view, contrast);
-        // The implicit-corner mask effect clips the titlebar background in
-        // layout, so its CSS background cannot keep a circular radius
+        // The window mask on the client actor clips the embedded titlebar
+        // background, so its CSS background cannot keep a circular radius
         // underneath.
         const implicitClip = usesImplicitCornerShape(state.cornerStyle) &&
             !state.floatingBar && !state.flatTitlebar && !overlayTitlebar;

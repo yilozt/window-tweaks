@@ -7,7 +7,6 @@
 
 import {debugLog} from '../infra/log.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {usesImplicitCornerShape} from '../core/cornerStyle.js';
 import {snapshotEquals, stateKey} from '../core/stateKey.js';
 
 function sameOwnKeys(object, keys) {
@@ -120,7 +119,7 @@ export class FrameLayoutPass {
             decision.square, decision.sideTiled, decision.halfTiled,
             decision.halfAnchor ?? '', decision.titlebarHidden,
             decision.flushBottom, decision.barAbove, decision.flatTitlebar,
-            decision.overlayMode, decision.frameAboveClient,
+            decision.overlayMode,
             frame.overlay,
             frame.height,
             frame.baseHeight,
@@ -258,12 +257,14 @@ export class FrameLayoutPass {
         const frameY = modeGeometry.y;
         const frameWidth = modeGeometry.width;
         const frameHeight = modeGeometry.height;
-        // The fixed origin keeps get_x()/get_transformed_position() and the
-        // CSS-visible geometry sane while a relayout is pending; the
-        // BindConstraint replaces it during allocation with the position the
-        // client actor is actually painted at.
-        view.actor.set_position(frameX, frameY);
+        // The frame actor is a child of the client actor, so its position is
+        // relative to the client's buffer rectangle. Taking the offset from
+        // that rectangle, not from the actor's current allocation, keeps it
+        // stable while a move is still queued for the next frame.
+        const buffer = geometry.bufferRect();
+        view.actor.set_position(frameX - buffer.x, frameY - buffer.y);
         view.actor.set_size(frameWidth, frameHeight);
+        frame.clientActor?.invalidate_paint_volume?.();
         // The compact chrome always outlines the whole decorated client,
         // even when the frame actor itself is only the floating title strip
         // of an open sliding bar (overlay branch above).
@@ -272,15 +273,9 @@ export class FrameLayoutPass {
                 width: width + 2 * border,
                 height: height + 2 * border}
             : {x: frameX, y: frameY, width: frameWidth, height: frameHeight};
-        // The client actor paints at its buffer rectangle; the decorated
-        // origin is that rectangle plus the mode offset. Taking the offset
-        // from the buffer rectangle, not from the actor's current allocation,
-        // keeps it stable while a move is still queued for the next frame.
-        const buffer = geometry.bufferRect();
         frame.titlebarWidth = width;
         frame.setChromeLayoutFrame({x: frameX, y: frameY, buffer,
             chrome: chromeRect});
-        frame.followActor(view.actor, frameX - buffer.x, frameY - buffer.y);
         if (view.chrome) {
             const texelScale = frame.clientActor.get_resource_scale() || 1;
             frame.surface.layoutChrome(chromeRect, {texelScale});
@@ -303,47 +298,12 @@ export class FrameLayoutPass {
                 view.titlebar.set_size(width, titlebarHeight);
             }
         }
-        const backdropInfo = view.layoutTitlebarBackdrop?.(
-            width, titlebarHeight);
+        view.layoutTitlebarBackdrop?.(width, titlebarHeight);
         frame.mode.layoutTitlebar?.(frame.modeContext,
             {width, height, titlebarHidden});
         frame.mode.apply(frame.modeContext);
         appearance.layoutPartition();
 
-        // Non-circular titlebar backgrounds are masked by the content shader;
-        // the circular path keeps the plain CSS radius.
-        const topRadii = frame.effectRadii();
-        const clipTitlebar = usesImplicitCornerShape(frame.cornerStyle) &&
-            !decision.capsuleMode && !decision.floatingBar &&
-            !decision.flatTitlebar && !decision.sliding &&
-            !decision.titlebarOverlayActive &&
-            (topRadii[0] > 0 || topRadii[1] > 0);
-        let clipActor = null;
-        let clipWidth = width;
-        let clipHeight = titlebarHeight;
-        if (clipTitlebar) {
-            if (view.partitionBg?.visible) {
-                clipActor = view.partitionBg;
-            } else if (view.titlebarBackdrop?.visible && backdropInfo) {
-                clipActor = view.titlebarBackdrop;
-                clipWidth = backdropInfo.width;
-                clipHeight = backdropInfo.height;
-            } else if (view.titlebar?.visible) {
-                clipActor = view.titlebar;
-            }
-        }
-        view.setTitlebarCornerClip?.({
-            actor: clipActor,
-            width: clipWidth,
-            height: clipHeight,
-            // The mask uses the full-window rect so a corner radius taller
-            // than the titlebar is not clamped to half the strip height.
-            windowWidth: width,
-            windowHeight: height + frame.height,
-            radii: [topRadii[0], topRadii[1], 0, 0],
-            texelScale: frame.clientActor.get_resource_scale() || 1,
-            cornerStyle: frame.cornerStyle,
-        });
         if (!view.resizeLayer)
             view.ensureResizeLayer?.();
         frame.resizeController.layout();
@@ -353,23 +313,15 @@ export class FrameLayoutPass {
             // theme radius is logical, so it is not multiplied by the monitor
             // scale. The shader antialiases at the actor's resource scale.
             const texelScale = frame.clientActor.get_resource_scale() || 1;
-            // Reserved modes put a titlebar strip above the client. The outer
-            // rounded window starts at that strip, so a corner radius larger
-            // than the strip extends into the client and clips it there too.
+            // Reserved modes put the titlebar strip above the client. One
+            // rounded window mask on the client actor clips its own content
+            // and the frame child together; the mask rect starts at the
+            // titlebar strip and includes all four corners.
             const reservedBar = !decision.compactMode &&
                 !decision.titlebarOverlayActive && !overlay ?
                 frame.height : 0;
-            const windowRadii = frame.effectRadii()
+            const radii = frame.effectRadii()
                 .map(value => Math.max(0, value));
-            // Without a reserved strip the window starts at the client; with
-            // one, only a radius taller than the strip reaches the client.
-            const topClip = reservedBar > 0
-                ? Math.max(windowRadii[0], windowRadii[1]) > reservedBar
-                : windowRadii[0] > 0 || windowRadii[1] > 0;
-            const radii = topClip
-                ? windowRadii
-                : [0, 0, windowRadii[2], windowRadii[3]];
-            const clipBar = reservedBar > 0 && topClip ? reservedBar : 0;
             // A zero effective radius leaves nothing for the shader to mask,
             // so disable the effect to avoid its full-window buffer. Keep it
             // attached outside the square state so the rounded-content effect
@@ -378,7 +330,7 @@ export class FrameLayoutPass {
                 radii.some(radius => radius > 0);
             const effectAttached = !frame.square;
             // The window actor can be larger than its frame when the client
-            // still paints a CSD shadow; mask the visible frame, not the
+            // still paints a CSD shadow; mask the visible window, not the
             // shadow margins. The buffer rectangle is where the actor
             // paints, so the offset does not depend on a queued allocation.
             const attachChanged = frame.surface.updateContent({
@@ -387,9 +339,9 @@ export class FrameLayoutPass {
                 actorWidth: Math.max(1, buffer.width),
                 actorHeight: Math.max(1, buffer.height),
                 offsetX: Math.round(r.x - buffer.x),
-                offsetY: Math.round(r.y - clipBar - buffer.y),
+                offsetY: Math.round(r.y - reservedBar - buffer.y),
                 width,
-                height: height + clipBar,
+                height: height + reservedBar,
                 radii,
                 texelScale,
                 cornerStyle: frame.cornerStyle,

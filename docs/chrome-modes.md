@@ -55,9 +55,10 @@ leaves, it retracts. With Shell animations disabled it appears and retracts at
 once.
 
 The frame clips the bar to the window allocation, so a partially revealed bar
-does not paint outside the window, and masks the sliding strip to the titlebar
-corner radii. The revealed bar drags, maximizes and closes like a reserved
-one. Overview, minimize and fullscreen close it.
+does not paint outside the window, while the client actor's rounded window
+mask rounds the visible titlebar and content together. The revealed bar drags,
+maximizes and closes like a reserved one. Overview, minimize and fullscreen
+close it.
 
 ### `capsule`
 
@@ -98,8 +99,8 @@ untagged) windows.
 `sliding`, `capsule` and the fullscreen-to-window overlay use the compact
 shape: the frame follows the client rect, has a 1 px outline and the theme
 shadow, and rounds all four content corners because no fixed titlebar sits
-above them. The frame actor sits above the client in these modes where needed
-so hover pills or the sliding bar stay clickable.
+above them. The frame actor is a child of the client actor and paints above
+the content, so hover pills or the sliding bar stay clickable.
 
 ## Per-app rules
 

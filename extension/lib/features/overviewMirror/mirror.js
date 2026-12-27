@@ -1,12 +1,12 @@
 // Give overview window previews the same frame and shadow as the desktop.
 //
 // The Shell's overview (WindowPreview and workspace thumbnails) draws each
-// window through a Clutter.Clone of its Meta.WindowActor. The frame and chrome
-// are separate actors, so the preview clone only shows the content. Replace
-// that clone's source with the Frame's composite clone-source group (client
-// clone + frame clone + chrome clone in client-local coordinates); the
-// overview keeps managing the same clone and its allocation, so preview
-// layout and scaling stay unchanged.
+// window through a Clutter.Clone of its Meta.WindowActor. The frame is a child
+// of the client actor and comes with that clone, but the analytic chrome actor
+// is a window_group sibling. Replace the clone's source with the Frame's
+// composite clone-source group (client clone + chrome clone in client-local
+// coordinates); the overview keeps managing the same clone and its allocation,
+// so preview layout and scaling stay unchanged.
 //
 // The mirror is event-driven: overview showing/shown/hidden cover the initial
 // pass and teardown, while child-added listeners on the overview tree track

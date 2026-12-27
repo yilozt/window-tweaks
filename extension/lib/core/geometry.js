@@ -198,9 +198,6 @@ export function computeFrameDecision(state = {}) {
         // which the frame does while decorating.
     }
 
-    const frameAboveClient = !compactMode || overlay ||
-        titlebarOverlayActive || Boolean(policy.capsule);
-
     return {
         chromeMode,
         borderMode,
@@ -221,7 +218,6 @@ export function computeFrameDecision(state = {}) {
         barAbove,
         flatTitlebar,
         overlayMode,
-        frameAboveClient,
     };
 }
 
@@ -283,8 +279,4 @@ export function isFlatTitlebar(state) {
 
 export function computeOverlayMode(state) {
     return computeFrameDecision(state).overlayMode;
-}
-
-export function isFrameAboveClient(state) {
-    return computeFrameDecision(state).frameAboveClient;
 }

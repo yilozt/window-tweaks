@@ -14,7 +14,6 @@ import {
     isFlatTitlebar,
     isFloatingBar,
     isFlushBottom,
-    isFrameAboveClient,
     isHalfTiledRect,
     isHoverPollMode,
     isQuarterTiledRect,
@@ -98,7 +97,6 @@ function makeState(overrides = {}) {
     check(d.barAbove, true, 'default barAbove');
     check(d.flatTitlebar, false, 'default flatTitlebar');
     check(d.overlayMode, false, 'default overlayMode');
-    check(d.frameAboveClient, true, 'default frameAboveClient');
 }
 
 // The mode policy drives decisions; chromeMode is only a label.
@@ -133,7 +131,6 @@ function makeState(overrides = {}) {
     check(closed.hoverPollMode, true, 'sliding hoverPollMode');
     check(closed.barAbove, false, 'sliding barAbove');
     check(closed.overlayMode, false, 'sliding closed overlayMode');
-    check(closed.frameAboveClient, false, 'sliding closed frameAboveClient');
 
     for (const flags of [{slidingOpen: true}, {slideClosing: true}]) {
         const name = Object.keys(flags)[0];
@@ -142,18 +139,8 @@ function makeState(overrides = {}) {
             ...flags,
         }));
         check(open.overlayMode, true, `sliding ${name} overlayMode`);
-        check(open.frameAboveClient, false,
-            `sliding ${name} frameAboveClient before overlay cache`);
         check(open.titlebarHidden, false, `sliding ${name} titlebarHidden`);
         check(open.flatTitlebar, false, `sliding ${name} flatTitlebar`);
-
-        const laidOut = computeFrameDecision(makeState({
-            chromeMode: 'sliding',
-            overlay: true,
-            ...flags,
-        }));
-        check(laidOut.frameAboveClient, true,
-            `sliding ${name} frameAboveClient after overlay cache`);
     }
 }
 
@@ -175,7 +162,6 @@ function makeState(overrides = {}) {
         check(d.barAbove, false, 'capsule barAbove');
         check(d.flatTitlebar, false, 'capsule flatTitlebar');
         check(d.overlayMode, false, 'capsule overlayMode');
-        check(d.frameAboveClient, true, 'capsule frameAboveClient');
     }
 }
 
@@ -529,16 +515,10 @@ function makeState(overrides = {}) {
     check(isFloatingBar(s), false, 'wrapper floating');
     check(isCompactMode(s), false, 'wrapper compact');
     check(isHoverPollMode(s), false, 'wrapper hover poll');
-    check(isFrameAboveClient(s), true, 'wrapper frameAboveClient');
 
     const sliding = makeState({chromeMode: 'sliding'});
     check(isSlidingMode(sliding), true, 'wrapper sliding true');
     check(isCompactMode(sliding), true, 'wrapper compact true');
-    check(isFrameAboveClient(sliding), false, 'wrapper frameAboveClient closed');
-    check(isFrameAboveClient(makeState({
-        chromeMode: 'sliding',
-        overlay: true,
-    })), true, 'wrapper frameAboveClient overlay');
 }
 
 console.log(`geometry: ${checks} checks passed`);

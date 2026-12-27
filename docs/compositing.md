@@ -5,21 +5,23 @@ replaces the client in alt-tab, overview or focus handling.
 
 ## Stacking
 
-The frame actor is inserted in `global.window_group` directly below the
-client's `Meta.WindowActor`. A single non-reactive chrome actor sits directly
-above the frame or client to paint shadow and outline. In overlay modes the
-frame sits above the client instead so hover bars and pills remain clickable.
+The frame actor is a child of the client's `Meta.WindowActor`, so its
+titlebar, border and rounded mask paint with the client in one subtree and
+move with its allocation and transform. A single non-reactive chrome actor
+remains a `global.window_group` sibling directly above the client actor to
+paint shadow and outline; the client actor stays a direct child of
+`global.window_group` so Mutter's stacking keeps working.
 
-The positions are held with a `Clutter.BindConstraint` to the client actor.
-A constraint resolves in the same allocation pass as the actor it follows, so
-the chrome moves with the content instead of trailing the `Meta.Window`
-rectangle by a frame during drags or resizes.
+The chrome position is held with a `Clutter.BindConstraint` to the client
+actor. A constraint resolves in the same allocation pass as the actor it
+follows, so the chrome moves with the content instead of trailing the
+`Meta.Window` rectangle by a frame during drags or resizes.
 
 Restacking events, window creation and destruction, workspace changes and
-overview transitions re-insert the frame and chrome in the right order. The
-frame tracks client visibility directly, hides with minimized, off-workspace,
-overview and fullscreen windows, and restacks all frames on active workspace
-changes and polls.
+overview transitions keep the chrome directly above its client actor in the
+right order. The frame tracks client visibility directly, hides with
+minimized, off-workspace, overview and fullscreen windows, and restacks all
+chrome actors on active workspace changes and polls.
 
 X11/XWayland windows present through Xwayland as normal `Meta.WindowActor`s,
 so the same frame actor, `BindConstraint`, stacking order, overview and
@@ -29,10 +31,13 @@ separate compositing path.
 
 ## Workspace animation
 
-The Shell workspace slide clones each `Meta.WindowActor`, so a normal clone
-would leave the decoration behind. `lib/features/workspaceAnimation/mirror.js` watches the Shell's animation groups and, for each cloned decorated window, creates a
-temporary decoration-only clone source containing the frame, titlebar, border
-and shadow or the CSD chrome actor.
+The Shell workspace slide clones each `Meta.WindowActor`. Because the frame is
+a child of the client actor, the window clone already carries the titlebar,
+border and rounded window mask; only the separate chrome actor (shadow and
+outline) would be left behind. `lib/features/workspaceAnimation/mirror.js`
+watches the Shell's animation groups and, for each cloned decorated window,
+creates a temporary decoration-only clone source containing the chrome actor
+for SSD and CSD windows.
 
 One clone of that group is placed beside the window clone with the same
 offset. The group follows the source actor position, visibility and restack
@@ -51,11 +56,11 @@ poll. New preview clones are tracked incrementally as they appear. Leaving the
 overview restores every preview source and destroys all composite groups.
 
 The composite group sits at zero opacity in the UI group and holds a clone of
-the client content plus clones of the decoration layers, fixed to the content
-size and local coordinates. The preview therefore keeps its allocation while
-the titlebar, border and shadow extend outside it and scale with the preview.
-The composite source is destroyed when the previews are destroyed on leaving
-the overview.
+the client subtree (content plus its embedded frame) and clones of the
+decoration layers, fixed to the content size and local coordinates. The
+preview therefore keeps its allocation while the titlebar, border and shadow
+extend outside it and scale with the preview. The composite source is
+destroyed when the previews are destroyed on leaving the overview.
 
 ## Fullscreen to Window
 

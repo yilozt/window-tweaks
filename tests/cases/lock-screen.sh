@@ -76,8 +76,8 @@ call "$HOOK.SetLocked" true
 sleep 0.6
 call "$HOOK.SetLocked" false
 sleep 0.8
-LOCK_CLIP=$(field "next(('%s %d' % (e['corner_style'], e['buffers'])) for f in d.get('frames', []) if f.get('title') == 'probe-default' for e in [f.get('titlebar_corner_effect')] if e)")
-check 'the squircle titlebar mask repaints after unlock' \
+LOCK_CLIP=$(field 'next(("%s %d" % (e.get("corner_style"), e.get("buffers", 0))) for w in d.get("windows", []) if w.get("title") == "probe-default" for e in [w.get("effect_state")] if e)')
+check 'the squircle window mask repaints after unlock' \
     "$(printf '%s' "$LOCK_CLIP" |
         grep -qE '^squircle [1-9][0-9]*$' && echo 1 || echo 0)" \
     "clip=${LOCK_CLIP:-none}"

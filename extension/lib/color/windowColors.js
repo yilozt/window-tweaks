@@ -5,7 +5,8 @@
 // top-edge sampler clips that paint to the strip it needs, then lets the strip
 // shader reduce it to a column summary and a 16x4 grid; the full-strip pixbuf
 // path remains the fallback. No other window can leak into the sample: only
-// the client actor is painted.
+// the client actor is painted, with its embedded frame child hidden for the
+// readback.
 //
 // Two readers share that paint path:
 //   * sampleWindowColor() averages the whole content for the one-shot API;
@@ -24,9 +25,16 @@ import {
     sampleTopStripGpu,
 } from './topStripGpu.js';
 
-async function paintActor(actor, suspend = [], clip = null) {
+async function paintActor(actor, suspend = [], clip = null, hide = []) {
     if (!actor || actor.is_destroyed?.())
         return null;
+    const hidden = [];
+    for (const child of hide ?? []) {
+        if (!child || child.is_destroyed?.() || !child.visible)
+            continue;
+        child.visible = false;
+        hidden.push(child);
+    }
     // Offscreen effects can paint blank or shifted content into
     // paint_to_content(); read the client's own picture instead. A bypass keeps
     // the effect's cached buffers, unlike toggling its enabled state.
@@ -54,6 +62,8 @@ async function paintActor(actor, suspend = [], clip = null) {
             else
                 state.effect.enabled = state.enabled;
         }
+        for (const child of hidden)
+            child.visible = true;
     }
     return content?.get_texture?.() ?? null;
 }
@@ -62,8 +72,8 @@ async function paintActor(actor, suspend = [], clip = null) {
  * The average colour of one window actor's content, or null when the actor
  * cannot be painted (closing, minimized, no texture yet).
  */
-export async function sampleWindowColor(actor, suspend = []) {
-    const texture = await paintActor(actor, suspend);
+export async function sampleWindowColor(actor, suspend = [], hide = []) {
+    const texture = await paintActor(actor, suspend, null, hide);
     if (!texture)
         return null;
     try {
@@ -80,10 +90,12 @@ export async function sampleWindowColor(actor, suspend = []) {
  * @param {Clutter.Actor} actor the window actor
  * @param {number} stripHeight the sampled strip in texture pixels (the caller
  *   converts window pixels with the actor's resource scale)
+ * @param {Array<object>} [hide] child actors hidden during the readback
  * @returns {Promise<{color: {r,g,b,a}, average: {r,g,b,a}, alpha: number,
  *   uniform: boolean, coverage: number}|null>}
  */
-export async function sampleWindowTop(actor, stripHeight, suspend = []) {
+export async function sampleWindowTop(actor, stripHeight, suspend = [],
+    hide = []) {
     if (!actor || actor.is_destroyed?.())
         return null;
     const scale = actor.get_resource_scale() || 1;
@@ -98,7 +110,7 @@ export async function sampleWindowTop(actor, stripHeight, suspend = []) {
         width: actorWidth,
         height: clipHeight,
     });
-    const texture = await paintActor(actor, suspend, clip);
+    const texture = await paintActor(actor, suspend, clip, hide);
     if (!texture)
         return null;
     const width = texture.get_width();

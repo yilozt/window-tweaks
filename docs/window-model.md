@@ -44,10 +44,11 @@ client origin     = frame.x + border, frame.y + titlebar + border
 ```
 
 For a normal floating window the client is moved down once by the titlebar
-height and the frame actor fills the strip plus the content rectangle. The
-client actor paints above the frame, so the content stays untouched. The
-titlebar extends one stage pixel into the content to avoid a fractional-scale
-seam.
+height; the frame actor is a child of the client actor and extends above the
+client buffer by the titlebar strip. The frame child paints above the client
+content, and the single rounded mask on the client actor clips both the
+content and the titlebar together. The titlebar extends one stage pixel into
+the content to avoid a fractional-scale seam.
 
 Mutter has no public API to enlarge a window's frame margins, so the titlebar
 always lies outside `Meta.Window.get_frame_rect()`. Tiling, constraints and

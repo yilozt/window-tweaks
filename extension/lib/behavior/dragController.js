@@ -17,6 +17,7 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
+import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -83,6 +84,7 @@ export class DragController {
         this._lastPress = null;
         this._drag = null;
         this._dragActor = null;
+        this._captureActor = null;
         this._grab = null;
         this._motionId = 0;
         this._releaseId = 0;
@@ -201,14 +203,22 @@ export class DragController {
     _startDrag(event, dots = false) {
         const [x, y] = event.get_coords();
         const view = this._getView();
-        const dragActor = view?.dragBox;
+        const dragActor = this._ensureCaptureActor();
         let grab = null;
+        if (dragActor) {
+            const {width, height} = global.stage;
+            dragActor.set_position(0, 0);
+            dragActor.set_size(Math.max(1, width), Math.max(1, height));
+            dragActor.visible = true;
+        }
         try {
             grab = dragActor ? global.stage.grab(dragActor) : null;
         } catch (_e) {
             grab = null;
         }
         if (!grab) {
+            if (dragActor)
+                dragActor.visible = false;
             debugLog(`[window-tweaks] drag grab failed ` +
                 `${this._win.get_id()}`);
             return;
@@ -252,6 +262,29 @@ export class DragController {
             (_actor, motion) => this._onMotion(motion));
         this._releaseId = dragActor.connect('button-release-event',
             () => this.endDrag());
+    }
+
+    /**
+     * The input grab lives in the UI group rather than the titlebar so it
+     * spans every stage view; a titlebar child inside the client actor only
+     * receives pointer events while the pointer stays in that monitor view.
+     */
+    _ensureCaptureActor() {
+        if (this._captureActor && !this._captureActor.is_destroyed?.())
+            return this._captureActor;
+        if (!Main.uiGroup || this._isDestroyed())
+            return null;
+        try {
+            this._captureActor = new St.Widget({
+                reactive: true,
+                visible: false,
+                opacity: 0,
+            });
+            Main.uiGroup.add_child(this._captureActor);
+        } catch (_e) {
+            this._captureActor = null;
+        }
+        return this._captureActor;
     }
 
     /**
@@ -408,6 +441,8 @@ export class DragController {
         this._grab = null;
         this._drag = null;
         this._dragActor = null;
+        if (this._captureActor)
+            this._captureActor.visible = false;
         if (snap)
             this._applySnap(snap);
         else if (clickDots)
@@ -542,6 +577,10 @@ export class DragController {
         if (this._preview) {
             this._preview.destroy();
             this._preview = null;
+        }
+        if (this._captureActor) {
+            this._captureActor.destroy();
+            this._captureActor = null;
         }
         if (this._ownsKeyboard)
             this._keyboard?.destroy();

@@ -7,10 +7,11 @@
 // of the pills) and fade out once it leaves both. They never change the client
 // geometry, so the compact outline stays around the client like sliding mode.
 
-import {debugLog} from '../infra/log.js';
 import {ChromeMode} from '../core/mode.js';
-import {borderWidthOf, frameBoxGeometry} from '../core/modeGeometry.js';
+import {actorStagePosition, borderWidthOf, frameBoxGeometry}
+    from '../core/modeGeometry.js';
 import {snapshotEquals} from '../core/stateKey.js';
+import {debugLog} from '../infra/log.js';
 
 export const CAPSULE_GAP = 6;
 export const CAPSULE_SIDE_MARGIN = 10;
@@ -467,8 +468,10 @@ export class CapsuleMode extends ChromeMode {
         const g = this._capsuleGeometry;
         const rects = this._capsuleHitRects?.length
             ? this._capsuleHitRects : (g ? [g] : []);
-        const relX = frameActor ? x - frameActor.x : 0;
-        const relY = frameActor ? y - frameActor.y : 0;
+        const [frameX, frameY] = frameActor
+            ? actorStagePosition(frameActor) : [0, 0];
+        const relX = x - frameX;
+        const relY = y - frameY;
         if (this._capsuleOpen) {
             const overCapsule = Boolean(frameActor) && rects.some(rect =>
                 relX >= rect.x &&

@@ -102,8 +102,7 @@ export class FrameBindings {
         const frame = this._frame;
         if (frame.destroyed)
             return;
-        const active = frame.autoColors &&
-            Boolean(frame.view?.actor?.visible);
+        const active = frame.autoColors && frame.windowVisible;
         if (active && !this._damagedId) {
             try {
                 this._damagedId = frame.clientActor.connect('damaged', () => {

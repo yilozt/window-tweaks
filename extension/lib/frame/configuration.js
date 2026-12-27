@@ -260,7 +260,6 @@ export class FrameConfiguration {
         if (frame.surface.hasEffect)
             frame.layoutPass.reset();
         frame.surface.reset();
-        frame.view?.resetTitlebarCornerClip?.();
         if (!frame.dormant)
             frame.requestLayout();
     }

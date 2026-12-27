@@ -91,8 +91,9 @@ stays a normal `Meta.Window`/XWayland surface, so input, focus, overview and
 workspace clones, drag, resize, maximize, tile and fullscreen reuse the
 existing paths.
 
-Chrome lives in `global.window_group` as Shell actors and is painted during
-the Shell's normal window composition.
+The frame actor is a child of the client `Meta.WindowActor`; the analytic
+chrome actor and resize handles live in `global.window_group` as Shell actors
+and are painted during the Shell's normal window composition.
 
 ## Decoration proxy
 

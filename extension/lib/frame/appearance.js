@@ -135,11 +135,16 @@ export class FrameAppearance {
     setContentColors(palette, changed) {
         if (changed)
             this._colorVersion++;
+        const previous = this._contentColors;
         this._contentColors = palette;
         if (!changed || this._isDestroyed())
             return;
         this.applyTitlebar();
-        this.applyFrame();
+        // The window chrome/border choice only depends on the sampled
+        // palette's light/dark decision (sampledBorder()). A video or other
+        // pattern that keeps the same brightness reuses the chrome state.
+        if (!previous || Boolean(previous.dark) !== Boolean(palette?.dark))
+            this.applyFrame();
     }
 
     clearContentColors() {

@@ -491,6 +491,67 @@ function hasStyleClass(actor, name) {
     return styleClasses(actor).includes(name);
 }
 
+function cssColorFromTuple(tuple) {
+    const r = Math.round(Math.min(Math.max(Number(tuple?.[0]) || 0, 0), 1) * 255);
+    const g = Math.round(Math.min(Math.max(Number(tuple?.[1]) || 0, 0), 1) * 255);
+    const b = Math.round(Math.min(Math.max(Number(tuple?.[2]) || 0, 0), 1) * 255);
+    const a = Math.min(Math.max(Number(tuple?.[3]) || 0, 0), 1);
+    if (a >= 0.999)
+        return `rgb(${r}, ${g}, ${b})`;
+    return `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(3))})`;
+}
+
+function hexColorFromTuple(tuple) {
+    const part = value => Math.round(
+        Math.min(Math.max(Number(value) || 0, 0), 1) * 255)
+        .toString(16).padStart(2, '0');
+    return `#${part(tuple?.[0])}${part(tuple?.[1])}${part(tuple?.[2])}`;
+}
+
+// Serialize the GPU surface state as the style string the old CSS surface
+// used, so integration checks can keep reading the resolved look while the
+// actual actor carries only layout CSS.
+function surfaceStyle(actor) {
+    const actual = actor?.get_style?.() ?? '';
+    const state = actor?._surfaceState;
+    if (!state)
+        return actual;
+    const kept = actual.split(';')
+        .map(part => part.trim())
+        .filter(part => part && !/^(background-color|border-radius|box-shadow|border|border-bottom)\s*:/i.test(part));
+    const parts = [];
+    const radii = state.radii ?? [0, 0, 0, 0];
+    const cls = actor.style_class ?? actor.get_style_class_name?.() ?? '';
+    const partitionLeft = cls.includes('ssd-frame-partition-left');
+    const partitionRight = cls.includes('ssd-frame-partition-right');
+    const fill = state.fill ?? [0, 0, 0, 0];
+    if (fill[3] > 0.0005) {
+        if (partitionLeft || partitionRight || cls.includes('ssd-frame-partition-border'))
+            parts.push(`background-color: ${cssColorFromTuple(fill)};`);
+        else if (fill[3] >= 0.999)
+            parts.push(`background-color: ${hexColorFromTuple(fill)};`);
+        else
+            parts.push(`background-color: ${cssColorFromTuple(fill)};`);
+    } else {
+        parts.push('background-color: transparent;');
+    }
+    const r = v => Math.round(Number(v) || 0);
+    if (partitionLeft)
+        parts.push(`border-radius: ${r(radii[0])}px 0 0 0;`);
+    else if (partitionRight)
+        parts.push(`border-radius: 0 ${r(radii[1])}px 0 0;`);
+    else if (r(radii[0]) === 0 && r(radii[1]) === 0 &&
+        r(radii[2]) === 0 && r(radii[3]) === 0)
+        parts.push('border-radius: 0;');
+    else
+        parts.push(`border-radius: ${r(radii[0])}px ${r(radii[1])}px 0 0;`);
+    const separator = state.separator ?? [0, 0, 0, 0];
+    if (separator[3] > 0.0005 && (state.separatorHeight ?? 0) > 0.001)
+        parts.push(`box-shadow: inset 0 -1px 0 -1px ${cssColorFromTuple(separator)};`);
+    parts.push(...kept.map(part => `${part};`));
+    return parts.join(' ');
+}
+
 function debugStateOf(actor) {
     return actor?._debug ?? null;
 }
@@ -1205,7 +1266,7 @@ export class TestHook {
                             y: Math.round(child.y),
                             width: Math.round(child.width),
                             height: Math.round(child.height),
-                            style: child.get_style() ?? '',
+                            style: surfaceStyle(child),
                         } : null),
                     };
                 })(),
@@ -1329,7 +1390,17 @@ export class TestHook {
                         state?.height ?? actor.height);
                     frame.titlebar_actor_height = Math.round(actor.height);
                     frame.titlebar_x = Math.round(stageX);
-                    frame.titlebar_style = actor.get_style() ?? '';
+                    frame.titlebar_style = surfaceStyle(actor);
+                    frame.titlebar_css = actor.get_style() ?? '';
+                    frame.titlebar_surface = actor._surfaceState ? {
+                        corner_style: actor._surfaceEffect?._cornerStyle ??
+                            'round',
+                        radii: [...(actor._surfaceState.radii ?? [])],
+                        fill: [...(actor._surfaceState.fill ?? [])],
+                        separator: [...(actor._surfaceState.separator ?? [])],
+                        separator_height: actor._surfaceState.separatorHeight ?? 0,
+                        has_effect: Boolean(actor._surfaceEffect),
+                    } : null;
                     frame.titlebar_children = actor.get_children().map(child =>
                         child.get_style_class_name?.() ?? '');
                 }
@@ -1340,7 +1411,7 @@ export class TestHook {
                         hasStyleClass(child, 'ssd-frame-titlebar'));
                     frame.titlebar_backdrop = {
                         visible: Boolean(actor.visible),
-                        style: actor.get_style() ?? '',
+                        style: surfaceStyle(actor),
                         below_titlebar: Boolean(titlebar) &&
                             siblings.indexOf(actor) <
                                 siblings.indexOf(titlebar),

@@ -10,7 +10,7 @@ const {C: CONT_C, C2: CONT_C2, D: CONT_D, E: CONT_E} = CONTINUOUS_CORNERS;
 
 export const MAX_SHADOW_LAYERS = 8;
 
-const SHAPE_HELPERS = {
+export const SHAPE_HELPERS = {
     round: `
 float cornerDistance(vec2 p, vec2 halfSize, float r) {
     vec2 q = abs(p) - halfSize + r;
@@ -76,7 +76,7 @@ const CORNER_ARCS = {
         float x = qr * (1.0 - u);`,
 };
 
-function shadowHelpers(style) {
+export function shadowHelpers(style) {
     return `
 // GTK's box shadow, from gsk/gpu/shaders/gskgpuboxshadow.glsl (LGPL-2.1-or-later).
 

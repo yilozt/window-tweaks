@@ -23,7 +23,7 @@ Shell extension
   ├─ FrameTracker                 window registry, tag tracking, settings/rules,
   │                               feature dispatch and stacking
   ├─ Frame + modes/               per-window orchestration and chrome geometry
-  ├─ FrameView + Stylist          St actors, titlebar/controls and styles
+  ├─ FrameView + Stylist          St actors, GPU titlebar surfaces and styles
   ├─ DecorationSurface + chrome   analytic shadow/outline, rounded content, masks
   ├─ behavior/                    hover, drag, resize and colour sampling
   └─ features/                    style, session, fullscreen, mirrors, launch
@@ -185,8 +185,9 @@ disable. The rest of the extension is split into explicit layers:
   and user `gtk.css` reading/merging.
 - `lib/color/` owns the sampling analysis pipeline (CPU and GPU strip
   analysis and window colour readback).
-- `lib/chrome/` holds the analytic shadow/outline chrome, the rounded content
-  effects, the paint-volume mask and clone sources. `decorationSurface.js`
+- `lib/chrome/` holds the analytic shadow/outline chrome, the `SurfaceEffect`
+  GPU titlebar/pill/partition shapes, the rounded content effects, the
+  paint-volume mask and clone sources. `decorationSurface.js`
   owns the shared per-window rendering stack used by both `Frame` and the CSD
   rounder: `RoundedContentEffect` attachment and geometry, the `RoundedMaskMap`
   paint-volume clip, `WindowChrome` state/layout/visibility and restacking,

@@ -672,6 +672,15 @@ check 'the sampled titlebar draws no separator' \
         grep -F '[window-tweaks] titlebar ' | grep -q 'shade=none' &&
         echo 1 || echo 0)"
 
+SAMPLE_CSS=$(field 'next((f.get("titlebar_css", "") for f in d.get("frames", []) if f["title"] == "probe-default"), "")')
+SAMPLE_SURFACE=$(field 'next((f.get("titlebar_surface") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
+check 'the sampled titlebar paints its background through the GPU surface, not St CSS' \
+    "$([ "$SAMPLE_SURFACE" != None ] && [ "$SAMPLE_SURFACE" != null ] &&
+        printf '%s' "$SAMPLE_CSS" | grep -qF 'background-color: transparent' &&
+        ! printf '%s' "$SAMPLE_CSS" | grep -qF 'background-color: #' &&
+        echo 1 || echo 0)" \
+    "css=$SAMPLE_CSS surface=$SAMPLE_SURFACE"
+
 # The shadow layers used to be children of the frame: St paints a shadow's
 # interior too, so they tinted the whole content. They live below the client
 # now; a content pixel must be the client's own colour.

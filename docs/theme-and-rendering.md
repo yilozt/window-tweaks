@@ -59,6 +59,18 @@ background. The bar's top corners use the same window radius as the content
 clip, and its horizontal padding adds the theme's window padding so icon and
 controls keep the intended inset from the edge.
 
+The bar's visible surface is painted by one `SurfaceEffect` shader on the
+titlebar actor: the rounded top background, the headerbar separator, the
+sampled sidebar partition bands and divider, the hover-capsule pills (fill,
+border and shadow) and the clamped full-radius backdrop are Cogl uniforms
+rather than inline St CSS. The actor keeps only layout CSS (padding, spacing
+and foreground inheritance); changing a sampled colour updates the shader
+state and never reparses a style. High contrast uses the same shader with its
+own palette and 1 px border. The non-circular corner mask still wraps the
+surface when the selected corner shape needs it, and labels/icons/window
+controls remain normal GPU-composited St actors whose styles change only with
+theme, focus or hover, not with each colour sample.
+
 `button-layout` from `org.gnome.desktop.wm.preferences` splits the bar into
 start and end sides. Each side keeps its token order; `icon` and `appmenu`
 place the application icon. A dialog or transient child carries only the close
@@ -118,6 +130,12 @@ temporary keys. The effect reuses one preallocated `Clutter.ActorBox` per ring
 strip across paints and skips uniform uploads when the numeric values did not
 change; the frame actor reuses its style string and cached shadow parse as
 well.
+
+`SurfaceEffect` uses the same shared shape helpers and the same analytic
+`box-shadow` approximation for pills and backdrop shadows. It emits one
+pipeline node for the surface and chains to the actor's children, so no
+offscreen buffer is allocated for ordinary titlebar repaints; a non-circular
+corner mask remains the only extra offscreen path.
 
 ## Rounded content
 

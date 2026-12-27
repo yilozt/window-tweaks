@@ -64,6 +64,35 @@ function isTransparent(value) {
     return match ? Number(match[1]) === 0 : false;
 }
 
+/** CSS colour literal to a normalized shader rgba tuple. */
+function colorTuple(value, fallbackAlpha = 1) {
+    const colour = parseCssColor(value);
+    if (!colour)
+        return [0, 0, 0, 0];
+    return [colour.r / 255, colour.g / 255, colour.b / 255,
+        colour.a ?? fallbackAlpha];
+}
+
+/** The fixed fallback palette the stylesheet classes used before the GPU
+ * surface, when a theme does not resolve a headerbar colour. */
+function fallbackBackground(state) {
+    if (state.themeMode === 'hc')
+        return colorTuple('#000000');
+    if (state.themeMode === 'dark')
+        return colorTuple('#2e2e32');
+    return colorTuple('#ffffff');
+}
+
+/** Sample/theme RGB object to a normalized shader rgba tuple. */
+function rgbTuple(colour, alpha = 1) {
+    if (!colour)
+        return [0, 0, 0, 0];
+    return [Math.min(Math.max(Number(colour.r) || 0, 0), 255) / 255,
+        Math.min(Math.max(Number(colour.g) || 0, 0), 255) / 255,
+        Math.min(Math.max(Number(colour.b) || 0, 0), 255) / 255,
+        alpha];
+}
+
 function controlSpacing(themeStyle) {
     const spacing = themeStyle?.controlsSpacing;
     return Number.isFinite(spacing) ? Math.max(0, Math.round(spacing)) : 3;
@@ -582,33 +611,37 @@ export class Stylist {
         const right = segments[segments.length - 1];
         const line = segments.length > 2 ? segments[1] : null;
         // Match applyTitlebar(): the implicit-corner mask owns the top
-        // corners, so the bands must not pre-clip them with circular CSS
-        // radii.
+        // corners, so the bands must not pre-clip them with a circular radius.
         const implicitClip = usesImplicitCornerShape(state.cornerStyle) &&
             !state.capsuleMode && !state.floatingBar &&
             !state.flatTitlebar && !state.titlebarOverlayActive;
         const radii = state.flatTitlebar || implicitClip ? [0, 0]
             : [state.radii[0], state.radii[1]];
-        const rgb = colour =>
-            `rgb(${colour.r}, ${colour.g}, ${colour.b})`;
-        const leftStyle = `background-color: ${rgb(left.color)}; ` +
-            `border-radius: ${radii[0]}px 0 0 0;`;
-        const rightStyle = `background-color: ${rgb(right.color)}; ` +
-            `border-radius: 0 ${radii[1]}px 0 0;`;
-        const lineStyle = line
-            ? `background-color: ${rgb(line.color)};` : '';
-        if (view.partitionLeft._partitionStyle !== leftStyle) {
-            view.partitionLeft._partitionStyle = leftStyle;
-            view.partitionLeft.set_style(leftStyle);
-        }
-        if (view.partitionRight._partitionStyle !== rightStyle) {
-            view.partitionRight._partitionStyle = rightStyle;
-            view.partitionRight.set_style(rightStyle);
-        }
-        if (view.partitionLine._partitionStyle !== lineStyle) {
-            view.partitionLine._partitionStyle = lineStyle;
-            view.partitionLine.set_style(lineStyle);
-        }
+        const empty = [0, 0, 0, 0];
+        view.setSurface?.(view.partitionLeft, {
+            cornerStyle: state.cornerStyle,
+            radii: implicitClip ? [0, 0, 0, 0] : [radii[0], 0, 0, 0],
+            fill: rgbTuple(left.color),
+            border: empty, borderWidth: 0,
+            separator: empty, separatorHeight: 0,
+            shadow: empty, shadowShape: empty,
+        });
+        view.setSurface?.(view.partitionRight, {
+            cornerStyle: state.cornerStyle,
+            radii: implicitClip ? [0, 0, 0, 0] : [0, radii[1], 0, 0],
+            fill: rgbTuple(right.color),
+            border: empty, borderWidth: 0,
+            separator: empty, separatorHeight: 0,
+            shadow: empty, shadowShape: empty,
+        });
+        view.setSurface?.(view.partitionLine, {
+            cornerStyle: state.cornerStyle,
+            radii: [0, 0, 0, 0],
+            fill: line ? rgbTuple(line.color) : empty,
+            border: empty, borderWidth: 0,
+            separator: empty, separatorHeight: 0,
+            shadow: empty, shadowShape: empty,
+        });
         view.partitionLine.visible = Boolean(line);
         this.layoutPartition(view, themeStyle, sampledColors, state);
     }
@@ -734,32 +767,44 @@ export class Stylist {
         const contrast = state.themeMode === 'hc' ? null : chromeContrast(fg);
         this.setTitlebarContrast(view, contrast);
         // The window mask on the client actor clips the embedded titlebar
-        // background, so its CSS background cannot keep a circular radius
-        // underneath.
+        // background, so its shader surface must stay rectangular underneath.
         const implicitClip = usesImplicitCornerShape(state.cornerStyle) &&
             !state.floatingBar && !state.flatTitlebar && !overlayTitlebar;
+        const empty = [0, 0, 0, 0];
+        const clearStyle = ' background-color: transparent;' +
+            ' border-radius: 0; box-shadow: none; border: 0;';
+        const separator = shade
+            ? colorTuple(shade)
+            : (state.themeMode === 'hc' ? [1, 1, 1, 1] : empty);
+        const separatorHeight = separator[3] > 0.001 ? 1 : 0;
         if (capsule) {
             view.setTitlebarBackdrop?.({visible: false});
             // The outer bar is only a transparent flex row holding the two
-            // floating pills; each pill carries its own background, radius
-            // and CSS edge/shadow.
-            const text = `spacing: ${CAPSULE_GAP}px; padding: 0; ` +
-                `border-radius: 0; background-color: transparent;` +
-                (fg ? ` color: ${fg};` : '') + ' box-shadow: none;';
+            // floating pills; each pill carries its own surface.
+            const text = `spacing: ${CAPSULE_GAP}px; padding: 0;` +
+                (fg ? `color: ${fg};` : '') + clearStyle;
             if (this._titlebarStyle !== text) {
                 this._titlebarStyle = text;
                 view.titlebar.set_style(text);
             }
-            const pillRadius = `border-radius: ` +
-                `${Math.max(0, Math.round(state.radius))}px;`;
+            view.setSurface?.(view.titlebar, {
+                cornerStyle: state.cornerStyle,
+                radii: empty, fill: empty,
+                border: empty, borderWidth: 0,
+                separator: separator,
+                separatorHeight,
+                shadow: empty, shadowShape: empty,
+            });
             const pillPadding =
                 `padding: ${CAPSULE_PAD_Y}px ${CAPSULE_PAD_X}px;`;
-            const pill = pillPadding + pillRadius +
-                (bg ? ` background-color: ${bg};` : '') +
-                (fg ? ` color: ${fg};` : '');
-            const titlePill = `spacing: ${CAPSULE_CONTENT_GAP}px;` + pill;
+            const pillChrome = ' background-color: transparent;' +
+                ' border: 1px solid transparent;' +
+                ' border-radius: 0; box-shadow: none;';
+            const titlePill = `spacing: ${CAPSULE_CONTENT_GAP}px;` +
+                pillPadding + (fg ? ` color: ${fg};` : '') + pillChrome;
             const controlsPill =
-                `spacing: ${controlSpacing(themeStyle)}px;` + pill;
+                `spacing: ${controlSpacing(themeStyle)}px;` +
+                pillPadding + (fg ? ` color: ${fg};` : '') + pillChrome;
             if (this._titlePillStyle !== titlePill) {
                 this._titlePillStyle = titlePill;
                 view.titlePill.set_style(titlePill);
@@ -768,13 +813,36 @@ export class Stylist {
                 this._controlsPillStyle = controlsPill;
                 view.controlsPill.set_style(controlsPill);
             }
+            const pillRadius = Math.max(0, Math.round(state.radius));
+            let border = [0, 0, 0, 0.10];
+            let shadow = [0, 0, 0, 0.28];
+            let shadowShape = [0, 2, 1, 4];
+            if (state.themeMode === 'hc') {
+                border = [1, 1, 1, 1];
+                shadow = empty;
+                shadowShape = empty;
+            } else if (state.themeMode === 'dark') {
+                border = [1, 1, 1, 0.10];
+                shadow = [0, 0, 0, 0.50];
+                shadowShape = [0, 2, 1, 5];
+            }
+            const pillFill = parseCssColor(bg)
+                ? colorTuple(bg) : fallbackBackground(state);
+            const pillSurface = {
+                cornerStyle: 'round',
+                radii: [pillRadius, pillRadius, pillRadius, pillRadius],
+                fill: pillFill,
+                border, borderWidth: 1,
+                separator: empty, separatorHeight: 0,
+                shadow, shadowShape,
+            };
+            view.setSurface?.(view.titlePill, pillSurface);
+            view.setSurface?.(view.controlsPill, pillSurface);
         } else {
             // The bar is the top edge of the window, so its corners must
             // match the window radius the content shader clips below. A
-            // headerbar's own radius (a MacTahoe theme keeps it square, for
-            // instance) belongs to an inner headerbar, not to the frame.
-            // When the radius is taller than the strip, CSS clamps it to the
-            // strip height; a clipped backdrop actor keeps the full radius.
+            // headerbar's own radius belongs to an inner headerbar, not to
+            // the frame.
             const stripHeight = (state.height ?? 0) +
                 (state.titlebarOverlap ?? 0);
             const topR0 = state.radii[0];
@@ -789,36 +857,43 @@ export class Stylist {
             const moveBg = clamped && Boolean(bg) && !partition &&
                 !overlayTitlebar && !state.sliding &&
                 typeof view.setTitlebarBackdrop === 'function';
+            const topRadii = implicitClip ? [0, 0] : [topR0, topR1];
             if (moveBg) {
                 view.setTitlebarBackdrop({
                     visible: true,
-                    bg,
                     radii: [topR0, topR1],
                     height: stripHeight,
-                    flatCorners: implicitClip,
+                    surface: {
+                        cornerStyle: state.cornerStyle,
+                        radii: [topRadii[0], topRadii[1], 0, 0],
+                        fill: parseCssColor(bg) ? colorTuple(bg)
+                            : fallbackBackground(state),
+                        border: empty, borderWidth: 0,
+                        separator: empty, separatorHeight: 0,
+                        shadow: empty, shadowShape: empty,
+                    },
                 });
             } else {
                 view.setTitlebarBackdrop?.({visible: false});
             }
-            const radius = state.floatingBar
-                ? `border-radius: ${Math.round(state.height / 2)}px;`
-                : state.flatTitlebar || implicitClip
-                    ? 'border-radius: 0;'
-                    : `border-radius: ${state.radii[0]}px ` +
-                        `${state.radii[1]}px 0 0;`;
             const text = `spacing: ${controlSpacing(themeStyle)}px;` +
-                padding + radius +
-                (moveBg
-                    ? ' background-color: transparent;'
-                    : (bg ? ` background-color: ${bg};` : '')) +
-                (fg ? ` color: ${fg};` : '') +
-                // St's inset offset paints one extra pixel; a negative spread
-                // keeps the theme's headerbar border at its 1 px logical width.
-                (shade ? ` box-shadow: inset 0 -1px 0 -1px ${shade};` : '');
+                padding + (fg ? `color: ${fg};` : '') + clearStyle;
             if (this._titlebarStyle !== text) {
                 this._titlebarStyle = text;
                 view.titlebar.set_style(text);
             }
+            const fill = (moveBg || partition || overlayTitlebar)
+                ? empty
+                : (parseCssColor(bg) ? colorTuple(bg)
+                    : fallbackBackground(state));
+            view.setSurface?.(view.titlebar, {
+                cornerStyle: state.cornerStyle,
+                radii: implicitClip ? empty : [topR0, topR1, 0, 0],
+                fill,
+                border: empty, borderWidth: 0,
+                separator, separatorHeight,
+                shadow: empty, shadowShape: empty,
+            });
         }
         this.applyTitleStyle(view, themeStyle, sampledColors, state);
         this.applyControlStyles(view, themeStyle, sampledColors, state);

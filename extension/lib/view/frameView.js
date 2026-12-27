@@ -20,6 +20,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {setActorCursor} from '../behavior/cursor.js';
 import {boxLayout} from '../compat/layout.js';
 import {damageActor} from '../chrome/redraw.js';
+import {SurfaceEffect} from '../chrome/surfaceEffect.js';
 import {WindowChrome} from '../chrome/windowChrome.js';
 import {WindowControl} from './windowControl.js';
 
@@ -133,7 +134,6 @@ export class FrameView {
         this.partitionLine = null;
         this.partitionRight = null;
         this.titlebarBackdrop = null;
-        this._titlebarBackdropStyle = '';
         this._titlebarBackdropHeight = 0;
         this._titlebarBackdropClip = null;
         this.capsuleLayer = null;
@@ -251,6 +251,36 @@ export class FrameView {
         }
         this.controls = this.endBox;
         this._built = true;
+        this._attachSurface(this.titlebar);
+    }
+
+    /** Attach the shared GPU surface effect to an actor once. */
+    _attachSurface(actor, state = null) {
+        if (!actor || this._destroyed)
+            return null;
+        let effect = actor._surfaceEffect;
+        if (!effect) {
+            effect = new SurfaceEffect();
+            try {
+                actor.add_effect(effect);
+            } catch (_e) {
+                return null;
+            }
+            actor._surfaceEffect = effect;
+        }
+        if (state)
+            effect.setSurface(state);
+        return effect;
+    }
+
+    /** Update an actor's GPU-painted surface state (no St CSS write). */
+    setSurface(actor, state) {
+        if (!actor || !state)
+            return null;
+        actor._surfaceState = state;
+        const effect = this._attachSurface(actor);
+        effect?.setSurface(state);
+        return effect;
     }
 
     /**
@@ -278,6 +308,9 @@ export class FrameView {
             style_class: 'ssd-frame-partition-right',
             reactive: false,
         });
+        this._attachSurface(this.partitionLeft);
+        this._attachSurface(this.partitionLine);
+        this._attachSurface(this.partitionRight);
         bg.add_child(this.partitionLeft);
         bg.add_child(this.partitionLine);
         bg.add_child(this.partitionRight);
@@ -306,6 +339,9 @@ export class FrameView {
             reactive: false,
             visible: false,
         });
+        backdrop.set_style('background-color: transparent; ' +
+            'border-radius: 0; box-shadow: none;');
+        this._attachSurface(backdrop);
         if (this.titlebar)
             this.actor.insert_child_below(backdrop, this.titlebar);
         else
@@ -314,8 +350,8 @@ export class FrameView {
         return backdrop;
     }
 
-    setTitlebarBackdrop({visible = false, bg = '', radii = null,
-        height = 0, flatCorners = false} = {}) {
+    setTitlebarBackdrop({visible = false, radii = null,
+        height = 0, surface = null} = {}) {
         if (!visible) {
             if (this.titlebarBackdrop)
                 this.titlebarBackdrop.visible = false;
@@ -326,13 +362,8 @@ export class FrameView {
             return;
         const r0 = Math.max(0, Number(radii?.[0]) || 0);
         const r1 = Math.max(0, Number(radii?.[1]) || 0);
-        const radius = flatCorners ? '0' : `${r0}px ${r1}px 0 0`;
-        const style = `background-color: ${bg}; ` +
-            `border-radius: ${radius};`;
-        if (this._titlebarBackdropStyle !== style) {
-            this._titlebarBackdropStyle = style;
-            backdrop.set_style(style);
-        }
+        if (surface)
+            this.setSurface(backdrop, surface);
         const actorHeight = Math.max(1, Math.ceil(height),
             Math.ceil(r0), Math.ceil(r1));
         if (this._titlebarBackdropHeight !== actorHeight) {
@@ -401,6 +432,8 @@ export class FrameView {
             visible: false,
             y_align: Clutter.ActorAlign.FILL,
         }));
+        this._attachSurface(this.titlePill);
+        this._attachSurface(this.controlsPill);
         this.capsuleLayer.add_child(this.titlePill);
         this.capsuleLayer.add_child(this.controlsPill);
         this.titlebar.add_child(this.capsuleLayer);
@@ -616,7 +649,6 @@ export class FrameView {
         this.partitionLine = null;
         this.partitionRight = null;
         this.titlebarBackdrop = null;
-        this._titlebarBackdropStyle = '';
         this._titlebarBackdropHeight = 0;
         this._titlebarBackdropClip = null;
     }

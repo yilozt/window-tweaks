@@ -47,6 +47,7 @@ import {
     usesImplicitCornerShape,
 } from '../extension/lib/core/cornerStyle.js';
 import {DECORATION_SHADERS} from '../extension/lib/chrome/decorationShader.js';
+import {SURFACE_SHADERS} from '../extension/lib/chrome/surfaceShader.js';
 import {
     MAX_SHADOW_LAYERS,
     WINDOW_CHROME_SHADERS,
@@ -346,6 +347,22 @@ float helper(vec2 p) {
                 ['radii', 4],
                 ['fboMap', 4],
                 ['texelScale', 1],
+            ]);
+    }
+    for (const style of CORNER_STYLES) {
+        checkShaderSource(`surface shader[${style}]`,
+            SURFACE_SHADERS[style], [
+                ['actorSize', 2],
+                ['radii', 4],
+                ['fillColor', 4],
+                ['borderColor', 4],
+                ['borderWidth', 1],
+                ['separatorColor', 4],
+                ['separatorHeight', 1],
+                ['shadowColor', 4],
+                ['shadowShape', 4],
+                ['texelScale', 1],
+                ['paintOpacity', 1],
             ]);
     }
     checkShaderSource('top strip column shader', TOP_STRIP_COLUMN_SHADER, [

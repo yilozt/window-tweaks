@@ -68,7 +68,10 @@ the titlebar never paints three colour blocks.
 
 The sampled strip colour supplies the titlebar background and foreground.
 Text luminance chooses light or dark text. Geometry, spacing and control art
-remain theme-provided.
+remain theme-provided. The background, corners, separator, partition bands
+and hover pill surfaces are GPU shader uniforms on the titlebar's
+`SurfaceEffect`; an accepted palette change does not write inline St CSS for
+them.
 
 The border comes from the same GTK theme's matching scheme rather than being
 tinted from the sampled colour. A dark sampled titlebar uses the theme's dark
@@ -142,7 +145,7 @@ flowchart TD
     D3 -->|"differs, second sample"| ACC
     HOLD -->|"damage arrives first"| Q
     ACC --> KEY["palette key = titlebar bg, fg, brightness, partition"]
-    KEY -->|"changed"| AP["onPalette: Stylist repaints titlebar + border set"]
+    KEY -->|"changed"| AP["onPalette: update SurfaceEffect uniforms + border set"]
     KEY -->|"unchanged"| QN["no timer; wait for the next damage"]
     AP --> NX{"Pending damage during sample?"}
     NX -->|"yes"| Q

@@ -42,7 +42,9 @@ Keep result snapshots in CI artifacts or the review that requested the change.
   engine time, VRAM/GTT and RSS.
 - `video`: an additional SSD client continuously repaints a moving pattern
   (60 fps surface damage) with colour sampling enabled for the scenario;
-  main-thread and process CPU, GPU engine time, VRAM/GTT and RSS.
+  main-thread and process CPU, GPU engine time, VRAM/GTT and RSS. The
+  rewritten titlebar surface answers palette changes with shader uniforms instead
+  of per-sample St CSS writes.
 - `drag`: a synthetic real-pointer titlebar drag; frame intervals, >20 ms
   frames, CPU and GPU engine time.
 - `overview`: open and close transitions; frame intervals, VRAM while open and

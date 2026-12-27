@@ -66,9 +66,10 @@ border and shadow) and the clamped full-radius backdrop are Cogl uniforms
 rather than inline St CSS. The actor keeps only layout CSS (padding, spacing
 and foreground inheritance); changing a sampled colour updates the shader
 state and never reparses a style. In sampled mode the shader's fill also
-samples the client top-band `TopSampleEffect`'s persistent 1 x 1 GPU average
-texture (blended in place so an empty capture preserves the previous
-background instead of falling back to the CPU palette), so continuous content
+samples the client top-band `TopSampleEffect`'s persistent front 1 x 1 GPU
+average texture (double-buffered behind an idle publish, with a GPU blit
+keeping the previous colour when a capture is empty instead of falling back
+to the CPU palette), so continuous content
 updates the background without CPU readback; high contrast
 uses the same shader with its own palette and 1 px border. The client actor's
 single rounded window mask clips the embedded titlebar together with the
@@ -146,9 +147,14 @@ rounded-content window mask remains the only extra offscreen path.
 
 The frame actor is a child of the client actor, so one `Clutter.Effect` on the
 client actor clips the client content and the titlebar/frame together to the
-per-corner rounded window. A separate `TopSampleEffect` is attached last while
-automatic colour sampling is active: it paints the raw top band into a small
-persistent texture, reduces it to a 1 x 1 average on the GPU and queues the
+per-corner rounded window. The frame actor is kept stacked above the client's
+surface actors (including XWayland surfaces attached after decoration), so an
+overlay titlebar is not painted behind its own content. A separate
+`TopSampleEffect` is attached last while automatic colour sampling is
+active: it paints the raw top band into a small persistent texture, reduces it
+to the front 1 x 1 average of a double-buffered pair on the GPU (copying the
+previous front into the back target first so an empty capture keeps it), and
+queues the
 GPU-filled titlebar surfaces for repaint. It paints the client's surface
 children rather than the parent actor, so the embedded frame child cannot
 leak an overlay titlebar or sliding bar into the sampled band. It does not

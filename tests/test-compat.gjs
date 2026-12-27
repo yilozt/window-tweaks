@@ -370,6 +370,7 @@ float helper(vec2 p) {
     }
     checkShaderSource('top sample reduce shader', TOP_SAMPLE_REDUCE_SHADER, [
         ['captureSize', 2],
+        ['hasPrevious', 1],
     ]);
     checkShaderSource('top strip column shader', TOP_STRIP_COLUMN_SHADER, [
         ['sourceSize', 2],

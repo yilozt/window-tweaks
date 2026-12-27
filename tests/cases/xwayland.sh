@@ -458,6 +458,32 @@ check 'the X11 SSD client content paints inside its Shell Frame' \
         echo 1 || echo 0)" \
     "pixel=$((SSD_X + SSD_W / 2)),$((SSD_Y + SSD_H / 2))"
 
+# Hover-transparent titlebars overlay the client inside its bounds. A late
+# MetaSurfaceActor child must not be stacked above the embedded frame actor,
+# or XWayland games lose the titlebar controls even though the rounded frame
+# and outline are still painted.
+OLD_CHROME_MODE=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.window-tweaks chrome-mode | tr -d "'")
+OLD_AUTO_HIDE=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.window-tweaks hover-transparent-auto-hide)
+OLD_AUTO_COLORS=$("${GSETTINGS[@]}" get org.gnome.shell.extensions.window-tweaks auto-colors)
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode hover-transparent
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks hover-transparent-auto-hide false
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
+HOVER_READY=
+wait_field HOVER_READY 5 \
+    'next(("ok" for f in d.get("frames", []) if f.get("title") == "x11-ssd-probe" and f.get("titlebar_visible") and any(b.get("name") == "Close" for b in f.get("button_rects", []))), "")' \
+    ok || true
+call "$HOOK.CaptureStage" "$STATE/x11-hover-overlay.png"
+read -r HOVER_BX HOVER_BY <<<"$(field 'next("%d %d" % (b["x"] + b["width"] // 2, b["y"] + b["height"] // 2) for f in d.get("frames", []) if f.get("title") == "x11-ssd-probe" for b in f.get("button_rects", []) if b.get("name") == "Close")')"
+check 'the X11 hover-transparent titlebar paints above its client surface' \
+    "$([ "$HOVER_READY" = ok ] && \
+        shot_check avoid "$STATE/x11-hover-overlay.png" "$HOVER_BX" "$HOVER_BY" 36 52 71 24 &&
+        echo 1 || echo 0)" \
+    "ready=${HOVER_READY:-none} close=${HOVER_BX},${HOVER_BY}"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode "$OLD_CHROME_MODE"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks hover-transparent-auto-hide "$OLD_AUTO_HIDE"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors "$OLD_AUTO_COLORS"
+sleep 0.5
+
 echo "== an X11 CSD/frameless window is left alone =="
 CSD_LOG=$STATE/x11-csd.log
 spawn_group "$X11_PROBE" --title x11-csd-probe \

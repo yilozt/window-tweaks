@@ -68,6 +68,7 @@ export class Frame {
         this._dormantView = this._chromeOnly && !this._chromeActive;
         this._directionLogged = false;
         this._directionUpdateId = 0;
+        this._surfaceStackId = 0;
         this._onModeChanged = options.onModeChanged ?? null;
         this._chromeMode = this._chromeOnly
             ? 'hover-transparent'
@@ -826,6 +827,14 @@ export class Frame {
         this._sampler?.destroy();
         this._fullscreen?.destroy();
         this._removeDirectionLog();
+        if (this._surfaceStackId) {
+            try {
+                this.clientActor?.disconnect?.(this._surfaceStackId);
+            } catch (_e) {
+                // the client actor is already gone
+            }
+            this._surfaceStackId = 0;
+        }
         this._bindings?.disconnect();
         this._cancelSizeRestore();
         this._dragController?.destroy();
@@ -1155,6 +1164,11 @@ export class Frame {
 
         this._bindings.attach();
         this.clientActor.add_child(this._view.actor);
+        this._keepFrameAboveSurface();
+        // Mutter may attach the client's surface actor after the decoration
+        // frame (XWayland does this once the surface is mapped). A later
+        // child would paint over an overlay titlebar, hiding its controls.
+        this._surfaceStackId = this._connectSurfaceStack();
         if (this._view.chrome)
             global.window_group.add_child(this._view.chrome.actor);
         this.applyTheme();
@@ -1179,6 +1193,38 @@ export class Frame {
             `tag=${readNativeWindowTag(win) ?? TAG_SSD} ` +
             `dialog=${this._isDialog} ` +
             `chrome=${this._chromeMode} scale=${this._scale} bar=${this.height}`);
+    }
+
+    /** Keep the embedded decoration frame above the client surface actor. */
+    _keepFrameAboveSurface() {
+        const actor = this._view?.actor;
+        const parent = this.clientActor;
+        if (!actor || !parent)
+            return;
+        try {
+            const children = parent.get_children?.() ?? [];
+            if (children.length === 0 ||
+                children[children.length - 1] === actor)
+                return;
+            if (typeof parent.set_child_above_sibling === 'function')
+                parent.set_child_above_sibling(actor, null);
+        } catch (_e) {
+            // The window actor is already being disposed.
+        }
+    }
+
+    _connectSurfaceStack() {
+        const parent = this.clientActor;
+        if (typeof parent?.connect !== 'function')
+            return 0;
+        try {
+            return parent.connect('child-added', () => {
+                if (!this._destroyed)
+                    this._keepFrameAboveSurface();
+            });
+        } catch (_e) {
+            return 0;
+        }
     }
 
     /**
@@ -1390,6 +1436,7 @@ export class Frame {
         if (this._destroyed)
             return;
         this._layoutPass.run();
+        this._keepFrameAboveSurface();
     }
 
 }

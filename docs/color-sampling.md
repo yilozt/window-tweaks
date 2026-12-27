@@ -26,15 +26,19 @@ that texture directly in its fill shader. Continuous video, a photo or an
 animated game never reads the strip back to the CPU. Capture and titlebar
 repaint are throttled to the GPU capture cadence (currently 20 Hz, with a
 trailing capture so a one-off late damage frame is not lost); the GPU average
-texture itself is what the titlebar shader samples. The 1 x 1 average target
-is persistent and written with premultiplied-over blending: a non-empty
-reduction outputs alpha 1 and replaces it, while a capture with no opaque
-pixels outputs alpha 0 and leaves the previous GPU colour untouched. Resizing
-and temporarily pausing capture keep the published target and its last
-colour; only a context reset or before the first opaque GPU sample does the
-shader use its initial CPU fill colour. Thus unavailable or empty sampling
-reuses the last GPU background rather than flickering back to the CPU
-palette.
+texture itself is what the titlebar shader samples. Two persistent 1 x 1
+average targets form a front/back pair: the titlebar samples the published
+front target while a capture renders only into the back target, then swaps
+after the frame through an idle publish. A GPU framebuffer blit copies the
+front colour into the back target before reduction, which writes the
+premultiplied average with alpha 1 for a non-empty capture and alpha 0 for an
+empty one; Cogl's default premultiplied-over blend replaces the copied colour
+on alpha 1 and leaves it untouched on alpha 0. Empty captures therefore keep
+the last GPU colour without falling back to the CPU palette, and the titlebar
+never reads a texture being overwritten in the same frame. Resizing and
+temporarily pausing capture keep the published target and its last colour;
+only a context reset or before the first opaque GPU sample does the shader
+use its initial CPU fill colour.
 
 CPU readbacks remain the fallback and the slow classifier: on first show,
 resample, settled bursts, held-candidate confirmation and a periodic full
@@ -146,8 +150,9 @@ Sampling is event driven. No timer wakes the Shell while the window is idle.
   ignored. Detached or disabled effects fall back to every surface damage.
 - Top-band damage during a paint drives the GPU capture at a 50 ms cadence
   (20 Hz), with a trailing capture queued for skipped one-off damage. It
-  updates the 1 x 1 average texture and repaints the GPU-filled titlebar
-  surfaces; no strip summary or paint_to_content readback is involved.
+  updates the back 1 x 1 average target, publishes the front target after the
+  frame and repaints the GPU-filled titlebar surfaces; no strip summary or
+  paint_to_content readback is involved.
 - CPU sampling is coalesced for 50 ms on a short damage burst. While a pattern
   titlebar is GPU-filled, continuous damage only refreshes the CPU
   foreground/border palette every 500 ms (about 2 Hz) from the 1 x 1 GPU

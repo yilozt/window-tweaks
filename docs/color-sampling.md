@@ -18,11 +18,12 @@ the shader path is unavailable the sampler falls back to reading the same
 clipped band as a pixbuf.
 
 The titlebar background's hot path is GPU-only. A `TopSampleEffect` attached
-to the client actor paints its surface children (excluding the embedded
-frame child) into a small persistent offscreen texture whenever the top band
-is damaged, reduces it on the GPU to a 1 x 1 alpha-weighted average texture,
-and the titlebar `SurfaceEffect` samples
-that texture directly in its fill shader. Continuous video, a photo or an
+to the client actor paints the window's own shaped texture (excluding the
+embedded frame child and compositor background blur) through a hidden proxy
+actor into a small persistent offscreen texture when real client surface
+damage touches the top band, reduces it on the GPU to a 1 x 1 alpha-weighted
+average texture, and the titlebar `SurfaceEffect` samples that texture
+directly in its fill shader. Continuous video, a photo or an
 animated game never reads the strip back to the CPU. Capture and titlebar
 repaint are throttled to the GPU capture cadence (currently 20 Hz, with a
 trailing capture so a one-off late damage frame is not lost); the GPU average
@@ -148,11 +149,12 @@ Sampling is event driven. No timer wakes the Shell while the window is idle.
   its paint redraw clip says whether the damage intersects the sampled middle
   band; damage elsewhere in the window (a scrolling page, a bottom panel) is
   ignored. Detached or disabled effects fall back to every surface damage.
-- Top-band damage during a paint drives the GPU capture at a 50 ms cadence
-  (20 Hz), with a trailing capture queued for skipped one-off damage. It
-  updates the back 1 x 1 average target, publishes the front target after the
-  frame and repaints the GPU-filled titlebar surfaces; no strip summary or
-  paint_to_content readback is involved.
+- Top-band client surface damage drives the GPU capture at a 50 ms cadence
+  (20 Hz), with a trailing capture queued for skipped one-off damage. Internal
+  titlebar repaints do not count as damage, and CPU/offscreen paints never
+  capture. It updates the back 1 x 1 average target, publishes the front
+  target after the frame and repaints the GPU-filled titlebar surfaces; no
+  strip summary or paint_to_content readback is involved.
 - CPU sampling is coalesced for 50 ms on a short damage burst. While a pattern
   titlebar is GPU-filled, continuous damage only refreshes the CPU
   foreground/border palette every 500 ms (about 2 Hz) from the 1 x 1 GPU

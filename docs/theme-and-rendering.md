@@ -155,10 +155,13 @@ active: it paints the raw top band into a small persistent texture, reduces it
 to the front 1 x 1 average of a double-buffered pair on the GPU (copying the
 previous front into the back target first so an empty capture keeps it), and
 queues the
-GPU-filled titlebar surfaces for repaint. It paints the client's surface
-children rather than the parent actor, so the embedded frame child cannot
-leak an overlay titlebar or sliding bar into the sampled band. It does not
-run in clone paints and is detached when sampling or visibility turns off.
+GPU-filled titlebar surfaces for repaint. It paints the window's own shaped
+texture through an invisible proxy hosted by the frame actor, so neither the
+embedded frame child nor compositor background blur (which samples the stage
+behind the surface) leaks into the sampled band. Capture is gated on real
+client surface damage so titlebar repaints cannot trigger more captures; it
+does not run in clone or offscreen CPU paints and is detached when sampling
+or visibility turns off.
 Every paint partitions the
 actor and its frame child on the paint target's pixel grid into cached rim
 strips and one direct rectangle: the left and right strips cover the corner

@@ -943,6 +943,8 @@ wait_field WINDOWS 10 \
 call "$HOOK.WindowMove" probe-translucent 620 140
 call "$HOOK.SetOverview" false
 call "$HOOK.Focus" probe-translucent
+wait_field_ge TRANSLUCENT_REV 5 \
+    'next(f.get("gpu_sample", {}).get("revision", 0) for f in d.get("frames", []) if f.get("title") == "probe-translucent")' 1 || true
 sleep 0.8
 wait_log_since "$LOG" "$MARK" \
     'colours .* uniform=yes .*alpha=0\.50' 8 || true
@@ -972,6 +974,25 @@ check 'a translucent top tints the titlebar with its sampled colour' \
         printf '%s' "$TRANSLUCENT_STYLE" |
         grep -qF "background-color: $TRANSLUCENT_COLOR" && echo 1 || echo 0)" \
     "$TRANSLUCENT_STYLE"
+call "$HOOK.CaptureStage" "$STATE/translucent.png"
+TRANSLUCENT_BAR=$(field 'next("%d %d %d %d" % (f.get("titlebar_x", 0), f.get("titlebar_stage_y", 0), f.get("titlebar_width", 0), f.get("titlebar_height", 0)) for f in d.get("frames", []) if f["title"] == "probe-translucent")')
+read -r TRANSLUCENT_X TRANSLUCENT_Y TRANSLUCENT_W TRANSLUCENT_H <<<"$TRANSLUCENT_BAR"
+TRANSLUCENT_PX=$((TRANSLUCENT_X + TRANSLUCENT_W / 4))
+TRANSLUCENT_PY=$((TRANSLUCENT_Y + TRANSLUCENT_H / 2))
+check 'the blurred translucent titlebar paints the raw sampled colour' \
+    "$(shot_check pixel "$STATE/translucent.png" \
+        "$TRANSLUCENT_PX" "$TRANSLUCENT_PY" 36 52 71 8 &&
+        echo 1 || echo 0)" \
+    "pixel=$TRANSLUCENT_PX,$TRANSLUCENT_PY bar=$TRANSLUCENT_BAR"
+TRANSLUCENT_GPU_BEFORE=$(field 'next(f.get("gpu_sample", {}).get("revision", 0) for f in d.get("frames", []) if f["title"] == "probe-translucent")')
+sleep 0.8
+TRANSLUCENT_GPU_AFTER=$(field 'next(f.get("gpu_sample", {}).get("revision", 0) for f in d.get("frames", []) if f["title"] == "probe-translucent")')
+check 'an idle translucent titlebar does not recapture GPU samples' \
+    "$([ -n "$TRANSLUCENT_GPU_BEFORE" ] &&
+        [ "$TRANSLUCENT_GPU_BEFORE" -ge 1 ] &&
+        [ "$TRANSLUCENT_GPU_AFTER" = "$TRANSLUCENT_GPU_BEFORE" ] &&
+        echo 1 || echo 0)" \
+    "revision=$TRANSLUCENT_GPU_BEFORE->${TRANSLUCENT_GPU_AFTER:-unknown}"
 call "$HOOK.WindowClose" probe-translucent
 sleep 0.4
 stop_spawned "$TRANSLUCENT_PROXY_PID"

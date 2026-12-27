@@ -1,20 +1,22 @@
 // GPU-only sampling of a window's top content band.
 //
 // Attached as the innermost effect on the client actor while automatic colour
-// sampling is active. On a dirty paint whose damage touches the sampled band
-// (throttled to the GPU capture cadence, with a trailing repaint queued for a
-// skipped one-off damage frame), the effect paints the actor's surface
-// children (excluding the embedded decoration frame) into a small persistent
-// offscreen texture (window width x sampled band height), then reduces that
-// texture into one of two persistent 1 x 1 average targets on the GPU. The
-// titlebar always samples the published front target while a capture writes
-// the back target, so it never reads a texture being rendered in the same
-// frame. Before reduction the back target receives a GPU blit of the front
-// target; the premultiplied reduction then replaces it on alpha 1 and leaves
-// it untouched on alpha 0. Empty captures therefore retain the previous GPU
-// colour without falling back to the CPU palette, and the swap happens after
-// the frame via an idle publish. Continuous video/photo content updates the
-// titlebar background without a strip GPU->CPU readback.
+// sampling is active. On real client surface damage whose paint touches the
+// sampled band (throttled to the GPU capture cadence, with a trailing repaint
+// queued for a skipped one-off damage frame), the effect paints the window's
+// own shaped texture into a small persistent offscreen texture (window width x
+// sampled band height), then reduces that texture into one of two persistent
+// 1 x 1 average targets on the GPU. Painting the shaped texture through a
+// hidden proxy actor excludes the embedded decoration frame and compositor
+// background blur, which would otherwise mix the stage behind the window into
+// the sample. The titlebar always samples the published front target while a
+// capture writes the back target, so it never reads a texture being rendered
+// in the same frame. Before reduction the back target receives a GPU blit of
+// the front target; the premultiplied reduction then replaces it on alpha 1
+// and leaves it untouched on alpha 0. Empty captures therefore retain the
+// previous GPU colour without falling back to the CPU palette, and the swap
+// happens after the frame via an idle publish. Continuous video/photo content
+// updates the titlebar background without a strip GPU->CPU readback.
 //
 // The sampled band matches the CPU sampler: skip CONTENT_SAMPLE_EDGE logical
 // pixels at the top edge, take CONTENT_SAMPLE_BAND logical pixels. The CPU
@@ -95,6 +97,15 @@ class TopSampleEffect extends Clutter.Effect {
         this._publishPending = false;
         this._capturedSurfaces = 0;
         this._excludedSkipped = false;
+        this._surfaceDamage = false;
+        this._damageTracked = false;
+        this._proxyTexture = null;
+        this._proxyWidth = 0;
+        this._proxyHeight = 0;
+        this._surfaceProxy = new Clutter.Actor({
+            reactive: false,
+            opacity: 0,
+        });
     }
 
     /** Called after each GPU capture so GPU-filled titlebars repaint. */
@@ -105,12 +116,51 @@ class TopSampleEffect extends Clutter.Effect {
 
     /**
      * The embedded frame child must not leak an overlay titlebar or sliding
-     * bar into the captured client band. Painting the client's own surface
-     * children instead of the parent actor excludes it without changing its
-     * visibility during the normal stage paint.
+     * bar into the captured client band. It also hosts the hidden proxy actor
+     * that paints the window's shaped texture, so the proxy is mapped and
+     * allocated without changing the frame's visibility during stage paint.
      */
     setExcludedActor(actor) {
         this._excludedActor = actor ?? null;
+        this._syncSurfaceProxy();
+    }
+
+    /**
+     * Gate recapture on real client surface damage once the window's damaged
+     * signal is connected. Internal titlebar repaints also dirty the client
+     * actor, so treating their redraw clip as damage would recapture forever.
+     */
+    setDamageTracking(tracked) {
+        const next = Boolean(tracked);
+        if (this._damageTracked === next)
+            return;
+        this._damageTracked = next;
+        if (!next)
+            this._surfaceDamage = false;
+    }
+
+    /** Note a client surface damage event; internal chrome repaints omit it. */
+    noteSurfaceDamage() {
+        this._surfaceDamage = true;
+    }
+
+    _syncSurfaceProxy() {
+        if (!this._surfaceProxy)
+            return;
+        const parent = this._excludedActor;
+        if (parent && this._surfaceProxy.get_parent?.() !== parent) {
+            try {
+                parent.add_child(this._surfaceProxy);
+            } catch (_e) {
+                // the frame actor is going away
+            }
+        } else if (!parent && this._surfaceProxy.get_parent?.()) {
+            try {
+                this._surfaceProxy.get_parent().remove_child(this._surfaceProxy);
+            } catch (_e) {
+                // the frame actor is already disposed
+            }
+        }
     }
 
     /** The published 1 x 1 average texture, or null before the first capture. */
@@ -167,7 +217,6 @@ class TopSampleEffect extends Clutter.Effect {
                 this._trailingId = 0;
                 if (!this._pendingCapture || !this.get_actor())
                     return GLib.SOURCE_REMOVE;
-                this._pendingCapture = false;
                 try {
                     actor.queue_redraw();
                 } catch (_e) {
@@ -221,6 +270,7 @@ class TopSampleEffect extends Clutter.Effect {
         this._cancelPublish();
         this._lastCaptureAt = 0;
         this._capture = null;
+        this._surfaceDamage = false;
         this._projectionKey = '';
         this._forceCapture = true;
         this.queue_repaint();
@@ -232,6 +282,12 @@ class TopSampleEffect extends Clutter.Effect {
         this._cancelPublish();
         this._lastCaptureAt = 0;
         this._capture = null;
+        this._surfaceProxy?.set_content(null);
+        this._proxyTexture = null;
+        this._proxyWidth = 0;
+        this._proxyHeight = 0;
+        this._surfaceDamage = false;
+        this._syncSurfaceProxy();
         this._averages = [];
         this._frontIndex = 0;
         this._backIndex = 1;
@@ -389,11 +445,43 @@ class TopSampleEffect extends Clutter.Effect {
         node.add_child(captureLayer);
         const children = actor.get_children?.() ?? [];
         const surfaces = children.filter(child =>
-            child !== this._excludedActor && child.visible !== false);
-        this._capturedSurfaces = surfaces.length;
+            child !== this._excludedActor && child !== this._surfaceProxy &&
+            child.visible !== false);
         this._excludedSkipped = Boolean(this._excludedActor &&
             children.includes(this._excludedActor));
-        if (surfaces.length > 0) {
+        const texture = actor.get_texture?.();
+        const useProxy = Boolean(texture &&
+            this._surfaceProxy?.get_parent?.());
+        this._capturedSurfaces = useProxy ? 1 : surfaces.length;
+        if (useProxy) {
+            // Paint the window's own shaped texture, not its surface actor:
+            // the surface actor's compositor background blur samples the
+            // stage behind it and would mix the desktop into the sample.
+            const proxy = this._surfaceProxy;
+            const width = Math.max(1, actor.width || 0);
+            const height = Math.max(1, actor.height || 0);
+            if (this._proxyTexture !== texture) {
+                this._proxyTexture = texture;
+                proxy.set_content(texture);
+            }
+            const colorState = actor.get_color_state?.();
+            if (colorState && proxy.get_color_state?.() !== colorState)
+                proxy.set_color_state(colorState);
+            if (this._proxyWidth !== width || this._proxyHeight !== height) {
+                this._proxyWidth = width;
+                this._proxyHeight = height;
+                proxy.set_size(width, height);
+            }
+            const alloc = proxy.get_allocation_box?.();
+            if (proxy.mapped && (!alloc ||
+                alloc.x2 - alloc.x1 !== width ||
+                alloc.y2 - alloc.y1 !== height)) {
+                proxy.allocate(new Clutter.ActorBox({
+                    x1: 0, y1: 0, x2: width, y2: height,
+                }));
+            }
+            captureLayer.add_child(Clutter.ActorNode.new(proxy, 255));
+        } else if (surfaces.length > 0) {
             for (const child of surfaces)
                 captureLayer.add_child(Clutter.ActorNode.new(child, 255));
         } else {
@@ -432,12 +520,25 @@ class TopSampleEffect extends Clutter.Effect {
             if (!inClone && actor.width > 0 && actor.height > 0) {
                 const dirty =
                     (flags & Clutter.EffectPaintFlags.ACTOR_DIRTY) !== 0;
+                const offscreen = paintContext.get_redraw_clip?.() == null;
+                let damage = false;
+                if (!offscreen) {
+                    if (this._damageTracked) {
+                        if (this._surfaceDamage) {
+                            this._surfaceDamage = false;
+                            damage = this._touchesBand(paintContext, actor);
+                        }
+                    } else if (dirty) {
+                        damage = this._touchesBand(paintContext, actor);
+                    }
+                }
                 const nowUs = GLib.get_monotonic_time();
                 const due = nowUs - this._lastCaptureAt >=
                     this._captureInterval;
-                const needed = this._forceCapture || !this.valid ||
-                    !this._targetsCurrent(actor) ||
-                    (dirty && this._touchesBand(paintContext, actor));
+                const needed = !offscreen &&
+                    (this._forceCapture || !this.valid ||
+                        !this._targetsCurrent(actor) ||
+                        damage || this._pendingCapture);
                 if (needed && (due || this._forceCapture || !this.valid ||
                     !this._targetsCurrent(actor))) {
                     const fb = paintContext.get_framebuffer?.();
@@ -448,6 +549,7 @@ class TopSampleEffect extends Clutter.Effect {
                         const scale = this._ensureTargets(context, actor);
                         this._prepareProjection(actor, scale);
                         this._addCaptureNodes(node, actor);
+                        this._surfaceDamage = false;
                         this._forceCapture = false;
                         this._lastCaptureAt = nowUs;
                         this._schedulePublish();

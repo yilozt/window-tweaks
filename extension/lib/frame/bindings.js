@@ -130,8 +130,10 @@ export class FrameBindings {
         if (active && !this._damagedId) {
             try {
                 this._damagedId = frame.clientActor.connect('damaged', () => {
-                    if (!frame.destroyed && !frame.closing)
+                    if (!frame.destroyed && !frame.closing) {
+                        topSampler?.noteSurfaceDamage?.();
                         frame.sampler?.onWindowDamaged();
+                    }
                 });
             } catch (_e) {
                 this._damagedId = 0;
@@ -145,6 +147,7 @@ export class FrameBindings {
             }
             this._damagedId = 0;
         }
+        topSampler?.setDamageTracking?.(Boolean(active && this._damagedId));
     }
 
     disconnect() {
@@ -174,6 +177,8 @@ export class FrameBindings {
             this._damagedId = 0;
         }
         frame.surface?.topSampler?.setUpdateCallback?.(null);
+        frame.surface?.topSampler?.setDamageTracking?.(false);
+        frame.surface?.topSampler?.setExcludedActor?.(null);
         frame.surface?.setTopSamplerActive?.(false);
         frame.view?.setSampleSource?.(null);
         if (this._damageObserver) {

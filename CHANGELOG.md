@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keeps rounded content strips filled when a strip buffer is created during
+  a window open animation: the copied Cogl pipeline now receives the shared
+  mask uniforms after its layer texture is bound, so the window content no
+  longer exposes the desktop through a rounded corner until the next resize.
 - Adds a built-in Steam game rule in `features/steamGames/`: a window whose
   process memory map contains a Steam runtime or game `.so`/`.dll` uses the
   `hover-transparent` overlay titlebar with auto-hide off. The rule can be

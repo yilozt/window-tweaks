@@ -746,7 +746,6 @@ class RoundedContentEffect extends Clutter.Effect {
             full.pipeline = this._template.copy();
             full.pipeline.set_layer_filters(0,
                 Cogl.PipelineFilter.LINEAR, Cogl.PipelineFilter.LINEAR);
-            this._uploadShared(full.pipeline);
         }
         if (!full.framebuffer || full.size[0] !== width ||
             full.size[1] !== height) {
@@ -758,6 +757,9 @@ class RoundedContentEffect extends Clutter.Effect {
             full.framebuffer = framebuffer;
             full.size = [width, height];
             full.pipeline.set_layer_texture(0, framebuffer.get_texture());
+            // Replacing the layer texture resets copied snippet uniforms;
+            // fboMap and texelScale are uploaded per place afterwards.
+            this._uploadShared(full.pipeline);
         }
         return full;
     }
@@ -909,6 +911,10 @@ class RoundedContentEffect extends Clutter.Effect {
             }
             state.pipeline.set_layer_texture(0,
                 framebuffer.get_texture());
+            // A copied pipeline inherits snippet uniforms lazily; replacing
+            // its layer texture before writing one drops the shared values
+            // (radii, window offset and size), so upload them explicitly.
+            this._uploadShared(state.pipeline);
         }
         const modelChanged = state.modelDensityX !== densityX ||
             state.modelDensityY !== densityY ||

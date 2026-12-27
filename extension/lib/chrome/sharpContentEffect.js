@@ -277,6 +277,29 @@ class RoundedContentEffect extends Clutter.Effect {
         super.vfunc_set_enabled(enabled);
     }
 
+    /**
+     * Include the embedded titlebar/frame child in this actor's paint
+     * volume. MetaWindowActorX11 overrides get_paint_volume with only the
+     * client surface (plus its own shadow, which opaque windows alone have),
+     * so an ARGB window without a Mutter shadow would otherwise cull the
+     * reserved frame strip entirely.
+     */
+    vfunc_modify_paint_volume(volume) {
+        if (!this._windowSet)
+            return true;
+        try {
+            const origin = new Graphene.Point3D({
+                x: this._offsetX, y: this._offsetY, z: 0,
+            });
+            volume.set_origin(origin);
+            volume.set_width(Math.max(1, this._width));
+            volume.set_height(Math.max(1, this._height));
+        } catch (_e) {
+            // Older bindings: keep the actor's own volume.
+        }
+        return true;
+    }
+
     vfunc_paint(node, paintContext, flags) {
         if (this._bypass) {
             node.add_child(Clutter.ActorNode.new(this.get_actor(), -1));
@@ -382,6 +405,17 @@ class RoundedContentEffect extends Clutter.Effect {
             [x1, y1, x2, y2] = [origin.x, origin.y,
                 origin.x + volume.get_width(),
                 origin.y + volume.get_height()];
+        }
+        // The current effect's own modify_paint_volume is not part of the
+        // volume returned during its paint. Include the decorated window
+        // rect explicitly so an embedded frame strip above the client is
+        // rendered too (MetaWindowActorX11 reports only the client surface
+        // for ARGB windows, which have no Mutter shadow volume).
+        if (this._windowSet) {
+            x1 = Math.min(x1, this._offsetX);
+            y1 = Math.min(y1, this._offsetY);
+            x2 = Math.max(x2, this._offsetX + this._width);
+            y2 = Math.max(y2, this._offsetY + this._height);
         }
         x1 = Math.floor(x1);
         y1 = Math.floor(y1);

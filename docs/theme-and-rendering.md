@@ -66,10 +66,10 @@ border and shadow) and the clamped full-radius backdrop are Cogl uniforms
 rather than inline St CSS. The actor keeps only layout CSS (padding, spacing
 and foreground inheritance); changing a sampled colour updates the shader
 state and never reparses a style. In sampled mode the shader's fill also
-samples the client top-band `TopSampleEffect`'s published 1 x 1 GPU average
-texture (double-buffered so the previous background stays visible until each
-new capture is complete), so continuous content updates the background without
-CPU readback; high contrast
+samples the client top-band `TopSampleEffect`'s persistent 1 x 1 GPU average
+texture (blended in place so an empty capture preserves the previous
+background instead of falling back to the CPU palette), so continuous content
+updates the background without CPU readback; high contrast
 uses the same shader with its own palette and 1 px border. The client actor's
 single rounded window mask clips the embedded titlebar together with the
 content, and labels/icons/window controls remain normal GPU-composited St
@@ -245,3 +245,5 @@ application.
 High contrast keeps its own accessible palette, border and control ring. The
 theme's accent and control states are read where the stylesheet defines them;
 unresolved accent expressions stay on the Shell theme fallback.
+
+The frame actor is embedded in the client actor. MetaWindowActorX11 reports only the client surface (and its own shadow) in its paint volume, so an ARGB X11 window has no shadow volume covering the reserved titlebar strip; the rounded-content effect therefore includes the decorated window rect in its own placement and paint volume, keeping the embedded frame strip rendered. Wayland actors already union their children and are unchanged.

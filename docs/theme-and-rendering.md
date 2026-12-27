@@ -177,12 +177,15 @@ frame backdrop rather than a previous paint of the client. A redraw clip
 wholly inside the mask's fully opaque interior is painted directly from the
 client at any scale, so local damage skips the offscreen buffers and edge
 work without touching a rounded edge.
-When a multi-strip layout receives repeated high-damage paints, geometry has
-settled and the paint is not a clone, the effect renders the client once into
-one full-window buffer and draws the masked result in one rectangle instead of
-re-entering the client per strip and direct paint. The full-window route
-needs consecutive high-damage paints within 100 ms, so an isolated full
-repaint stays on the rim path; a single-strip layout also stays there because
+When a multi-strip layout receives repeated whole-window damage paints,
+geometry has settled and the paint is not a clone, the effect renders the
+client once into one full-window buffer and draws the masked result in one
+rectangle instead of re-entering the client per strip and direct paint. The
+full-window route needs the redraw clip to cover the whole decorated window
+and consecutive high-damage paints within 100 ms; partial-damage animations
+stay on the rim/direct path so pixels and child actors outside the clip are
+never dropped from a freshly cleared buffer, and an isolated whole-window
+repaint also stays on the rim path. A single-strip layout stays there because
 it already renders the client once. The full-window buffer is released once
 high-damage painting pauses, and strip validity is cleared so the next
 partial paint refills the strips.

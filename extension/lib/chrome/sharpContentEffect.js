@@ -43,9 +43,6 @@ const KEEP_USEC = IDLE_PRUNE_MS * 1000;
 const RESIZE_USEC = 500 * 1000;
 // A window being resized that outgrows its buffer gets one this much larger than it needs, so it outgrows few.
 const GROWTH = 1.25;
-// Share of the visible window area damaged on a paint needed to route that
-// paint through one full-window buffer instead of the rim cache.
-const FULL_DAMAGE_RATIO = 0.5;
 // Consecutive high-damage paints at least this close together count as an
 // animation; an isolated window-wide repaint stays on the strip path.
 const FULL_PRESSURE_USEC = 100 * 1000;
@@ -697,7 +694,7 @@ class RoundedContentEffect extends Clutter.Effect {
             this._highDamageAt = 0;
             return false;
         }
-        if (clip && this._clipDamageRatio(clip) < FULL_DAMAGE_RATIO) {
+        if (clip && !this._clipCoversWindow(clip)) {
             this._highDamageAt = 0;
             return false;
         }
@@ -708,11 +705,12 @@ class RoundedContentEffect extends Clutter.Effect {
         return previous > 0 && now - previous <= FULL_PRESSURE_USEC;
     }
 
-    // Approximate share of the visible window covered by the redraw clip.
-    // The clip is in Stage coordinates. Only contains_rectangle is used: some
-    // MtkRegion iteration bindings crash older GJS; a full check followed by
-    // a small grid is enough to separate local damage from window-wide redraws.
-    _clipDamageRatio(clip) {
+    // A full-window buffer clears and repaints the whole actor, so only use
+    // it when the redraw clip itself covers the whole decorated window.
+    // Partially damaged animations stay on the tiled path so the stage keeps
+    // its existing pixels outside the damage (and child actors outside the
+    // clip cannot disappear from the fresh buffer).
+    _clipCoversWindow(clip) {
         try {
             const x1 = clip.ox + clip.sx * this._offsetX;
             const y1 = clip.oy + clip.sy * this._offsetY;
@@ -721,43 +719,15 @@ class RoundedContentEffect extends Clutter.Effect {
             if (!(x2 > x1) || !(y2 > y1) ||
                 !Number.isFinite(x1) || !Number.isFinite(y1) ||
                 !Number.isFinite(x2) || !Number.isFinite(y2))
-                return 0;
+                return false;
             const left = Math.floor(x1);
             const top = Math.floor(y1);
-            const right = Math.ceil(x2);
-            const bottom = Math.ceil(y2);
-            const width = right - left;
-            const height = bottom - top;
-            if (!(width > 0) || !(height > 0))
-                return 0;
-            const region = clip.region;
-            const overlap = rect => region.contains_rectangle(rect);
-            const whole = this._probeRect(0, left, top, width, height);
-            if (overlap(whole) === Mtk.RegionOverlap.IN)
-                return 1;
-            const cols = 4;
-            const rows = 4;
-            let covered = 0;
-            for (let row = 0; row < rows; row++) {
-                const cellTop = top + Math.floor(row * height / rows);
-                const cellBottom = top + Math.floor((row + 1) * height / rows);
-                for (let col = 0; col < cols; col++) {
-                    const cellLeft = left + Math.floor(col * width / cols);
-                    const cellRight = left +
-                        Math.floor((col + 1) * width / cols);
-                    const cellWidth = cellRight - cellLeft;
-                    const cellHeight = cellBottom - cellTop;
-                    if (!(cellWidth > 0) || !(cellHeight > 0))
-                        continue;
-                    const rect = this._probeRect(1 + row * cols + col,
-                        cellLeft, cellTop, cellWidth, cellHeight);
-                    if (overlap(rect) === Mtk.RegionOverlap.IN)
-                        covered++;
-                }
-            }
-            return covered / (cols * rows);
+            const rect = this._probeRect(0, left, top,
+                Math.ceil(x2) - left, Math.ceil(y2) - top);
+            return clip.region.contains_rectangle(rect) ===
+                Mtk.RegionOverlap.IN;
         } catch (_e) {
-            return 0;
+            return false;
         }
     }
 

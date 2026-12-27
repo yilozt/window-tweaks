@@ -30,9 +30,10 @@ texture itself is what the titlebar shader samples. The average is
 double-buffered: titlebar surfaces keep sampling the previously published
 1 x 1 texture while the next capture renders into the other target, and the
 swap happens after that frame is submitted. Resizing keeps the previous
-published background until a new capture completes, and a capture with no
-opaque pixels reuses the previous average colour instead of replacing the
-bar with black.
+published background until a new capture completes. A capture with no opaque
+pixels publishes no valid colour; the titlebar shader falls back to its
+sampled fill colour (the previous CPU palette) instead of replacing the bar
+with black or sampling a texture the reduction pass is writing.
 
 CPU readbacks remain the fallback and the slow classifier: on first show,
 resample, settled bursts, held-candidate confirmation and a periodic full

@@ -34,7 +34,10 @@ float srgbToLinear(float c) {
     return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
 }
 vec4 sampledFill() {
-    vec3 base = clamp(texture2D(cogl_sampler0, vec2(0.5)).rgb, 0.0, 1.0);
+    vec4 sampled = texture2D(cogl_sampler0, vec2(0.5));
+    if (sampled.a < 0.5)
+        return vec4(0.0);
+    vec3 base = clamp(sampled.rgb, 0.0, 1.0);
     if (sampledFillMode > 1.5) {
         float lum = 0.2126 * srgbToLinear(base.r) +
             0.7152 * srgbToLinear(base.g) +
@@ -69,13 +72,14 @@ if (shadowColor.a > 0.001 && shadowShape.w >= 0.0) {
     float a = shadowColor.a * shadow;
     result = vec4(shadowColor.rgb * a, a);
 }
-if (sampledFillMode > 0.5) {
-    vec4 fill = sampledFill();
+vec4 fill = vec4(0.0);
+if (sampledFillMode > 0.5)
+    fill = sampledFill();
+if (fill.a < 0.001 && fillColor.a > 0.0)
+    fill = fillColor;
+if (fill.a > 0.0) {
     float a = fill.a * inside;
     result = vec4(fill.rgb * a, a) + result * (1.0 - a);
-} else if (fillColor.a > 0.0) {
-    float a = fillColor.a * inside;
-    result = vec4(fillColor.rgb * a, a) + result * (1.0 - a);
 }
 if (separatorColor.a > 0.001 && separatorHeight > 0.001) {
     float top = actorSize.y - separatorHeight;

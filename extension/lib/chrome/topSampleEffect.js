@@ -240,12 +240,9 @@ class TopSampleEffect extends Clutter.Effect {
         }
         const snippet = createSnippet(TOP_SAMPLE_REDUCE_SHADER);
         const pipeline = snippet.createPipeline(context);
-        for (const layer of [0, 1]) {
-            pipeline.set_layer_filters(layer, Cogl.PipelineFilter.LINEAR,
-                Cogl.PipelineFilter.LINEAR);
-            pipeline.set_layer_wrap_mode(layer,
-                Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
-        }
+        pipeline.set_layer_filters(0, Cogl.PipelineFilter.LINEAR,
+            Cogl.PipelineFilter.LINEAR);
+        pipeline.set_layer_wrap_mode(0, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
         this._reduceSnippet = snippet;
         this._reducePipeline = pipeline;
         this._layerPipeline = Cogl.Pipeline.new(context);
@@ -348,16 +345,12 @@ class TopSampleEffect extends Clutter.Effect {
 
     _addCaptureNodes(node, actor) {
         const capture = this._capture;
-        const front = this._averages[this._frontIndex];
         const back = this._averages[this._backIndex];
         // Replacing a layer texture resets copied snippet uniforms, so the
         // reduction uniforms are uploaded again for this capture.
         this._reducePipeline.set_layer_texture(0, capture.texture);
-        this._reducePipeline.set_layer_texture(1, front.texture);
         this._reduceSnippet.setUniform(this._reducePipeline, 'captureSize',
             [16, 4]);
-        this._reduceSnippet.setUniform(this._reducePipeline, 'hasPrevious',
-            [this._valid ? 1 : 0]);
 
         const captureLayer = Clutter.LayerNode.new_to_framebuffer(
             capture.framebuffer, this._layerPipeline);

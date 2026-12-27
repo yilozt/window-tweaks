@@ -1114,6 +1114,7 @@ sleep 0.4
 spawn_group env WAYLAND_DISPLAY="$PROXY_DISPLAY" \
     SSD_DECORATION_TEST_SINGLE=1 SSD_DECORATION_TEST_STAY=1 \
     SSD_DECORATION_TEST_VIDEO=1 SSD_DECORATION_TEST_NAME=probe-video \
+    SSD_DECORATION_TEST_SIDEBAR_FILE="$STATE/video-sidebar-trigger" \
     "$CLIENT" >"$STATE/probe-video.log" 2>&1
 VIDEO_PROXY_PID=$SPAWNED_PID
 wait_field_ge WINDOWS 10 'len(d["windows"])' 2 || true
@@ -1159,6 +1160,27 @@ check 'the video titlebar pattern fill samples the GPU average texture' \
         [ "$VIDEO_FILL_ACTIVE" = True ] && [ "$VIDEO_BOUND" = True ] &&
         [ "$VIDEO_FILL_MODE" = 2 ] && echo 1 || echo 0)" \
     "gpu=$VIDEO_GPU active=$VIDEO_FILL_ACTIVE mode=$VIDEO_FILL_MODE bound=$VIDEO_BOUND"
+# A continuously repainting pattern window that switches to a flat
+# sidebar + divider + content layout must be reclassified by the periodic
+# full column-summary refresh, restoring the automatic sidebar partition.
+VIDEO_SIDEBAR_MARK=$(wc -l < "$LOG")
+: > "$STATE/video-sidebar-trigger"
+wait_log_since "$LOG" "$VIDEO_SIDEBAR_MARK" \
+    "colours .* partition=left" 8 || true
+VIDEO_SIDEBAR_LOG=$(tail -n +$((VIDEO_SIDEBAR_MARK + 1)) "$LOG" |
+    grep -q "colours .* partition=left" && echo 1 || echo 0)
+check 'continuous pattern damage still redetects an automatic sidebar partition' \
+    "$([ "$VIDEO_SIDEBAR_LOG" = 1 ] && echo 1 || echo 0)"
+sleep 0.5
+VIDEO_PART_OK=$(field "next(('ok' if p and p['visible'] and p['sidebar_on_left'] and len(p['segments']) == 3 else 'no') for f in d['frames'] if f.get('title') == 'probe-video' for p in [f.get('partition')])" 2>/dev/null || true)
+check 'the video-to-sidebar switch restores the sidebar bands' \
+    "$([ "$VIDEO_PART_OK" = ok ] && echo 1 || echo 0)" \
+    "partition=${VIDEO_PART_OK:-missing}"
+VIDEO_PART_FILL=$(field 'next((f.get("sampled_fill_active") for f in d["frames"] if f.get("title") == "probe-video"), None)' 2>/dev/null || true)
+VIDEO_PART_STATE=$(field 'next((f.get("titlebar_surface", {}).get("sampled_fill", -1) for f in d["frames"] if f.get("title") == "probe-video"), -1)' 2>/dev/null || true)
+check 'the sidebar partition hands the titlebar back to the per-band fills' \
+    "$([ "$VIDEO_PART_FILL" = False ] && [ "$VIDEO_PART_STATE" = 0 ] &&
+        echo 1 || echo 0)" "active=$VIDEO_PART_FILL sampled_fill=$VIDEO_PART_STATE"
 call "$HOOK.WindowClose" probe-video
 sleep 0.4
 stop_spawned "$VIDEO_PROXY_PID"

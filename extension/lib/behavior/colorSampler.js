@@ -103,6 +103,9 @@ export class ColorSampler {
         // The accepted full sample's trim and (absent) partition, used by
         // continuous-damage updates to skip the summary readback.
         this._fastCache = null;
+        // The active sidebar partition, so GPU-average pattern updates never
+        // overwrite the per-column bands with a whole-strip palette.
+        this._partition = null;
         this._lastFocused = Boolean(win.appears_focused);
         this._lastDamageAt = 0;
         this._lastSampleAt = 0;
@@ -161,6 +164,7 @@ export class ColorSampler {
         this._resamplePending = false;
         this._sampleKey = null;
         this._fastCache = null;
+        this._partition = null;
     }
 
     /** Cancel timers while the frame is hidden; ensureSample() resumes. */
@@ -170,6 +174,7 @@ export class ColorSampler {
         this._cancelSample();
         this._resamplePending = false;
         this._fastCache = null;
+        this._partition = null;
         this._needsSampleOnShow = true;
     }
 
@@ -180,12 +185,14 @@ export class ColorSampler {
         this._pendingCells = null;
         this._emptySamples = 0;
         this._fastCache = null;
+        this._partition = null;
         this._damageAwaitingPaint = false;
         this._needsSampleOnShow = false;
         this._cancelDamageWait();
         this._lastFocused = Boolean(this.win.appears_focused);
         this._lastDamageAt = 0;
         this._lastSampleAt = 0;
+        this._lastFullSampleAt = 0;
         this._burstStartAt = 0;
     }
 
@@ -203,6 +210,7 @@ export class ColorSampler {
         this._pendingCells = null;
         this._emptySamples = 0;
         this._fastCache = null;
+        this._partition = null;
         this._damageAwaitingPaint = false;
         this._cancelDamageWait();
         this._lastDamageAt = 0;
@@ -476,8 +484,8 @@ export class ColorSampler {
     }
 
     _canUseGpuAverage() {
-        if (this._sampleKind !== 'pattern' || !this._fastCache ||
-            this._fastCache.partition !== null)
+        if (this._sampleKind !== 'pattern' || this._partition ||
+            !this._fastCache || this._fastCache.partition !== null)
             return false;
         try {
             if (!this._isGpuFillActive())
@@ -525,6 +533,7 @@ export class ColorSampler {
             stable: 'pattern',
             coverage: 0,
         };
+        this._partition = null;
         const contentColors = sampledChromePalette(sample, uniform, null);
         const titlebarBg = contentColors.titlebarBg;
         const key = stateKey([titlebarBg, contentColors.titlebarFg,
@@ -577,7 +586,14 @@ export class ColorSampler {
         // scale.
         const scale = this.clientActor.get_resource_scale() || 1;
         const strip = Math.max(1, Math.round(CONTENT_SAMPLE_BAND * scale));
-        const fast = fromDamage && !settled ? this._fastOptions() : null;
+        // The periodic full refresh must actually run the column summary:
+        // reusing the last fast trim would never redetect a sidebar
+        // partition or a changed fixed edge during continuous damage.
+        const fullDue = !this._lastFullSampleAt ||
+            nowMs() - this._lastFullSampleAt >=
+                GPU_FULL_REFRESH_INTERVAL_MS;
+        const fast = fromDamage && !settled && !fullDue
+            ? this._fastOptions() : null;
         try {
             sample = await sampleWindowTop(this.clientActor, strip,
                 this._suspendEffects(), this._suspendActors(),
@@ -586,7 +602,8 @@ export class ColorSampler {
             this._sampling = false;
         }
         this._lastSampleAt = nowMs();
-        this._lastFullSampleAt = this._lastSampleAt;
+        if (sample && !sample.fast)
+            this._lastFullSampleAt = this._lastSampleAt;
         if (this._destroyed || !this._active)
             return;
         if (!this._isVisible()) {
@@ -660,6 +677,7 @@ export class ColorSampler {
         const uniform = confirmed.kind === 'uniform';
         const partition = uniform && sample.partition
             ? sample.partition : null;
+        this._partition = partition;
         // A fixed top edge tints the reserved bar with its leading shade; a
         // pattern (photo, video, game or busy top edge) uses the sampled
         // overall colour so the bar follows the content's brightness instead

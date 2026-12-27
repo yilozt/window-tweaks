@@ -5,10 +5,14 @@
 // (throttled to the GPU capture cadence, with a trailing repaint queued for a
 // skipped one-off damage frame), the effect paints the actor's raw content
 // into a small persistent offscreen texture (window width x sampled band
-// height), then reduces that texture to a 1 x 1 average texture on the GPU.
-// The titlebar SurfaceEffect samples the 1 x 1 texture directly, so continuous
-// video/photo content updates the titlebar background without a strip
-// GPU->CPU readback.
+// height), then reduces that texture into a 1 x 1 average target on the GPU.
+// Two average targets are kept: titlebar surfaces sample the published front
+// target while the next capture renders into the back target, and the swap
+// happens after the frame is submitted. A titlebar therefore keeps showing
+// the previous background until the new sample is complete, and a capture
+// with no opaque pixels reuses the previous average through a second sampler.
+// Continuous video/photo content updates the titlebar background without a
+// strip GPU->CPU readback.
 //
 // The sampled band matches the CPU sampler: skip CONTENT_SAMPLE_EDGE logical
 // pixels at the top edge, take CONTENT_SAMPLE_BAND logical pixels. The CPU
@@ -63,7 +67,13 @@ class TopSampleEffect extends Clutter.Effect {
         this._band = Number(band) || DEFAULT_BAND;
         this._context = null;
         this._capture = null;
-        this._average = null;
+        // Two 1 x 1 average targets: titlebar surfaces sample the published
+        // front target while the next capture renders into the back target.
+        // The swap happens after the frame, so a titlebar can never sample
+        // a texture that is being overwritten or was just allocated blank.
+        this._averages = [];
+        this._frontIndex = 0;
+        this._backIndex = 1;
         this._reduceSnippet = null;
         this._reducePipeline = null;
         this._layerPipeline = null;
@@ -77,6 +87,8 @@ class TopSampleEffect extends Clutter.Effect {
         this._captureInterval = GPU_CAPTURE_INTERVAL_MS * 1000;
         this._pendingCapture = false;
         this._trailingId = 0;
+        this._publishId = 0;
+        this._publishPending = false;
     }
 
     /** Called after each GPU capture so GPU-filled titlebars repaint. */
@@ -85,14 +97,16 @@ class TopSampleEffect extends Clutter.Effect {
             ? callback : null;
     }
 
-    /** The 1 x 1 average texture, or null before the first capture. */
+    /** The published 1 x 1 average texture, or null before the first capture. */
     get averageTexture() {
-        return this._valid ? this._average?.texture ?? null : null;
+        if (!this._valid)
+            return null;
+        return this._averages[this._frontIndex]?.texture ?? null;
     }
 
-    /** Whether the average texture reflects the current sampled band. */
+    /** Whether a completed GPU capture has been published. */
     get valid() {
-        return Boolean(this._valid && this._average);
+        return Boolean(this._valid && this._averages[this._frontIndex]);
     }
 
     /** Monotonic counter incremented for each captured frame (tests/debug). */
@@ -139,11 +153,11 @@ class TopSampleEffect extends Clutter.Effect {
 
     /** Read the 1 x 1 average back for the slow foreground/contrast refresh. */
     async readAverage() {
-        if (!this.valid || !this._average?.texture)
+        const texture = this.averageTexture;
+        if (!this.valid || !texture)
             return null;
         try {
-            const pixbuf = await compositeTextureToPixbuf(
-                this._average.texture, 1, 1);
+            const pixbuf = await compositeTextureToPixbuf(texture, 1, 1);
             const pixels = pixbuf.get_pixels();
             const channels = pixbuf.get_n_channels();
             return {
@@ -158,12 +172,23 @@ class TopSampleEffect extends Clutter.Effect {
         }
     }
 
+    _cancelPublish() {
+        if (this._publishId) {
+            GLib.source_remove(this._publishId);
+            this._publishId = 0;
+        }
+        this._publishPending = false;
+    }
+
     /** Drop cached GPU targets; the next paint allocates fresh ones. */
     reset() {
         this._cancelTrailingCapture();
+        this._cancelPublish();
         this._lastCaptureAt = 0;
         this._capture = null;
-        this._average = null;
+        this._averages = [];
+        this._frontIndex = 0;
+        this._backIndex = 1;
         this._valid = false;
         this._context = null;
         this._reduceSnippet = null;
@@ -181,19 +206,27 @@ class TopSampleEffect extends Clutter.Effect {
     _ensurePipeline(context) {
         if (this._reducePipeline && this._context === context)
             return;
+        if (this._context !== context) {
+            this._capture = null;
+            this._averages = [];
+            this._frontIndex = 0;
+            this._backIndex = 1;
+            this._valid = false;
+            this._projectionKey = '';
+        }
         const snippet = createSnippet(TOP_SAMPLE_REDUCE_SHADER);
         const pipeline = snippet.createPipeline(context);
-        pipeline.set_layer_filters(0, Cogl.PipelineFilter.LINEAR,
-            Cogl.PipelineFilter.LINEAR);
-        pipeline.set_layer_wrap_mode(0, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
-        snippet.setUniform(pipeline, 'captureSize', [16, 4]);
+        for (const layer of [0, 1]) {
+            pipeline.set_layer_filters(layer, Cogl.PipelineFilter.LINEAR,
+                Cogl.PipelineFilter.LINEAR);
+            pipeline.set_layer_wrap_mode(layer,
+                Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
+        }
         this._reduceSnippet = snippet;
         this._reducePipeline = pipeline;
         this._layerPipeline = Cogl.Pipeline.new(context);
         this._context = context;
-        this._capture = null;
-        this._average = null;
-        this._valid = false;
+        this._publishPending = false;
     }
 
     _targetGeometry(actor) {
@@ -206,31 +239,42 @@ class TopSampleEffect extends Clutter.Effect {
     }
 
     _targetsCurrent(actor) {
-        if (!this._capture || !this._average)
+        if (!this._capture || this._averages.length !== 2)
             return false;
         const {width, height} = this._targetGeometry(actor);
         return this._capture.width === width &&
             this._capture.height === height &&
-            this._capture.context === this._context;
+            this._capture.context === this._context &&
+            this._averages[0].context === this._context &&
+            this._averages[1].context === this._context;
     }
 
     _ensureTargets(context, actor) {
-        const {scale, width, height} = this._targetGeometry(actor);
-        if (this._capture?.context === context &&
-            this._capture.width === width &&
-            this._capture.height === height &&
-            this._average?.context === context)
-            return scale;
         this._ensurePipeline(context);
-        const capture = newSurface(context, width, height);
-        const average = newSurface(context, 1, 1);
-        capture.context = context;
-        average.context = context;
-        this._capture = capture;
-        this._average = average;
-        this._reducePipeline.set_layer_texture(0, capture.texture);
-        this._projectionKey = '';
-        this._valid = false;
+        const {scale, width, height} = this._targetGeometry(actor);
+        if (!this._capture || this._capture.context !== context ||
+            this._capture.width !== width ||
+            this._capture.height !== height) {
+            const capture = newSurface(context, width, height);
+            capture.context = context;
+            this._capture = capture;
+            // A resize only changes the capture target. Keep the published
+            // average texture as the titlebar background until the next
+            // capture completes, instead of flashing a fallback colour.
+            this._projectionKey = '';
+        }
+        if (this._averages.length !== 2 ||
+            this._averages[0].context !== context ||
+            this._averages[1].context !== context) {
+            const first = newSurface(context, 1, 1);
+            const second = newSurface(context, 1, 1);
+            first.context = context;
+            second.context = context;
+            this._averages = [first, second];
+            this._frontIndex = 0;
+            this._backIndex = 1;
+            this._valid = false;
+        }
         return scale;
     }
 
@@ -246,19 +290,58 @@ class TopSampleEffect extends Clutter.Effect {
             z: 0,
         }));
         capture.framebuffer.set_modelview_matrix(matrix);
-        this._average.framebuffer.set_modelview_matrix(
-            new Graphene.Matrix().init_identity());
+        const identity = new Graphene.Matrix().init_identity();
+        for (const average of this._averages)
+            average.framebuffer.set_modelview_matrix(identity);
         this._projectionKey = key;
     }
 
+    _schedulePublish() {
+        this._publishPending = true;
+        if (this._publishId)
+            return;
+        // Publish after this frame's capture pass has been submitted. Until
+        // then the titlebar keeps sampling the previous front texture.
+        this._publishId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._publishId = 0;
+            if (!this._publishPending)
+                return GLib.SOURCE_REMOVE;
+            this._publishPending = false;
+            if (!this.get_actor() || this._averages.length !== 2)
+                return GLib.SOURCE_REMOVE;
+            this._frontIndex = this._backIndex;
+            this._backIndex = this._frontIndex === 0 ? 1 : 0;
+            this._valid = true;
+            this._revision++;
+            try {
+                this._updateCallback?.();
+            } catch (_e) {
+                // a closed frame may already be gone
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _addCaptureNodes(node, actor) {
+        const capture = this._capture;
+        const front = this._averages[this._frontIndex];
+        const back = this._averages[this._backIndex];
+        // Replacing a layer texture resets copied snippet uniforms, so the
+        // reduction uniforms are uploaded again for this capture.
+        this._reducePipeline.set_layer_texture(0, capture.texture);
+        this._reducePipeline.set_layer_texture(1, front.texture);
+        this._reduceSnippet.setUniform(this._reducePipeline, 'captureSize',
+            [16, 4]);
+        this._reduceSnippet.setUniform(this._reducePipeline, 'hasPrevious',
+            [this._valid ? 1 : 0]);
+
         const captureLayer = Clutter.LayerNode.new_to_framebuffer(
-            this._capture.framebuffer, this._layerPipeline);
+            capture.framebuffer, this._layerPipeline);
         node.add_child(captureLayer);
         captureLayer.add_child(Clutter.ActorNode.new(actor, 255));
 
         const averageLayer = Clutter.LayerNode.new_to_framebuffer(
-            this._average.framebuffer, this._layerPipeline);
+            back.framebuffer, this._layerPipeline);
         node.add_child(averageLayer);
         const pass = Clutter.PipelineNode.new(this._reducePipeline);
         this._unitBox.init(0, 0, 1, 1);
@@ -297,16 +380,8 @@ class TopSampleEffect extends Clutter.Effect {
                         const scale = this._ensureTargets(context, actor);
                         this._prepareProjection(actor, scale);
                         this._addCaptureNodes(node, actor);
-                        this._valid = true;
-                        this._revision++;
                         this._lastCaptureAt = nowUs;
-                        try {
-                            this._updateCallback?.();
-                        } catch (_e) {
-                            // a closed frame may already be gone
-                        }
-                    } else {
-                        this._valid = false;
+                        this._schedulePublish();
                     }
                 } else if (needed) {
                     this._pendingCapture = true;
@@ -314,7 +389,6 @@ class TopSampleEffect extends Clutter.Effect {
                 }
             }
         } catch (e) {
-            this._valid = false;
             logFailure('capture failed', e);
         }
         // Continue the normal actor paint after the capture passes. When this

@@ -66,8 +66,10 @@ border and shadow) and the clamped full-radius backdrop are Cogl uniforms
 rather than inline St CSS. The actor keeps only layout CSS (padding, spacing
 and foreground inheritance); changing a sampled colour updates the shader
 state and never reparses a style. In sampled mode the shader's fill also
-samples the client top-band `TopSampleEffect`'s 1 x 1 GPU average texture, so
-continuous content updates the background without CPU readback; high contrast
+samples the client top-band `TopSampleEffect`'s published 1 x 1 GPU average
+texture (double-buffered so the previous background stays visible until each
+new capture is complete), so continuous content updates the background without
+CPU readback; high contrast
 uses the same shader with its own palette and 1 px border. The non-circular
 corner mask still wraps the surface when the selected corner shape needs it,
 and labels/icons/window controls remain normal GPU-composited St actors whose

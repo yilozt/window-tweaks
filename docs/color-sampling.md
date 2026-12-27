@@ -25,13 +25,22 @@ that texture directly in its fill shader. Continuous video, a photo or an
 animated game never reads the strip back to the CPU. Capture and titlebar
 repaint are throttled to the GPU capture cadence (currently 20 Hz, with a
 trailing capture so a one-off late damage frame is not lost); the GPU average
-texture itself is what the titlebar shader samples.
+texture itself is what the titlebar shader samples. The average is
+double-buffered: titlebar surfaces keep sampling the previously published
+1 x 1 texture while the next capture renders into the other target, and the
+swap happens after that frame is submitted. Resizing keeps the previous
+published background until a new capture completes, and a capture with no
+opaque pixels reuses the previous average colour instead of replacing the
+bar with black.
 
 CPU readbacks remain the fallback and the slow classifier: on first show,
 resample, settled bursts, held-candidate confirmation and a periodic full
 classification refresh (every 5 s of continuous damage) they paint the same
 clipped band into a per-column summary (median colour, opaque-row count,
-agreement and row bounds) and a 16 x 4 grid from the trimmed strip. While a
+agreement and row bounds) and a 16 x 4 grid from the trimmed strip; that
+refresh reruns the column summary instead of reusing the fast trim, so a
+continuously animating pattern that becomes a flat sidebar layout recovers
+its sidebar partition. While a
 pattern titlebar is GPU-filled, its foreground/light-dark decision is refreshed
 from the 1 x 1 GPU average texture at about 2 Hz (a tiny readback, no actor
 paint or strip summary) instead of rescanning the full band. If the GPU

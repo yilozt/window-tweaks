@@ -51,6 +51,10 @@
 //                                  changes the bottom-strip patch as well
 //   SSD_DECORATION_TEST_VIDEO=1         continuously repaint window A with
 //                                  moving stripes, like a playing video
+//   SSD_DECORATION_TEST_SIDEBAR_FILE=<path>
+//                                  with VIDEO=1, paint flat sidebar + divider +
+//                                  content stripes once <path> exists while
+//                                  the window keeps repainting
 //   SSD_DECORATION_TEST_DIALOG=1        open a modal transient dialog
 //   SSD_DECORATION_TEST_MENU=1          add a menu button with a popover
 //   SSD_DECORATION_TEST_MENU_OPEN=1     open that popover after 800 ms
@@ -91,6 +95,7 @@ const live = {
     partial: null,
     video: null,
     videoPhase: 0,
+    videoSidebar: false,
     windows: [],
 };
 
@@ -270,6 +275,21 @@ function addVideoDamage(content) {
     stage.set_vexpand(true);
     stage.set_can_target(false);
     stage.set_draw_func((_area, cr, width, height) => {
+        if (live.videoSidebar) {
+            const sidebar = Math.round(width * 0.22);
+            const divider = Math.max(1, Math.round(width * 0.004));
+            cr.setSourceRGB(0x1d / 255, 0x23 / 255, 0x29 / 255);
+            cr.rectangle(0, 0, sidebar, height);
+            cr.fill();
+            cr.setSourceRGB(0x3c / 255, 0x46 / 255, 0x50 / 255);
+            cr.rectangle(sidebar, 0, divider, height);
+            cr.fill();
+            cr.setSourceRGB(0x25 / 255, 0x2d / 255, 0x36 / 255);
+            cr.rectangle(sidebar + divider, 0, width - sidebar - divider,
+                height);
+            cr.fill();
+            return;
+        }
         cr.setSourceRGB(0.09, 0.11, 0.14);
         cr.rectangle(0, 0, width, height);
         cr.fill();
@@ -286,6 +306,21 @@ function addVideoDamage(content) {
     overlay.set_child(stage);
     overlay.add_overlay(content);
     live.video = stage;
+    live.videoSidebar = false;
+    const sidebarPath = env('SIDEBAR_FILE');
+    if (sidebarPath) {
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 50, () => {
+            if (live.video !== stage)
+                return GLib.SOURCE_REMOVE;
+            const present = GLib.file_test(sidebarPath,
+                GLib.FileTest.EXISTS);
+            if (live.videoSidebar !== present) {
+                live.videoSidebar = present;
+                stage.queue_draw();
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
     GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
         if (live.video !== stage)
             return GLib.SOURCE_REMOVE;

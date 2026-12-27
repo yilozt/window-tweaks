@@ -8,6 +8,7 @@
 
 const DECLARATIONS = `
 uniform vec2 captureSize;
+uniform float hasPrevious;
 `;
 
 const CODE = `
@@ -27,9 +28,13 @@ for (int y = 0; y < 4; y++) {
         }
     }
 }
-vec3 average = sumWeight > 0.0
-    ? clamp(sumColor / sumWeight, 0.0, 1.0)
-    : vec3(0.0);
+vec3 average = vec3(0.0);
+if (sumWeight > 0.0) {
+    average = clamp(sumColor / sumWeight, 0.0, 1.0);
+} else if (hasPrevious > 0.5) {
+    average = clamp(
+        texture2D(cogl_sampler1, vec2(0.5)).rgb, 0.0, 1.0);
+}
 cogl_color_out = vec4(average, 1.0);
 `;
 

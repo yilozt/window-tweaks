@@ -20,20 +20,21 @@ clipped band as a pixbuf.
 The titlebar background's hot path is GPU-only. A `TopSampleEffect` attached
 to the client actor paints its surface children (excluding the embedded
 frame child) into a small persistent offscreen texture whenever the top band
-is damaged, reduces it on the GPU to a
-1 x 1 alpha-weighted average texture, and the titlebar `SurfaceEffect` samples
+is damaged, reduces it on the GPU to a 1 x 1 alpha-weighted average texture,
+and the titlebar `SurfaceEffect` samples
 that texture directly in its fill shader. Continuous video, a photo or an
 animated game never reads the strip back to the CPU. Capture and titlebar
 repaint are throttled to the GPU capture cadence (currently 20 Hz, with a
 trailing capture so a one-off late damage frame is not lost); the GPU average
-texture itself is what the titlebar shader samples. The average is
-double-buffered: titlebar surfaces keep sampling the previously published
-1 x 1 texture while the next capture renders into the other target, and the
-swap happens after that frame is submitted. Resizing keeps the previous
-published background until a new capture completes. A capture with no opaque
-pixels publishes no valid colour; the titlebar shader falls back to its
-sampled fill colour (the previous CPU palette) instead of replacing the bar
-with black or sampling a texture the reduction pass is writing.
+texture itself is what the titlebar shader samples. The 1 x 1 average target
+is persistent and written with premultiplied-over blending: a non-empty
+reduction outputs alpha 1 and replaces it, while a capture with no opaque
+pixels outputs alpha 0 and leaves the previous GPU colour untouched. Resizing
+and temporarily pausing capture keep the published target and its last
+colour; only a context reset or before the first opaque GPU sample does the
+shader use its initial CPU fill colour. Thus unavailable or empty sampling
+reuses the last GPU background rather than flickering back to the CPU
+palette.
 
 CPU readbacks remain the fallback and the slow classifier: on first show,
 resample, settled bursts, held-candidate confirmation and a periodic full

@@ -84,7 +84,7 @@ export class DecorationSurface {
             this._restackTopSampler();
         } else {
             this._detachTopSampler();
-            this._topSampler?.reset();
+            this._topSampler?.suspend();
         }
     }
 

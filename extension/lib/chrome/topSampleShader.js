@@ -2,9 +2,11 @@
 //
 // The capture texture holds the client's sampled middle band at the window's
 // resource scale. One fragment samples a 16 x 4 grid over it (the same grid
-// the CPU strip sampler used) and outputs the alpha-weighted straight average
-// colour as a 1 x 1 texture. No readback happens here: the titlebar surface
-// samples that texture directly.
+// the CPU strip sampler used) and outputs the alpha-weighted average as a
+// premultiplied 1 x 1 texture. Alpha 1 replaces the persistent average target;
+// alpha 0 leaves its previous colour under Cogl's default premultiplied-over
+// blend. No readback happens here: the titlebar surface samples that texture
+// directly.
 
 const DECLARATIONS = `
 uniform vec2 captureSize;
@@ -33,7 +35,7 @@ if (sumWeight > 0.0) {
     average = clamp(sumColor / sumWeight, 0.0, 1.0);
     present = 1.0;
 }
-cogl_color_out = vec4(average, present);
+cogl_color_out = vec4(average * present, present);
 `;
 
 export const TOP_SAMPLE_REDUCE_SHADER = Object.freeze({

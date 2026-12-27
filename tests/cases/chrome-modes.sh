@@ -680,6 +680,15 @@ check 'the sampled titlebar paints its background through the GPU surface, not S
         ! printf '%s' "$SAMPLE_CSS" | grep -qF 'background-color: #' &&
         echo 1 || echo 0)" \
     "css=$SAMPLE_CSS surface=$SAMPLE_SURFACE"
+SAMPLE_SAMPLED_FILL=$(field 'next((f.get("titlebar_surface", {}).get("sampled_fill", 0) for f in d.get("frames", []) if f["title"] == "probe-default"), 0)')
+SAMPLE_SAMPLE_MODE=$(field 'next((f.get("titlebar_surface", {}).get("shader_sampled_mode", -1) for f in d.get("frames", []) if f["title"] == "probe-default"), -1)')
+SAMPLE_BOUND=$(field 'next((f.get("titlebar_surface", {}).get("bound_sample", False) for f in d.get("frames", []) if f["title"] == "probe-default"), False)')
+SAMPLE_GPU=$(field 'next((f.get("gpu_sample") for f in d.get("frames", []) if f["title"] == "probe-default"), None)')
+check 'the sampled titlebar uses the GPU top-band average texture' \
+    "$([ "$SAMPLE_GPU" != None ] && [ "$SAMPLE_GPU" != null ] &&
+        [ "$SAMPLE_BOUND" = True ] && [ "$SAMPLE_SAMPLED_FILL" = 1 ] &&
+        [ "$SAMPLE_SAMPLE_MODE" = 1 ] && echo 1 || echo 0)" \
+    "gpu=$SAMPLE_GPU fill=$SAMPLE_SAMPLED_FILL mode=$SAMPLE_SAMPLE_MODE bound=$SAMPLE_BOUND"
 
 # The shadow layers used to be children of the frame: St paints a shadow's
 # interior too, so they tinted the whole content. They live below the client
@@ -1118,11 +1127,38 @@ wait_field_ge VIDEO_SAMPLES 8 \
     1 || true
 sleep 0.3
 VIDEO_BEFORE=$(field 'next(f.get("sampler", {}).get("samples", 0) for f in d["frames"] if f.get("title") == "probe-video")')
+VIDEO_GPU_BEFORE=$(field 'next(f.get("gpu_sample", {}).get("revision", 0) for f in d["frames"] if f.get("title") == "probe-video")')
+VIDEO_PAINT_BEFORE=$(field 'next(f.get("titlebar_surface", {}).get("paint_count", 0) for f in d["frames"] if f.get("title") == "probe-video")')
 sleep 1
 VIDEO_AFTER=$(field 'next(f.get("sampler", {}).get("samples", 0) for f in d["frames"] if f.get("title") == "probe-video")')
-check 'continuous top-edge damage is sampled in near real time' \
-    "$([ -n "$VIDEO_BEFORE" ] && [ "${VIDEO_AFTER:-0}" -ge "$((VIDEO_BEFORE + 10))" ] &&
+VIDEO_GPU_AFTER=$(field 'next(f.get("gpu_sample", {}).get("revision", 0) for f in d["frames"] if f.get("title") == "probe-video")')
+VIDEO_PAINT_AFTER=$(field 'next(f.get("titlebar_surface", {}).get("paint_count", 0) for f in d["frames"] if f.get("title") == "probe-video")')
+check 'continuous top-edge damage updates the GPU background sample in real time' \
+    "$([ -n "$VIDEO_GPU_BEFORE" ] &&
+        [ $((VIDEO_GPU_AFTER - VIDEO_GPU_BEFORE)) -ge 8 ] &&
+        echo 1 || echo 0)" "revision=$VIDEO_GPU_BEFORE->${VIDEO_GPU_AFTER:-unknown}"
+check 'the GPU-filled titlebar repaints for new GPU samples' \
+    "$([ -n "$VIDEO_PAINT_BEFORE" ] &&
+        [ $((VIDEO_PAINT_AFTER - VIDEO_PAINT_BEFORE)) -ge 8 ] &&
+        echo 1 || echo 0)" "paints=$VIDEO_PAINT_BEFORE->${VIDEO_PAINT_AFTER:-unknown}"
+check 'continuous damage keeps CPU sampling slow while GPU fill is active' \
+    "$([ -n "$VIDEO_BEFORE" ] &&
+        [ "${VIDEO_AFTER:-0}" -gt "$VIDEO_BEFORE" ] &&
+        [ "${VIDEO_AFTER:-0}" -le "$((VIDEO_BEFORE + 6))" ] &&
         echo 1 || echo 0)" "samples=$VIDEO_BEFORE->${VIDEO_AFTER:-unknown}"
+VIDEO_AVGS=$(field 'next(f.get("sampler", {}).get("gpu_averages", 0) for f in d["frames"] if f.get("title") == "probe-video")')
+check 'the slow contrast refresh reads the 1x1 GPU average texture' \
+    "$([ -n "$VIDEO_AVGS" ] && [ "$VIDEO_AVGS" -ge 1 ] &&
+        echo 1 || echo 0)" "gpu_averages=${VIDEO_AVGS:-unknown}"
+VIDEO_FILL_ACTIVE=$(field 'next((f.get("sampled_fill_active") for f in d["frames"] if f.get("title") == "probe-video"), None)')
+VIDEO_FILL_MODE=$(field 'next((f.get("titlebar_surface", {}).get("shader_sampled_mode", -1) for f in d["frames"] if f.get("title") == "probe-video"), -1)')
+VIDEO_BOUND=$(field 'next((f.get("titlebar_surface", {}).get("bound_sample", False) for f in d["frames"] if f.get("title") == "probe-video"), False)')
+VIDEO_GPU=$(field 'next((f.get("gpu_sample") for f in d["frames"] if f.get("title") == "probe-video"), None)')
+check 'the video titlebar pattern fill samples the GPU average texture' \
+    "$([ "$VIDEO_GPU" != None ] && [ "$VIDEO_GPU" != null ] &&
+        [ "$VIDEO_FILL_ACTIVE" = True ] && [ "$VIDEO_BOUND" = True ] &&
+        [ "$VIDEO_FILL_MODE" = 2 ] && echo 1 || echo 0)" \
+    "gpu=$VIDEO_GPU active=$VIDEO_FILL_ACTIVE mode=$VIDEO_FILL_MODE bound=$VIDEO_BOUND"
 call "$HOOK.WindowClose" probe-video
 sleep 0.4
 stop_spawned "$VIDEO_PROXY_PID"

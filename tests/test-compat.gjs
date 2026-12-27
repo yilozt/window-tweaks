@@ -48,6 +48,8 @@ import {
 } from '../extension/lib/core/cornerStyle.js';
 import {DECORATION_SHADERS} from '../extension/lib/chrome/decorationShader.js';
 import {SURFACE_SHADERS} from '../extension/lib/chrome/surfaceShader.js';
+import {TOP_SAMPLE_REDUCE_SHADER}
+    from '../extension/lib/chrome/topSampleShader.js';
 import {
     MAX_SHADOW_LAYERS,
     WINDOW_CHROME_SHADERS,
@@ -363,8 +365,12 @@ float helper(vec2 p) {
                 ['shadowShape', 4],
                 ['texelScale', 1],
                 ['paintOpacity', 1],
+                ['sampledFillMode', 1],
             ]);
     }
+    checkShaderSource('top sample reduce shader', TOP_SAMPLE_REDUCE_SHADER, [
+        ['captureSize', 2],
+    ]);
     checkShaderSource('top strip column shader', TOP_STRIP_COLUMN_SHADER, [
         ['sourceSize', 2],
         ['outputSize', 2],

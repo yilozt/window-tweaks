@@ -105,6 +105,11 @@ export class FrameBindings {
             return;
         const active = frame.autoColors && frame.windowVisible;
         const effect = frame.surface?.effect;
+        frame.surface?.setTopSamplerActive?.(active);
+        const topSampler = frame.surface?.topSampler ?? null;
+        topSampler?.setUpdateCallback?.(active
+            ? () => frame.view?.queueSampleRepaint?.() : null);
+        frame.view?.setSampleSource?.(active ? topSampler : null);
         if (active && effect && !this._damageObserver) {
             effect.setDamageObserver?.(clip => {
                 if (!frame.destroyed && !frame.closing)
@@ -166,6 +171,9 @@ export class FrameBindings {
             }
             this._damagedId = 0;
         }
+        frame.surface?.topSampler?.setUpdateCallback?.(null);
+        frame.surface?.setTopSamplerActive?.(false);
+        frame.view?.setSampleSource?.(null);
         if (this._damageObserver) {
             try {
                 frame.surface?.effect?.setDamageObserver?.(null);

@@ -136,6 +136,8 @@ export class FrameView {
         this.titlebarBackdrop = null;
         this._titlebarBackdropHeight = 0;
         this._titlebarBackdropClip = null;
+        this.sampleSource = null;
+        this.sampledFillActive = false;
         this.capsuleLayer = null;
         this.titlePill = null;
         this.controlsPill = null;
@@ -268,9 +270,30 @@ export class FrameView {
             }
             actor._surfaceEffect = effect;
         }
+        effect.setSampleSource?.(this.sampleSource);
         if (state)
             effect.setSurface(state);
         return effect;
+    }
+
+    /** Share the client's GPU top-band sample with every titlebar surface. */
+    setSampleSource(source) {
+        this.sampleSource = source ?? null;
+        for (const actor of [this.titlebar, this.titlebarBackdrop,
+            this.titlePill, this.controlsPill])
+            actor?._surfaceEffect?.setSampleSource?.(this.sampleSource);
+    }
+
+    /** Repaint GPU-filled titlebar surfaces after a new average is captured. */
+    queueSampleRepaint() {
+        for (const actor of [this.titlebar, this.titlebarBackdrop,
+            this.titlePill, this.controlsPill]) {
+            if (!actor?.visible ||
+                !actor._surfaceEffect ||
+                !(actor._surfaceState?.sampledFill > 0))
+                continue;
+            actor._surfaceEffect.queue_repaint?.();
+        }
     }
 
     /** Update an actor's GPU-painted surface state (no St CSS write). */

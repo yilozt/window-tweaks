@@ -771,6 +771,9 @@ export class Stylist {
         const implicitClip = usesImplicitCornerShape(state.cornerStyle) &&
             !state.floatingBar && !state.flatTitlebar && !overlayTitlebar;
         const empty = [0, 0, 0, 0];
+        // 0 = CPU fillColor, 1 = exact GPU average, 2 = shaded pattern average.
+        const sampledFillMode = sampled ? (sampled.uniform ? 1 : 2) : 0;
+        let sampledFillActive = false;
         const clearStyle = ' background-color: transparent;' +
             ' border-radius: 0; box-shadow: none; border: 0;';
         const separator = shade
@@ -794,6 +797,7 @@ export class Stylist {
                 separator: separator,
                 separatorHeight,
                 shadow: empty, shadowShape: empty,
+                sampledFill: 0,
             });
             const pillPadding =
                 `padding: ${CAPSULE_PAD_Y}px ${CAPSULE_PAD_X}px;`;
@@ -835,9 +839,11 @@ export class Stylist {
                 border, borderWidth: 1,
                 separator: empty, separatorHeight: 0,
                 shadow, shadowShape,
+                sampledFill: sampledFillMode,
             };
             view.setSurface?.(view.titlePill, pillSurface);
             view.setSurface?.(view.controlsPill, pillSurface);
+            sampledFillActive = sampledFillMode > 0;
         } else {
             // The bar is the top edge of the window, so its corners must
             // match the window radius the content shader clips below. A
@@ -871,6 +877,7 @@ export class Stylist {
                         border: empty, borderWidth: 0,
                         separator: empty, separatorHeight: 0,
                         shadow: empty, shadowShape: empty,
+                        sampledFill: sampledFillMode,
                     },
                 });
             } else {
@@ -882,10 +889,16 @@ export class Stylist {
                 this._titlebarStyle = text;
                 view.titlebar.set_style(text);
             }
+            const titlebarSampledFill =
+                (moveBg || partition || overlayTitlebar) ? 0 : sampledFillMode;
             const fill = (moveBg || partition || overlayTitlebar)
                 ? empty
                 : (parseCssColor(bg) ? colorTuple(bg)
                     : fallbackBackground(state));
+            if (moveBg && sampledFillMode > 0)
+                sampledFillActive = true;
+            if (titlebarSampledFill > 0)
+                sampledFillActive = true;
             view.setSurface?.(view.titlebar, {
                 cornerStyle: state.cornerStyle,
                 radii: implicitClip ? empty : [topR0, topR1, 0, 0],
@@ -893,8 +906,10 @@ export class Stylist {
                 border: empty, borderWidth: 0,
                 separator, separatorHeight,
                 shadow: empty, shadowShape: empty,
+                sampledFill: titlebarSampledFill,
             });
         }
+        view.sampledFillActive = sampledFillActive;
         this.applyTitleStyle(view, themeStyle, sampledColors, state);
         this.applyControlStyles(view, themeStyle, sampledColors, state);
         this.applyPartitionStyle(view, themeStyle, sampledColors, state);

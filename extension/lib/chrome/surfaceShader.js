@@ -20,6 +20,7 @@ uniform vec4 shadowColor;
 uniform vec4 shadowShape;
 uniform float texelScale;
 uniform float paintOpacity;
+uniform float sampledFillMode;
 
 float coverage(float distance) {
     return clamp(0.5 - distance * texelScale, 0.0, 1.0);
@@ -28,6 +29,22 @@ float coverage(float distance) {
 float cornerRadius(vec4 corners, vec2 p) {
     vec2 side = p.x < 0.0 ? corners.xw : corners.yz;
     return p.y < 0.0 ? side.x : side.y;
+}
+float srgbToLinear(float c) {
+    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+vec4 sampledFill() {
+    vec3 base = clamp(texture2D(cogl_sampler0, vec2(0.5)).rgb, 0.0, 1.0);
+    if (sampledFillMode > 1.5) {
+        float lum = 0.2126 * srgbToLinear(base.r) +
+            0.7152 * srgbToLinear(base.g) +
+            0.0722 * srgbToLinear(base.b);
+        if (lum <= 0.30)
+            base = mix(base, vec3(0.0), 0.35);
+        else
+            base = mix(base, vec3(1.0), 0.5);
+    }
+    return vec4(base, 1.0);
 }
 ${SHAPE_HELPERS[style]}${shadowHelpers(style)}`;
 
@@ -52,7 +69,11 @@ if (shadowColor.a > 0.001 && shadowShape.w >= 0.0) {
     float a = shadowColor.a * shadow;
     result = vec4(shadowColor.rgb * a, a);
 }
-if (fillColor.a > 0.0) {
+if (sampledFillMode > 0.5) {
+    vec4 fill = sampledFill();
+    float a = fill.a * inside;
+    result = vec4(fill.rgb * a, a) + result * (1.0 - a);
+} else if (fillColor.a > 0.0) {
     float a = fillColor.a * inside;
     result = vec4(fillColor.rgb * a, a) + result * (1.0 - a);
 }

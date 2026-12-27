@@ -98,6 +98,7 @@ class SurfaceEffect extends Clutter.Effect {
             shadow: [0, 0, 0, 0],
             shadowShape: [0, 0, 0, 0],
             texelScale: 0,
+            sampledFill: 0,
         };
         this._cornerStyle = 'round';
         this._template = null;
@@ -105,6 +106,11 @@ class SurfaceEffect extends Clutter.Effect {
         this._pipelineContext = null;
         this._pipelineStyle = null;
         this._lastOpacity = -1;
+        this._sampleSource = null;
+        this._whiteTexture = null;
+        this._boundTexture = null;
+        this._lastSampledMode = -1;
+        this._paintCount = 0;
         this._box = new Clutter.ActorBox();
         this._failed = false;
     }
@@ -116,7 +122,7 @@ class SurfaceEffect extends Clutter.Effect {
      */
     setSurface({
         radii, fill, border, borderWidth, separator, separatorHeight,
-        shadow, shadowShape, texelScale, cornerStyle,
+        shadow, shadowShape, texelScale, cornerStyle, sampledFill,
     } = {}) {
         let changed = false;
         const state = this._state;
@@ -167,6 +173,14 @@ class SurfaceEffect extends Clutter.Effect {
                 changed = true;
             }
         }
+        if (sampledFill !== undefined) {
+            const value = Math.min(2, Math.max(0,
+                Math.trunc(Number(sampledFill) || 0)));
+            if (value !== state.sampledFill) {
+                state.sampledFill = value;
+                changed = true;
+            }
+        }
         if (!changed)
             return false;
         this._syncUniforms();
@@ -193,6 +207,11 @@ class SurfaceEffect extends Clutter.Effect {
             this._snippet.setUniform(pipeline, name, values);
     }
 
+    /** Share the GPU top-band average texture with this surface. */
+    setSampleSource(source) {
+        this._sampleSource = source ?? null;
+    }
+
     _ensurePipeline(actor) {
         if (this._pipeline && this._pipelineStyle === this._cornerStyle &&
             this._pipelineContext)
@@ -204,8 +223,11 @@ class SurfaceEffect extends Clutter.Effect {
         this._template = shared.template;
         this._snippet = shared.snippet;
         this._pipeline = shared.template.copy();
+        this._whiteTexture = shared.texture;
         this._pipelineContext = context;
         this._pipelineStyle = this._cornerStyle;
+        this._boundTexture = null;
+        this._lastSampledMode = -1;
         this._uploadAll(this._pipeline);
         this._lastOpacity = -1;
         return true;
@@ -220,6 +242,7 @@ class SurfaceEffect extends Clutter.Effect {
     }
 
     vfunc_paint(node, paintContext, _flags) {
+        this._paintCount++;
         const actor = this.get_actor();
         if (!actor)
             return;
@@ -241,6 +264,27 @@ class SurfaceEffect extends Clutter.Effect {
             return;
         }
         const state = this._state;
+        let sampledMode = state.sampledFill;
+        let sampledTexture = null;
+        if (sampledMode > 0 && this._sampleSource?.valid)
+            sampledTexture = this._sampleSource.averageTexture ?? null;
+        if (!sampledTexture)
+            sampledMode = 0;
+        if (this._boundTexture !== sampledTexture) {
+            this._boundTexture = sampledTexture;
+            this._pipeline.set_layer_texture(0,
+                sampledTexture ?? this._whiteTexture);
+            // Replacing a layer texture resets copied snippet uniforms.
+            this._uploadAll(this._pipeline);
+            this._lastOpacity = -1;
+            this._lastScale = NaN;
+            this._lastSampledMode = -1;
+        }
+        if (this._lastSampledMode !== sampledMode) {
+            this._lastSampledMode = sampledMode;
+            this._snippet.setUniform(this._pipeline, 'sampledFillMode',
+                [sampledMode]);
+        }
         const opacity = (actor.get_paint_opacity?.() ?? 255) / 255;
         if (opacity !== this._lastOpacity) {
             this._lastOpacity = opacity;
@@ -289,6 +333,9 @@ class SurfaceEffect extends Clutter.Effect {
         this._pipelineStyle = null;
         this._lastOpacity = -1;
         this._lastScale = NaN;
+        this._whiteTexture = null;
+        this._boundTexture = null;
+        this._lastSampledMode = -1;
         super.vfunc_set_actor(actor);
     }
 });

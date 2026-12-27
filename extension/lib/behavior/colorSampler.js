@@ -14,8 +14,10 @@ import {debugLog} from '../infra/log.js';
 import {stateKey} from '../core/stateKey.js';
 import {sampledChromePalette, toHex} from '../style/contentColors.js';
 import {decideSample} from '../color/colourSample.js';
-import {CONFIRM_SAMPLE_DELAY_MS, DAMAGE_SETTLE_MS,
-    REALTIME_SAMPLE_MS, damageSampleDelay} from '../color/sampleCadence.js';
+import {CONFIRM_SAMPLE_DELAY_MS, CONTENT_SAMPLE_BAND,
+    CONTENT_SAMPLE_EDGE, DAMAGE_SETTLE_MS, GPU_FULL_REFRESH_INTERVAL_MS,
+    GPU_SAMPLE_INTERVAL_MS, REALTIME_SAMPLE_MS,
+    damageSampleDelay} from '../color/sampleCadence.js';
 import {sampleWindowTop} from '../color/windowColors.js';
 
 const SAMPLE_RETRY_MS = 600;
@@ -27,13 +29,6 @@ const FIRST_SAMPLE_RETRIES = 4;
 // If the effect never paints a damage frame (it can be bypassed or detached
 // between layout passes), sample once rather than losing the update.
 const DAMAGE_PAINT_TIMEOUT_MS = DAMAGE_SETTLE_MS * 2;
-// Skip the outer 3 px of the top 10 px and sample the middle 4 px: the outer
-// rows can hold a top highlight, border or rounded-corner antialias, while
-// the titlebar background sits just inside that edge.
-const CONTENT_SAMPLE_HEIGHT = 10;
-const CONTENT_SAMPLE_BAND = 4;
-const CONTENT_SAMPLE_EDGE = (CONTENT_SAMPLE_HEIGHT - CONTENT_SAMPLE_BAND) / 2;
-
 function nowMs() {
     return Math.floor(GLib.get_monotonic_time() / 1000);
 }
@@ -51,6 +46,10 @@ export class ColorSampler {
      * @param {() => boolean} [options.isVisible] whether the frame actor is
      *   visible for sampling
      * @param {() => boolean} [options.isClosing] whether the window is closing
+     * @param {() => boolean} [options.isGpuFillActive] whether the titlebar
+     *   background is painted from the GPU top-band sample
+     * @param {() => ?Promise<?{r,g,b,a}>} [options.readGpuAverage] reads the
+     *   GPU 1 x 1 average texture for the slow contrast refresh
      * @param {(palette: ?object, changed: boolean) => void} [options.onPalette]
      *   receives every accepted palette, with whether the look changed
      */
@@ -62,6 +61,8 @@ export class ColorSampler {
         suspendActors = () => [],
         isVisible = () => true,
         isClosing = () => false,
+        isGpuFillActive = () => false,
+        readGpuAverage = () => null,
         onPalette = () => {},
     }) {
         this.win = win;
@@ -70,12 +71,15 @@ export class ColorSampler {
         this._suspendActors = suspendActors;
         this._isVisible = isVisible;
         this._isClosing = isClosing;
+        this._isGpuFillActive = isGpuFillActive;
+        this._readGpuAverage = readGpuAverage;
         this._onPalette = onPalette;
         this._active = Boolean(active);
         this._destroyed = false;
         // The safe first look is a reserved strip; a single sample that
         // differs is held until the next one agrees.
         this._sampleKind = 'uniform';
+        this._gpuAverageCount = 0;
         this._sampleVotes = 0;
         this._sampleId = 0;
         this._dirtySampleId = 0;
@@ -103,6 +107,7 @@ export class ColorSampler {
         this._lastDamageAt = 0;
         this._lastSampleAt = 0;
         this._burstStartAt = 0;
+        this._lastFullSampleAt = 0;
         this._damageProbe = Mtk.Rectangle.new(0, 0, 1, 1);
     }
 
@@ -115,6 +120,11 @@ export class ColorSampler {
     /** Number of top-edge readbacks that returned a sample. */
     get sampleCount() {
         return this._sampleCount;
+    }
+
+    /** Number of slow 1 x 1 GPU-average contrast refreshes. */
+    get gpuAverageCount() {
+        return this._gpuAverageCount;
     }
 
     /**
@@ -246,6 +256,17 @@ export class ColorSampler {
         this.scheduleSample(delay, false, fromDamage, settled);
     }
 
+    _realtimeInterval() {
+        if (this._sampleKind !== 'pattern')
+            return REALTIME_SAMPLE_MS;
+        try {
+            return this._isGpuFillActive()
+                ? GPU_SAMPLE_INTERVAL_MS : REALTIME_SAMPLE_MS;
+        } catch (_e) {
+            return REALTIME_SAMPLE_MS;
+        }
+    }
+
     /**
      * Coalesce a burst of surface damage into one top-edge readback. Keep
      * one timer armed while the burst runs; the callback decides whether the
@@ -261,7 +282,8 @@ export class ColorSampler {
             return;
         }
         const delay = damageSampleDelay(nowMs(), this._lastDamageAt,
-            this._lastSampleAt, this._burstStartAt);
+            this._lastSampleAt, this._burstStartAt, DAMAGE_SETTLE_MS,
+            this._realtimeInterval());
         this._armDirtyTimer(delay);
     }
 
@@ -284,7 +306,8 @@ export class ColorSampler {
         }
         const now = nowMs();
         const delay = damageSampleDelay(now, this._lastDamageAt,
-            this._lastSampleAt, this._burstStartAt);
+            this._lastSampleAt, this._burstStartAt, DAMAGE_SETTLE_MS,
+            this._realtimeInterval());
         if (delay > 0) {
             this._armDirtyTimer(delay);
             return;
@@ -452,6 +475,81 @@ export class ColorSampler {
         return {trim: cache.trim, partition: cache.partition};
     }
 
+    _canUseGpuAverage() {
+        if (this._sampleKind !== 'pattern' || !this._fastCache ||
+            this._fastCache.partition !== null)
+            return false;
+        try {
+            if (!this._isGpuFillActive())
+                return false;
+        } catch (_e) {
+            return false;
+        }
+        return nowMs() - this._lastFullSampleAt <
+            GPU_FULL_REFRESH_INTERVAL_MS;
+    }
+
+    /**
+     * Refresh the CPU foreground/border palette from the GPU 1 x 1 average
+     * texture without painting or reading back the client strip. Returns
+     * true when handled, false to fall back to the normal CPU sample.
+     */
+    async _sampleGpuAverage() {
+        this._sampling = true;
+        let average = null;
+        try {
+            average = await this._readGpuAverage();
+        } catch (_e) {
+            average = null;
+        } finally {
+            this._sampling = false;
+        }
+        this._lastSampleAt = nowMs();
+        if (this._destroyed || !this._active)
+            return true;
+        if (!this._isVisible()) {
+            this._resamplePending = false;
+            return true;
+        }
+        if (!average || this._resamplePending)
+            return false;
+        this._sampleCount++;
+        this._gpuAverageCount++;
+        this._emptySamples = 0;
+        const uniform = false;
+        const sample = {
+            color: average,
+            average,
+            alpha: (Number(average.a ?? 255)) / 255,
+            uniform,
+            stable: 'pattern',
+            coverage: 0,
+        };
+        const contentColors = sampledChromePalette(sample, uniform, null);
+        const titlebarBg = contentColors.titlebarBg;
+        const key = stateKey([titlebarBg, contentColors.titlebarFg,
+            contentColors.dark, '']);
+        const changed = key !== this._sampleKey;
+        if (changed) {
+            this._sampleKey = key;
+            debugLog(`[window-tweaks] colours ${this.win.get_id()} ` +
+                `${titlebarBg} ${contentColors.dark ? 'dark' : 'light'} ` +
+                `rgb=${average.r},${average.g},${average.b} ` +
+                `fg=${contentColors.titlebarFg} ` +
+                `uniform=${uniform ? 'yes' : 'no'} ` +
+                `alpha=${((Number(average.a ?? 255)) / 255).toFixed(2)} ` +
+                `strip=${Math.max(1, Math.round(CONTENT_SAMPLE_BAND *
+                    (this.clientActor?.get_resource_scale?.() || 1)))} ` +
+                'source=gpu-average');
+        }
+        this._onPalette(contentColors, changed);
+        if (this._dirtyPending) {
+            this._dirtyPending = false;
+            this._armDirtySample();
+        }
+        return true;
+    }
+
     /**
      * Read the window's top edge and derive the titlebar palette. A uniform
      * strip tints the reserved bar with its exact colour; a photo, video or
@@ -465,6 +563,13 @@ export class ColorSampler {
             return;
         if (!this._isVisible())
             return;
+        if (fromDamage && !settled && !this._resamplePending &&
+            this._canUseGpuAverage()) {
+            if (await this._sampleGpuAverage())
+                return;
+            if (this._destroyed || !this._active || !this._isVisible())
+                return;
+        }
         this._sampling = true;
         let sample = null;
         // The content texture is allocated at the actor's resource scale (the
@@ -481,6 +586,7 @@ export class ColorSampler {
             this._sampling = false;
         }
         this._lastSampleAt = nowMs();
+        this._lastFullSampleAt = this._lastSampleAt;
         if (this._destroyed || !this._active)
             return;
         if (!this._isVisible()) {

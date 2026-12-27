@@ -18,6 +18,7 @@ import {
 } from '../extension/lib/color/colourSample.js';
 import {
     DAMAGE_SETTLE_MS,
+    GPU_SAMPLE_INTERVAL_MS,
     REALTIME_SAMPLE_MS,
     damageSampleDelay,
 } from '../extension/lib/color/sampleCadence.js';
@@ -719,6 +720,14 @@ same('continuous damage is paced from the previous sample',
 same('a paced continuous sample is due after the interval',
     damageSampleDelay(1052 + REALTIME_SAMPLE_MS,
         1052 + REALTIME_SAMPLE_MS - 10, 1052, 1000), 0);
+same('GPU fill backs continuous samples off to the slower interval',
+    damageSampleDelay(1070, 1060, 1052, 1000,
+        DAMAGE_SETTLE_MS, GPU_SAMPLE_INTERVAL_MS),
+    GPU_SAMPLE_INTERVAL_MS - 18);
+same('a paced GPU-backed CPU sample is due after its interval',
+    damageSampleDelay(1052 + GPU_SAMPLE_INTERVAL_MS,
+        1052 + GPU_SAMPLE_INTERVAL_MS - 10, 1052, 1000,
+        DAMAGE_SETTLE_MS, GPU_SAMPLE_INTERVAL_MS), 0);
 same('a new burst after an idle gap waits to settle again',
     damageSampleDelay(2050, 2050, 1052, 2050), DAMAGE_SETTLE_MS);
 same('a draw with no damage schedules no sample',

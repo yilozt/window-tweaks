@@ -445,6 +445,7 @@ export class Frame {
                 pending: Boolean(this._sampler?.pending),
                 damaged: Boolean(this._bindings?._damagedId),
                 samples: this._sampler?.sampleCount ?? 0,
+                gpu_averages: this._sampler?.gpuAverageCount ?? 0,
             },
         };
         if (partition && view?.partitionBg) {
@@ -992,6 +993,11 @@ export class Frame {
             suspendActors: () => [this._view?.actor ?? null],
             isVisible: () => this.windowVisible,
             isClosing: () => this._closing,
+            isGpuFillActive: () => Boolean(
+                this._view?.sampledFillActive &&
+                this._surface?.topSampler?.valid),
+            readGpuAverage: () =>
+                this._surface?.topSampler?.readAverage?.() ?? null,
             onPalette: (palette, changed) => {
                 this._appearance?.setContentColors(palette, changed);
             },

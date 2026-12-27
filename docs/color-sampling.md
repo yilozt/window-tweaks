@@ -11,11 +11,33 @@ actor paint to the middle 4 px (rows 3–6), so a top highlight, border or
 rounded-corner antialias on the first rows does not decide the colour, while a
 toolbar further down is not used. The client's embedded frame child is hidden
 during the readback so an overlay titlebar or sliding bar cannot leak into the
-sample. A shader pass reduces the band to a
-per-column summary (median colour, opaque-row count, agreement and row bounds)
-and a second pass produces the 16 x 4 grid from the trimmed strip; only those
-small textures are read back. If the shader path is unavailable the sampler
-falls back to reading the same clipped band as a pixbuf.
+sample. A shader pass reduces the band to a per-column summary (median colour,
+opaque-row count, agreement and row bounds) and a second pass produces the
+16 x 4 grid from the trimmed strip; only those small textures are read back. If
+the shader path is unavailable the sampler falls back to reading the same
+clipped band as a pixbuf.
+
+The titlebar background's hot path is GPU-only. A `TopSampleEffect` attached
+to the client actor paints the raw client band into a small persistent
+offscreen texture whenever the top band is damaged, reduces it on the GPU to a
+1 x 1 alpha-weighted average texture, and the titlebar `SurfaceEffect` samples
+that texture directly in its fill shader. Continuous video, a photo or an
+animated game never reads the strip back to the CPU. Capture and titlebar
+repaint are throttled to the GPU capture cadence (currently 20 Hz, with a
+trailing capture so a one-off late damage frame is not lost); the GPU average
+texture itself is what the titlebar shader samples.
+
+CPU readbacks remain the fallback and the slow classifier: on first show,
+resample, settled bursts, held-candidate confirmation and a periodic full
+classification refresh (every 5 s of continuous damage) they paint the same
+clipped band into a per-column summary (median colour, opaque-row count,
+agreement and row bounds) and a 16 x 4 grid from the trimmed strip. While a
+pattern titlebar is GPU-filled, its foreground/light-dark decision is refreshed
+from the 1 x 1 GPU average texture at about 2 Hz (a tiny readback, no actor
+paint or strip summary) instead of rescanning the full band. If the GPU
+top-sample effect is unavailable (for example a clone paint or a context
+without offscreen targets) the sampler takes the previous 20 Hz fast/full CPU
+path.
 
 At fractional scales Clutter can leave transparent or antialiased padding
 around the actor paint after a move or resize. The sampler crops borders that
@@ -73,6 +95,18 @@ and hover pill surfaces are GPU shader uniforms on the titlebar's
 `SurfaceEffect`; an accepted palette change does not write inline St CSS for
 them.
 
+When the GPU top-band sample is valid, the titlebar/backdrop/capsule surfaces
+set `sampledFill` mode: fixed strips use the GPU average directly, while
+pattern surfaces derive the dark/light shade from it in the fragment shader
+(matching `deriveChromeColors`). The CPU palette still supplies the foreground
+colour, light/dark theme border set and partition layout, and its fill colour
+is the fallback when the GPU sample is absent. During continuous pattern
+damage the CPU pair is refreshed at about 2 Hz from the 1 x 1 GPU average
+texture (plus a full CPU classification every 5 s); first paint, settled
+bursts and explicit resamples still read back promptly. The GPU background
+capture cadence is 20 Hz, so the titlebar follows content without any CPU
+strip readback.
+
 The border comes from the same GTK theme's matching scheme rather than being
 tinted from the sampled colour. A dark sampled titlebar uses the theme's dark
 border definition; a light sampled titlebar uses the light one. The border is
@@ -98,17 +132,24 @@ Sampling is event driven. No timer wakes the Shell while the window is idle.
   its paint redraw clip says whether the damage intersects the sampled middle
   band; damage elsewhere in the window (a scrolling page, a bottom panel) is
   ignored. Detached or disabled effects fall back to every surface damage.
-- A short damage burst coalesces for 50 ms before one full readback.
-- Damage that keeps arriving is sampled at about 20 Hz (50 ms). A
-  non-partitioned strip uses a one-pass fast update: it reuses the last full
-  sample's trim and paints the band into the 16 x 4 grid with one readback,
-  skipping the full-width column summary. A settled burst takes the full path
-  again.
+- Top-band damage during a paint drives the GPU capture at a 50 ms cadence
+  (20 Hz), with a trailing capture queued for skipped one-off damage. It
+  updates the 1 x 1 average texture and repaints the GPU-filled titlebar
+  surfaces; no strip summary or paint_to_content readback is involved.
+- CPU sampling is coalesced for 50 ms on a short damage burst. While a pattern
+  titlebar is GPU-filled, continuous damage only refreshes the CPU
+  foreground/border palette every 500 ms (about 2 Hz) from the 1 x 1 GPU
+  average texture, and runs a full CPU classification every 5 s.
+- Without the GPU fill (or before a pattern is confirmed), continuous damage
+  uses the previous 20 Hz path: a non-partitioned strip reuses the last full
+  sample's trim and runs one grid readback; a settled burst takes the full
+  summary + grid path.
 - A held candidate is confirmed after 200 ms so a menu or a transient frame
   still needs two samples, while a real look change does not wait for new
   damage.
 - An immediate resample happens when the `resample-colors` token increases,
-  for example from the preferences Refresh button. It forces the full path.
+  for example from the preferences Refresh button. It forces the full CPU
+  path.
 
 No periodic fallback runs after a palette is accepted. Changes that do not
 emit surface damage do not change the sampled pixels, so there is nothing to
@@ -118,35 +159,38 @@ poll.
 
 ```mermaid
 flowchart TD
-    T1["Frame first shown / auto-colors on / focus change / visible resume"] --> S1["sample now (0 ms); first palette verified once after 200 ms"]
-    T2["Client surface damage"] --> D0{"Effect observing?"}
+    T1["Frame first shown / auto-colors on / focus change / visible resume"] --> S1["CPU full sample now; first palette verified once after 200 ms"]
+    T2["Client surface damage"] --> D0{"Content effect paint observing clip?"}
     D0 -->|"yes: wait for dirty paint clip"| D1{"clip intersects sampled top band?"}
-    D0 -->|"no: effect detached/disabled"| Q
+    D0 -->|"no: effect detached/disabled"| G2
     D1 -->|"no"| SKIP["skip: top edge unchanged"]
-    D1 -->|"yes, or clip unknown"| Q["_queueDamageSample: settle 50 ms; pace continuous damage at 50 ms"]
-    D2["resample-colors token"] --> R1["resample: clear palette, motion baseline, pending cells, fast cache; full sample now"]
-    Q --> P{"Continuous non-settled damage with a cached non-partition trim?"}
-    P -->|"yes"| FAST["fast sample: paint the middle 4 px (rows 3–6) of the top 10 px; single 16x4 grid pass + one readback (cached trim)"]
-    P -->|"no (settled burst, first, resample, partition)"| FULL["full sample: column summary + trim + partition + 16x4 grid pass and readback"]
+    D1 -->|"yes, or clip unknown"| G2["TopSampleEffect (50 ms cadence + trailing): GPU capture raw band -> 1x1 average texture; repaint GPU-filled titlebar"]
+    G2 --> Q["_queueDamageSample: settle 50 ms; continuous damage paced at 500 ms when pattern GPU fill is active, else 50 ms"]
+    D2["resample-colors token"] --> R1["resample: clear palette, motion baseline, pending cells, fast cache; CPU full sample now"]
+    Q --> P{"Continuous pattern fill eligible for GPU-average refresh?"}
+    P -->|"yes, within 5 s of last full CPU sample"| GA["read 1x1 GPU average texture -> derive palette directly; update SurfaceEffect/fg; wait for next damage"]
+    P -->|"no, or 5 s full classification due"| F{"Cached trim and non-settled fast path?"}
+    F -->|"yes"| FAST["CPU fast sample: 16x4 grid + one readback"]
+    F -->|"no (settled/first/resample/partition)"| FULL["CPU full sample: column summary + trim + partition + grid"]
     S1 --> FULL
     R1 --> FULL
-    FAST --> AN["analyze: colour families, coverage, transitions, split, parse partition; cell motion vs previous accepted sample"]
+    FAST --> AN["analyze colour families, coverage, transitions, split, partition, cell motion"]
     FULL --> AN
-    AN -->|"sample null (no texture or no visible pixel)"| RETRY["no palette yet: retry 50 ms x4, then once after 600 ms; otherwise wait for next damage"]
+    AN -->|"sample null (no texture/no visible pixel)"| RETRY["no palette: retry 50 ms x4, then once after 600 ms; otherwise wait for damage"]
     AN --> V["stripVerdict: motion >= 0.2 turns uniform/unclear into pattern"]
     V --> C{"Structurally uniform and agrees with held pending cells?"}
     C -->|"yes"| U["verdict = uniform"]
     C -->|"no"| K["verdict = uniform / pattern / unclear"]
     U --> D3{"confirmSampleKind"}
     K --> D3
-    D3 -->|"same accepted look or unclear"| ACC["accept: update motion baseline; fixed strip -> sampled shade, pattern -> shaded overall average colour"]
+    D3 -->|"same accepted look or unclear"| ACC["accept: update motion baseline; fixed strip -> exact shade, pattern -> shaded average"]
     D3 -->|"settled damage burst, uniform, accepted uniform"| ACC
     D3 -->|"differs, first sample"| HOLD["hold: remember pending cells; confirm again after 200 ms"]
     D3 -->|"differs, second sample"| ACC
     HOLD -->|"damage arrives first"| Q
     ACC --> KEY["palette key = titlebar bg, fg, brightness, partition"]
-    KEY -->|"changed"| AP["onPalette: update SurfaceEffect uniforms + border set"]
-    KEY -->|"unchanged"| QN["no timer; wait for the next damage"]
+    KEY -->|"changed"| AP["onPalette: update SurfaceEffect sampledFill mode/uniforms + border set; CPU fill fallback"]
+    KEY -->|"unchanged"| QN["no timer; wait for next damage"]
     AP --> NX{"Pending damage during sample?"}
     NX -->|"yes"| Q
     NX -->|"no, first palette"| VERIFY["one-shot verify after 200 ms"]

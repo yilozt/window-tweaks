@@ -8,6 +8,7 @@
 
 import {RoundedMaskMap} from './decorationEffect.js';
 import {RoundedContentEffect} from './sharpContentEffect.js';
+import {TopSampleEffect} from './topSampleEffect.js';
 import {WindowChrome} from './windowChrome.js';
 
 /**
@@ -35,6 +36,9 @@ export class DecorationSurface {
             ? null
             : new RoundedContentEffect();
         this._effectAttached = false;
+        this._topSampler = null;
+        this._topSamplerActive = false;
+        this._topSamplerAttached = false;
     }
 
     get actor() {
@@ -57,6 +61,58 @@ export class DecorationSurface {
         return this._effectAttached;
     }
 
+    get topSampler() {
+        return this._topSampler;
+    }
+
+    /**
+     * Attach or detach the GPU top-band sampler. It is always restacked last
+     * so its offscreen ActorNodes paint the raw client content rather than
+     * running the rounded-content mask a second time.
+     */
+    setTopSamplerActive(active) {
+        const value = Boolean(active);
+        if (this._topSamplerActive === value &&
+            (!value || this._topSamplerAttached === value))
+            return;
+        this._topSamplerActive = value;
+        if (!this._actor)
+            return;
+        if (value) {
+            if (!this._topSampler)
+                this._topSampler = new TopSampleEffect();
+            this._restackTopSampler();
+        } else {
+            this._detachTopSampler();
+            this._topSampler?.reset();
+        }
+    }
+
+    _detachTopSampler() {
+        if (!this._topSamplerAttached || !this._actor || !this._topSampler) {
+            this._topSamplerAttached = false;
+            return;
+        }
+        try {
+            this._actor.remove_effect(this._topSampler);
+        } catch (_e) {
+            // the actor is closing
+        }
+        this._topSamplerAttached = false;
+    }
+
+    _restackTopSampler() {
+        if (!this._topSamplerActive || !this._topSampler || !this._actor)
+            return;
+        this._detachTopSampler();
+        try {
+            this._actor.add_effect(this._topSampler);
+            this._topSamplerAttached = true;
+        } catch (_e) {
+            // the actor is closing
+        }
+    }
+
     get hasChrome() {
         return Boolean(this._chrome);
     }
@@ -76,17 +132,21 @@ export class DecorationSurface {
     ensureContent({mask = false} = {}) {
         if (!this._actor)
             return false;
+        let changed = false;
         if (mask && !this._mask) {
             this._mask = new RoundedMaskMap();
             this._actor.add_effect(this._mask);
+            changed = true;
         }
         if (!this._effect) {
             this._effect = new RoundedContentEffect();
             this._actor.add_effect(this._effect);
             this._effectAttached = true;
-            return true;
+            changed = true;
         }
-        return false;
+        if (changed && this._topSamplerActive)
+            this._restackTopSampler();
+        return changed;
     }
 
     /**
@@ -122,6 +182,8 @@ export class DecorationSurface {
                 // the actor is closing
             }
         }
+        if (attachChanged && this._topSamplerActive)
+            this._restackTopSampler();
         if (this._mask && clip) {
             if (this._mask.setClip(clip)) {
                 try {
@@ -190,6 +252,7 @@ export class DecorationSurface {
     /** Recreate cached offscreen buffers after a lock-screen round trip. */
     reset() {
         this._effect?.reset();
+        this._topSampler?.reset();
         this._chrome?.effect?.queueRepaint?.();
     }
 
@@ -211,6 +274,8 @@ export class DecorationSurface {
 
     _removeContent() {
         const actor = this._actor;
+        this._detachTopSampler();
+        this._topSamplerActive = false;
         if (this._mask || this._effect) {
             try {
                 if (this._mask)
@@ -224,6 +289,8 @@ export class DecorationSurface {
         this._mask = null;
         this._effect = null;
         this._effectAttached = false;
+        this._topSampler?.reset();
+        this._topSampler = null;
     }
 
     _clearChrome() {

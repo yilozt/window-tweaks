@@ -183,11 +183,12 @@ disable. The rest of the extension is split into explicit layers:
   (`libadwaitaProbe.js` with the pure `adwaitaSyntax.js` parser), the CSS
   syntax tree and selector matcher, value grammars, the decoration cascade
   and user `gtk.css` reading/merging.
-- `lib/color/` owns the sampling analysis pipeline (CPU and GPU strip
-  analysis and window colour readback).
+- `lib/color/` owns the sampling analysis pipeline (CPU/GPU strip analysis
+  and the window-colour fallback readback).
 - `lib/chrome/` holds the analytic shadow/outline chrome, the `SurfaceEffect`
-  GPU titlebar/pill/partition shapes, the rounded content effects, the
-  paint-volume mask and clone sources. `decorationSurface.js`
+  GPU titlebar/pill/partition shapes, the `TopSampleEffect` GPU top-band
+  capture/reduction, the rounded content effects, the paint-volume mask and
+  clone sources. `decorationSurface.js`
   owns the shared per-window rendering stack used by both `Frame` and the CSD
   rounder: `RoundedContentEffect` attachment and geometry, the `RoundedMaskMap`
   paint-volume clip, `WindowChrome` state/layout/visibility and restacking,

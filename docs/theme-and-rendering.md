@@ -65,11 +65,13 @@ sampled sidebar partition bands and divider, the hover-capsule pills (fill,
 border and shadow) and the clamped full-radius backdrop are Cogl uniforms
 rather than inline St CSS. The actor keeps only layout CSS (padding, spacing
 and foreground inheritance); changing a sampled colour updates the shader
-state and never reparses a style. High contrast uses the same shader with its
-own palette and 1 px border. The non-circular corner mask still wraps the
-surface when the selected corner shape needs it, and labels/icons/window
-controls remain normal GPU-composited St actors whose styles change only with
-theme, focus or hover, not with each colour sample.
+state and never reparses a style. In sampled mode the shader's fill also
+samples the client top-band `TopSampleEffect`'s 1 x 1 GPU average texture, so
+continuous content updates the background without CPU readback; high contrast
+uses the same shader with its own palette and 1 px border. The non-circular
+corner mask still wraps the surface when the selected corner shape needs it,
+and labels/icons/window controls remain normal GPU-composited St actors whose
+styles change only with theme, focus or hover, not with each colour sample.
 
 `button-layout` from `org.gnome.desktop.wm.preferences` splits the bar into
 start and end sides. Each side keeps its token order; `icon` and `appmenu`
@@ -141,16 +143,21 @@ corner mask remains the only extra offscreen path.
 
 The frame actor is a child of the client actor, so one `Clutter.Effect` on the
 client actor clips the client content and the titlebar/frame together to the
-per-corner rounded window. Every paint partitions the actor and its frame
-child on the paint target's pixel grid into cached rim strips and one direct
-rectangle: the left and right strips cover the corner columns over the full
-height, the top and bottom strips carry the thin antialias rim above and
-below, and the opaque middle is painted directly from the client subtree
-through one ClipNode. A single direct paint matters for clients with
-compositor background blur: each paint samples the target framebuffer, so a
-second direct paint of the same actor would blur pixels the first paint
-already wrote into the rim. Windows with no fully opaque interior (such as an
-8x8 window with radius 4) fall back to one full-actor offscreen strip.
+per-corner rounded window. A separate `TopSampleEffect` is attached last while
+automatic colour sampling is active: it paints the raw top band into a small
+persistent texture, reduces it to a 1 x 1 average on the GPU and queues the
+GPU-filled titlebar surfaces for repaint. It does not run in clone paints and
+is detached when sampling or visibility turns off. Every paint partitions the
+actor and its frame child on the paint target's pixel grid into cached rim
+strips and one direct rectangle: the left and right strips cover the corner
+columns over the full height, the top and bottom strips carry the thin
+antialias rim above and below, and the opaque middle is painted directly from
+the client subtree through one ClipNode. A single direct paint matters for
+clients with compositor background blur: each paint samples the target
+framebuffer, so a second direct paint of the same actor would blur pixels the
+first paint already wrote into the rim. Windows with no fully opaque interior
+(such as an 8x8 window with radius 4) fall back to one full-actor offscreen
+strip.
 The cached rim is stored in per-strip offscreen buffers per density, with
 per-strip validity. Only strips touched by the redraw clip, in Stage
 coordinates, are refreshed: each touched strip renders the actor once into

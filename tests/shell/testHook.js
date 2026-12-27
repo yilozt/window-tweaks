@@ -1205,6 +1205,20 @@ export class TestHook {
                 visible: Boolean(top.visible),
                 window_fullscreen: Boolean(state?.windowFullscreen),
                 sampler: state?.sampler ?? null,
+                sampled_fill_active: Boolean(impl?.view?.sampledFillActive),
+                gpu_sample: (() => {
+                    const sampler = impl?.surface?.topSampler ?? null;
+                    if (!sampler)
+                        return null;
+                    const effects = impl?.clientActor?.get_effects?.() ?? [];
+                    return {
+                        valid: Boolean(sampler.valid),
+                        revision: Number(sampler.revision) || 0,
+                        edge: Number(sampler.edge) || 0,
+                        band: Number(sampler.band) || 0,
+                        attached: effects.includes(sampler),
+                    };
+                })(),
                 titlebar_hidden: Boolean(state?.titlebarHidden),
                 half_anchor: state?.halfAnchor ?? null,
                 snap_preview_visible:
@@ -1399,6 +1413,10 @@ export class TestHook {
                         fill: [...(actor._surfaceState.fill ?? [])],
                         separator: [...(actor._surfaceState.separator ?? [])],
                         separator_height: actor._surfaceState.separatorHeight ?? 0,
+                        sampled_fill: actor._surfaceState.sampledFill ?? 0,
+                        shader_sampled_mode: actor._surfaceEffect?._lastSampledMode ?? -1,
+                        bound_sample: Boolean(actor._surfaceEffect?._boundTexture),
+                        paint_count: actor._surfaceEffect?._paintCount ?? 0,
                         has_effect: Boolean(actor._surfaceEffect),
                     } : null;
                     frame.titlebar_children = actor.get_children().map(child =>

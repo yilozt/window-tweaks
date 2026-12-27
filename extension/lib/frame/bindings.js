@@ -109,6 +109,8 @@ export class FrameBindings {
         const topSampler = frame.surface?.topSampler ?? null;
         topSampler?.setUpdateCallback?.(active
             ? () => frame.view?.queueSampleRepaint?.() : null);
+        topSampler?.setExcludedActor?.(active
+            ? frame.view?.actor ?? null : null);
         frame.view?.setSampleSource?.(active ? topSampler : null);
         if (active && effect && !this._damageObserver) {
             effect.setDamageObserver?.(clip => {

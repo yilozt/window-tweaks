@@ -18,8 +18,9 @@ the shader path is unavailable the sampler falls back to reading the same
 clipped band as a pixbuf.
 
 The titlebar background's hot path is GPU-only. A `TopSampleEffect` attached
-to the client actor paints the raw client band into a small persistent
-offscreen texture whenever the top band is damaged, reduces it on the GPU to a
+to the client actor paints its surface children (excluding the embedded
+frame child) into a small persistent offscreen texture whenever the top band
+is damaged, reduces it on the GPU to a
 1 x 1 alpha-weighted average texture, and the titlebar `SurfaceEffect` samples
 that texture directly in its fill shader. Continuous video, a photo or an
 animated game never reads the strip back to the CPU. Capture and titlebar

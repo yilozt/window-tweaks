@@ -1217,6 +1217,10 @@ export class TestHook {
                         edge: Number(sampler.edge) || 0,
                         band: Number(sampler.band) || 0,
                         attached: effects.includes(sampler),
+                        capture_surfaces:
+                            Number(sampler.captureSurfaceCount) || 0,
+                        excluded_frame:
+                            Boolean(sampler.excludedSkipped),
                     };
                 })(),
                 titlebar_hidden: Boolean(state?.titlebarHidden),

@@ -70,10 +70,11 @@ samples the client top-band `TopSampleEffect`'s published 1 x 1 GPU average
 texture (double-buffered so the previous background stays visible until each
 new capture is complete), so continuous content updates the background without
 CPU readback; high contrast
-uses the same shader with its own palette and 1 px border. The non-circular
-corner mask still wraps the surface when the selected corner shape needs it,
-and labels/icons/window controls remain normal GPU-composited St actors whose
-styles change only with theme, focus or hover, not with each colour sample.
+uses the same shader with its own palette and 1 px border. The client actor's
+single rounded window mask clips the embedded titlebar together with the
+content, and labels/icons/window controls remain normal GPU-composited St
+actors whose styles change only with theme, focus or hover, not with each
+colour sample.
 
 `button-layout` from `org.gnome.desktop.wm.preferences` splits the bar into
 start and end sides. Each side keeps its token order; `icon` and `appmenu`
@@ -138,8 +139,8 @@ well.
 `SurfaceEffect` uses the same shared shape helpers and the same analytic
 `box-shadow` approximation for pills and backdrop shadows. It emits one
 pipeline node for the surface and chains to the actor's children, so no
-offscreen buffer is allocated for ordinary titlebar repaints; a non-circular
-corner mask remains the only extra offscreen path.
+offscreen buffer is allocated for ordinary titlebar repaints; the client's
+rounded-content window mask remains the only extra offscreen path.
 
 ## Rounded content
 
@@ -148,8 +149,11 @@ client actor clips the client content and the titlebar/frame together to the
 per-corner rounded window. A separate `TopSampleEffect` is attached last while
 automatic colour sampling is active: it paints the raw top band into a small
 persistent texture, reduces it to a 1 x 1 average on the GPU and queues the
-GPU-filled titlebar surfaces for repaint. It does not run in clone paints and
-is detached when sampling or visibility turns off. Every paint partitions the
+GPU-filled titlebar surfaces for repaint. It paints the client's surface
+children rather than the parent actor, so the embedded frame child cannot
+leak an overlay titlebar or sliding bar into the sampled band. It does not
+run in clone paints and is detached when sampling or visibility turns off.
+Every paint partitions the
 actor and its frame child on the paint target's pixel grid into cached rim
 strips and one direct rectangle: the left and right strips cover the corner
 columns over the full height, the top and bottom strips carry the thin

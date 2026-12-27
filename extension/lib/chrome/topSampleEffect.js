@@ -3,9 +3,10 @@
 // Attached as the innermost effect on the client actor while automatic colour
 // sampling is active. On a dirty paint whose damage touches the sampled band
 // (throttled to the GPU capture cadence, with a trailing repaint queued for a
-// skipped one-off damage frame), the effect paints the actor's raw content
-// into a small persistent offscreen texture (window width x sampled band
-// height), then reduces that texture into a 1 x 1 average target on the GPU.
+// skipped one-off damage frame), the effect paints the actor's surface
+// children (excluding the embedded decoration frame) into a small persistent
+// offscreen texture (window width x sampled band height), then reduces that
+// texture into a 1 x 1 average target on the GPU.
 // Two average targets are kept: titlebar surfaces sample the published front
 // target while the next capture renders into the back target, and the swap
 // happens after the frame is submitted. A titlebar therefore keeps showing
@@ -82,6 +83,7 @@ class TopSampleEffect extends Clutter.Effect {
         this._valid = false;
         this._revision = 0;
         this._updateCallback = null;
+        this._excludedActor = null;
         this._lastCaptureAt = 0;
         this._projectionKey = '';
         this._captureInterval = GPU_CAPTURE_INTERVAL_MS * 1000;
@@ -89,12 +91,24 @@ class TopSampleEffect extends Clutter.Effect {
         this._trailingId = 0;
         this._publishId = 0;
         this._publishPending = false;
+        this._capturedSurfaces = 0;
+        this._excludedSkipped = false;
     }
 
     /** Called after each GPU capture so GPU-filled titlebars repaint. */
     setUpdateCallback(callback) {
         this._updateCallback = typeof callback === 'function'
             ? callback : null;
+    }
+
+    /**
+     * The embedded frame child must not leak an overlay titlebar or sliding
+     * bar into the captured client band. Painting the client's own surface
+     * children instead of the parent actor excludes it without changing its
+     * visibility during the normal stage paint.
+     */
+    setExcludedActor(actor) {
+        this._excludedActor = actor ?? null;
     }
 
     /** The published 1 x 1 average texture, or null before the first capture. */
@@ -120,6 +134,16 @@ class TopSampleEffect extends Clutter.Effect {
 
     get band() {
         return this._band;
+    }
+
+    /** Number of visible client surface children painted by the last capture. */
+    get captureSurfaceCount() {
+        return this._capturedSurfaces;
+    }
+
+    /** Whether the embedded frame child was present and excluded. */
+    get excludedSkipped() {
+        return this._excludedSkipped;
     }
 
     _cancelTrailingCapture() {
@@ -338,7 +362,18 @@ class TopSampleEffect extends Clutter.Effect {
         const captureLayer = Clutter.LayerNode.new_to_framebuffer(
             capture.framebuffer, this._layerPipeline);
         node.add_child(captureLayer);
-        captureLayer.add_child(Clutter.ActorNode.new(actor, 255));
+        const children = actor.get_children?.() ?? [];
+        const surfaces = children.filter(child =>
+            child !== this._excludedActor && child.visible !== false);
+        this._capturedSurfaces = surfaces.length;
+        this._excludedSkipped = Boolean(this._excludedActor &&
+            children.includes(this._excludedActor));
+        if (surfaces.length > 0) {
+            for (const child of surfaces)
+                captureLayer.add_child(Clutter.ActorNode.new(child, 255));
+        } else {
+            captureLayer.add_child(Clutter.ActorNode.new(actor, 255));
+        }
 
         const averageLayer = Clutter.LayerNode.new_to_framebuffer(
             back.framebuffer, this._layerPipeline);

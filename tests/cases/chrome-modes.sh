@@ -1160,6 +1160,12 @@ check 'the video titlebar pattern fill samples the GPU average texture' \
         [ "$VIDEO_FILL_ACTIVE" = True ] && [ "$VIDEO_BOUND" = True ] &&
         [ "$VIDEO_FILL_MODE" = 2 ] && echo 1 || echo 0)" \
     "gpu=$VIDEO_GPU active=$VIDEO_FILL_ACTIVE mode=$VIDEO_FILL_MODE bound=$VIDEO_BOUND"
+VIDEO_CAPTURE_SURFACES=$(field 'next((f.get("gpu_sample", {}).get("capture_surfaces", 0) for f in d["frames"] if f.get("title") == "probe-video"), 0)')
+VIDEO_EXCLUDED_FRAME=$(field 'next((f.get("gpu_sample", {}).get("excluded_frame", False) for f in d["frames"] if f.get("title") == "probe-video"), False)')
+check 'GPU sampling captures client surfaces and excludes the embedded frame' \
+    "$([ "${VIDEO_CAPTURE_SURFACES:-0}" -ge 1 ] &&
+        [ "$VIDEO_EXCLUDED_FRAME" = True ] && echo 1 || echo 0)" \
+    "surfaces=${VIDEO_CAPTURE_SURFACES:-0} excluded=$VIDEO_EXCLUDED_FRAME"
 # A continuously repainting pattern window that switches to a flat
 # sidebar + divider + content layout must be reclassified by the periodic
 # full column-summary refresh, restoring the automatic sidebar partition.

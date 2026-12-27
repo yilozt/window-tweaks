@@ -242,13 +242,11 @@ export const WindowControl = GObject.registerClass({
             this._apply();
         });
         this.connect('button-press-event', () => {
-            this._active = true;
-            this._apply();
+            this.setPressed(true);
             return 0; // Clutter.EVENT_PROPAGATE
         });
         this.connect('button-release-event', () => {
-            this._active = false;
-            this._apply();
+            this.setPressed(false);
             return 0;
         });
         if (onActivate)
@@ -277,6 +275,15 @@ export const WindowControl = GObject.registerClass({
 
     get pressedState() {
         return Boolean(this._active);
+    }
+
+    /** Update the active visual state while a press is held. */
+    setPressed(pressed) {
+        const value = Boolean(pressed);
+        if (value === this._active)
+            return;
+        this._active = value;
+        this._apply();
     }
 
     get backdropState() {

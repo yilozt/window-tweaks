@@ -34,6 +34,7 @@ import {TrackerContext} from './features/feature.js';
 import {StyleWatcherFeature} from './features/styleWatcher.js';
 import {WindowListFeature} from './features/windowList.js';
 import {SteamGamesFeature} from './features/steamGames/index.js';
+import {builtinChromeMode} from './features/steamGames/detect.js';
 import {WindowMenuFeature} from './features/windowMenu.js';
 import {LaunchRouteFeature} from './features/proxy/launchRouteFeature.js';
 import {WindowFullscreenFeature} from './features/windowFullscreen.js';
@@ -269,7 +270,8 @@ export class FrameTracker {
         const chrome = this._ruleFor(win)?.chrome;
         if (hasMode(chrome))
             return chrome;
-        const builtin = this._builtinRuleFor(win)?.chrome;
+        const builtin = builtinChromeMode(this._builtinRuleFor(win),
+            this._config.chromeMode);
         if (hasMode(builtin))
             return builtin;
         return this._config.chromeMode;

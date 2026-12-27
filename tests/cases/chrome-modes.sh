@@ -359,6 +359,22 @@ check 'the compact titlebar remains visible after dragging' \
     "$([ "$BORDER_STILL" = True ] && echo 1 || echo 0)" \
     "visible=$BORDER_STILL"
 
+echo "== compact overlay mode =="
+MARK=$(wc -l < "$LOG")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules \
+    '[{"glob":"*SsdProbeTest*","chrome":"compact-overlay","autoHide":false}]'
+sleep 0.8
+check 'the compact overlay uses the transparent overlay chrome' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'chrome .* compact-overlay' && echo 1 || echo 0)"
+CO_GEOMETRY=$(field 'next(("ok" if f.get("titlebar_visible") and f.get("titlebar_height") == 16 and f.get("titlebar_width") == w["frame_rect"]["width"] and f.get("titlebar_stage_y") == w["frame_rect"]["y"] and f.get("dots_visible") and f.get("dot_count") == 3 and not f.get("title_visible") and not f.get("icon_visible") and all(not b.get("visible") for b in f.get("button_rects", [])) else "no") for f in d.get("frames", []) if f.get("title") == "probe-default" for w in d.get("windows", []) if w.get("title") == "probe-default")')
+check 'the compact overlay draws the slim dotted strip over the client' \
+    "$([ "$CO_GEOMETRY" = ok ] && echo 1 || echo 0)" \
+    "geometry=${CO_GEOMETRY:-missing} bar=$(field 'next(str((f.get("titlebar_visible"), f.get("titlebar_height"), f.get("titlebar_stage_y"), f.get("dots_visible"), f.get("dot_count"))) for f in d.get("frames", []) if f.get("title") == "probe-default")')"
+call "$HOOK.CaptureStage" "$STATE/chrome-compact-overlay.png"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules '[]'
+sleep 0.8
+
 echo "== sliding titlebar mode =="
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks corner-shape squircle
 sleep 0.5

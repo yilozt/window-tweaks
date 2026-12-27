@@ -69,6 +69,8 @@ export class Frame {
         this._directionLogged = false;
         this._directionUpdateId = 0;
         this._surfaceStackId = 0;
+        this._titlebarInputId = 0;
+        this._titlebarPress = null;
         this._onModeChanged = options.onModeChanged ?? null;
         this._chromeMode = this._chromeOnly
             ? 'hover-transparent'
@@ -835,6 +837,15 @@ export class Frame {
             }
             this._surfaceStackId = 0;
         }
+        this._cancelTitlebarPress();
+        if (this._titlebarInputId) {
+            try {
+                global.stage?.disconnect?.(this._titlebarInputId);
+            } catch (_e) {
+                // the stage is already gone
+            }
+            this._titlebarInputId = 0;
+        }
         this._bindings?.disconnect();
         this._cancelSizeRestore();
         this._dragController?.destroy();
@@ -1169,6 +1180,7 @@ export class Frame {
         // frame (XWayland does this once the surface is mapped). A later
         // child would paint over an overlay titlebar, hiding its controls.
         this._surfaceStackId = this._connectSurfaceStack();
+        this._titlebarInputId = this._connectTitlebarInput();
         if (this._view.chrome)
             global.window_group.add_child(this._view.chrome.actor);
         this.applyTheme();
@@ -1225,6 +1237,100 @@ export class Frame {
         } catch (_e) {
             return 0;
         }
+    }
+
+    /**
+     * Route titlebar control hits from the stage capture phase.
+     *
+     * The embedded frame paints above the client surface, but the frame and
+     * Meta.WindowActor are non-reactive, so Clutter omits them from the event
+     * chain. If a window surface or another child owns the pointer target, a
+     * control press could therefore bypass its St.Button entirely. The stage
+     * capture handler checks the visible control rectangles, confirms the
+     * picked actor belongs to this frame's client actor, and activates the
+     * control on release.
+     */
+    _connectTitlebarInput() {
+        if (typeof global.stage?.connect !== 'function')
+            return 0;
+        try {
+            return global.stage.connect('captured-event',
+                (_actor, event) => this._onTitlebarCapturedEvent(event));
+        } catch (_e) {
+            debugLog(`[window-tweaks] titlebar capture connect failed ${_e}`);
+            return 0;
+        }
+    }
+
+    _titlebarControlAt(x, y) {
+        const view = this._view;
+        if (this._destroyed || !view?.titlebar?.visible ||
+            !view.actor?.visible || view.actor.mapped === false)
+            return null;
+        for (const control of view.buttons?.values() ?? []) {
+            if (!control.visible || control.mapped === false)
+                continue;
+            try {
+                const [left, top] = control.get_transformed_position();
+                const [width, height] = control.get_transformed_size();
+                if (width > 0 && height > 0 &&
+                    x >= left && x < left + width &&
+                    y >= top && y < top + height)
+                    return control;
+            } catch (_e) {
+                // the control is being torn down
+            }
+        }
+        return null;
+    }
+
+    _cancelTitlebarPress() {
+        const press = this._titlebarPress;
+        this._titlebarPress = null;
+        press?.control?.setPressed(false);
+    }
+
+    _onTitlebarCapturedEvent(event) {
+        const type = event.type();
+        if (type === Clutter.EventType.BUTTON_PRESS) {
+            if (event.get_button() !== 1 || this._titlebarPress)
+                return Clutter.EVENT_PROPAGATE;
+            const [x, y] = event.get_coords();
+            const control = this._titlebarControlAt(x, y);
+            if (!control)
+                return Clutter.EVENT_PROPAGATE;
+            try {
+                const picked = global.stage.get_actor_at_pos(
+                    Clutter.PickMode.REACTIVE, x, y);
+                if (!picked ||
+                    !this.clientActor?.contains?.(picked))
+                    return Clutter.EVENT_PROPAGATE;
+            } catch (_e) {
+                return Clutter.EVENT_PROPAGATE;
+            }
+            this._titlebarPress = {control};
+            control.setPressed(true);
+            return Clutter.EVENT_STOP;
+        }
+        const press = this._titlebarPress;
+        if (!press)
+            return Clutter.EVENT_PROPAGATE;
+        if (type === Clutter.EventType.MOTION) {
+            const [x, y] = event.get_coords();
+            press.control.setPressed(
+                this._titlebarControlAt(x, y) === press.control);
+            return Clutter.EVENT_STOP;
+        }
+        if (type === Clutter.EventType.BUTTON_RELEASE) {
+            const [x, y] = event.get_coords();
+            const activate =
+                this._titlebarControlAt(x, y) === press.control;
+            this._cancelTitlebarPress();
+            if (activate)
+                press.control.emit('clicked', 0);
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_PROPAGATE;
     }
 
     /**

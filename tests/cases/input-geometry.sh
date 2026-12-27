@@ -383,6 +383,27 @@ sleep 0.7
 check 'restoring from minimize shows the frame' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=true' && echo 1 || echo 0)"
 
+echo "== titlebar control capture fallback =="
+MIN_DIRECT=$(gdbus call --session --dest org.gnome.Shell \
+    --object-path "$HOOK_PATH" \
+    --method "$HOOK.SetControlReactive" probe-default Minimize false |
+    grep -q 'true' && echo 1 || echo 0)
+check 'the test can route minimize clicks away from the button actor' \
+    "$MIN_DIRECT"
+MIN_POS=$(field 'next("%d %d" % (b["x"] + b["width"] // 2, b["y"] + b["height"] // 2) for f in d.get("frames", []) if f.get("title") == "probe-default" for b in f.get("button_rects", []) if b.get("name") == "Minimize")')
+read -r MIN_CLICK_X MIN_CLICK_Y <<<"$MIN_POS"
+call "$HOOK.PointerMove" "$MIN_CLICK_X" "$MIN_CLICK_Y"
+sleep 0.2
+call "$HOOK.PointerClick" "$MIN_CLICK_X" "$MIN_CLICK_Y" 1
+sleep 0.8
+MINIMIZED_COUNT=$(field 'sum(1 for w in d["windows"] if w["title"] == "probe-default" and w["minimized"])')
+check 'a minimize click reaches the control through the client capture path' \
+    "$([ "$MINIMIZED_COUNT" = 1 ] && echo 1 || echo 0)" \
+    "minimized=${MINIMIZED_COUNT:-0}"
+call "$HOOK.SetControlReactive" probe-default Minimize true
+call "$HOOK.SetMinimized" probe-default false
+sleep 0.7
+
 echo "== workspaces =="
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SwitchWorkspace" 1 true
@@ -676,6 +697,12 @@ CLOSE_POS=$(field 'next((str(b["x"] + b["width"] // 2) + "," +
 CLOSE_X=${CLOSE_POS%,*}
 CLOSE_Y=${CLOSE_POS#*,}
 echo "   close button at $CLOSE_POS"
+CLOSE_DIRECT=$(gdbus call --session --dest org.gnome.Shell \
+    --object-path "$HOOK_PATH" \
+    --method "$HOOK.SetControlReactive" probe-default Close false |
+    grep -q 'true' && echo 1 || echo 0)
+check 'the test can route close clicks away from the button actor' \
+    "$CLOSE_DIRECT"
 call "$HOOK.PointerClick" "$CLOSE_X" "$CLOSE_Y" 1
 WINDOWS=
 wait_field WINDOWS 3 'len(d["windows"])' 0 || true

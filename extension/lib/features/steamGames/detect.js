@@ -8,8 +8,26 @@
 export const STEAM_GAME_RULE = Object.freeze({
     id: 'steam-game',
     chrome: 'hover-transparent',
+    compactChrome: 'compact-overlay',
     autoHide: false,
 });
+
+/**
+ * Effective chrome mode for a built-in game rule. The Steam game keeps its
+ * overlay geometry in every user-visible mode; when the user chose the
+ * compact titlebar, the overlay uses the compact three-dot titlebar style.
+ *
+ * @param {object} rule built-in rule
+ * @param {string} baseMode user's global chrome mode
+ * @returns {?string}
+ */
+export function builtinChromeMode(rule, baseMode) {
+    if (!rule)
+        return null;
+    if (baseMode === 'border' && rule.compactChrome)
+        return rule.compactChrome;
+    return rule.chrome ?? null;
+}
 
 const MAPPED_LIBRARY = /\.(?:so(?:\.[0-9]+)*|dll)$/i;
 const STEAM_DIRECTORY =

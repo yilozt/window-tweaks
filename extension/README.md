@@ -16,7 +16,7 @@ The schema is `org.gnome.shell.extensions.window-tweaks`:
 | `show-icon` | `true` | Show the window icon |
 | `show-title` | `true` | Show the window title |
 | `hover-transparent-auto-hide` | `true` | Hide the transparent titlebar until the pointer reaches the top edge; off keeps it visible |
-| `steam-games` | `true` | Built-in Steam game rule: transparent titlebar without auto-hide |
+| `steam-games` | `true` | Built-in Steam game rule: transparent titlebar without auto-hide, or compact dotted overlay when `chrome-mode` is `border` |
 | `auto-colors` | `false` | Tint the titlebar from the window's top edge |
 | `resample-colors` | `0` | Increment to refresh sampled colours immediately |
 | `round-csd-windows` | `true` | Round non-libadwaita CSD windows |

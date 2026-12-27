@@ -9,6 +9,7 @@ import {BorderMode} from './border.js';
 import {SlidingMode} from './sliding.js';
 import {CapsuleMode} from './capsule.js';
 import {HoverTransparentMode} from './hoverTransparent.js';
+import {CompactOverlayMode} from './compactOverlay.js';
 
 const modes = new Map();
 
@@ -40,5 +41,6 @@ registerMode(BorderMode);
 registerMode(SlidingMode);
 registerMode(CapsuleMode);
 registerMode(HoverTransparentMode);
+registerMode(CompactOverlayMode);
 
 export const CHROME_MODES = Object.freeze([...modes.keys()]);

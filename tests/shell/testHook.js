@@ -75,6 +75,12 @@ const IFACE_XML = `<node>
       <arg type="b" direction="in"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="SetControlReactive">
+      <arg type="s" direction="in"/>
+      <arg type="s" direction="in"/>
+      <arg type="b" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
     <method name="Scroll">
       <arg type="d" direction="in"/>
       <arg type="d" direction="in"/>
@@ -2446,6 +2452,34 @@ export class TestHook {
         this._button(button, true);
         this._button(button, false);
         return true;
+    }
+
+    /**
+     * Toggle one titlebar control's reactive flag so a pointer click is
+     * delivered to the client surface/titlebar instead of the button actor.
+     * Exercises the client-actor captured-event fallback.
+     */
+    SetControlReactive(title, control, reactive) {
+        if (!this._enabled)
+            return false;
+        const titleText = String(title);
+        const wanted = String(control).toLowerCase();
+        for (const top of frameActors()) {
+            const impl = debugStateOf(top)?.frame ?? null;
+            if (!impl || impl.win?.get_title?.() !== titleText)
+                continue;
+            for (const button of impl.view?.buttons?.values?.() ?? []) {
+                const names = [
+                    button.controlName,
+                    button.accessible_name,
+                ].map(name => String(name ?? '').toLowerCase());
+                if (!names.includes(wanted))
+                    continue;
+                button.reactive = Boolean(reactive);
+                return true;
+            }
+        }
+        return false;
     }
 
     PointerButton(button, pressed) {

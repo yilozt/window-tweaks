@@ -28,6 +28,7 @@ import {ProxyTagIndex}
     from '../extension/lib/features/proxyTags/entryIndex.js';
 import {
     STEAM_GAME_RULE,
+    builtinChromeMode,
     isSteamRuntimeLibrary,
     steamGameFromMaps,
 } from '../extension/lib/features/steamGames/detect.js';
@@ -64,6 +65,12 @@ function throws(fn, pattern, label) {
         'the Steam game built-in rule uses the transparent overlay');
     check(STEAM_GAME_RULE.autoHide, false,
         'the Steam game built-in rule keeps the titlebar visible');
+    check(builtinChromeMode(STEAM_GAME_RULE, 'always'), 'hover-transparent',
+        'Steam game normal mode overlays the normal titlebar');
+    check(builtinChromeMode(STEAM_GAME_RULE, 'border'), 'compact-overlay',
+        'Steam game compact mode overlays the compact titlebar');
+    check(builtinChromeMode(null, 'border'), null,
+        'missing built-in rule has no chrome mode');
     const line = path =>
         `7f00-7f01 r-xp 00000000 08:01 123 ${path}`;
     check(isSteamRuntimeLibrary(

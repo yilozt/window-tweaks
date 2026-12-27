@@ -10,6 +10,7 @@ import {BorderMode} from '../extension/lib/modes/border.js';
 import {SlidingMode} from '../extension/lib/modes/sliding.js';
 import {CapsuleMode} from '../extension/lib/modes/capsule.js';
 import {HoverTransparentMode} from '../extension/lib/modes/hoverTransparent.js';
+import {CompactOverlayMode} from '../extension/lib/modes/compactOverlay.js';
 
 let checks = 0;
 
@@ -710,6 +711,8 @@ function check(value, expected, label) {
     check(getMode('capsule').id, 'capsule', 'registered capsule');
     check(getMode('hover-transparent').id, 'hover-transparent',
         'registered hover-transparent');
+    check(getMode('compact-overlay').id, 'compact-overlay',
+        'registered compact-overlay');
     check(getMode('missing-mode').id, 'always', 'unknown fallback');
     check(getMode(undefined).id, 'always', 'undefined fallback');
     check(AlwaysMode.policy === ChromeMode.policy, true,
@@ -724,6 +727,72 @@ function check(value, expected, label) {
     check(HoverTransparentMode.policy.hoverTransparent &&
         HoverTransparentMode.policy.hoverPoll, true,
         'hover-transparent policy flags');
+    check(CompactOverlayMode.id, 'compact-overlay', 'compact-overlay id');
+    check(CompactOverlayMode.reserveStrip, false,
+        'compact-overlay reserveStrip');
+    check(CompactOverlayMode.barHeight({height: 37}), 16,
+        'compact-overlay fixed barHeight');
+    check(CompactOverlayMode.policy.hoverTransparent &&
+        CompactOverlayMode.policy.border, true,
+        'compact-overlay policy flags');
+    {
+        const mode = CompactOverlayMode.create({});
+        const geometry = mode.geometry({
+            rect: {x: 100, y: 100, width: 800, height: 600},
+            height: 16,
+            titlebarOverlayActive: true,
+        });
+        check(geometry.y, 100, 'compact-overlay geometry y');
+        check(geometry.height, 600, 'compact-overlay geometry height');
+        check(geometry.reserveStrip, false,
+            'compact-overlay geometry reserveStrip');
+        check(geometry.titlebarOverlayActive, true,
+            'compact-overlay geometry overlay flag');
+        const buttons = new Map([['close', {visible: true}]]);
+        const titlebar = {visible: false, opacity: 0, translation_y: 4};
+        const view = {
+            actor: {clip_to_allocation: true},
+            titlebar,
+            partitionBg: {translation_y: 4},
+            startBox: {visible: true},
+            endBox: {visible: true},
+            dragBox: {visible: false},
+            icon: {visible: true},
+            title: {visible: true},
+            buttons,
+            dragDots: {visible: false},
+            sizeDragDots() {},
+            setBorderClass() {},
+            setOverlayClass() {},
+        };
+        const ctx = {
+            view,
+            scale: 1,
+            height: 16,
+            titlebarHidden: false,
+            config: {autoHide: false},
+        };
+        mode.apply(ctx);
+        check(view.startBox.visible, false,
+            'compact-overlay hides the start box');
+        check(view.endBox.visible, false,
+            'compact-overlay hides the end box');
+        check(view.dragBox.visible, true,
+            'compact-overlay shows the drag box');
+        check(view.icon.visible, false,
+            'compact-overlay hides the icon');
+        check(view.title.visible, false,
+            'compact-overlay hides the title');
+        check(buttons.get('close').visible, false,
+            'compact-overlay hides window controls');
+        check(view.dragDots.visible, true,
+            'compact-overlay shows the drag dots');
+        check(titlebar.visible, true,
+            'compact-overlay keeps its titlebar visible');
+        check(titlebar.opacity, 255,
+            'compact-overlay resets titlebar opacity');
+        mode.destroy(ctx);
+    }
     check(AlwaysMode.create({}).policy, ChromeMode.policy,
         'instance exposes static policy');
 

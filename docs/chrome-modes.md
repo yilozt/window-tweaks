@@ -119,10 +119,14 @@ application ids. Each entry can:
 A built-in Steam game rule in `features/steamGames/` recognizes games from the
 window process's memory map: when a mapped `.so` or `.dll` comes from a Steam
 runtime or game tree (`steamapps/`, `steam-runtime*` or
-`SteamLinuxRuntime*`), the window uses `hover-transparent` with auto-hide off,
-so its transparent titlebar stays visible over the game content. The
-`steam-games` switch in preferences enables or disables this rule. A user rule
-with an explicit mode, `none` or `autoHide` overrides the built-in choice;
+`SteamLinuxRuntime*`), the window overlays its titlebar over the game content
+with auto-hide off. Normally that is the full `hover-transparent` titlebar.
+When the selected chrome mode is the compact `border` titlebar, the game uses
+the internal `compact-overlay` mode instead: the same whole-client overlay
+geometry, a 16 px full-width strip, the centred three-dot drag handle and the
+compact window-actions popup, with the normal title, icon and controls hidden.
+The `steam-games` switch in preferences enables or disables this rule. A user
+rule with an explicit mode, `none` or `autoHide` overrides the built-in choice;
 `chrome: 'full'` without `autoHide` keeps following the default, including the
 built-in rule.
 

@@ -180,16 +180,17 @@ export class FrameSyncPass {
         const windowVisible = !win.minimized &&
             (!win.is_fullscreen() || frame.fullscreen.enabled);
         const visible = windowVisible && !overviewVisible && onScreen;
-        // Native fullscreen in the compact border mode hides the frame, so a
-        // small top-centre pill keeps the compact popup reachable to exit it.
+        // The compact titlebar modes (reserved border and overlay compact)
+        // own the three-dot popup and its native-fullscreen escape pill.
+        const borderMode = geometry.currentDecision().borderMode;
         const fullscreenHandle = !visible && win.is_fullscreen() &&
             !win.minimized && !frame.windowFullActive &&
-            frame.chromeMode === 'border' && onScreen && !overviewVisible;
+            borderMode && onScreen && !overviewVisible;
         // The compact popup belongs to the visible border strip or its
         // fullscreen handle; hide it when neither owns the window.
         if ((!visible && !fullscreenHandle) ||
             (!fullscreenHandle && geometry.titlebarHidden()) ||
-            frame.chromeMode !== 'border')
+            !borderMode)
             frame.closeCompactPopup();
         frame.syncFullscreenHandle(fullscreenHandle,
             fullscreenHandle ? geometry.monitorRect() : null, frame.scale);

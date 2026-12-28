@@ -53,6 +53,46 @@ Keep result snapshots in CI artifacts or the review that requested the change.
   actor is effect-free and the frame actor is hidden — and records GPU/VRAM
   while fullscreen.
 
+## Shader matrix
+
+Use `tests/perf-shader.sh` to compare shader paths with one fixed-size
+damaged SSD window in a private headless Shell. The matrix varies:
+`round`/`squircle`/`continuous` corner shapes, 0/1/2/3/8 theme shadow layers,
+1x/1.5x/2x monitor scales, straight edges (radius 0) vs large corners
+(radius 26), an open hover capsule, a sampled pattern titlebar (including
+2x), and repeated full top-strip samples that run the column summary shader.
+Each video scenario records GPU engine time, main-thread CPU, frame intervals
+and VRAM; the column scenario records GPU ms per full sample.
+
+```sh
+tests/perf-shader.sh --base 0a5507b
+```
+
+Pass `--base REF` to compare against a detached worktree; without it only the
+current working tree is measured. Pass `--head REF` to measure a detached ref
+instead of the working tree. Raw metrics, per-scenario logs and the
+environment snapshot (`perf-shader-results.json`, `environment.json`) stay in
+the state directory. The default virtual monitor is 1920x1080; a high-DPI run
+uses the same environment overrides as `run-test-shell.sh`:
+
+```sh
+SSD_FRAME_SHADER_SHELL_SIZE=3840x2160 \
+SSD_FRAME_SHADER_WINDOW_WIDTH=1600 \
+SSD_FRAME_SHADER_WINDOW_HEIGHT=900 \
+    tests/perf-shader.sh --seconds 3 --resamples 20
+```
+
+`sampled-pattern` vs `baseline` (and `sampled-pattern-2x` vs `scale-2`)
+bounds the combined cost of the GPU top-band capture, 1x1 average reduction
+and per-fragment shaded-fill conversion; if that delta is inside GPU-engine
+noise at high resolution, keeping the existing per-fragment `srgbToLinear`
+path avoids a second 1x1 target and a CPU readback. The GPU capture target
+is already a narrow band: `ceil(width * scale) x ceil(4 * scale)` rendered at
+the 50 ms capture cadence,
+so its bandwidth scales with the number of damaged top-band windows; measure
+the high-DPI scenario before considering a lower horizontal capture
+resolution.
+
 ## Limitations
 
 - The headless Shell uses a virtual monitor and has no KMS mode-setting or DRM
@@ -61,7 +101,12 @@ Keep result snapshots in CI artifacts or the review that requested the change.
   fullscreen 4K video or GL client (see [`latency.md`](latency.md)).
 - GPU engine time is per-process DRM engine busy time; a shared desktop GPU and
   clock scaling add run-to-run noise, so repeat runs on otherwise idle hardware
-  before drawing conclusions.
+  before drawing conclusions. A two-second scenario is a screening signal, not
+  a substitute for repeating a promising configuration.
+- `tests/perf-shader.sh` uses a private headless virtual monitor; high-DPI
+  capture cost is measured per window, and multiple damaged top-band windows
+  scale that per-window cost linearly rather than exercising physical
+  multi-monitor scanout.
 - The `RoundedContentEffect` buffer policy is exercised by window creation,
   drag and overview; peak FBO retention is better judged with a fractional
   multi-monitor stress run or a real-session VRAM watch.

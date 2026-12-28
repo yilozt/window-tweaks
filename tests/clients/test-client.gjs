@@ -32,6 +32,8 @@
 //                                  content top edge on window A
 //   SSD_DECORATION_TEST_SIDEBAR=rtl     the same layout mirrored (sidebar right)
 //   SSD_DECORATION_TEST_NAME=<title>    rename window A (sampling tests)
+//   SSD_DECORATION_TEST_WIDTH=<px>      window A width (default 540)
+//   SSD_DECORATION_TEST_HEIGHT=<px>     window A height (default 340)
 //   SSD_DECORATION_TEST_MAXIMIZE=1      maximize window A after 300 ms
 //   SSD_DECORATION_TEST_RESTORE=1       unmaximize A after 3 s (with MAXIMIZE)
 //   SSD_DECORATION_TEST_RENAME=1        rename window A after 2 s
@@ -297,13 +299,16 @@ function addVideoDamage(content) {
         cr.setSourceRGB(0.09, 0.11, 0.14);
         cr.rectangle(0, 0, width, height);
         cr.fill();
-        const span = Math.max(32, width / 3);
-        for (let i = 0; i < 3; i++) {
-            const x = ((i * span + live.videoPhase * 6) % (width + span)) -
-                span;
-            cr.setSourceRGB(0.15 + 0.15 * i, 0.35 + 0.1 * i,
-                0.55 - 0.12 * i);
-            cr.rectangle(x, 0, span / 2, height);
+        const stripes = 12;
+        const stripeWidth = width / stripes;
+        const shift = Math.floor(live.videoPhase / 6) % 6;
+        for (let i = 0; i < stripes; i++) {
+            const band = (i + shift) % 6;
+            cr.setSourceRGB(
+                0.15 + 0.13 * band,
+                0.80 - 0.11 * band,
+                0.25 + 0.12 * ((band * 2) % 5));
+            cr.rectangle(i * stripeWidth, 0, stripeWidth + 1, height);
             cr.fill();
         }
     });
@@ -341,11 +346,13 @@ function newWindow(app, title, cssClass, body, hint) {
     if (name && title === 'probe-default')
         windowTitle = name;
 
+    const width = Number.parseInt(env('WIDTH') ?? '', 10);
+    const height = Number.parseInt(env('HEIGHT') ?? '', 10);
     const win = new Gtk.ApplicationWindow({
         application: app,
         title: windowTitle,
-        default_width: 540,
-        default_height: 340,
+        default_width: Number.isFinite(width) && width > 0 ? width : 540,
+        default_height: Number.isFinite(height) && height > 0 ? height : 340,
     });
     win.add_css_class(cssClass);
     if (env('PHOTO') && cssClass === 'a')

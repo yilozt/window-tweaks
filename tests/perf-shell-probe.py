@@ -3,6 +3,8 @@
 
 Subcommands:
   idle PID SECONDS LABEL SCENARIO
+  video PID SECONDS LABEL SCENARIO
+  column PID SECONDS LABEL SCENARIO SCHEMA_DIR RESAMPLES
   drag PID LABEL
   overview PID LABEL
   fullscreen PID LABEL
@@ -200,6 +202,67 @@ def cmd_idle(pid, seconds, label, scenario):
     print(json.dumps(delta(before, after, label, scenario)))
 
 
+def cmd_video(pid, seconds, label, scenario):
+    hook("StartFrameProbe")
+    before = snapshot(pid)
+    time.sleep(float(seconds))
+    after = snapshot(pid)
+    frame = hook_json("StopFrameProbe")
+    row = delta(before, after, label, scenario)
+    row.update(frame_fields("frame", frame))
+    print(json.dumps(row))
+
+
+def cmd_column(pid, seconds, label, scenario, schema_dir, resamples):
+    count = max(1, int(resamples))
+    schema = "org.gnome.shell.extensions.window-tweaks"
+    key = "resample-colors"
+
+    def gsettings(*args):
+        return subprocess.check_output(
+            ["gsettings", "--schemadir", schema_dir, *args],
+            text=True, stderr=subprocess.DEVNULL).strip()
+
+    def token():
+        digits = "".join(ch for ch in gsettings("get", schema, key)
+            if ch.isdigit())
+        return int(digits) if digits else 0
+
+    def frame_samples():
+        info = hook_json("GetInfo")
+        frame = next((item for item in info.get("frames", [])
+            if item.get("title") == "probe-default"), {})
+        return int((frame.get("sampler") or {}).get("samples", 0))
+
+    current = token()
+    before = snapshot(pid)
+    samples_before = frame_samples()
+    interval = max(0.01, float(seconds) / count)
+    for _ in range(count):
+        current += 1
+        subprocess.run(
+            ["gsettings", "--schemadir", schema_dir, "set", schema, key,
+                str(current)],
+            check=True, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL)
+        time.sleep(interval)
+    time.sleep(0.25)
+    after = snapshot(pid)
+    samples_after = frame_samples()
+    samples = max(1, samples_after - samples_before)
+    row = delta(before, after, label, scenario)
+    gfx_ns = max(0, after["drm"]["gfx_ns"] - before["drm"]["gfx_ns"])
+    compute_ns = max(0, after["drm"]["compute_ns"] -
+        before["drm"]["compute_ns"])
+    row.update({
+        "resample_calls": count,
+        "samples": samples_after - samples_before,
+        "gpu_gfx_ms_per_sample": round(gfx_ns / 1e6 / samples, 3),
+        "gpu_compute_ms_per_sample": round(compute_ns / 1e6 / samples, 3),
+    })
+    print(json.dumps(row))
+
+
 def cmd_drag(pid, label):
     hook("Warmup")
     before = snapshot(pid)
@@ -283,6 +346,11 @@ def main():
     command = sys.argv[1]
     if command == "idle":
         cmd_idle(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
+    elif command == "video":
+        cmd_video(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
+    elif command == "column":
+        cmd_column(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5],
+            sys.argv[6], sys.argv[7])
     elif command == "drag":
         cmd_drag(sys.argv[2], sys.argv[3])
     elif command == "overview":

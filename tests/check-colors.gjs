@@ -33,6 +33,7 @@ import {
     shiftColor,
     toHex,
 } from '../extension/lib/style/contentColors.js';
+import {MAX_STRIP_ROWS} from '../extension/lib/color/topStripShader.js';
 
 let failures = 0;
 
@@ -488,6 +489,35 @@ check('a translucent column summary keeps its partition alpha', (() => {
         p.segments[0].color.a === 128 &&
         p.segments[2].color.a === 128;
 })());
+same('the column summary keeps the 32-row strip cap',
+    MAX_STRIP_ROWS, 32);
+const fullColumns = [];
+for (let x = 0; x < 64; x++) {
+    const colour = x < 16 ? 0x1d2329ff : 0x252d36ff;
+    fullColumns.push(summaryColumn(colour, MAX_STRIP_ROWS, MAX_STRIP_ROWS,
+        0, MAX_STRIP_ROWS - 1));
+}
+const fullSummary = analyzeStripSummary(columnSummary(fullColumns));
+check('a full 32-row column summary round-trips medians and bounds', (() => {
+    const p = fullSummary?.partition;
+    const t = fullSummary?.trim;
+    return t && t.height === MAX_STRIP_ROWS &&
+        p?.segments.length === 2 &&
+        p.segments[0].color.r === 0x1d &&
+        p.segments[1].color.r === 0x25;
+})());
+function agreementSummary(agree, opaque) {
+    const columns = [];
+    for (let x = 0; x < 64; x++) {
+        const colour = x < 16 ? 0x1d2329ff : 0x252d36ff;
+        columns.push(summaryColumn(colour, agree, opaque, 0, 3));
+    }
+    return analyzeStripSummary(columnSummary(columns));
+}
+check('a column summary rejects non-flat agreement',
+    agreementSummary(2, 4)?.partition == null);
+check('a column summary keeps a 60% flat partition',
+    Boolean(agreementSummary(3, 4)?.partition));
 
 // A titlebar is mostly one background with a lighter active tab, tab labels
 // and a couple of icons on it. The background must still count as the main

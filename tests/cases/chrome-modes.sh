@@ -520,6 +520,24 @@ check 'the capsule pills are sized to their own contents' \
     "$([ "$CAPSULE_SIZED" = yes ] && echo 1 || echo 0)" \
     "sized=$CAPSULE_SIZED"
 call "$HOOK.CaptureStage" "$STATE/chrome-capsule.png"
+CAPSULE_PILL_H=$(field 'next(f["controls_pill"]["height"] for f in d["frames"] if f["title"] == "probe-default" and f.get("controls_pill") and f["controls_pill"]["visible"])')
+CAPSULE_TITLE_X=$(field 'next(f["title_pill"]["x"] + f["title_pill"]["width"] // 2 for f in d["frames"] if f["title"] == "probe-default" and f.get("title_pill") and f["title_pill"]["visible"])')
+CAPSULE_TITLE_TOP=$(field 'next(f["title_pill"]["y"] for f in d["frames"] if f["title"] == "probe-default" and f.get("title_pill") and f["title_pill"]["visible"])')
+check 'the capsule pill fill covers its interior' \
+    "$(shot_check pixel "$STATE/chrome-capsule.png" \
+        "$CAPSULE_PILL_X" "$((CAPSULE_PILL_TOP + 4))" 122 31 31 3 &&
+        shot_check pixel "$STATE/chrome-capsule.png" \
+        "$CAPSULE_TITLE_X" "$((CAPSULE_TITLE_TOP + 4))" 122 31 31 3 &&
+        echo 1 || echo 0)"
+check 'the capsule pill outline draws above its fill' \
+    "$(shot_check pixel "$STATE/chrome-capsule.png" \
+        "$CAPSULE_PILL_X" "$CAPSULE_PILL_TOP" 110 28 28 4 &&
+        echo 1 || echo 0)"
+check 'the capsule shadow stays visible below an opaque pill' \
+    "$(shot_check avoid "$STATE/chrome-capsule.png" \
+        "$CAPSULE_PILL_X" "$((CAPSULE_PILL_TOP + CAPSULE_PILL_H + 2))" \
+        36 52 71 4 && echo 1 || echo 0)" \
+    "pill=${CAPSULE_PILL_X:-?},${CAPSULE_PILL_TOP:-?},${CAPSULE_PILL_H:-?}"
 
 MARK=$(wc -l < "$LOG")
 CAPSULE_DRAG_X=$((SLID_X + SLID_W / 2))

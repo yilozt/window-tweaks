@@ -65,21 +65,18 @@ float r = min(cornerRadius(radii, p), min(halfSize.x, halfSize.y));
 float d = cornerDistance(p, halfSize, r);
 float inside = coverage(d);
 
-vec4 result = vec4(0.0);
-if (shadowColor.a > 0.001 && shadowShape.w >= 0.0) {
-    float shadow = shadowLayer(p - shadowShape.xy, halfSize,
-        shadowShape.z, shadowShape.w);
-    float a = shadowColor.a * shadow;
-    result = vec4(shadowColor.rgb * a, a);
-}
 vec4 fill = vec4(0.0);
 if (sampledFillMode > 0.5)
     fill = sampledFill();
 if (fill.a < 0.001 && fillColor.a > 0.0)
     fill = fillColor;
-if (fill.a > 0.0) {
-    float a = fill.a * inside;
-    result = vec4(fill.rgb * a, a) + result * (1.0 - a);
+float fillAlpha = fill.a * inside;
+vec4 result = vec4(fill.rgb * fillAlpha, fillAlpha);
+if (shadowColor.a > 0.001 && shadowShape.w >= 0.0 && fillAlpha < 1.0) {
+    float shadow = shadowLayer(p - shadowShape.xy, halfSize,
+        shadowShape.z, shadowShape.w);
+    float a = shadowColor.a * shadow;
+    result += vec4(shadowColor.rgb * a, a) * (1.0 - fillAlpha);
 }
 if (separatorColor.a > 0.001 && separatorHeight > 0.001) {
     float top = actorSize.y - separatorHeight;

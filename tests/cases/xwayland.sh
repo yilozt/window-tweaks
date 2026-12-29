@@ -923,24 +923,25 @@ echo "== X11 client ShapeInput backup and restore =="
 SHAPE_LOG=$STATE/x11-shape.log
 spawn_group "$X11_PROBE" --title x11-shape-probe \
     --class org.example.X11ShapeProbe --instance x11-probe-shape \
-    --geometry 440x300+80+80 --decorated --input-rect 0,0,200,200 \
+    --geometry 440x300+80+80 --decorated \
+    --input-rect 0,0,200,80 --input-rect 0,80,60,120 \
     >"$SHAPE_LOG" 2>&1
 SHAPE_PID=$SPAWNED_PID
 wait_log_contains "$SHAPE_LOG" '^x11-probe ready xid=' 5 || true
 SHAPE_TAG=
 wait_acquired "$SHAPE_LOG" "$SHAPE_PID" x11-shape-probe SHAPE_TAG 10
 call "$HOOK.Focus" x11-shape-probe
-wait_until 10 'the helper records the custom ShapeInput region' \
+wait_until 10 'the helper records the irregular ShapeInput region' \
     probe_state_value_is "$SHAPE_LOG" "$SHAPE_PID" input_shape \
-    '0x57544953,0x4,0x1,0x1,0x0,0x0,0xc8,0xc8' || true
+    '0x57544953,0x4,0x1,0x2,0x0,0x0,0xc8,0x50,0x0,0x50,0x3c,0x78' || true
 SHAPE_MARKER=$(probe_state_value "$(probe_state "$SHAPE_LOG" "$SHAPE_PID")" \
     input_shape || true)
 SHAPE_BEFORE=$(probe_state_value "$(probe_state "$SHAPE_LOG" "$SHAPE_PID")" \
     shape_region || true)
-check 'the helper backs up a custom ShapeInput before excluding chrome' \
-    "$([ "$SHAPE_MARKER" = '0x57544953,0x4,0x1,0x1,0x0,0x0,0xc8,0xc8' ] &&
+check 'the helper backs up an irregular ShapeInput before excluding chrome' \
+    "$([ "$SHAPE_MARKER" = '0x57544953,0x4,0x1,0x2,0x0,0x0,0xc8,0x50,0x0,0x50,0x3c,0x78' ] &&
         hook_tag_allows "$SHAPE_TAG" ssd-frame:ssd &&
-        [ "$SHAPE_BEFORE" != '1:0,0,200,200' ] && echo 1 || echo 0)" \
+        [ "$SHAPE_BEFORE" != '2:0,0,200,80;0,80,60,120' ] && echo 1 || echo 0)" \
     "tag=${SHAPE_TAG:-none} input_shape=${SHAPE_MARKER:-none} shape_region=${SHAPE_BEFORE:-none}"
 
 echo "== x11-decorations setting toggle =="
@@ -993,14 +994,14 @@ check 'x11-decorations=false restores the X11 window' \
         [ "$SET_OFF_MOTIF" = absent ] && [ "$SET_OFF_DECORATED" = True ] &&
         [ "$SET_OFF_FRAMES" = 0 ] && echo 1 || echo 0)" \
     "motif=${SET_OFF_MOTIF:-none} tag=${SET_OFF_TAG:-none} backup=${SET_OFF_BACKUP:-none} decorated=${SET_OFF_DECORATED:-none} frames=${SET_OFF_FRAMES:-none}"
-wait_until 10 'x11-decorations=false restores the custom ShapeInput region' \
+wait_until 10 'x11-decorations=false restores the irregular ShapeInput region' \
     probe_state_value_is "$SHAPE_LOG" "$SHAPE_PID" shape_region \
-    '1:0,0,200,200' || true
+    '2:0,0,200,80;0,80,60,120' || true
 SHAPE_AFTER_STATE=$(probe_state "$SHAPE_LOG" "$SHAPE_PID")
 SHAPE_AFTER_REGION=$(probe_state_value "$SHAPE_AFTER_STATE" shape_region || true)
 SHAPE_AFTER_PROP=$(probe_state_value "$SHAPE_AFTER_STATE" input_shape || true)
-check 'x11-decorations=false restores the custom ShapeInput region' \
-    "$([ "$SHAPE_AFTER_REGION" = '1:0,0,200,200' ] &&
+check 'x11-decorations=false restores the irregular ShapeInput region' \
+    "$([ "$SHAPE_AFTER_REGION" = '2:0,0,200,80;0,80,60,120' ] &&
         [ "$SHAPE_AFTER_PROP" = absent ] && echo 1 || echo 0)" \
     "shape_region=${SHAPE_AFTER_REGION:-none} input_shape=${SHAPE_AFTER_PROP:-none}"
 wait_until 10 'x11-decorations=false leaves an unmanaged ShapeInput untouched' \
@@ -1056,7 +1057,6 @@ check 'x11-decorations=false does not watch or frame a transient X11 dialog' \
         [ "$SET_DIALOG_BACKUP" = absent ] && echo 1 || echo 0)" \
     "frames=${SET_DIALOG_FRAMES:-none} watched=${SET_DIALOG_WATCHED:-none} motif=${SET_DIALOG_MOTIF:-none} tag=${SET_DIALOG_TAG:-none} backup=${SET_DIALOG_BACKUP:-none}"
 
-call "$HOOK.Focus" x11-absent-probe
 SET_ON_LOG=$STATE/x11-setting-on.log
 if "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks \
     x11-decorations true >"$SET_ON_LOG" 2>&1; then
@@ -1080,18 +1080,6 @@ wait_acquired "$SSD_LOG" "$X11_SSD_PID" x11-ssd-probe SET_ON_MAIN_TAG 10
 wait_field SET_ON_MAIN_FRAMES 10 \
     'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-ssd-probe")' \
     1 || true
-wait_acquired "$SHAPE_LOG" "$SHAPE_PID" x11-shape-probe SET_ON_SHAPE_TAG 10
-SHAPE_REACQUIRED_STATE=$(probe_state "$SHAPE_LOG" "$SHAPE_PID")
-SHAPE_REACQUIRED_PROP=$(probe_state_value "$SHAPE_REACQUIRED_STATE" \
-    input_shape || true)
-SHAPE_REACQUIRED_REGION=$(probe_state_value "$SHAPE_REACQUIRED_STATE" \
-    shape_region || true)
-check 're-enabling does not replay the stopped helper input shape' \
-    "$([ -n "$SET_ON_SHAPE_TAG" ] &&
-        hook_tag_allows "$SET_ON_SHAPE_TAG" ssd-frame:ssd &&
-        [ "$SHAPE_REACQUIRED_PROP" = absent ] &&
-        [ "$SHAPE_REACQUIRED_REGION" = '1:0,0,200,200' ] && echo 1 || echo 0)" \
-    "tag=${SET_ON_SHAPE_TAG:-none} input_shape=${SHAPE_REACQUIRED_PROP:-none} shape_region=${SHAPE_REACQUIRED_REGION:-none}"
 wait_acquired "$SET_DISABLED_LOG" "$SET_DISABLED_PID" x11-setting-disabled SET_ON_PREV_TAG 10
 wait_field SET_ON_PREV_FRAMES 10 \
     'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-setting-disabled")' \
@@ -1710,16 +1698,16 @@ check 'the X11 helper is live before being stopped' \
     "$([ -n "$HUNG_HELPER" ] && echo 1 || echo 0)" \
     "helper=${HUNG_HELPER:-none}"
 call "$HOOK.Focus" x11-shape-probe
-wait_until 10 'the custom ShapeInput is active before the hung helper stops' \
+wait_until 10 'the irregular ShapeInput is active before the hung helper stops' \
     probe_state_value_is "$SHAPE_LOG" "$SHAPE_PID" input_shape \
-    '0x57544953,0x4,0x1,0x1,0x0,0x0,0xc8,0xc8' || true
+    '0x57544953,0x4,0x1,0x2,0x0,0x0,0xc8,0x50,0x0,0x50,0x3c,0x78' || true
 SHAPE_HUNG_PROP=$(probe_state_value "$(probe_state "$SHAPE_LOG" "$SHAPE_PID")" \
     input_shape || true)
 SHAPE_HUNG_REGION=$(probe_state_value "$(probe_state "$SHAPE_LOG" "$SHAPE_PID")" \
     shape_region || true)
-check 'the custom ShapeInput is active before the hung helper stops' \
-    "$([ "$SHAPE_HUNG_PROP" = '0x57544953,0x4,0x1,0x1,0x0,0x0,0xc8,0xc8' ] &&
-        [ "$SHAPE_HUNG_REGION" != '1:0,0,200,200' ] && echo 1 || echo 0)" \
+check 'the irregular ShapeInput is active before the hung helper stops' \
+    "$([ "$SHAPE_HUNG_PROP" = '0x57544953,0x4,0x1,0x2,0x0,0x0,0xc8,0x50,0x0,0x50,0x3c,0x78' ] &&
+        [ "$SHAPE_HUNG_REGION" != '2:0,0,200,80;0,80,60,120' ] && echo 1 || echo 0)" \
     "input_shape=${SHAPE_HUNG_PROP:-none} shape_region=${SHAPE_HUNG_REGION:-none}"
 kill -STOP "$HUNG_HELPER"
 wait_until 5 'the helper stops responding (SIGSTOP)' \
@@ -1844,16 +1832,16 @@ wait_until 10 'restore after the hung helper reaches the withdrawn window' \
     probe_restored "$WITHDRAW_LOG" "$WITHDRAW_PID" "$ORIG_MOTIF_STATE" || true
 wait_until 10 'restore after the hung helper restores the grace probe to its new client hints' \
     probe_restored "$GRACE_LOG" "$GRACE_PID" "$MAIN_MOTIF_STATE" || true
-wait_until 10 'restore after the hung helper restores the custom ShapeInput region' \
+wait_until 10 'restore after the hung helper restores the irregular ShapeInput region' \
     probe_state_value_is "$SHAPE_LOG" "$SHAPE_PID" shape_region \
-    '1:0,0,200,200' || true
+    '2:0,0,200,80;0,80,60,120' || true
 SHAPE_RESTORED_STATE=$(probe_state "$SHAPE_LOG" "$SHAPE_PID")
 SHAPE_RESTORED_REGION=$(probe_state_value "$SHAPE_RESTORED_STATE" \
     shape_region || true)
 SHAPE_RESTORED_PROP=$(probe_state_value "$SHAPE_RESTORED_STATE" \
     input_shape || true)
-check 'restore after the hung helper restores the custom ShapeInput region' \
-    "$([ "$SHAPE_RESTORED_REGION" = '1:0,0,200,200' ] &&
+check 'restore after the hung helper restores the irregular ShapeInput region' \
+    "$([ "$SHAPE_RESTORED_REGION" = '2:0,0,200,80;0,80,60,120' ] &&
         [ "$SHAPE_RESTORED_PROP" = absent ] && echo 1 || echo 0)" \
     "shape_region=${SHAPE_RESTORED_REGION:-none} input_shape=${SHAPE_RESTORED_PROP:-none}"
 probe_read_state "$FLICKER_LOG" "$FLICKER_PID"

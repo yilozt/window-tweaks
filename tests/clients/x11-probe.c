@@ -24,7 +24,8 @@
  *   --backup-raw W0,...,Wn     write _WINDOW_TWEAKS_ORIG_MOTIF (1-16 words)
  *   --tag VALUE                write _NET_WM_WINDOW_TAG as STRING
  *   --frame-extents L,R,T,B    write _GTK_FRAME_EXTENTS for a CSD-style client
- *   --input-rect X,Y,W,H       set a custom ShapeInput rectangle before mapping
+ *   --input-rect X,Y,W,H       add a custom ShapeInput rectangle before mapping
+ *                              (repeatable for irregular shapes)
  *   --skip-taskbar             set _NET_WM_STATE_SKIP_TASKBAR before mapping
  *   --override-redirect        create an override-redirect window
  *   --dialog                   set _NET_WM_WINDOW_TYPE_DIALOG before mapping
@@ -94,7 +95,8 @@
  * be compared byte-for-byte. Mutter only tests the decoration flag. */
 #define ORIGINAL_MOTIF_FLAGS (MWM_HINTS_FUNCTIONS | MWM_HINTS_DECORATIONS)
 #define ORIGINAL_MOTIF_FUNCTIONS 0x3eUL
-#define ORIGINAL_MOTIF_DECORATIONS 0x1fUL
+ #define ORIGINAL_MOTIF_DECORATIONS 0x1fUL
+ #define MAX_INPUT_RECTS 16
 
 static int signal_fds[2] = {-1, -1};
 
@@ -132,7 +134,7 @@ static void usage(FILE *stream) {
         "                  [--decorated|--undecorated|--motif-decorated]\n"
         "                  [--motif-raw W0,...,W4] [--backup-raw W0,...,Wn]\n"
         "                  [--tag VALUE] [--frame-extents L,R,T,B]\n"
-        "                  [--input-rect X,Y,W,H]\n"
+        "                  [--input-rect X,Y,W,H]...\n"
         "                  [--skip-taskbar] [--override-redirect] [--dialog]\n"
         "                  [--modal] [--transient-for XID] [--withdrawn]\n"
         "                  [--second-window] [--second-title TITLE]\n"
@@ -506,8 +508,8 @@ int main(int argc, char **argv) {
     int max_height = 0;
     int frame_extents[4] = {0, 0, 0, 0};
     int has_frame_extents = 0;
-    int input_rect[4] = {0, 0, 0, 0};
-    int has_input_rect = 0;
+    int input_rects[MAX_INPUT_RECTS][4] = {{0}};
+    int input_rect_count = 0;
     int decorated = 1;
     int initial_motif = 0; /* 0 absent, 1 undecorated, 2 explicit decorated */
     int skip_taskbar = 0;
@@ -639,13 +641,19 @@ int main(int argc, char **argv) {
                     return 2;
                 }
             } else if (strcmp(arg, "--input-rect") == 0) {
-                if (parse_extents(value, input_rect) != 0 ||
-                    input_rect[2] <= 0 || input_rect[3] <= 0) {
+                if (input_rect_count >= MAX_INPUT_RECTS) {
+                    fprintf(stderr,
+                        "x11-probe: too many --input-rect options\n");
+                    return 2;
+                }
+                int *rect = input_rects[input_rect_count];
+                if (parse_extents(value, rect) != 0 ||
+                    rect[2] <= 0 || rect[3] <= 0) {
                     fprintf(stderr, "x11-probe: invalid --input-rect '%s'\n",
                         value);
                     return 2;
                 }
-                has_input_rect = 1;
+                input_rect_count++;
             } else if (strcmp(arg, "--transient-for") == 0) {
                 char *end = NULL;
                 unsigned long value_xid = strtoul(value, &end, 0);
@@ -756,15 +764,18 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    if (has_input_rect) {
-        XRectangle shape_rect = {
-            .x = (short)input_rect[0],
-            .y = (short)input_rect[1],
-            .width = (unsigned short)input_rect[2],
-            .height = (unsigned short)input_rect[3],
-        };
-        XShapeCombineRectangles(dpy, win, ShapeInput, 0, 0, &shape_rect, 1,
-            ShapeSet, Unsorted);
+    if (input_rect_count > 0) {
+        XRectangle shape_rects[MAX_INPUT_RECTS];
+        for (int i = 0; i < input_rect_count; i++) {
+            shape_rects[i] = (XRectangle){
+                .x = (short)input_rects[i][0],
+                .y = (short)input_rects[i][1],
+                .width = (unsigned short)input_rects[i][2],
+                .height = (unsigned short)input_rects[i][3],
+            };
+        }
+        XShapeCombineRectangles(dpy, win, ShapeInput, 0, 0, shape_rects,
+            input_rect_count, ShapeSet, Unsorted);
     }
 
     Atom motif_hints = XInternAtom(dpy, "_MOTIF_WM_HINTS", False);

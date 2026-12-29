@@ -21,13 +21,13 @@ POINTER_OUTPUT="$OUT_DIR/x11-pointer"
     echo "build-x11-probe: missing X11 test client source" >&2
     exit 1
 }
-if ! pkg-config --exists x11 xfixes; then
-    echo "build-x11-probe: pkg-config needs x11 and xfixes" >&2
+if ! pkg-config --exists x11 xext xfixes; then
+    echo "build-x11-probe: pkg-config needs x11, xext and xfixes" >&2
     exit 1
 fi
 
-X11_CFLAGS=$(pkg-config --cflags x11)
-X11_LIBS=$(pkg-config --libs x11)
+X11_CFLAGS=$(pkg-config --cflags x11 xext)
+X11_LIBS=$(pkg-config --libs x11 xext)
 XFIXES_CFLAGS=$(pkg-config --cflags xfixes)
 XFIXES_LIBS=$(pkg-config --libs xfixes)
 

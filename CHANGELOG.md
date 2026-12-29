@@ -4,7 +4,12 @@
 
 - Excludes overlapping titlebar and resize-handle rectangles from X11 client
   input shapes, so sliding titlebars, context menus, and edge/corner resizes
-  reach the Shell while the default input shape is restored when idle.
+  reach the Shell while each client's original input shape is restored when
+  idle. The original region is backed up in the marker property and restored
+  on release, helper shutdown and `--x11-restore`; clients without helper
+  ownership are left untouched.
+- Clears supervisor input-shape state when the X11 helper is stopped and
+  resyncs active frames after a restart, so stale rectangles are not replayed.
 - Shows the resize cursor as soon as the pointer hovers an X11 resize handle
   on pure X11 GNOME Shell 46-48: the hovered handle is temporarily added to
   the Shell stage input region so the stage window receives the pointer and

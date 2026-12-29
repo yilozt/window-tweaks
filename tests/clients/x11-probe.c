@@ -24,6 +24,7 @@
  *   --backup-raw W0,...,Wn     write _WINDOW_TWEAKS_ORIG_MOTIF (1-16 words)
  *   --tag VALUE                write _NET_WM_WINDOW_TAG as STRING
  *   --frame-extents L,R,T,B    write _GTK_FRAME_EXTENTS for a CSD-style client
+ *   --input-rect X,Y,W,H       set a custom ShapeInput rectangle before mapping
  *   --skip-taskbar             set _NET_WM_STATE_SKIP_TASKBAR before mapping
  *   --override-redirect        create an override-redirect window
  *   --dialog                   set _NET_WM_WINDOW_TYPE_DIALOG before mapping
@@ -69,8 +70,9 @@
 
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
-#include <X11/Xutil.h>
-#include <errno.h>
+ #include <X11/Xutil.h>
+ #include <X11/extensions/shape.h>
+ #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
@@ -130,6 +132,7 @@ static void usage(FILE *stream) {
         "                  [--decorated|--undecorated|--motif-decorated]\n"
         "                  [--motif-raw W0,...,W4] [--backup-raw W0,...,Wn]\n"
         "                  [--tag VALUE] [--frame-extents L,R,T,B]\n"
+        "                  [--input-rect X,Y,W,H]\n"
         "                  [--skip-taskbar] [--override-redirect] [--dialog]\n"
         "                  [--modal] [--transient-for XID] [--withdrawn]\n"
         "                  [--second-window] [--second-title TITLE]\n"
@@ -375,6 +378,21 @@ static void dump_state(Probe *probe) {
     if (data)
         XFree(data);
 
+    int shape_count = 0;
+    int shape_ordering = 0;
+    XRectangle *shape_rects = XShapeGetRectangles(probe->dpy, probe->win,
+        ShapeInput, &shape_count, &shape_ordering);
+    printf(" shape_region=");
+    if (!shape_rects)
+        printf("error");
+    else {
+        printf("%d", shape_count);
+        for (int i = 0; i < shape_count; i++)
+            printf("%s%d,%d,%u,%u", i ? ";" : ":", shape_rects[i].x,
+                shape_rects[i].y, shape_rects[i].width, shape_rects[i].height);
+        XFree(shape_rects);
+    }
+
     printf(" skip_taskbar=%d mapped=%d\n", skip_taskbar, probe->mapped);
     fflush(stdout);
 }
@@ -488,6 +506,8 @@ int main(int argc, char **argv) {
     int max_height = 0;
     int frame_extents[4] = {0, 0, 0, 0};
     int has_frame_extents = 0;
+    int input_rect[4] = {0, 0, 0, 0};
+    int has_input_rect = 0;
     int decorated = 1;
     int initial_motif = 0; /* 0 absent, 1 undecorated, 2 explicit decorated */
     int skip_taskbar = 0;
@@ -581,6 +601,7 @@ int main(int argc, char **argv) {
             strcmp(arg, "--min-size") == 0 ||
             strcmp(arg, "--max-size") == 0 ||
             strcmp(arg, "--frame-extents") == 0 ||
+            strcmp(arg, "--input-rect") == 0 ||
             strcmp(arg, "--transient-for") == 0 ||
             strcmp(arg, "--motif-raw") == 0 ||
             strcmp(arg, "--backup-raw") == 0 ||
@@ -617,6 +638,14 @@ int main(int argc, char **argv) {
                         value);
                     return 2;
                 }
+            } else if (strcmp(arg, "--input-rect") == 0) {
+                if (parse_extents(value, input_rect) != 0 ||
+                    input_rect[2] <= 0 || input_rect[3] <= 0) {
+                    fprintf(stderr, "x11-probe: invalid --input-rect '%s'\n",
+                        value);
+                    return 2;
+                }
+                has_input_rect = 1;
             } else if (strcmp(arg, "--transient-for") == 0) {
                 char *end = NULL;
                 unsigned long value_xid = strtoul(value, &end, 0);
@@ -725,6 +754,17 @@ int main(int argc, char **argv) {
         fprintf(stderr, "x11-probe: cannot create the window\n");
         XCloseDisplay(dpy);
         return 1;
+    }
+
+    if (has_input_rect) {
+        XRectangle shape_rect = {
+            .x = (short)input_rect[0],
+            .y = (short)input_rect[1],
+            .width = (unsigned short)input_rect[2],
+            .height = (unsigned short)input_rect[3],
+        };
+        XShapeCombineRectangles(dpy, win, ShapeInput, 0, 0, &shape_rect, 1,
+            ShapeSet, Unsorted);
     }
 
     Atom motif_hints = XInternAtom(dpy, "_MOTIF_WM_HINTS", False);

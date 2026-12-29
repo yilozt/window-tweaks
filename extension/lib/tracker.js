@@ -104,6 +104,7 @@ export class FrameTracker {
         this._colorToken = 0;
         this._destroyed = false;
         this._x11DialogWatch = false;
+        this._x11HelperAlive = false;
         this._unsubscribeX11State = null;
         this._decoratedGraceTimers = new Map();
         this._config = {
@@ -414,6 +415,7 @@ export class FrameTracker {
         // Initialize after features enable so the X11 helper already spawned;
         // later helper liveness transitions notify this subscription.
         this._x11DialogWatch = this._x11DialogWatchAllowed();
+        this._x11HelperAlive = x11HelperAlive();
         this._unsubscribeX11State = subscribeX11DecorationsState(
             () => this._onX11DecorationsStateChanged());
         this._config.radius = this._context.effectiveRadius();
@@ -641,6 +643,18 @@ export class FrameTracker {
     _onX11DecorationsStateChanged() {
         if (this._destroyed)
             return;
+        const alive = x11HelperAlive();
+        if (alive && !this._x11HelperAlive) {
+            for (const [win, frame] of this._frames) {
+                if (isX11Window(win))
+                    frame.resyncInputShape();
+            }
+            for (const [win, frame] of this._csdFrames ?? []) {
+                if (isX11Window(win))
+                    frame.resyncInputShape();
+            }
+        }
+        this._x11HelperAlive = alive;
         this._syncX11DialogWatch();
     }
 

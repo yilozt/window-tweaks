@@ -106,18 +106,18 @@ check 'a themed control keeps its glyph circle radius' \
 check 'a GTK3 titlebutton rule does not reach a GTK4 control' \
     "$(printf '%s' "$CLOSE_STYLE" | grep -qF '#123456' && echo 0 || echo 1)" \
     "$CLOSE_STYLE"
- CURSORS=$(field '"|".join(h.get("cursor", "") for h in next((f.get("resize_handles", []) for f in d["frames"] if f["title"] == "probe-default"), []))')
- REACTIVE=$(field '"|".join("1" if h.get("reactive") else "0" for h in next((f.get("resize_handles", []) for f in d["frames"] if f["title"] == "probe-default"), []))')
- STAGE_INPUT=$(field '"|".join("1" if h.get("stage_input") else "0" for h in next((f.get("resize_handles", []) for f in d["frames"] if f["title"] == "probe-default"), []))')
- check 'the resize handles carry the edge cursors' \
-     "$([ "$CURSORS" = 'nw|n|ne|w|e|sw|s|se' ] && echo 1 || echo 0)" \
-     "cursors=$CURSORS"
- check 'the resize handles are reactive' \
-     "$([ "$REACTIVE" = '1|1|1|1|1|1|1|1' ] && echo 1 || echo 0)" \
-     "reactive=$REACTIVE"
- check 'Wayland resize handles stay out of the X11 stage input region' \
-     "$([ "$STAGE_INPUT" = '0|0|0|0|0|0|0|0' ] && echo 1 || echo 0)" \
-     "stage_input=$STAGE_INPUT"
+CURSORS=$(field '"|".join(h.get("cursor", "") for h in next((f.get("resize_handles", []) for f in d["frames"] if f["title"] == "probe-default"), []))')
+REACTIVE=$(field '"|".join("1" if h.get("reactive") else "0" for h in next((f.get("resize_handles", []) for f in d["frames"] if f["title"] == "probe-default"), []))')
+STAGE_INPUT=$(field '"|".join("1" if h.get("stage_input") else "0" for h in next((f.get("resize_handles", []) for f in d["frames"] if f["title"] == "probe-default"), []))')
+check 'the resize handles carry the edge cursors' \
+    "$([ "$CURSORS" = 'nw|n|ne|w|e|sw|s|se' ] && echo 1 || echo 0)" \
+    "cursors=$CURSORS"
+check 'the resize handles are reactive' \
+    "$([ "$REACTIVE" = '1|1|1|1|1|1|1|1' ] && echo 1 || echo 0)" \
+    "reactive=$REACTIVE"
+check 'Wayland resize handles stay out of the X11 stage input region' \
+    "$([ "$STAGE_INPUT" = '0|0|0|0|0|0|0|0' ] && echo 1 || echo 0)" \
+    "stage_input=$STAGE_INPUT"
 
 echo "== published window list =="
 WINDOW_FILE=$STATE/ssd-frame-windows.json

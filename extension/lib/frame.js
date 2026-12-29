@@ -665,6 +665,12 @@ export class Frame {
         }
     }
 
+    /** Re-send the current shape region after the X11 helper starts. */
+    resyncInputShape() {
+        this._inputShapeKey = null;
+        this.syncInputShape();
+    }
+
     /** Update overlay state and invalidate the cached geometry decision. */
     setOverlay(overlay) {
         const next = Boolean(overlay);

@@ -48,8 +48,11 @@ const TAG_CLIENT_ID: u64 = 1;
 const CONTROL_FD_ENV: &str = "SSD_FRAME_CONTROL_FD";
 const INPUT_SHAPE_PROPERTY: &str = "_WINDOW_TWEAKS_INPUT_SHAPE";
 const INPUT_SHAPE_MAGIC: u32 = 0x5754_4953; // "WTIS"
-const INPUT_SHAPE_VERSION: u32 = 3;
+const INPUT_SHAPE_VERSION: u32 = 4;
+const INPUT_SHAPE_KIND_DEFAULT: u32 = 0;
+const INPUT_SHAPE_KIND_RECTS: u32 = 1;
 const MAX_INPUT_SHAPE_RECTS: usize = 32;
+const MAX_INPUT_SHAPE_ORIGINAL_RECTS: usize = (PROPERTY_LONG_LENGTH as usize - 4) / 4;
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
@@ -137,6 +140,18 @@ impl Atoms {
     }
 }
 
+#[derive(Clone)]
+enum InputShapeBackup {
+    Default,
+    Rects(Vec<Rectangle>),
+}
+
+#[derive(Clone)]
+struct InputShapeState {
+    rects: Vec<Rectangle>,
+    original: InputShapeBackup,
+}
+
 struct X11Helper {
     conn: RustConnection,
     root: Window,
@@ -144,7 +159,7 @@ struct X11Helper {
     clients: BTreeSet<Window>,
     windows: BTreeMap<Window, ManageState>,
     snapshots: BTreeMap<Window, WindowSnapshot>,
-    input_shapes: BTreeMap<Window, Vec<Rectangle>>,
+    input_shapes: BTreeMap<Window, InputShapeState>,
     publisher: TagPublisher,
 }
 
@@ -398,25 +413,125 @@ fn apply_ops_raw(
     Ok(())
 }
 
-fn encode_input_shape() -> [u32; 2] {
-    [INPUT_SHAPE_MAGIC, INPUT_SHAPE_VERSION]
+fn encode_input_shape_backup(original: &InputShapeBackup) -> Vec<u32> {
+    let (kind, rects): (u32, &[Rectangle]) = match original {
+        InputShapeBackup::Default => (INPUT_SHAPE_KIND_DEFAULT, &[]),
+        InputShapeBackup::Rects(rects) if rects.len() <= MAX_INPUT_SHAPE_ORIGINAL_RECTS => {
+            (INPUT_SHAPE_KIND_RECTS, rects.as_slice())
+        }
+        InputShapeBackup::Rects(_) => (INPUT_SHAPE_KIND_DEFAULT, &[]),
+    };
+    let mut words = Vec::with_capacity(4 + rects.len() * 4);
+    words.extend([
+        INPUT_SHAPE_MAGIC,
+        INPUT_SHAPE_VERSION,
+        kind,
+        rects.len() as u32,
+    ]);
+    for rect in rects {
+        words.extend([
+            u32::from(rect.x as u16),
+            u32::from(rect.y as u16),
+            u32::from(rect.width),
+            u32::from(rect.height),
+        ]);
+    }
+    words
 }
 
-fn parse_input_shape(reply: Option<&GetPropertyReply>) -> bool {
-    let Some(reply) = reply else {
-        return false;
-    };
+fn parse_input_shape_backup(reply: Option<&GetPropertyReply>) -> Option<InputShapeBackup> {
+    let reply = reply?;
     if reply.type_ != AtomEnum::CARDINAL.into() || reply.format != 32 {
-        return false;
+        return None;
     }
-    parse_words::<2>(&reply.value)
-        .is_some_and(|words| words[0] == INPUT_SHAPE_MAGIC && words[1] == INPUT_SHAPE_VERSION)
+    let words = parse_u32s(&reply.value);
+    if words.len() < 2 || words[0] != INPUT_SHAPE_MAGIC {
+        return None;
+    }
+    if words[1] == 3 {
+        return (words.len() == 2).then_some(InputShapeBackup::Default);
+    }
+    if words.len() < 4 || words[1] != INPUT_SHAPE_VERSION {
+        return None;
+    }
+    let kind = words[2];
+    let count = words[3] as usize;
+    match kind {
+        INPUT_SHAPE_KIND_DEFAULT if count == 0 && words.len() == 4 => {
+            Some(InputShapeBackup::Default)
+        }
+        INPUT_SHAPE_KIND_RECTS
+            if count <= MAX_INPUT_SHAPE_ORIGINAL_RECTS && words.len() == 4 + count * 4 =>
+        {
+            let mut rects = Vec::with_capacity(count);
+            for chunk in words[4..].as_chunks::<4>().0 {
+                rects.push(Rectangle {
+                    x: chunk[0] as u16 as i16,
+                    y: chunk[1] as u16 as i16,
+                    width: chunk[2] as u16,
+                    height: chunk[3] as u16,
+                });
+            }
+            Some(InputShapeBackup::Rects(rects))
+        }
+        _ => None,
+    }
 }
 
 fn reset_input_shape(conn: &RustConnection, window: Window) -> Result<(), String> {
     conn.shape_mask(shape::SO::SET, shape::SK::INPUT, window, 0, 0, 0u32)
         .map_err(|error| format!("X11 shape_mask reset 0x{window:x}: {error}"))
         .map(|_| ())
+}
+
+fn apply_input_shape_backup(
+    conn: &RustConnection,
+    window: Window,
+    original: &InputShapeBackup,
+) -> Result<(), String> {
+    match original {
+        InputShapeBackup::Default => reset_input_shape(conn, window),
+        InputShapeBackup::Rects(rects) => conn
+            .shape_rectangles(
+                shape::SO::SET,
+                shape::SK::INPUT,
+                ClipOrdering::UNSORTED,
+                window,
+                0,
+                0,
+                rects,
+            )
+            .map_err(|error| format!("X11 shape_rectangles restore 0x{window:x}: {error}"))
+            .map(|_| ()),
+    }
+}
+
+fn capture_input_shape(
+    conn: &RustConnection,
+    window: Window,
+    width: u16,
+    height: u16,
+) -> Result<InputShapeBackup, String> {
+    let cookie = conn
+        .shape_get_rectangles(window, shape::SK::INPUT)
+        .map_err(|error| format!("X11 shape_get_rectangles 0x{window:x}: {error}"))?;
+    let reply = reply_or_none(
+        cookie.reply(),
+        &format!("shape_get_rectangles 0x{window:x}"),
+    )?;
+    let Some(reply) = reply else {
+        return Ok(InputShapeBackup::Default);
+    };
+    if reply.rectangles.len() == 1
+        && reply.rectangles[0].x == 0
+        && reply.rectangles[0].y == 0
+        && reply.rectangles[0].width == width
+        && reply.rectangles[0].height == height
+    {
+        Ok(InputShapeBackup::Default)
+    } else {
+        Ok(InputShapeBackup::Rects(reply.rectangles))
+    }
 }
 
 fn shape_input_subtract(
@@ -458,26 +573,28 @@ fn clip_input_shape_rect(rect: Rectangle, width: u16, height: u16) -> Option<Rec
     })
 }
 
-fn input_shape_property(
+fn read_input_shape_backup(
     conn: &RustConnection,
     atoms: &Atoms,
     window: Window,
-) -> Result<bool, String> {
+) -> Result<Option<InputShapeBackup>, String> {
     let reply = get_property_raw(conn, window, atoms.input_shape, AtomEnum::CARDINAL.into())?;
-    Ok(parse_input_shape(reply.as_ref()))
+    Ok(parse_input_shape_backup(reply.as_ref()))
 }
 
 fn write_input_shape_property(
     conn: &RustConnection,
     atoms: &Atoms,
     window: Window,
+    original: &InputShapeBackup,
 ) -> Result<(), String> {
+    let words = encode_input_shape_backup(original);
     conn.change_property32(
         PropMode::REPLACE,
         window,
         atoms.input_shape,
         AtomEnum::CARDINAL,
-        &encode_input_shape(),
+        &words,
     )
     .map_err(|error| format!("X11 set input shape backup 0x{window:x}: {error}"))
     .map(|_| ())
@@ -498,10 +615,10 @@ fn restore_input_shape_raw(
     atoms: &Atoms,
     window: Window,
 ) -> Result<(), String> {
-    if !input_shape_property(conn, atoms, window)? {
+    let Some(original) = read_input_shape_backup(conn, atoms, window)? else {
         return Ok(());
-    }
-    reset_input_shape(conn, window)?;
+    };
+    apply_input_shape_backup(conn, window, &original)?;
     delete_input_shape_property(conn, atoms, window)
 }
 
@@ -551,13 +668,34 @@ impl X11Helper {
     }
 
     fn set_input_exclusion(&mut self, window: Window, rects: Vec<Rectangle>) -> Result<(), String> {
-        let previous = self.input_shapes.remove(&window).is_some()
-            || input_shape_property(&self.conn, &self.atoms, window)?;
-        reset_input_shape(&self.conn, window)?;
-        delete_input_shape_property(&self.conn, &self.atoms, window)?;
-        let clipped: Vec<Rectangle> = if rects.is_empty() {
-            Vec::new()
-        } else if let Some((width, height)) = self.window_geometry(window)? {
+        let existing = self.input_shapes.remove(&window);
+        let backup = if existing.is_none() {
+            read_input_shape_backup(&self.conn, &self.atoms, window)?
+        } else {
+            None
+        };
+        let had_helper_shape = existing.is_some() || backup.is_some();
+        if rects.is_empty() && !had_helper_shape {
+            return Ok(());
+        }
+        let geometry = if rects.is_empty() {
+            None
+        } else {
+            self.window_geometry(window)?
+        };
+        let original = match existing {
+            Some(state) => state.original,
+            None => match backup {
+                Some(original) => original,
+                None => {
+                    let Some((width, height)) = geometry else {
+                        return Ok(());
+                    };
+                    capture_input_shape(&self.conn, window, width, height)?
+                }
+            },
+        };
+        let clipped: Vec<Rectangle> = if let Some((width, height)) = geometry {
             rects
                 .iter()
                 .filter_map(|rect| clip_input_shape_rect(*rect, width, height))
@@ -566,16 +704,20 @@ impl X11Helper {
             Vec::new()
         };
         if clipped.is_empty() {
-            if previous {
+            apply_input_shape_backup(&self.conn, window, &original)?;
+            delete_input_shape_property(&self.conn, &self.atoms, window)?;
+            connector_flush(&self.conn)?;
+            if had_helper_shape {
                 debugln!("[decor] x11 input shape 0x{window:x} clear");
             }
-            connector_flush(&self.conn)?;
             return Ok(());
         }
+        write_input_shape_property(&self.conn, &self.atoms, window, &original)?;
+        apply_input_shape_backup(&self.conn, window, &original)?;
         shape_input_subtract(&self.conn, window, &clipped)?;
-        write_input_shape_property(&self.conn, &self.atoms, window)?;
         let count = rects.len();
-        self.input_shapes.insert(window, rects);
+        self.input_shapes
+            .insert(window, InputShapeState { rects, original });
         connector_flush(&self.conn)?;
         debugln!("[decor] x11 input shape 0x{window:x} rects={count}");
         Ok(())
@@ -868,7 +1010,8 @@ impl X11Helper {
 
     fn handle_configure_notify(&mut self, event: ConfigureNotifyEvent) -> Result<(), String> {
         let window = event.window;
-        if let Some(rects) = self.input_shapes.get(&window).cloned() {
+        if let Some(state) = self.input_shapes.get(&window) {
+            let rects = state.rects.clone();
             self.set_input_exclusion(window, rects)?;
         }
         let Some(&state) = self.windows.get(&window) else {
@@ -1021,10 +1164,17 @@ impl X11Helper {
         let mut shape_windows: BTreeSet<Window> = self.clients.clone();
         shape_windows.extend(self.input_shapes.keys().copied());
         for window in shape_windows {
-            if let Err(error) = self.clear_input_exclusion(window) {
+            let result = if let Some(state) = self.input_shapes.remove(&window) {
+                apply_input_shape_backup(&self.conn, window, &state.original)
+                    .and_then(|_| delete_input_shape_property(&self.conn, &self.atoms, window))
+            } else {
+                restore_input_shape_raw(&self.conn, &self.atoms, window)
+            };
+            if let Err(error) = result {
                 debugln!("[decor] x11 shutdown input shape 0x{window:x}: {error}");
             }
         }
+        self.input_shapes.clear();
         let windows: Vec<(Window, ManageState)> = self
             .windows
             .iter()
@@ -1320,26 +1470,90 @@ mod tests {
         assert_eq!(transient_dependents(&snapshots, Some(1)), vec![3]);
     }
 
+    fn same_input_shape_backup(left: &InputShapeBackup, right: &InputShapeBackup) -> bool {
+        match (left, right) {
+            (InputShapeBackup::Default, InputShapeBackup::Default) => true,
+            (InputShapeBackup::Rects(left), InputShapeBackup::Rects(right)) => {
+                left.len() == right.len()
+                    && left.iter().zip(right).all(|(left, right)| {
+                        left.x == right.x
+                            && left.y == right.y
+                            && left.width == right.width
+                            && left.height == right.height
+                    })
+            }
+            _ => false,
+        }
+    }
+
     #[test]
     fn input_shape_backup_round_trips_and_rejects_invalid_words() {
         let cardinal: Atom = AtomEnum::CARDINAL.into();
-        let reply = property_reply(cardinal, 32, words_bytes(&encode_input_shape()));
-        assert!(parse_input_shape(Some(&reply)));
-
-        assert!(!parse_input_shape(Some(&property_reply(
-            Atom::from(322u32),
-            32,
-            words_bytes(&encode_input_shape()),
-        ))));
-        assert!(!parse_input_shape(None));
-        assert!(!parse_input_shape(Some(&property_reply(
+        let default = InputShapeBackup::Default;
+        let reply = property_reply(
             cardinal,
-            8,
-            vec![0; 8],
-        ))));
-        for words in [[0, 3], [INPUT_SHAPE_MAGIC, 2]] {
+            32,
+            words_bytes(&encode_input_shape_backup(&default)),
+        );
+        let parsed = parse_input_shape_backup(Some(&reply)).unwrap();
+        assert!(same_input_shape_backup(&parsed, &default));
+
+        let custom = InputShapeBackup::Rects(vec![
+            Rectangle {
+                x: 0,
+                y: 0,
+                width: 200,
+                height: 200,
+            },
+            Rectangle {
+                x: -2,
+                y: 5,
+                width: 10,
+                height: 20,
+            },
+        ]);
+        let reply = property_reply(
+            cardinal,
+            32,
+            words_bytes(&encode_input_shape_backup(&custom)),
+        );
+        let parsed = parse_input_shape_backup(Some(&reply)).unwrap();
+        assert!(same_input_shape_backup(&parsed, &custom));
+
+        let legacy = property_reply(cardinal, 32, words_bytes(&[INPUT_SHAPE_MAGIC, 3]));
+        assert!(matches!(
+            parse_input_shape_backup(Some(&legacy)),
+            Some(InputShapeBackup::Default)
+        ));
+
+        assert!(
+            parse_input_shape_backup(Some(&property_reply(
+                Atom::from(322u32),
+                32,
+                words_bytes(&encode_input_shape_backup(&default)),
+            )))
+            .is_none()
+        );
+        assert!(parse_input_shape_backup(None).is_none());
+        assert!(parse_input_shape_backup(Some(&property_reply(cardinal, 8, vec![0; 8]))).is_none());
+        for words in [
+            vec![0],
+            vec![INPUT_SHAPE_MAGIC, 2],
+            vec![INPUT_SHAPE_MAGIC, INPUT_SHAPE_VERSION],
+            vec![INPUT_SHAPE_MAGIC, INPUT_SHAPE_VERSION, 2, 0],
+            vec![INPUT_SHAPE_MAGIC, INPUT_SHAPE_VERSION, 0, 1],
+            vec![
+                INPUT_SHAPE_MAGIC,
+                INPUT_SHAPE_VERSION,
+                INPUT_SHAPE_KIND_RECTS,
+                1,
+                0,
+                0,
+                10,
+            ],
+        ] {
             let reply = property_reply(cardinal, 32, words_bytes(&words));
-            assert!(!parse_input_shape(Some(&reply)));
+            assert!(parse_input_shape_backup(Some(&reply)).is_none());
         }
     }
 

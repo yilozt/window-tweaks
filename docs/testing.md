@@ -138,8 +138,9 @@ hand-roll a second `stop_all` list.
 ## Private Shell fixture (`tests/lib/shell-fixture.sh`)
 
 `fixture_init PREFIX` initializes paths (`HERE`, `ROOT`, `RUN_SHELL`,
-`PROBE`, `CLIENT`, `X11_PROBE`, `X11_POINTER`, `EXT_UUID`, `HOOK`, `HOOK_PATH`), shell-version
-constants (`SHELL_MAJOR`, `HAS_EXTERNAL_CONSTRAINT`, `ADW_DEFAULT_RADIUS`,
+`PROBE`, `CLIENT`, `X11_PROBE`, `X11_POINTER`, `EXT_UUID`, `HOOK`,
+`HOOK_PATH`), shell-version constants (`SHELL_MAJOR`,
+`HAS_EXTERNAL_CONSTRAINT`, `ADW_DEFAULT_RADIUS`,
 `ADW_DEFAULT_LAYERS`, `ADW_SHADE_PATTERN`, `CSD_SHADOW_LAYERS`), captures the
 caller's display environment into `BASE_ENV`, selects the state dir and
 installs the cleanup trap. `SSD_FRAME_TEST_NAME` / `SSD_FRAME_TEST_SIZE` are
@@ -185,12 +186,12 @@ uses the X11 helper's socket tag channel and exact client-XID matching, while
 continuity, X11 move handling, helper lifecycle and
 crash/restore recovery, live and one-shot hint preservation, dialog gating
 and rescan, stale-tag grace handling, pending restore retry blocking helper
- startup with an injected failing `--x11-restore`, and eligibility edges. The
- `x11-cursor` case starts a private pure X11 Shell with Xvfb on GNOME Shell
- 46-48 and skips on 49+, where no X11 session is available; it hovers a resize
- handle with a real X11 pointer warp, checks the hovered handle's temporary
- stage-input tracking and XFixes cursor image before pressing, then covers
- leave and focus-loss cleanup.
+startup with an injected failing `--x11-restore`, and eligibility edges. The
+`x11-cursor` case starts a private pure X11 Shell with Xvfb on GNOME Shell
+46-48 and skips on 49+, where no X11 session is available; it hovers a resize
+handle with a real X11 pointer warp, checks the hovered handle's temporary
+stage-input tracking and XFixes cursor image before pressing, then covers
+leave and focus-loss cleanup.
 
 ## Hook API (`tests/lib/hook.sh` and `tests/shell/testHook.js`)
 

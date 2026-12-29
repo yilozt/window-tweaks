@@ -507,7 +507,7 @@ check 'the helper excludes the sliding titlebar from the X11 input shape' \
 SLIDE_SHAPE=$(probe_state_value "$(probe_state "$SSD_LOG" "$X11_SSD_PID")" \
     input_shape || true)
 check 'the helper writes the input shape backup property' \
-    "$([ "$SLIDE_SHAPE" = '0x57544953,0x3' ] && echo 1 || echo 0)" \
+    "$([ "$SLIDE_SHAPE" = '0x57544953,0x4,0x0,0x0' ] && echo 1 || echo 0)" \
     "input_shape=${SLIDE_SHAPE:-none}"
 call "$HOOK.PointerMove" "$SLIDE_MID" "$SLIDE_TOP"
 sleep 0.1
@@ -535,7 +535,7 @@ check 'retracting the sliding titlebar leaves only resize-handle exclusions' \
 SLIDE_HANDLE_SHAPE=$(probe_state_value \
     "$(probe_state "$SSD_LOG" "$X11_SSD_PID")" input_shape || true)
 check 'focused resize handles keep the input shape backup property' \
-    "$([ "$SLIDE_HANDLE_SHAPE" = '0x57544953,0x3' ] && echo 1 || echo 0)" \
+    "$([ "$SLIDE_HANDLE_SHAPE" = '0x57544953,0x4,0x0,0x0' ] && echo 1 || echo 0)" \
     "input_shape=${SLIDE_HANDLE_SHAPE:-none}"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode "$OLD_CHROME_MODE"
 sleep 0.5
@@ -545,7 +545,7 @@ CSD_LOG=$STATE/x11-csd.log
 spawn_group "$X11_PROBE" --title x11-csd-probe \
     --class org.example.X11CsdProbe --instance x11-probe-csd \
     --geometry 360x240+620+180 --undecorated --frame-extents 0,0,30,30 \
-    >"$CSD_LOG" 2>&1
+    --input-rect 0,0,180,140 >"$CSD_LOG" 2>&1
 X11_CSD_PID=$SPAWNED_PID
 
 wait_log_contains "$CSD_LOG" '^x11-probe ready xid=' 5 || true
@@ -591,6 +591,11 @@ check 'no Shell Frame is created for the X11 CSD window' \
 check 'the CSD probe stays mapped as an X11 client' \
     "$([ "$CSD_CLIENT_TYPE" = 1 ] && echo 1 || echo 0)" \
     "client_type=${CSD_CLIENT_TYPE:-none}"
+CSD_SHAPE=$(probe_state_value "$(probe_state "$CSD_LOG" "$X11_CSD_PID")" \
+    shape_region || true)
+check 'the CSD probe starts with its custom ShapeInput region' \
+    "$([ "$CSD_SHAPE" = '1:0,0,180,140' ] && echo 1 || echo 0)" \
+    "shape_region=${CSD_SHAPE:-none}"
 check 'the CSD rounder tracks the untagged X11 CSD window' \
     "$([ "$CSD_ROUNDER" = True ] && echo 1 || echo 0)" \
     "watched=${CSD_ROUNDER:-none}"
@@ -914,6 +919,30 @@ check 'the X11 dialog offers only the close control' \
 # Keep the edge windows open until after the extension is disabled: closing a
 # managed X11 window while the CSD rounder is live can race its actor dispose.
 # The probes are closed in the final cleanup section.
+echo "== X11 client ShapeInput backup and restore =="
+SHAPE_LOG=$STATE/x11-shape.log
+spawn_group "$X11_PROBE" --title x11-shape-probe \
+    --class org.example.X11ShapeProbe --instance x11-probe-shape \
+    --geometry 440x300+80+80 --decorated --input-rect 0,0,200,200 \
+    >"$SHAPE_LOG" 2>&1
+SHAPE_PID=$SPAWNED_PID
+wait_log_contains "$SHAPE_LOG" '^x11-probe ready xid=' 5 || true
+SHAPE_TAG=
+wait_acquired "$SHAPE_LOG" "$SHAPE_PID" x11-shape-probe SHAPE_TAG 10
+call "$HOOK.Focus" x11-shape-probe
+wait_until 10 'the helper records the custom ShapeInput region' \
+    probe_state_value_is "$SHAPE_LOG" "$SHAPE_PID" input_shape \
+    '0x57544953,0x4,0x1,0x1,0x0,0x0,0xc8,0xc8' || true
+SHAPE_MARKER=$(probe_state_value "$(probe_state "$SHAPE_LOG" "$SHAPE_PID")" \
+    input_shape || true)
+SHAPE_BEFORE=$(probe_state_value "$(probe_state "$SHAPE_LOG" "$SHAPE_PID")" \
+    shape_region || true)
+check 'the helper backs up a custom ShapeInput before excluding chrome' \
+    "$([ "$SHAPE_MARKER" = '0x57544953,0x4,0x1,0x1,0x0,0x0,0xc8,0xc8' ] &&
+        hook_tag_allows "$SHAPE_TAG" ssd-frame:ssd &&
+        [ "$SHAPE_BEFORE" != '1:0,0,200,200' ] && echo 1 || echo 0)" \
+    "tag=${SHAPE_TAG:-none} input_shape=${SHAPE_MARKER:-none} shape_region=${SHAPE_BEFORE:-none}"
+
 echo "== x11-decorations setting toggle =="
 ABSENT_LOG=$STATE/x11-absent.log
 spawn_group "$X11_PROBE" --title x11-absent-probe \
@@ -964,6 +993,26 @@ check 'x11-decorations=false restores the X11 window' \
         [ "$SET_OFF_MOTIF" = absent ] && [ "$SET_OFF_DECORATED" = True ] &&
         [ "$SET_OFF_FRAMES" = 0 ] && echo 1 || echo 0)" \
     "motif=${SET_OFF_MOTIF:-none} tag=${SET_OFF_TAG:-none} backup=${SET_OFF_BACKUP:-none} decorated=${SET_OFF_DECORATED:-none} frames=${SET_OFF_FRAMES:-none}"
+wait_until 10 'x11-decorations=false restores the custom ShapeInput region' \
+    probe_state_value_is "$SHAPE_LOG" "$SHAPE_PID" shape_region \
+    '1:0,0,200,200' || true
+SHAPE_AFTER_STATE=$(probe_state "$SHAPE_LOG" "$SHAPE_PID")
+SHAPE_AFTER_REGION=$(probe_state_value "$SHAPE_AFTER_STATE" shape_region || true)
+SHAPE_AFTER_PROP=$(probe_state_value "$SHAPE_AFTER_STATE" input_shape || true)
+check 'x11-decorations=false restores the custom ShapeInput region' \
+    "$([ "$SHAPE_AFTER_REGION" = '1:0,0,200,200' ] &&
+        [ "$SHAPE_AFTER_PROP" = absent ] && echo 1 || echo 0)" \
+    "shape_region=${SHAPE_AFTER_REGION:-none} input_shape=${SHAPE_AFTER_PROP:-none}"
+wait_until 10 'x11-decorations=false leaves an unmanaged ShapeInput untouched' \
+    probe_state_value_is "$CSD_LOG" "$X11_CSD_PID" shape_region \
+    '1:0,0,180,140' || true
+CSD_AFTER_STATE=$(probe_state "$CSD_LOG" "$X11_CSD_PID")
+CSD_AFTER_REGION=$(probe_state_value "$CSD_AFTER_STATE" shape_region || true)
+CSD_AFTER_PROP=$(probe_state_value "$CSD_AFTER_STATE" input_shape || true)
+check 'x11-decorations=false leaves an unmanaged ShapeInput untouched' \
+    "$([ "$CSD_AFTER_REGION" = '1:0,0,180,140' ] &&
+        [ "$CSD_AFTER_PROP" = absent ] && echo 1 || echo 0)" \
+    "shape_region=${CSD_AFTER_REGION:-none} input_shape=${CSD_AFTER_PROP:-none}"
 
 SET_DISABLED_LOG=$STATE/x11-setting-disabled.log
 spawn_group "$X11_PROBE" --title x11-setting-disabled \
@@ -1007,6 +1056,7 @@ check 'x11-decorations=false does not watch or frame a transient X11 dialog' \
         [ "$SET_DIALOG_BACKUP" = absent ] && echo 1 || echo 0)" \
     "frames=${SET_DIALOG_FRAMES:-none} watched=${SET_DIALOG_WATCHED:-none} motif=${SET_DIALOG_MOTIF:-none} tag=${SET_DIALOG_TAG:-none} backup=${SET_DIALOG_BACKUP:-none}"
 
+call "$HOOK.Focus" x11-absent-probe
 SET_ON_LOG=$STATE/x11-setting-on.log
 if "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks \
     x11-decorations true >"$SET_ON_LOG" 2>&1; then
@@ -1030,6 +1080,18 @@ wait_acquired "$SSD_LOG" "$X11_SSD_PID" x11-ssd-probe SET_ON_MAIN_TAG 10
 wait_field SET_ON_MAIN_FRAMES 10 \
     'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-ssd-probe")' \
     1 || true
+wait_acquired "$SHAPE_LOG" "$SHAPE_PID" x11-shape-probe SET_ON_SHAPE_TAG 10
+SHAPE_REACQUIRED_STATE=$(probe_state "$SHAPE_LOG" "$SHAPE_PID")
+SHAPE_REACQUIRED_PROP=$(probe_state_value "$SHAPE_REACQUIRED_STATE" \
+    input_shape || true)
+SHAPE_REACQUIRED_REGION=$(probe_state_value "$SHAPE_REACQUIRED_STATE" \
+    shape_region || true)
+check 're-enabling does not replay the stopped helper input shape' \
+    "$([ -n "$SET_ON_SHAPE_TAG" ] &&
+        hook_tag_allows "$SET_ON_SHAPE_TAG" ssd-frame:ssd &&
+        [ "$SHAPE_REACQUIRED_PROP" = absent ] &&
+        [ "$SHAPE_REACQUIRED_REGION" = '1:0,0,200,200' ] && echo 1 || echo 0)" \
+    "tag=${SET_ON_SHAPE_TAG:-none} input_shape=${SHAPE_REACQUIRED_PROP:-none} shape_region=${SHAPE_REACQUIRED_REGION:-none}"
 wait_acquired "$SET_DISABLED_LOG" "$SET_DISABLED_PID" x11-setting-disabled SET_ON_PREV_TAG 10
 wait_field SET_ON_PREV_FRAMES 10 \
     'sum(1 for f in d.get("frames", []) if f.get("title") == "x11-setting-disabled")' \
@@ -1647,6 +1709,18 @@ HUNG_HELPER=$(x11_helper_pid)
 check 'the X11 helper is live before being stopped' \
     "$([ -n "$HUNG_HELPER" ] && echo 1 || echo 0)" \
     "helper=${HUNG_HELPER:-none}"
+call "$HOOK.Focus" x11-shape-probe
+wait_until 10 'the custom ShapeInput is active before the hung helper stops' \
+    probe_state_value_is "$SHAPE_LOG" "$SHAPE_PID" input_shape \
+    '0x57544953,0x4,0x1,0x1,0x0,0x0,0xc8,0xc8' || true
+SHAPE_HUNG_PROP=$(probe_state_value "$(probe_state "$SHAPE_LOG" "$SHAPE_PID")" \
+    input_shape || true)
+SHAPE_HUNG_REGION=$(probe_state_value "$(probe_state "$SHAPE_LOG" "$SHAPE_PID")" \
+    shape_region || true)
+check 'the custom ShapeInput is active before the hung helper stops' \
+    "$([ "$SHAPE_HUNG_PROP" = '0x57544953,0x4,0x1,0x1,0x0,0x0,0xc8,0xc8' ] &&
+        [ "$SHAPE_HUNG_REGION" != '1:0,0,200,200' ] && echo 1 || echo 0)" \
+    "input_shape=${SHAPE_HUNG_PROP:-none} shape_region=${SHAPE_HUNG_REGION:-none}"
 kill -STOP "$HUNG_HELPER"
 wait_until 5 'the helper stops responding (SIGSTOP)' \
     pid_state_is "$HUNG_HELPER" T || true
@@ -1770,6 +1844,18 @@ wait_until 10 'restore after the hung helper reaches the withdrawn window' \
     probe_restored "$WITHDRAW_LOG" "$WITHDRAW_PID" "$ORIG_MOTIF_STATE" || true
 wait_until 10 'restore after the hung helper restores the grace probe to its new client hints' \
     probe_restored "$GRACE_LOG" "$GRACE_PID" "$MAIN_MOTIF_STATE" || true
+wait_until 10 'restore after the hung helper restores the custom ShapeInput region' \
+    probe_state_value_is "$SHAPE_LOG" "$SHAPE_PID" shape_region \
+    '1:0,0,200,200' || true
+SHAPE_RESTORED_STATE=$(probe_state "$SHAPE_LOG" "$SHAPE_PID")
+SHAPE_RESTORED_REGION=$(probe_state_value "$SHAPE_RESTORED_STATE" \
+    shape_region || true)
+SHAPE_RESTORED_PROP=$(probe_state_value "$SHAPE_RESTORED_STATE" \
+    input_shape || true)
+check 'restore after the hung helper restores the custom ShapeInput region' \
+    "$([ "$SHAPE_RESTORED_REGION" = '1:0,0,200,200' ] &&
+        [ "$SHAPE_RESTORED_PROP" = absent ] && echo 1 || echo 0)" \
+    "shape_region=${SHAPE_RESTORED_REGION:-none} input_shape=${SHAPE_RESTORED_PROP:-none}"
 probe_read_state "$FLICKER_LOG" "$FLICKER_PID"
 HUNG_FLICKER_MOTIF=$P_MOTIF
 HUNG_FLICKER_TAG=$P_TAG
@@ -2492,7 +2578,9 @@ KEEPALIVE_PID=$SPAWNED_PID
 wait_log_contains "$KEEPALIVE_LOG" '^x11-probe ready xid=' 5 || true
 SSD_LOG_MARK=$(wc -l < "$SSD_LOG")
 CSD_LOG_MARK=$(wc -l < "$CSD_LOG")
-EXTRA_LOGS=("$ORIG_LOG" "$ABSENT_LOG" "$DIALOG_LOG" "$SET_DIALOG_LOG" "$SET_DISABLED_LOG" "$SKIP_LOG" "$SMALL_LOG" "$SHUTDOWN_LOG" "$RESTART_DIALOG_LOG" "$RENAME_LOG" "$FRAME_EXTENTS_LOG")
+EXTRA_LOGS=("$ORIG_LOG" "$ABSENT_LOG" "$SHAPE_LOG" "$DIALOG_LOG" \
+    "$SET_DIALOG_LOG" "$SET_DISABLED_LOG" "$SKIP_LOG" "$SMALL_LOG" \
+    "$SHUTDOWN_LOG" "$RESTART_DIALOG_LOG" "$RENAME_LOG" "$FRAME_EXTENTS_LOG")
 EXTRA_MARKS=()
 for extra_log in "${EXTRA_LOGS[@]}"; do
     EXTRA_MARKS+=("$(wc -l < "$extra_log")")
@@ -2501,6 +2589,7 @@ call "$HOOK.WindowClose" x11-ssd-probe
 call "$HOOK.WindowClose" x11-csd-probe
 call "$HOOK.WindowClose" x11-orig-probe
 call "$HOOK.WindowClose" x11-absent-probe
+call "$HOOK.WindowClose" x11-shape-probe
 call "$HOOK.WindowClose" x11-dialog-probe
 call "$HOOK.WindowClose" x11-setting-dialog
 call "$HOOK.WindowClose" x11-setting-disabled
@@ -2533,14 +2622,14 @@ check 'the remaining X11 probes close through WM_DELETE_WINDOW' \
 
 REMAINING_WINDOWS=
 wait_field REMAINING_WINDOWS 5 \
-    'sum(1 for w in d["windows"] if w["title"] in ("x11-ssd-probe", "x11-csd-probe", "x11-orig-probe", "x11-absent-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small", "x11-shutdown-probe", "x11-renamed-probe", "x11-frame-extents-probe"))' \
+    'sum(1 for w in d["windows"] if w["title"] in ("x11-ssd-probe", "x11-csd-probe", "x11-orig-probe", "x11-absent-probe", "x11-shape-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small", "x11-shutdown-probe", "x11-renamed-probe", "x11-frame-extents-probe"))' \
     0 || true
 check 'the X11 windows disappear from the Shell window list' \
     "$([ "$REMAINING_WINDOWS" = 0 ] && echo 1 || echo 0)" \
     "windows=${REMAINING_WINDOWS:-unknown}"
 REMAINING_FRAMES=
 wait_field REMAINING_FRAMES 5 \
-    'sum(1 for f in d.get("frames", []) if f.get("title") in ("x11-ssd-probe", "x11-csd-probe", "x11-orig-probe", "x11-absent-probe", "x11-dialog-probe", "x11-setting-dialog", "x11-restart-dialog", "x11-renamed-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small", "x11-shutdown-probe", "x11-frame-extents-probe"))' \
+    'sum(1 for f in d.get("frames", []) if f.get("title") in ("x11-ssd-probe", "x11-csd-probe", "x11-orig-probe", "x11-absent-probe", "x11-shape-probe", "x11-dialog-probe", "x11-setting-dialog", "x11-restart-dialog", "x11-renamed-probe", "x11-setting-disabled", "x11-skip-taskbar", "x11-small", "x11-shutdown-probe", "x11-frame-extents-probe"))' \
     0 || true
 check 'the Shell Frames are gone after close' \
     "$([ "$REMAINING_FRAMES" = 0 ] && echo 1 || echo 0)" \
@@ -2575,6 +2664,7 @@ stop_spawned "$X11_SSD_PID"
 stop_spawned "$X11_CSD_PID"
 stop_spawned "$X11_ORIG_PID"
 stop_spawned "$ABSENT_PID"
+stop_spawned "$SHAPE_PID"
 stop_spawned "$DIALOG_PID"
 stop_spawned "$SET_DIALOG_PID"
 stop_spawned "$SET_DISABLED_PID"

@@ -61,10 +61,10 @@ overlaps the X11 client rectangle, the extension sends those rectangles as
 `shape <xid> <count> <x> <y> <width> <height>...` commands and the helper
 subtracts them from the client's `ShapeInput`, so presses reach the Shell
 instead of the client surface underneath. When no rectangle overlaps, on
-release, on helper shutdown, and through `--x11-restore`, the helper resets
-`ShapeInput` to its default region (which also tracks later client resizes)
- and deletes the `_WINDOW_TWEAKS_INPUT_SHAPE` marker property recorded while
- an exclusion is active.
+release, on helper shutdown, and through `--x11-restore`, the helper restores
+the client's original `ShapeInput` region (or its default region) and deletes
+the `_WINDOW_TWEAKS_INPUT_SHAPE` marker property recorded while an exclusion
+is active.
 
 On pure X11 GNOME Shell 46-48, hovering a focused window's resize handle also
 temporarily adds that handle to the Shell stage input region through

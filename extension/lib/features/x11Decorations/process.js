@@ -136,6 +136,8 @@ class X11DecorationSupervisor {
 
     stop() {
         this._enabled = false;
+        this._inputShapes.clear();
+        this._inputShapeClears.clear();
         syncX11HelperAlive();
         if (this._restartId) {
             GLib.source_remove(this._restartId);
@@ -227,12 +229,14 @@ class X11DecorationSupervisor {
 
     /**
      * Exclude rectangles from an X11 client's ShapeInput region. Coordinates
-     * are relative to the client window, and an empty list restores the
-     * default region.
+     * are relative to the client window, and an empty list releases the
+     * helper-owned shape.
      */
     setInputShape(xid, rects) {
         const window = Number(xid);
         if (!Number.isInteger(window) || window <= 0)
+            return;
+        if (!this._enabled)
             return;
         const normalized = [];
         for (const rect of Array.isArray(rects) ? rects : []) {

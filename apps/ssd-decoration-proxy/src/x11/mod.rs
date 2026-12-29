@@ -25,9 +25,11 @@ use x11rb::{
     errors::ReplyError,
     protocol::{
         Event,
+        shape::{self, ConnectionExt as ShapeConnectionExt},
         xproto::{
-            Atom, AtomEnum, ChangeWindowAttributesAux, ConfigureNotifyEvent,
-            ConnectionExt as XprotoConnectionExt, EventMask, GetPropertyReply, PropMode, Window,
+            Atom, AtomEnum, ChangeWindowAttributesAux, ClipOrdering, ConfigureNotifyEvent,
+            ConnectionExt as XprotoConnectionExt, EventMask, GetPropertyReply, PropMode, Rectangle,
+            Window,
         },
     },
     rust_connection::RustConnection,
@@ -43,6 +45,10 @@ use {
 
 const PROPERTY_LONG_LENGTH: u32 = 4096;
 const TAG_CLIENT_ID: u64 = 1;
+const CONTROL_FD_ENV: &str = "SSD_FRAME_CONTROL_FD";
+const INPUT_SHAPE_PROPERTY: &str = "_WINDOW_TWEAKS_INPUT_SHAPE";
+const INPUT_SHAPE_MAGIC: u32 = 0x5754_4953; // "WTIS"
+const INPUT_SHAPE_VERSION: u32 = 1;
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
@@ -72,6 +78,7 @@ struct Atoms {
     motif: Atom,
     tag: Atom,
     backup: Atom,
+    input_shape: Atom,
     client_list: Atom,
     client_list_stacking: Atom,
     wm_type: Atom,
@@ -115,6 +122,7 @@ impl Atoms {
             motif: intern(conn, logic::MOTIF_PROPERTY)?,
             tag: intern(conn, logic::TAG_PROPERTY)?,
             backup: intern(conn, logic::ORIG_MOTIF_PROPERTY)?,
+            input_shape: intern(conn, INPUT_SHAPE_PROPERTY)?,
             client_list: intern(conn, "_NET_CLIENT_LIST")?,
             client_list_stacking: intern(conn, "_NET_CLIENT_LIST_STACKING")?,
             wm_type: intern(conn, "_NET_WM_WINDOW_TYPE")?,
@@ -128,6 +136,12 @@ impl Atoms {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InputShapeState {
+    top: u32,
+    width: u16,
+}
+
 struct X11Helper {
     conn: RustConnection,
     root: Window,
@@ -135,6 +149,7 @@ struct X11Helper {
     clients: BTreeSet<Window>,
     windows: BTreeMap<Window, ManageState>,
     snapshots: BTreeMap<Window, WindowSnapshot>,
+    input_shapes: BTreeMap<Window, InputShapeState>,
     publisher: TagPublisher,
 }
 
@@ -388,6 +403,111 @@ fn apply_ops_raw(
     Ok(())
 }
 
+fn encode_input_shape(state: InputShapeState) -> [u32; 4] {
+    [
+        INPUT_SHAPE_MAGIC,
+        INPUT_SHAPE_VERSION,
+        state.top,
+        u32::from(state.width),
+    ]
+}
+
+fn parse_input_shape(
+    reply: Option<&GetPropertyReply>,
+    input_shape: Atom,
+) -> Option<InputShapeState> {
+    let reply = reply?;
+    if reply.type_ != input_shape || reply.format != 32 {
+        return None;
+    }
+    let words = parse_words::<4>(&reply.value)?;
+    if words[0] != INPUT_SHAPE_MAGIC || words[1] != INPUT_SHAPE_VERSION || words[2] == 0 {
+        return None;
+    }
+    let width = u16::try_from(words[3]).ok().filter(|width| *width > 0)?;
+    Some(InputShapeState {
+        top: words[2],
+        width,
+    })
+}
+
+fn shape_input_rect(
+    conn: &RustConnection,
+    operation: shape::SO,
+    window: Window,
+    width: u16,
+    top: u32,
+) -> Result<(), String> {
+    if top == 0 || width == 0 {
+        return Ok(());
+    }
+    let height = top.min(u32::from(u16::MAX)) as u16;
+    conn.shape_rectangles(
+        operation,
+        shape::SK::INPUT,
+        ClipOrdering::UNSORTED,
+        window,
+        0,
+        0,
+        &[Rectangle {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        }],
+    )
+    .map_err(|error| format!("X11 shape_rectangles 0x{window:x}: {error}"))
+    .map(|_| ())
+}
+
+fn input_shape_property(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+) -> Result<Option<InputShapeState>, String> {
+    let reply = get_property_raw(conn, window, atoms.input_shape, AtomEnum::CARDINAL.into())?;
+    Ok(parse_input_shape(reply.as_ref(), atoms.input_shape))
+}
+
+fn write_input_shape_property(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+    state: InputShapeState,
+) -> Result<(), String> {
+    conn.change_property32(
+        PropMode::REPLACE,
+        window,
+        atoms.input_shape,
+        AtomEnum::CARDINAL,
+        &encode_input_shape(state),
+    )
+    .map_err(|error| format!("X11 set input shape backup 0x{window:x}: {error}"))
+    .map(|_| ())
+}
+
+fn delete_input_shape_property(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+) -> Result<(), String> {
+    conn.delete_property(window, atoms.input_shape)
+        .map_err(|error| format!("X11 delete input shape backup 0x{window:x}: {error}"))
+        .map(|_| ())
+}
+
+fn restore_input_shape_raw(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+) -> Result<(), String> {
+    let Some(state) = input_shape_property(conn, atoms, window)? else {
+        return Ok(());
+    };
+    shape_input_rect(conn, shape::SO::UNION, window, state.width, state.top)?;
+    delete_input_shape_property(conn, atoms, window)
+}
+
 impl X11Helper {
     fn new(conn: RustConnection, screen_num: usize) -> Result<Self, String> {
         let root = root_for_screen(&conn, screen_num)?;
@@ -403,6 +523,7 @@ impl X11Helper {
             clients: BTreeSet::new(),
             windows: BTreeMap::new(),
             snapshots: BTreeMap::new(),
+            input_shapes: BTreeMap::new(),
             publisher: TagPublisher::new(),
         };
         helper.sync_client_list()?;
@@ -421,6 +542,107 @@ impl X11Helper {
 
     fn read_motif(&self, window: Window) -> Result<Option<MotifHints>, String> {
         read_motif_raw(&self.conn, &self.atoms, window)
+    }
+
+    fn window_geometry(&self, window: Window) -> Result<Option<(u16, u16)>, String> {
+        let cookie = self
+            .conn
+            .get_geometry(window)
+            .map_err(|error| format!("X11 get_geometry 0x{window:x}: {error}"))?;
+        let reply = reply_or_none(cookie.reply(), &format!("get_geometry 0x{window:x}"))?;
+        Ok(reply.map(|reply| (reply.width, reply.height)))
+    }
+
+    fn set_input_exclusion(&mut self, window: Window, top: u32) -> Result<(), String> {
+        let previous = self
+            .input_shapes
+            .get(&window)
+            .copied()
+            .or(input_shape_property(&self.conn, &self.atoms, window)?);
+        let had_previous = previous.is_some();
+        if let Some(previous) = previous {
+            shape_input_rect(
+                &self.conn,
+                shape::SO::UNION,
+                window,
+                previous.width,
+                previous.top,
+            )?;
+            self.input_shapes.remove(&window);
+            delete_input_shape_property(&self.conn, &self.atoms, window)?;
+        }
+        if top == 0 {
+            if had_previous {
+                debugln!("[decor] x11 input shape 0x{window:x} clear");
+            }
+            connector_flush(&self.conn)?;
+            return Ok(());
+        }
+        let Some((width, height)) = self.window_geometry(window)? else {
+            return Ok(());
+        };
+        let top = top.min(u32::from(height));
+        if width == 0 || top == 0 {
+            connector_flush(&self.conn)?;
+            return Ok(());
+        }
+        let state = InputShapeState { top, width };
+        shape_input_rect(
+            &self.conn,
+            shape::SO::SUBTRACT,
+            window,
+            state.width,
+            state.top,
+        )?;
+        write_input_shape_property(&self.conn, &self.atoms, window, state)?;
+        self.input_shapes.insert(window, state);
+        connector_flush(&self.conn)?;
+        debugln!("[decor] x11 input shape 0x{window:x} top={top}");
+        Ok(())
+    }
+
+    fn clear_input_exclusion(&mut self, window: Window) -> Result<(), String> {
+        self.set_input_exclusion(window, 0)
+    }
+
+    fn update_input_shape_geometry(
+        &mut self,
+        window: Window,
+        width: u16,
+        height: u16,
+    ) -> Result<(), String> {
+        let Some(previous) = self.input_shapes.get(&window).copied() else {
+            return Ok(());
+        };
+        if previous.width == width {
+            return Ok(());
+        }
+        shape_input_rect(
+            &self.conn,
+            shape::SO::UNION,
+            window,
+            previous.width,
+            previous.top,
+        )?;
+        let top = previous.top.min(u32::from(height));
+        if width == 0 || top == 0 {
+            self.input_shapes.remove(&window);
+            delete_input_shape_property(&self.conn, &self.atoms, window)?;
+            connector_flush(&self.conn)?;
+            return Ok(());
+        }
+        let state = InputShapeState { top, width };
+        shape_input_rect(
+            &self.conn,
+            shape::SO::SUBTRACT,
+            window,
+            state.width,
+            state.top,
+        )?;
+        write_input_shape_property(&self.conn, &self.atoms, window, state)?;
+        self.input_shapes.insert(window, state);
+        connector_flush(&self.conn)?;
+        Ok(())
     }
 
     fn publish_tag_entry(&self, window: Window) {
@@ -596,6 +818,7 @@ impl X11Helper {
         let Some(state) = self.windows.remove(&window) else {
             return Ok(());
         };
+        self.clear_input_exclusion(window)?;
         self.clear_window_state(window);
         if let ManageState::TakenOver(original) = state {
             let current = self.read_motif(window)?;
@@ -705,6 +928,7 @@ impl X11Helper {
 
     fn handle_configure_notify(&mut self, event: ConfigureNotifyEvent) -> Result<(), String> {
         let window = event.window;
+        self.update_input_shape_geometry(window, event.width, event.height)?;
         let Some(&state) = self.windows.get(&window) else {
             return Ok(());
         };
@@ -729,7 +953,37 @@ impl X11Helper {
     fn forget_window(&mut self, window: Window) {
         self.windows.remove(&window);
         self.clients.remove(&window);
+        self.input_shapes.remove(&window);
         self.clear_window_state(window);
+    }
+
+    fn handle_control_line(&mut self, line: &str) -> Result<(), String> {
+        let mut parts = line.split_whitespace();
+        let Some(command) = parts.next() else {
+            return Ok(());
+        };
+        let parse_window = |value: &str| {
+            if let Some(hex) = value.strip_prefix("0x") {
+                u32::from_str_radix(hex, 16).ok()
+            } else {
+                value.parse::<u32>().ok()
+            }
+        };
+        match (command, parts.next(), parts.next(), parts.next()) {
+            ("shape", Some(window), Some(top), None) => {
+                let Some(window) = parse_window(window) else {
+                    debugln!("[decor] x11 control: invalid window {window}");
+                    return Ok(());
+                };
+                let Some(top) = top.parse::<u32>().ok() else {
+                    debugln!("[decor] x11 control: invalid top {top}");
+                    return Ok(());
+                };
+                self.set_input_exclusion(window, top)?;
+            }
+            _ => debugln!("[decor] x11 control: ignored {line}"),
+        }
+        Ok(())
     }
 
     fn handle_event(&mut self, event: Event) -> Result<(), String> {
@@ -796,6 +1050,13 @@ impl X11Helper {
     }
 
     fn shutdown(&mut self) {
+        let mut shape_windows: BTreeSet<Window> = self.clients.clone();
+        shape_windows.extend(self.input_shapes.keys().copied());
+        for window in shape_windows {
+            if let Err(error) = self.clear_input_exclusion(window) {
+                debugln!("[decor] x11 shutdown input shape 0x{window:x}: {error}");
+            }
+        }
         let windows: Vec<(Window, ManageState)> = self
             .windows
             .iter()
@@ -837,6 +1098,7 @@ fn connector_flush(conn: &RustConnection) -> Result<(), String> {
 }
 
 fn restore_window(conn: &RustConnection, atoms: &Atoms, window: Window) -> Result<(), String> {
+    restore_input_shape_raw(conn, atoms, window)?;
     let backup_reply = get_property_raw(conn, window, atoms.backup, AtomEnum::ANY.into())?;
     match parse_backup(backup_reply.as_ref()) {
         BackupRead::Absent => Ok(()),
@@ -877,6 +1139,12 @@ pub(crate) fn run() -> Result<(), String> {
     }
     let mut helper = X11Helper::new(conn, screen_num)?;
     let fd = helper.conn.stream().as_raw_fd();
+    let control_fd = env::var(CONTROL_FD_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse::<i32>().ok())
+        .filter(|fd| *fd > 2);
+    let mut control_open = control_fd.is_some();
+    let mut control_buffer = Vec::new();
     let mut channel_broken = false;
 
     while !SHUTDOWN.load(Ordering::Relaxed) {
@@ -899,17 +1167,25 @@ pub(crate) fn run() -> Result<(), String> {
         }
         connector_flush(&helper.conn)?;
 
-        let mut pollfd = uapi::c::pollfd {
-            fd,
-            events: uapi::c::POLLIN,
-            revents: 0,
-        };
-        match uapi::poll(std::slice::from_mut(&mut pollfd), 100) {
+        let mut pollfds = [
+            uapi::c::pollfd {
+                fd,
+                events: uapi::c::POLLIN,
+                revents: 0,
+            },
+            uapi::c::pollfd {
+                fd: control_fd.unwrap_or(-1),
+                events: uapi::c::POLLIN,
+                revents: 0,
+            },
+        ];
+        let poll_count = if control_open { 2 } else { 1 };
+        match uapi::poll(&mut pollfds[..poll_count], 100) {
             Ok(_) => {}
             Err(error) if error == uapi::Errno(uapi::c::EINTR) => continue,
             Err(error) => return Err(format!("poll X11 connection: {error}")),
         }
-        if pollfd.revents & (uapi::c::POLLERR | uapi::c::POLLHUP | uapi::c::POLLNVAL) != 0 {
+        if pollfds[0].revents & (uapi::c::POLLERR | uapi::c::POLLHUP | uapi::c::POLLNVAL) != 0 {
             if let Some(event) = helper
                 .conn
                 .poll_for_event()
@@ -918,6 +1194,29 @@ pub(crate) fn run() -> Result<(), String> {
                 helper.handle_event(event)?;
             } else {
                 return Err("X11 connection closed".into());
+            }
+        }
+        if control_open {
+            let revents = pollfds[1].revents;
+            if revents & uapi::c::POLLIN != 0 {
+                let mut bytes = [0u8; 1024];
+                match uapi::read(control_fd.unwrap(), &mut bytes) {
+                    Ok([]) => control_open = false,
+                    Ok(bytes_read) => {
+                        control_buffer.extend_from_slice(bytes_read);
+                        while let Some(pos) = control_buffer.iter().position(|b| *b == b'\n') {
+                            let line: Vec<u8> = control_buffer.drain(..=pos).collect();
+                            let line = String::from_utf8_lossy(&line);
+                            if let Err(error) = helper.handle_control_line(line.trim_end()) {
+                                debugln!("[decor] x11 control error: {error}");
+                            }
+                        }
+                    }
+                    Err(error) if error == uapi::Errno(uapi::c::EINTR) => {}
+                    Err(_) => control_open = false,
+                }
+            } else if revents & (uapi::c::POLLERR | uapi::c::POLLHUP | uapi::c::POLLNVAL) != 0 {
+                control_open = false;
             }
         }
     }
@@ -1043,5 +1342,32 @@ mod tests {
         snapshots.insert(3, snapshot_with_transient(Some(20)));
         assert_eq!(transient_dependents(&snapshots, None), vec![1, 3]);
         assert_eq!(transient_dependents(&snapshots, Some(1)), vec![3]);
+    }
+
+    #[test]
+    fn input_shape_backup_round_trips_and_rejects_invalid_words() {
+        let atom = Atom::from(321u32);
+        let state = InputShapeState {
+            top: 37,
+            width: 420,
+        };
+        let reply = property_reply(atom, 32, words_bytes(&encode_input_shape(state)));
+        assert_eq!(parse_input_shape(Some(&reply), atom), Some(state));
+
+        let wrong_type = Atom::from(322u32);
+        assert_eq!(parse_input_shape(Some(&reply), wrong_type), None);
+        assert_eq!(
+            parse_input_shape(Some(&property_reply(atom, 8, vec![0; 16])), atom),
+            None
+        );
+        for words in [
+            [0, 1, 37, 420],
+            [INPUT_SHAPE_MAGIC, 2, 37, 420],
+            [INPUT_SHAPE_MAGIC, 1, 0, 420],
+            [INPUT_SHAPE_MAGIC, 1, 37, 0],
+        ] {
+            let reply = property_reply(atom, 32, words_bytes(&words));
+            assert_eq!(parse_input_shape(Some(&reply), atom), None);
+        }
     }
 }

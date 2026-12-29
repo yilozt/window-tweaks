@@ -50,6 +50,9 @@ export class ResizeController {
      * @param {() => boolean} options.isTitlebarOverlayActive overlay titlebar
      * @param {() => number} options.getHeight titlebar height getter
      * @param {() => number} options.getBorderWidth border width getter
+     * @param {() => number} [options.getTopBarClearance] stage pixels at the
+     *   top of the frame that an interactive bar occupies, so resize grips
+     *   stay out of it
      * @param {(x: number, y: number, w: number, h: number) => void}
      *   options.resizeFrame resize hook
      * @param {() => ?object} options.resizeEdges allowed edges, or null for all
@@ -72,6 +75,8 @@ export class ResizeController {
             options.isTitlebarOverlayActive ?? (() => false);
         this._getHeight = options.getHeight ?? (() => 0);
         this._getBorderWidth = options.getBorderWidth ?? (() => 1);
+        this._getTopBarClearance =
+            options.getTopBarClearance ?? (() => 0);
         this._resizeFrame = options.resizeFrame ?? (() => {});
         this._resizeEdges = options.resizeEdges ?? (() => null);
         this._workAreaForRect = options.workAreaForRect ?? (() => null);
@@ -282,15 +287,32 @@ export class ResizeController {
                 Math.max(1, layerWidth - 2 * corner), edge],
             se: [layerWidth - corner, layerHeight - corner, corner, corner],
         };
+        const clearance = floating
+            ? Math.max(0, Math.round(this._getTopBarClearance())) : 0;
+        if (clearance > 0) {
+            // The open bar (or its closing slide) owns the top band. Keep top
+            // grips in the shadow above the frame and start the side grips
+            // below the bar, otherwise a press on the revealed bar resizes
+            // the window instead of dragging it.
+            const topGrip = Math.max(0, growTop);
+            const sideTop = Math.max(corner, growTop + clearance);
+            for (const kind of ['nw', 'n', 'ne'])
+                rects[kind][3] = topGrip;
+            for (const kind of ['w', 'e']) {
+                rects[kind][1] = sideTop;
+                rects[kind][3] = Math.max(0,
+                    layerHeight - sideTop - corner);
+            }
+        }
         const edges = this._resizeEdges();
         for (const [kind, handle] of view.resizeHandles) {
             const [x, y, w, h] = rects[kind];
             handle.set_position(x, y);
-            handle.set_size(w, h);
+            handle.set_size(Math.max(1, w), Math.max(1, h));
             // A native half tile is anchored on three sides: hide the handles
             // that would break that anchor instead of letting the resize move
             // it.
-            handle.visible = edgeAllowed(kind, edges);
+            handle.visible = edgeAllowed(kind, edges) && w > 0 && h > 0;
         }
     }
 

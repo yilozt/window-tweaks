@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keeps the sliding titlebar clear of resize grips and out of the X11 client's
+  input shape while it is open or retracting, so right-clicking and dragging
+  the revealed top strip moves the window instead of resizing it or reaching
+  the client underneath.
 - Keeps rounded content strips filled when a strip buffer is created during
   a window open animation: the copied Cogl pipeline now receives the shared
   mask uniforms after its layer texture is bound, so the window content no

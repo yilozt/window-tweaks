@@ -46,8 +46,11 @@ import {
     x11DialogWatchAllowed,
     x11DialogWatchBypass,
 } from './features/x11Decorations/gating.js';
-import {subscribeX11DecorationsState, x11HelperAlive}
-    from './features/x11Decorations/process.js';
+import {
+    setX11InputExclusion,
+    subscribeX11DecorationsState,
+    x11HelperAlive,
+} from './features/x11Decorations/process.js';
 import {CsdRounderFeature} from './features/csdRounder/index.js';
 import {OverviewMirrorFeature} from './features/overviewMirror/index.js';
 import {WorkspaceAnimationFeature} from './features/workspaceAnimation/index.js';
@@ -179,6 +182,7 @@ export class FrameTracker {
             baseStyle: null,
             layout: this._layout,
             keyboard: this._keyboard,
+            onTitlebarInputShape: top => this._syncX11InputShape(win, top),
             onModeChanged: () => this._context.frameModeChanged(null),
         });
         frame.applyUserStyle(theme?.userStyle ?? null);
@@ -800,11 +804,25 @@ export class FrameTracker {
             baseStyle: null,
             layout: this._layout,
             keyboard: this._keyboard,
+            onTitlebarInputShape: top => this._syncX11InputShape(win, top),
         });
         frame.applyUserStyle(theme?.userStyle ?? null);
         this._frames.set(win, frame);
         frame.restack();
         this._context.windowAdded(win, frame);
+    }
+
+    _syncX11InputShape(win, top) {
+        if (!isX11Window(win))
+            return;
+        let xid = 0;
+        try {
+            xid = Number(win.xwindow) || 0;
+        } catch (_e) {
+            return;
+        }
+        if (xid > 0)
+            setX11InputExclusion(xid, top);
     }
 
     _forget(win) {

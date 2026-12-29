@@ -484,6 +484,46 @@ check 'the X11 hover-transparent titlebar paints above its client surface' \
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors "$OLD_AUTO_COLORS"
 sleep 0.5
 
+echo "== sliding titlebar input on an X11 window =="
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode sliding
+sleep 0.8
+read -r SLIDE_X SLIDE_Y SLIDE_W SLIDE_H <<<"$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "x11-ssd-probe")')"
+SLIDE_MID=$((SLIDE_X + SLIDE_W / 2))
+SLIDE_TOP=$((SLIDE_Y + 2))
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$SLIDE_MID" "$SLIDE_TOP"
+sleep 0.5
+SLIDE_VISIBLE=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "x11-ssd-probe"), False)')
+check 'hovering the top edge reveals the sliding titlebar on an X11 window' \
+    "$([ "$SLIDE_VISIBLE" = True ] && echo 1 || echo 0)" \
+    "visible=${SLIDE_VISIBLE:-unknown}"
+check 'the helper excludes the sliding titlebar from the X11 input shape' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'x11 input shape 0x[0-9a-f]* top=' && echo 1 || echo 0)"
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((SLIDE_MID + 40))" "$SLIDE_TOP"
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+SLIDE_MOVED=$(field 'next("%d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "x11-ssd-probe")')
+read -r SLIDE_NEW_X SLIDE_NEW_Y SLIDE_NEW_H <<<"$SLIDE_MOVED"
+check 'the revealed X11 sliding titlebar drags the window' \
+    "$([ $((SLIDE_NEW_X - SLIDE_X)) -ge 30 ] &&
+        [ $((SLIDE_NEW_X - SLIDE_X)) -le 50 ] &&
+        [ "$SLIDE_NEW_Y" = "$SLIDE_Y" ] && [ "$SLIDE_NEW_H" = "$SLIDE_H" ] &&
+        echo 1 || echo 0)" \
+    "dx=$((SLIDE_NEW_X - SLIDE_X)) dy=$((SLIDE_NEW_Y - SLIDE_Y)) height=$SLIDE_NEW_H expected=$SLIDE_H"
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$SLIDE_NEW_X" "$((SLIDE_NEW_Y + 200))"
+sleep 0.6
+check 'retracting the sliding titlebar restores the X11 input shape' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -q 'x11 input shape 0x[0-9a-f]* clear' && echo 1 || echo 0)"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode "$OLD_CHROME_MODE"
+sleep 0.5
+
 echo "== an X11 CSD/frameless window is left alone =="
 CSD_LOG=$STATE/x11-csd.log
 spawn_group "$X11_PROBE" --title x11-csd-probe \

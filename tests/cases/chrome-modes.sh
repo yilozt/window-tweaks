@@ -428,6 +428,49 @@ check 'the sliding bar keeps the compact outline around the window' \
     "chrome=$SLIDE_CHROME expected=$((SX - 1)) $((SY - 1)) $((SW + 2)) $((SH + 2))"
 call "$HOOK.CaptureStage" "$STATE/chrome-sliding.png"
 
+TOP_X=$((SX + SW / 2))
+TOP_Y=$((SY + 2))
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerMove" "$TOP_X" "$TOP_Y"
+sleep 0.1
+call "$HOOK.PointerClick" "$TOP_X" "$TOP_Y" 3
+sleep 0.5
+check 'right clicking the revealed sliding bar opens the window menu' \
+    "$([ "$(field 'len(d.get("window_menus", []))')" = 1 ] &&
+        echo 1 || echo 0)"
+call "$HOOK.Key" 65307 # Escape closes the popup before the drag below.
+sleep 0.4
+check 'Escape closes the window menu on the sliding bar' \
+    "$([ "$(field 'len(d.get("window_menus", []))')" = 0 ] &&
+        echo 1 || echo 0)"
+call "$HOOK.PointerMove" "$TOP_X" "$TOP_Y"
+sleep 0.4
+TOP_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+check 'the sliding bar stays open after the window menu closes' \
+    "$([ "$TOP_BAR" = True ] && echo 1 || echo 0)" \
+    "titlebar_visible=${TOP_BAR:-unknown}"
+MARK=$(wc -l < "$LOG")
+call "$HOOK.PointerButton" 1 true
+sleep 0.2
+call "$HOOK.PointerMove" "$((TOP_X + 40))" "$TOP_Y"
+sleep 0.2
+call "$HOOK.PointerButton" 1 false
+sleep 0.5
+TOP_MOVED_X=$(field 'd["windows"][0]["frame_rect"]["x"]')
+TOP_MOVED_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+TOP_MOVED_H=$(field 'd["windows"][0]["frame_rect"]["height"]')
+check 'dragging the top edge of the revealed bar moves the window' \
+    "$([ $((TOP_MOVED_X - SX)) -ge 30 ] &&
+        [ $((TOP_MOVED_X - SX)) -le 50 ] &&
+        [ "$TOP_MOVED_Y" = "$SY" ] && [ "$TOP_MOVED_H" = "$SH" ] &&
+        echo 1 || echo 0)" \
+    "dx=$((TOP_MOVED_X - SX)) dy=$((TOP_MOVED_Y - SY)) height=$TOP_MOVED_H expected=$SH"
+check 'the top edge drag starts a window drag handoff' \
+    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'handoff ' &&
+        echo 1 || echo 0)"
+SX=$TOP_MOVED_X
+SW=$(field 'd["windows"][0]["frame_rect"]["width"]')
+
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((SX + SW / 2))" "$((SY + 19))"
 call "$HOOK.PointerButton" 1 true

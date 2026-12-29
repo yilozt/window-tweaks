@@ -304,6 +304,20 @@ export class FrameLayoutPass {
         frame.mode.apply(frame.modeContext);
         appearance.layoutPartition();
 
+        let titlebarInputShape = 0;
+        const bar = view.titlebar;
+        if (bar?.visible && !titlebarHidden &&
+            bar.width > 0 && bar.height > 0) {
+            const barTop = frameY + bar.y;
+            if (barTop >= r.y) {
+                const bottom = Math.min(barTop + bar.height,
+                    r.y + height);
+                if (bottom > r.y)
+                    titlebarInputShape = Math.round(bottom - r.y);
+            }
+        }
+        frame.setTitlebarInputShape(titlebarInputShape);
+
         if (!view.resizeLayer)
             view.ensureResizeLayer?.();
         frame.resizeController.layout();

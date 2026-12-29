@@ -71,6 +71,8 @@ export class Frame {
         this._surfaceStackId = 0;
         this._titlebarInputId = 0;
         this._titlebarPress = null;
+        this._titlebarInputShape = 0;
+        this._onTitlebarInputShape = options.onTitlebarInputShape ?? null;
         this._onModeChanged = options.onModeChanged ?? null;
         this._chromeMode = this._chromeOnly
             ? 'hover-transparent'
@@ -605,6 +607,23 @@ export class Frame {
         this._compactPopup?.close();
     }
 
+    /**
+     * Report the part of the visible titlebar that overlaps the client's top
+     * edge. X11 clients need their input shape kept clear there; other
+     * backends ignore the callback.
+     */
+    setTitlebarInputShape(top) {
+        const next = Math.max(0, Math.round(Number(top) || 0));
+        if (next === this._titlebarInputShape)
+            return;
+        this._titlebarInputShape = next;
+        try {
+            this._onTitlebarInputShape?.(next);
+        } catch (e) {
+            debugLog(`[window-tweaks] titlebar input shape failed: ${e}`);
+        }
+    }
+
     /** Update overlay state and invalidate the cached geometry decision. */
     setOverlay(overlay) {
         const next = Boolean(overlay);
@@ -817,6 +836,7 @@ export class Frame {
     destroy() {
         if (this._destroyed)
             return;
+        this.setTitlebarInputShape(0);
         this._destroyed = true;
         this._layers.destroy();
         this._dragController?.endDrag();
@@ -1096,6 +1116,14 @@ export class Frame {
             isTitlebarOverlayActive: () => this._geometry.titlebarOverlayActive(),
             getHeight: () => this.height,
             getBorderWidth: () => this._appearance.borderWidth(),
+            getTopBarClearance: () => {
+                if (this._geometry.currentDecision().titlebarHidden)
+                    return 0;
+                const transition = this._mode?.transitionState?.() ?? null;
+                if (!transition?.slidingOpen && !transition?.slideClosing)
+                    return 0;
+                return this.height;
+            },
             resizeFrame: (x, y, width, height) =>
                 this._resizeFrame(x, y, width, height),
             resizeEdges: () => this._geometry.resizeEdges(),
@@ -1284,6 +1312,32 @@ export class Frame {
         return null;
     }
 
+    _titlebarBarAt(x, y) {
+        const view = this._view;
+        const bar = view?.titlebar;
+        if (this._destroyed || !bar?.visible || bar.mapped === false ||
+            !view.actor?.visible || view.actor.mapped === false)
+            return false;
+        try {
+            const [left, top] = bar.get_transformed_position();
+            const [width, height] = bar.get_transformed_size();
+            return width > 0 && height > 0 &&
+                x >= left && x < left + width &&
+                y >= top && y < top + height;
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _pickedActorAt(x, y) {
+        try {
+            return global.stage.get_actor_at_pos(
+                Clutter.PickMode.REACTIVE, x, y);
+        } catch (_e) {
+            return null;
+        }
+    }
+
     _cancelTitlebarPress() {
         const press = this._titlebarPress;
         this._titlebarPress = null;
@@ -1293,24 +1347,36 @@ export class Frame {
     _onTitlebarCapturedEvent(event) {
         const type = event.type();
         if (type === Clutter.EventType.BUTTON_PRESS) {
-            if (event.get_button() !== 1 || this._titlebarPress)
-                return Clutter.EVENT_PROPAGATE;
+            const button = event.get_button();
             const [x, y] = event.get_coords();
-            const control = this._titlebarControlAt(x, y);
-            if (!control)
+            if (this._titlebarPress)
                 return Clutter.EVENT_PROPAGATE;
-            try {
-                const picked = global.stage.get_actor_at_pos(
-                    Clutter.PickMode.REACTIVE, x, y);
-                if (!picked ||
-                    !this.clientActor?.contains?.(picked))
-                    return Clutter.EVENT_PROPAGATE;
-            } catch (_e) {
-                return Clutter.EVENT_PROPAGATE;
+            if (button === 1) {
+                const control = this._titlebarControlAt(x, y);
+                if (control) {
+                    const picked = this._pickedActorAt(x, y);
+                    if (!picked ||
+                        !this.clientActor?.contains?.(picked))
+                        return Clutter.EVENT_PROPAGATE;
+                    this._titlebarPress = {control};
+                    control.setPressed(true);
+                    return Clutter.EVENT_STOP;
+                }
             }
-            this._titlebarPress = {control};
-            control.setPressed(true);
-            return Clutter.EVENT_STOP;
+            if ((button !== 1 && button !== 3) ||
+                !this._titlebarBarAt(x, y))
+                return Clutter.EVENT_PROPAGATE;
+            // In X11 the client surface sits under an embedded frame actor
+            // that Clutter omits from the reactive pick chain. Route bar
+            // presses to the drag/menu handler when the surface, not our
+            // frame, owns the pick.
+            const picked = this._pickedActorAt(x, y);
+            if (picked && this._view?.actor?.contains?.(picked))
+                return Clutter.EVENT_PROPAGATE;
+            if (picked && !this.clientActor?.contains?.(picked))
+                return Clutter.EVENT_PROPAGATE;
+            return this._dragController?.onBarPress(event) ??
+                Clutter.EVENT_PROPAGATE;
         }
         const press = this._titlebarPress;
         if (!press)

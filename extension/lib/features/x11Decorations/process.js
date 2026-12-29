@@ -26,6 +26,7 @@
 // helper crash while enabled restarts directly and reconciles its backups.
 
 import Gio from 'gi://Gio';
+import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 
 import {supportsNativeWindowTags} from '../../compat/tags.js';
@@ -48,6 +49,8 @@ const RESTORE_RETRY_MAX_MS = 5000;
 const SIGTERM = 15;
 const HELPER_ARGS = ['--x11-decorations', '--exit-with-parent'];
 const RESTORE_ARGS = ['--x11-restore', '--exit-with-parent'];
+const CONTROL_FD_TARGET = 4;
+const CONTROL_FD_ENV = 'SSD_FRAME_CONTROL_FD';
 
 const stateListeners = new Set();
 let supervisor = null;
@@ -88,6 +91,9 @@ class X11DecorationSupervisor {
         this._binary = binary;
         this._proc = null;
         this._tagChannel = null;
+        this._controlStream = null;
+        this._inputShapes = new Map();
+        this._inputShapeClears = new Set();
         this._enabled = false;
         this._stopping = false;
         this._needsRestore = false;
@@ -195,6 +201,60 @@ class X11DecorationSupervisor {
         channel?.close();
     }
 
+    _closeControlStream() {
+        const stream = this._controlStream;
+        this._controlStream = null;
+        try {
+            stream?.close(null);
+        } catch (_e) {
+            // already closed
+        }
+    }
+
+    _writeControl(line) {
+        if (!this._controlStream)
+            return false;
+        try {
+            this._controlStream.write_all(line, null);
+            this._controlStream.flush(null);
+            return true;
+        } catch (e) {
+            debugLog(`[window-tweaks] x11 control write failed: ${e}`);
+            this._closeControlStream();
+            return false;
+        }
+    }
+
+    /** Exclude the top of an X11 client from its ShapeInput region. */
+    setInputShape(xid, top) {
+        const window = Number(xid);
+        const height = Math.max(0, Math.round(Number(top) || 0));
+        if (!Number.isInteger(window) || window <= 0)
+            return;
+        if (height > 0) {
+            this._inputShapes.set(window, height);
+            this._inputShapeClears.delete(window);
+        } else {
+            this._inputShapes.delete(window);
+            this._inputShapeClears.add(window);
+        }
+        this._flushInputShape(window);
+    }
+
+    _flushInputShape(window) {
+        const top = this._inputShapes.get(window) ?? 0;
+        if (!this._writeControl(`shape ${window} ${top}\n`))
+            return;
+        this._inputShapeClears.delete(window);
+    }
+
+    _flushInputShapes() {
+        for (const window of [...this._inputShapeClears])
+            this._flushInputShape(window);
+        for (const window of this._inputShapes.keys())
+            this._flushInputShape(window);
+    }
+
     _beginStopRestore() {
         if (!this._needsRestore) {
             this._restorePending = false;
@@ -241,6 +301,13 @@ class X11DecorationSupervisor {
                 return;
             }
         }
+        let controlReadFd = -1;
+        let controlWriteFd = -1;
+        try {
+            [controlReadFd, controlWriteFd] = createTagChannelPair();
+        } catch (e) {
+            debugLog(`[window-tweaks] x11 control channel unavailable: ${e}`);
+        }
         let proc = null;
         let launcher = null;
         try {
@@ -255,6 +322,12 @@ class X11DecorationSupervisor {
                 writeFd = -1;
                 launcher.setenv(TAG_FD_ENV, String(TAG_FD_TARGET), true);
             }
+            if (controlReadFd >= 0) {
+                launcher.take_fd(controlReadFd, CONTROL_FD_TARGET);
+                controlReadFd = -1;
+                launcher.setenv(CONTROL_FD_ENV,
+                    String(CONTROL_FD_TARGET), true);
+            }
             proc = launcher.spawnv([this._binary, ...HELPER_ARGS]);
             launcher.run_dispose?.();
             launcher = null;
@@ -268,11 +341,28 @@ class X11DecorationSupervisor {
                 closeTagChannelFd(writeFd);
             if (readFd >= 0)
                 closeTagChannelFd(readFd);
+            if (controlReadFd >= 0)
+                closeTagChannelFd(controlReadFd);
+            if (controlWriteFd >= 0)
+                closeTagChannelFd(controlWriteFd);
             debugLog(`[window-tweaks] could not start x11 decorations: ${e}`);
             this._scheduleRestart();
             return;
         }
         this._proc = proc;
+        this._closeControlStream();
+        if (controlWriteFd >= 0) {
+            try {
+                this._controlStream =
+                    GioUnix.OutputStream.new(controlWriteFd, true);
+                controlWriteFd = -1;
+            } catch (e) {
+                debugLog(`[window-tweaks] x11 control stream failed: ${e}`);
+                closeTagChannelFd(controlWriteFd);
+                controlWriteFd = -1;
+            }
+        }
+        this._flushInputShapes();
         this._needsRestore = true;
         this._armStability(proc);
         if (readFd >= 0) {
@@ -361,6 +451,7 @@ class X11DecorationSupervisor {
             return;
         this._proc = null;
         this._closeTagChannel();
+        this._closeControlStream();
         this._clearStability();
         if (this._stopTimerId) {
             GLib.source_remove(this._stopTimerId);
@@ -558,6 +649,11 @@ export function startX11Decorations(binary) {
 /** Stop the helper and guarantee a restore of X11 tags and hints. */
 export function stopX11Decorations() {
     supervisor?.stop();
+}
+
+/** Keep the top of an X11 client window out of its X11 input shape. */
+export function setX11InputExclusion(xid, top) {
+    supervisor?.setInputShape(xid, top);
 }
 
 /**

@@ -225,14 +225,28 @@ class X11DecorationSupervisor {
         }
     }
 
-    /** Exclude the top of an X11 client from its ShapeInput region. */
-    setInputShape(xid, top) {
+    /**
+     * Exclude rectangles from an X11 client's ShapeInput region. Coordinates
+     * are relative to the client window, and an empty list restores the
+     * default region.
+     */
+    setInputShape(xid, rects) {
         const window = Number(xid);
-        const height = Math.max(0, Math.round(Number(top) || 0));
         if (!Number.isInteger(window) || window <= 0)
             return;
-        if (height > 0) {
-            this._inputShapes.set(window, height);
+        const normalized = [];
+        for (const rect of Array.isArray(rects) ? rects : []) {
+            if (!Array.isArray(rect) || rect.length !== 4)
+                continue;
+            const [x, y, width, height] = rect.map(value => Math.round(Number(value)));
+            if (!Number.isFinite(x) || !Number.isFinite(y) ||
+                !Number.isFinite(width) || !Number.isFinite(height) ||
+                width <= 0 || height <= 0)
+                continue;
+            normalized.push([x, y, width, height]);
+        }
+        if (normalized.length > 0) {
+            this._inputShapes.set(window, normalized);
             this._inputShapeClears.delete(window);
         } else {
             this._inputShapes.delete(window);
@@ -242,8 +256,11 @@ class X11DecorationSupervisor {
     }
 
     _flushInputShape(window) {
-        const top = this._inputShapes.get(window) ?? 0;
-        if (!this._writeControl(`shape ${window} ${top}\n`))
+        const rects = this._inputShapes.get(window) ?? [];
+        let line = `shape ${window} ${rects.length}`;
+        for (const [x, y, width, height] of rects)
+            line += ` ${x} ${y} ${width} ${height}`;
+        if (!this._writeControl(`${line}\n`))
             return;
         this._inputShapeClears.delete(window);
     }
@@ -651,9 +668,9 @@ export function stopX11Decorations() {
     supervisor?.stop();
 }
 
-/** Keep the top of an X11 client window out of its X11 input shape. */
-export function setX11InputExclusion(xid, top) {
-    supervisor?.setInputShape(xid, top);
+/** Exclude Shell-owned rectangles from an X11 client's input shape. */
+export function setX11InputExclusion(xid, rects) {
+    supervisor?.setInputShape(xid, rects);
 }
 
 /**

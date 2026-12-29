@@ -182,7 +182,7 @@ export class FrameTracker {
             baseStyle: null,
             layout: this._layout,
             keyboard: this._keyboard,
-            onTitlebarInputShape: top => this._syncX11InputShape(win, top),
+            onInputShape: rects => this._syncX11InputShape(win, rects),
             onModeChanged: () => this._context.frameModeChanged(null),
         });
         frame.applyUserStyle(theme?.userStyle ?? null);
@@ -804,7 +804,7 @@ export class FrameTracker {
             baseStyle: null,
             layout: this._layout,
             keyboard: this._keyboard,
-            onTitlebarInputShape: top => this._syncX11InputShape(win, top),
+            onInputShape: rects => this._syncX11InputShape(win, rects),
         });
         frame.applyUserStyle(theme?.userStyle ?? null);
         this._frames.set(win, frame);
@@ -812,7 +812,7 @@ export class FrameTracker {
         this._context.windowAdded(win, frame);
     }
 
-    _syncX11InputShape(win, top) {
+    _syncX11InputShape(win, rects) {
         if (!isX11Window(win))
             return;
         let xid = 0;
@@ -822,7 +822,7 @@ export class FrameTracker {
             return;
         }
         if (xid > 0)
-            setX11InputExclusion(xid, top);
+            setX11InputExclusion(xid, rects);
     }
 
     _forget(win) {

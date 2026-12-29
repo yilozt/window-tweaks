@@ -197,6 +197,11 @@ modes, controls, rounded corners/shadow and colour sampling as for a Wayland
 window. The client remains a normal `Meta.Window`/XWayland surface, so input,
 focus, overview and workspace
 clones, drag, resize, maximize, tile and fullscreen reuse the existing paths.
+When a Shell titlebar or visible resize handle overlaps the client rectangle,
+the extension sends those rectangles over the control channel and the helper
+subtracts them from the client's `ShapeInput`; clearing the overlap, releasing
+the window, shutting down, or `--x11-restore` resets the default input shape
+and removes the `_WINDOW_TWEAKS_INPUT_SHAPE` marker.
 
 Release reverses the order: clear the tag, then restore the original hints
 (or delete the property if the client had none), then delete the backup. A
@@ -265,6 +270,7 @@ forcing a one-shot restore first.
 | `SSD_FRAME_READY_PATH` | readiness marker path override for a test shell |
 | `SSD_DECORATION_NO_TAG` | do not set `xdg_toplevel_tag` or publish entries on any tag channel |
 | `SSD_FRAME_TAG_FD` | inherited tag channel descriptor (3) passed by the extension to the Wayland proxy on every Shell and to the X11 helper on GNOME Shell 46–48 |
+| `SSD_FRAME_CONTROL_FD` | inherited X11 helper control descriptor (4) carrying `shape` commands for `ShapeInput` exclusions |
 | `SSD_DECORATION_DECISION_FILE` | write the latest JSON decision for a toplevel |
 | `SSD_DECORATION_CHILD_DEBUG` | keep the client's stdout and stderr attached |
 | `DISPLAY`, `XAUTHORITY` | X11 helper and `--x11-restore`: Xwayland display and authentication cookie |

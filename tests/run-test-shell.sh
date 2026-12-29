@@ -14,6 +14,8 @@
 #   tests/run-test-shell.sh --name ssd-frame
 #   tests/run-test-shell.sh --name ssd-frame --devkit
 #       (--wayland --devkit on GNOME 49+, --wayland --nested on 46-48)
+#   tests/run-test-shell.sh --name ssd-frame --x11
+#       (private GNOME Shell on X11 backed by Xvfb, GNOME 46-48)
 #   tests/run-test-shell.sh --name ssd-frame --exec ./app
 #   tests/run-test-shell.sh --name ssd-frame --stop
 #
@@ -36,6 +38,7 @@ NAME=${SSD_FRAME_TEST_NAME:-}
 MODE=headless
 SHELL_DEVKIT=0
 SHELL_NESTED=0
+SHELL_X11=0
 SIZE=1920x1080
 ACTION=start
 FRACTIONAL_SCALING=0
@@ -55,6 +58,7 @@ Options:
   --headless         private headless shell (default)
   --devkit           nested shell in a window on the current display
                      (--devkit on GNOME 49+, --nested on 46-48)
+  --x11              private headless X11 shell on Xvfb (GNOME 46-48)
   --fractional-scaling
                      enable Mutter's fractional-scaling test fixture
                      (sets the experimental flag on GNOME 46-49)
@@ -113,6 +117,10 @@ while [ $# -gt 0 ]; do
             ;;
         --devkit)
             MODE=devkit
+            shift
+            ;;
+        --x11)
+            SHELL_X11=1
             shift
             ;;
         --fractional-scaling)
@@ -198,6 +206,8 @@ CACHE=$STATE/cache
 LOG=$STATE/shell.log
 ENV_FILE=$STATE/env.sh
 PID_FILE=$STATE/shell.pid
+XVFB_PID_FILE=$STATE/xvfb.pid
+XVFB_DISPLAY_FILE=$STATE/xvfb.display
 CLIENT_DISPLAY=$NAME
 
 is_our_shell() {
@@ -209,6 +219,24 @@ is_our_shell() {
 
 process_pgid() {
     ps -o pgid= -p "$1" 2>/dev/null | tr -d ' '
+}
+
+stop_xvfb() {
+    local pid
+    [ -f "$XVFB_PID_FILE" ] || return 1
+    pid=$(cat "$XVFB_PID_FILE" 2>/dev/null) || pid=
+    rm -f "$XVFB_PID_FILE"
+    [ -n "$pid" ] || return 1
+    [ -r "/proc/$pid/cmdline" ] || return 1
+    tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null |
+        grep -qE '(^|/)Xvfb( |$)' || return 1
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in $(seq 1 50); do
+        kill -0 "$pid" 2>/dev/null || return 0
+        sleep 0.1
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+    return 0
 }
 
 # Stop only the shell whose environment carries SSD_FRAME_TEST_ID=$NAME. The
@@ -236,6 +264,7 @@ stop_shell() {
 
     if [ ${#pids[@]} -eq 0 ]; then
         rm -f "$PRIVATE_RUNTIME/gnome-shell-disable-extensions"
+        stop_xvfb || true
         return 1
     fi
 
@@ -274,6 +303,7 @@ stop_shell() {
     # A killed startup may have left the safe-mode marker behind; it would
     # disable user extensions on the next start of this private shell.
     rm -f "$PRIVATE_RUNTIME/gnome-shell-disable-extensions"
+    stop_xvfb || true
     return 0
 }
 
@@ -290,6 +320,17 @@ for tool in gnome-shell dbus-run-session glib-compile-schemas gsettings pgrep; d
     command -v "$tool" >/dev/null 2>&1 ||
         fail "required tool not found: $tool"
 done
+if [ "$SHELL_X11" = 1 ]; then
+    [ "$MODE" = headless ] ||
+        fail "--x11 cannot be combined with $MODE"
+    command -v Xvfb >/dev/null 2>&1 ||
+        fail "required tool not found: Xvfb"
+    SHELL_HELP=$(gnome-shell --help 2>&1 || true)
+    case "$SHELL_HELP" in
+        *--x11*) ;;
+        *) fail "this GNOME Shell has no X11 session support" ;;
+    esac
+fi
 if [ "$MODE" = devkit ]; then
     # GNOME 49+ has --devkit (mutter-devkit viewer).  GNOME 46-48 have no
     # devkit; the reference nested invocation is `gnome-shell --wayland
@@ -337,6 +378,29 @@ printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAE0lEQVR4nGP8//8/AwM
 rm -f "$PRIVATE_RUNTIME/gnome-shell-disable-extensions"
 rm -f "$STATE/start.marker"
 touch "$STATE/start.marker" || fail "cannot write $STATE/start.marker"
+rm -f "$XVFB_PID_FILE" "$XVFB_DISPLAY_FILE"
+if [ "$SHELL_X11" = 1 ]; then
+    X11_SCREEN_W=${SIZE%x*}
+    X11_SCREEN_H=${SIZE#*x}
+    Xvfb -displayfd 3 \
+        -screen 0 "${X11_SCREEN_W}x${X11_SCREEN_H}x24" \
+        -nolisten tcp -ac 3>"$XVFB_DISPLAY_FILE" \
+        >"$STATE/xvfb.log" 2>&1 &
+    XVFB_PID=$!
+    echo "$XVFB_PID" > "$XVFB_PID_FILE" ||
+        fail "cannot write $XVFB_PID_FILE"
+    STARTED=1
+    for _ in $(seq 1 100); do
+        [ -s "$XVFB_DISPLAY_FILE" ] && break
+        kill -0 "$XVFB_PID" 2>/dev/null ||
+            fail "Xvfb exited during startup"
+        sleep 0.1
+    done
+    X11_DISPLAY_NUM=$(tr -d '[:space:]' < "$XVFB_DISPLAY_FILE")
+    [ -n "$X11_DISPLAY_NUM" ] ||
+        fail "Xvfb did not report a display number"
+    SHELL_X11_DISPLAY=":$X11_DISPLAY_NUM"
+fi
 
 # The test extension is installed into the private data home, never into
 # ~/.local/share/gnome-shell/extensions.
@@ -374,7 +438,11 @@ fi
 # headless: its own runtime dir and socket.
 # devkit: the outer runtime/display is needed to open the devkit window; the
 #         nested socket name is still unique and recorded in env.sh.
-if [ "$MODE" = headless ]; then
+if [ "$SHELL_X11" = 1 ]; then
+    SHELL_RUNTIME=$PRIVATE_RUNTIME
+    SHELL_WAYLAND=
+    SHELL_ARGS=(--x11 --mode=user)
+elif [ "$MODE" = headless ]; then
     SHELL_RUNTIME=$PRIVATE_RUNTIME
     SHELL_WAYLAND=
     SHELL_ARGS=(--headless --virtual-monitor="$SIZE")
@@ -418,6 +486,10 @@ fi
     printf 'export SSD_FRAME_TEST_HOOK=%q\n' "${SSD_FRAME_TEST_HOOK:-0}"
     if [ -n "$SHELL_WAYLAND" ]; then
         printf 'export WAYLAND_DISPLAY=%q\n' "$SHELL_WAYLAND"
+    fi
+    if [ "$SHELL_X11" = 1 ]; then
+        echo 'unset WAYLAND_DISPLAY'
+        printf 'export DISPLAY=%q\n' "$SHELL_X11_DISPLAY"
     fi
     if [ "$MODE" = devkit ]; then
         printf 'export MUTTER_DEBUG_DUMMY_MODE_SPECS=%q\n' "$SIZE"
@@ -487,6 +559,10 @@ if [ "$MODE" = devkit ]; then
         SSD_FRAME_SESSION_DISPLAY="$SHELL_PROXY_DISPLAY")
     setsid env "${START_ENV[@]}" dbus-run-session -- \
         "$STATE/start-shell.sh" >"$LOG" 2>&1 &
+elif [ "$SHELL_X11" = 1 ]; then
+    START_ENV+=(LANGUAGE=C DISPLAY="$SHELL_X11_DISPLAY")
+    setsid env -u WAYLAND_DISPLAY "${START_ENV[@]}" dbus-run-session -- \
+        "$STATE/start-shell.sh" >"$LOG" 2>&1 &
 else
     START_ENV+=(LANGUAGE=C)
     setsid env "${START_ENV[@]}" dbus-run-session -- \
@@ -531,31 +607,35 @@ if [ -z "$BUS" ]; then
 fi
 
 WAYLAND_SOCK=
-for _ in $(seq 1 100); do
-    WAYLAND_SOCK=$(sed -n "s/.*Using Wayland display name '\([^']*\)'.*/\1/p" \
-        "$LOG" | tail -n 1)
-    [ -n "$WAYLAND_SOCK" ] && break
-    if ! kill -0 "$SHELL_PID" 2>/dev/null; then
-        echo "!! the shell exited during startup" >&2
+if [ "$SHELL_X11" = 1 ]; then
+    CLIENT_RUNTIME=$PRIVATE_RUNTIME
+    CLIENT_DISPLAY=
+else
+    for _ in $(seq 1 100); do
+        WAYLAND_SOCK=$(sed -n "s/.*Using Wayland display name '\([^']*\)'.*/\1/p" \
+            "$LOG" | tail -n 1)
+        [ -n "$WAYLAND_SOCK" ] && break
+        if ! kill -0 "$SHELL_PID" 2>/dev/null; then
+            echo "!! the shell exited during startup" >&2
+            tail -n 40 "$LOG" >&2
+            fail "startup failed"
+        fi
+        sleep 0.1
+    done
+    if [ -z "$WAYLAND_SOCK" ] || [ ! -S "$SHELL_RUNTIME/$WAYLAND_SOCK" ]; then
+        echo "!! no Wayland socket in $SHELL_RUNTIME" >&2
         tail -n 40 "$LOG" >&2
         fail "startup failed"
     fi
-    sleep 0.1
-done
-if [ -z "$WAYLAND_SOCK" ] || [ ! -S "$SHELL_RUNTIME/$WAYLAND_SOCK" ]; then
-    echo "!! no Wayland socket in $SHELL_RUNTIME" >&2
-    tail -n 40 "$LOG" >&2
-    fail "startup failed"
-fi
-
-if [ "$MODE" = headless ]; then
-    CLIENT_RUNTIME=$PRIVATE_RUNTIME
-    rm -f "$PRIVATE_RUNTIME/$CLIENT_DISPLAY"
-    ln -s "$WAYLAND_SOCK" "$PRIVATE_RUNTIME/$CLIENT_DISPLAY" ||
-        fail "could not create the client Wayland display symlink"
-else
-    CLIENT_RUNTIME=$SHELL_RUNTIME
-    CLIENT_DISPLAY=$WAYLAND_SOCK
+    if [ "$MODE" = headless ]; then
+        CLIENT_RUNTIME=$PRIVATE_RUNTIME
+        rm -f "$PRIVATE_RUNTIME/$CLIENT_DISPLAY"
+        ln -s "$WAYLAND_SOCK" "$PRIVATE_RUNTIME/$CLIENT_DISPLAY" ||
+            fail "could not create the client Wayland display symlink"
+    else
+        CLIENT_RUNTIME=$SHELL_RUNTIME
+        CLIENT_DISPLAY=$WAYLAND_SOCK
+    fi
 fi
 
 # With the hook enabled, wait until it reports the startup cover pane gone;
@@ -584,13 +664,24 @@ if ! grep -qF "$READY_LINE" "$LOG"; then
     fail "extension load failed"
 fi
 
-XDISP=$(sed -n 's/.*Using public X11 display \([^,]*\),.*/\1/p' "$LOG" | tail -n 1)
-XAUTH=$(find "$SHELL_RUNTIME" -maxdepth 1 -name '.mutter-Xwaylandauth.*' \
-    -newer "$STATE/start.marker" 2>/dev/null | head -n 1)
+if [ "$SHELL_X11" = 1 ]; then
+    XDISP=$SHELL_X11_DISPLAY
+    XAUTH=
+else
+    XDISP=$(sed -n 's/.*Using public X11 display \([^,]*\),.*/\1/p' \
+        "$LOG" | tail -n 1)
+    XAUTH=$(find "$SHELL_RUNTIME" -maxdepth 1 \
+        -name '.mutter-Xwaylandauth.*' \
+        -newer "$STATE/start.marker" 2>/dev/null | head -n 1)
+fi
 
 {
     printf 'export XDG_RUNTIME_DIR=%q\n' "$CLIENT_RUNTIME"
-    printf 'export WAYLAND_DISPLAY=%q\n' "$CLIENT_DISPLAY"
+    if [ "$SHELL_X11" = 1 ]; then
+        echo 'unset WAYLAND_DISPLAY'
+    else
+        printf 'export WAYLAND_DISPLAY=%q\n' "$CLIENT_DISPLAY"
+    fi
     printf 'export XDG_DATA_HOME=%q\n' "$DATA"
     printf 'export XDG_CONFIG_HOME=%q\n' "$CONFIG"
     printf 'export XDG_CACHE_HOME=%q\n' "$CACHE"
@@ -612,6 +703,9 @@ XAUTH=$(find "$SHELL_RUNTIME" -maxdepth 1 -name '.mutter-Xwaylandauth.*' \
     fi
     [ -n "$XDISP" ] && printf 'export DISPLAY=%q\n' "$XDISP"
     [ -n "$XAUTH" ] && printf 'export XAUTHORITY=%q\n' "$XAUTH"
+    if [ "$SHELL_X11" = 1 ]; then
+        printf 'export SSD_FRAME_TEST_X11_SESSION=1\n'
+    fi
 } > "$ENV_FILE"
 
 echo
@@ -619,7 +713,11 @@ echo "== ready =="
 echo "   name:      $NAME"
 echo "   state:     $STATE"
 echo "   shell pid: $SHELL_PID"
-echo "   display:   $CLIENT_DISPLAY -> $WAYLAND_SOCK"
+if [ "$SHELL_X11" = 1 ]; then
+    echo "   display:   $SHELL_X11_DISPLAY (Xvfb)"
+else
+    echo "   display:   $CLIENT_DISPLAY -> $WAYLAND_SOCK"
+fi
 echo "   runtime:   $CLIENT_RUNTIME"
 echo "   bus:       $BUS"
 echo "   log:       $LOG"

@@ -55,7 +55,8 @@
  *   x11-probe ready xid=0x...
  *   x11-probe second xid=0x...  (when --second-window is used)
  *   x11-probe hints=decorated|undecorated decorations=0|1
- *   x11-probe state motif=... tag=... backup=... skip_taskbar=0|1 mapped=0|1
+ *   x11-probe state motif=... tag=... backup=... input_shape=...
+ *                   skip_taskbar=0|1 mapped=0|1
  *   x11-probe tag-deleted
  *   x11-probe withdrawn
  *   x11-probe remapped
@@ -109,6 +110,7 @@ typedef struct {
     Atom motif_hints;
     Atom tag;
     Atom backup;
+    Atom input_shape;
     Atom wm_delete_window;
     Atom net_wm_state;
     Atom net_wm_state_skip_taskbar;
@@ -341,6 +343,18 @@ static void dump_state(Probe *probe) {
         printf(" backup=invalid");
     else {
         printf(" backup=");
+        print_words(data, nitems);
+    }
+    if (data)
+        XFree(data);
+
+    data = read_property(probe, probe->input_shape, &format, &nitems);
+    if (!data)
+        printf(" input_shape=absent");
+    else if (format != 32)
+        printf(" input_shape=invalid");
+    else {
+        printf(" input_shape=");
         print_words(data, nitems);
     }
     if (data)
@@ -721,6 +735,8 @@ int main(int argc, char **argv) {
     Atom wm_delete_window = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
     Atom tag_atom = XInternAtom(dpy, "_NET_WM_WINDOW_TAG", False);
     Atom backup_atom = XInternAtom(dpy, "_WINDOW_TWEAKS_ORIG_MOTIF", False);
+    Atom input_shape_atom =
+        XInternAtom(dpy, "_WINDOW_TWEAKS_INPUT_SHAPE", False);
     Atom net_wm_state = XInternAtom(dpy, "_NET_WM_STATE", False);
     Atom net_wm_state_modal = XInternAtom(dpy, "_NET_WM_STATE_MODAL", False);
     Atom net_wm_state_skip_taskbar =
@@ -844,6 +860,7 @@ int main(int argc, char **argv) {
         .motif_hints = motif_hints,
         .tag = tag_atom,
         .backup = backup_atom,
+        .input_shape = input_shape_atom,
         .wm_delete_window = wm_delete_window,
         .net_wm_state = net_wm_state,
         .net_wm_state_skip_taskbar = net_wm_state_skip_taskbar,

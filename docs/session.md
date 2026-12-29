@@ -55,6 +55,24 @@ windows whenever a helper becomes live, picking up transient dialogs opened
 while the setting was off or the helper was unavailable, and restarts an
 unexpectedly exited helper with bounded backoff.
 
+The extension also gives the X11 helper a private line-based control channel
+(`SSD_FRAME_CONTROL_FD=4`). When a Shell titlebar or a visible resize handle
+overlaps the X11 client rectangle, the extension sends those rectangles as
+`shape <xid> <count> <x> <y> <width> <height>...` commands and the helper
+subtracts them from the client's `ShapeInput`, so presses reach the Shell
+instead of the client surface underneath. When no rectangle overlaps, on
+release, on helper shutdown, and through `--x11-restore`, the helper resets
+`ShapeInput` to its default region (which also tracks later client resizes)
+ and deletes the `_WINDOW_TWEAKS_INPUT_SHAPE` marker property recorded while
+ an exclusion is active.
+
+On pure X11 GNOME Shell 46-48, hovering a focused window's resize handle also
+temporarily adds that handle to the Shell stage input region through
+`Main.layoutManager.trackChrome`. The stage window then receives the pointer
+and its cursor shows the edge resize shape before a button press; leaving,
+hiding, losing focus or destroying the handle untracks it. Wayland/XWayland
+and GNOME Shell 49+ are unchanged.
+
 The setting is exposed in the preferences window. Turning it off stops an
 active helper and restores its windows; the helper does not start or connect
 to Xwayland while off. Transient X11 dialogs are watched for Shell takeover
@@ -84,10 +102,13 @@ The extension creates a connected descriptor pair for the Wayland proxy on
 every supported Shell and passes one end as descriptor 3 with
 `SSD_FRAME_TAG_FD=3`. On GNOME Shell 46–48, which lacks
 `xdg_toplevel_tag_manager_v1` and the X11 tag atom, the X11 helper also gets a
-channel when enabled; multiple channels coexist. On 49–51 the Wayland channel
-does not carry decoration tags; it carries the proxy's per-toplevel client PID
-and identity metadata so the Shell can inspect the real Wayland client process
-for built-in rules (`Meta.Window.get_pid()` reports the proxy's PID).
+channel when enabled; multiple channels coexist. The enabled X11 helper
+additionally receives a separate descriptor 4 with
+`SSD_FRAME_CONTROL_FD=4` for ShapeInput exclusion commands. On 49–51 the
+Wayland channel does not carry decoration tags; it carries the proxy's
+per-toplevel client PID and identity metadata so the Shell can inspect the
+real Wayland client process for built-in rules (`Meta.Window.get_pid()`
+reports the proxy's PID).
 The children write versioned newline-delimited JSON frames (a full snapshot
 first, then change-only incremental updates) with their live entries. Each
 publisher wakes its writer from channel activity rather than polling idle,

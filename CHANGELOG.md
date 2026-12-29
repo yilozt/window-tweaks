@@ -1,11 +1,22 @@
 # Changelog
 
-## Unreleased
+## Version 6
 
-- Keeps the sliding titlebar clear of resize grips and out of the X11 client's
-  input shape while it is open or retracting, so right-clicking and dragging
-  the revealed top strip moves the window instead of resizing it or reaching
-  the client underneath.
+- Excludes overlapping titlebar and resize-handle rectangles from X11 client
+  input shapes, so sliding titlebars, context menus, and edge/corner resizes
+  reach the Shell while the default input shape is restored when idle.
+- Shows the resize cursor as soon as the pointer hovers an X11 resize handle
+  on pure X11 GNOME Shell 46-48: the hovered handle is temporarily added to
+  the Shell stage input region so the stage window receives the pointer and
+  its cursor changes before any button press.
+- Adds optional squircle (`n=4` superellipse) and continuous (degree-6 implicit
+  fit to the `n≈3.26` continuous-corner superellipse) window corner shapes for
+  frames, shadows and CSD rounding, with style-aware shader template caching and
+  per-style radius compensation for visual parity with round corners.
+- Fixes squircle titlebar corners being clamped to half the titlebar height,
+  including the sliding titlebar backdrop/clip paths.
+- Skips saturated shadow error-function axes and hoists invariants out of the
+  shadow corner integration.
 - Keeps rounded content strips filled when a strip buffer is created during
   a window open animation: the copied Cogl pipeline now receives the shared
   mask uniforms after its layer texture is bound, so the window content no
@@ -73,14 +84,6 @@
 - Restores the normal window size when a tiled or maximized window is dragged
   out of its slot, including clients such as Chromium that keep the tiled size.
 - Fixes repeated rustup target installs when the target is already present.
-- Adds optional squircle (`n=4` superellipse) and continuous (degree-6 implicit
-  fit to the `n≈3.26` continuous-corner superellipse) window corner shapes for
-  frames, shadows and CSD rounding, with style-aware shader template caching and
-  per-style radius compensation for visual parity with round corners.
-- Fixes squircle titlebar corners being clamped to half the titlebar height,
-  including the sliding titlebar backdrop/clip paths.
-- Skips saturated shadow error-function axes and hoists invariants out of the
-  shadow corner integration.
 
 ## Version 4
 

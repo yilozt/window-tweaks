@@ -48,7 +48,8 @@ const TAG_CLIENT_ID: u64 = 1;
 const CONTROL_FD_ENV: &str = "SSD_FRAME_CONTROL_FD";
 const INPUT_SHAPE_PROPERTY: &str = "_WINDOW_TWEAKS_INPUT_SHAPE";
 const INPUT_SHAPE_MAGIC: u32 = 0x5754_4953; // "WTIS"
-const INPUT_SHAPE_VERSION: u32 = 1;
+const INPUT_SHAPE_VERSION: u32 = 3;
+const MAX_INPUT_SHAPE_RECTS: usize = 32;
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
@@ -136,12 +137,6 @@ impl Atoms {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct InputShapeState {
-    top: u32,
-    width: u16,
-}
-
 struct X11Helper {
     conn: RustConnection,
     root: Window,
@@ -149,7 +144,7 @@ struct X11Helper {
     clients: BTreeSet<Window>,
     windows: BTreeMap<Window, ManageState>,
     snapshots: BTreeMap<Window, WindowSnapshot>,
-    input_shapes: BTreeMap<Window, InputShapeState>,
+    input_shapes: BTreeMap<Window, Vec<Rectangle>>,
     publisher: TagPublisher,
 }
 
@@ -403,84 +398,86 @@ fn apply_ops_raw(
     Ok(())
 }
 
-fn encode_input_shape(state: InputShapeState) -> [u32; 4] {
-    [
-        INPUT_SHAPE_MAGIC,
-        INPUT_SHAPE_VERSION,
-        state.top,
-        u32::from(state.width),
-    ]
+fn encode_input_shape() -> [u32; 2] {
+    [INPUT_SHAPE_MAGIC, INPUT_SHAPE_VERSION]
 }
 
-fn parse_input_shape(
-    reply: Option<&GetPropertyReply>,
-    input_shape: Atom,
-) -> Option<InputShapeState> {
-    let reply = reply?;
-    if reply.type_ != input_shape || reply.format != 32 {
-        return None;
+fn parse_input_shape(reply: Option<&GetPropertyReply>) -> bool {
+    let Some(reply) = reply else {
+        return false;
+    };
+    if reply.type_ != AtomEnum::CARDINAL.into() || reply.format != 32 {
+        return false;
     }
-    let words = parse_words::<4>(&reply.value)?;
-    if words[0] != INPUT_SHAPE_MAGIC || words[1] != INPUT_SHAPE_VERSION || words[2] == 0 {
-        return None;
-    }
-    let width = u16::try_from(words[3]).ok().filter(|width| *width > 0)?;
-    Some(InputShapeState {
-        top: words[2],
-        width,
-    })
+    parse_words::<2>(&reply.value)
+        .is_some_and(|words| words[0] == INPUT_SHAPE_MAGIC && words[1] == INPUT_SHAPE_VERSION)
 }
 
-fn shape_input_rect(
+fn reset_input_shape(conn: &RustConnection, window: Window) -> Result<(), String> {
+    conn.shape_mask(shape::SO::SET, shape::SK::INPUT, window, 0, 0, 0u32)
+        .map_err(|error| format!("X11 shape_mask reset 0x{window:x}: {error}"))
+        .map(|_| ())
+}
+
+fn shape_input_subtract(
     conn: &RustConnection,
-    operation: shape::SO,
     window: Window,
-    width: u16,
-    top: u32,
+    rects: &[Rectangle],
 ) -> Result<(), String> {
-    if top == 0 || width == 0 {
+    if rects.is_empty() {
         return Ok(());
     }
-    let height = top.min(u32::from(u16::MAX)) as u16;
     conn.shape_rectangles(
-        operation,
+        shape::SO::SUBTRACT,
         shape::SK::INPUT,
         ClipOrdering::UNSORTED,
         window,
         0,
         0,
-        &[Rectangle {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        }],
+        rects,
     )
     .map_err(|error| format!("X11 shape_rectangles 0x{window:x}: {error}"))
     .map(|_| ())
+}
+
+fn clip_input_shape_rect(rect: Rectangle, width: u16, height: u16) -> Option<Rectangle> {
+    let max_x = i32::from(width);
+    let max_y = i32::from(height);
+    let left = i32::from(rect.x).clamp(0, max_x);
+    let top = i32::from(rect.y).clamp(0, max_y);
+    let right = (i32::from(rect.x) + i32::from(rect.width)).clamp(left, max_x);
+    let bottom = (i32::from(rect.y) + i32::from(rect.height)).clamp(top, max_y);
+    if right <= left || bottom <= top {
+        return None;
+    }
+    Some(Rectangle {
+        x: left as i16,
+        y: top as i16,
+        width: (right - left) as u16,
+        height: (bottom - top) as u16,
+    })
 }
 
 fn input_shape_property(
     conn: &RustConnection,
     atoms: &Atoms,
     window: Window,
-) -> Result<Option<InputShapeState>, String> {
+) -> Result<bool, String> {
     let reply = get_property_raw(conn, window, atoms.input_shape, AtomEnum::CARDINAL.into())?;
-    Ok(parse_input_shape(reply.as_ref(), atoms.input_shape))
+    Ok(parse_input_shape(reply.as_ref()))
 }
 
 fn write_input_shape_property(
     conn: &RustConnection,
     atoms: &Atoms,
     window: Window,
-    state: InputShapeState,
 ) -> Result<(), String> {
     conn.change_property32(
         PropMode::REPLACE,
         window,
         atoms.input_shape,
         AtomEnum::CARDINAL,
-        &encode_input_shape(state),
+        &encode_input_shape(),
     )
     .map_err(|error| format!("X11 set input shape backup 0x{window:x}: {error}"))
     .map(|_| ())
@@ -501,10 +498,10 @@ fn restore_input_shape_raw(
     atoms: &Atoms,
     window: Window,
 ) -> Result<(), String> {
-    let Some(state) = input_shape_property(conn, atoms, window)? else {
+    if !input_shape_property(conn, atoms, window)? {
         return Ok(());
-    };
-    shape_input_rect(conn, shape::SO::UNION, window, state.width, state.top)?;
+    }
+    reset_input_shape(conn, window)?;
     delete_input_shape_property(conn, atoms, window)
 }
 
@@ -553,96 +550,39 @@ impl X11Helper {
         Ok(reply.map(|reply| (reply.width, reply.height)))
     }
 
-    fn set_input_exclusion(&mut self, window: Window, top: u32) -> Result<(), String> {
-        let previous = self
-            .input_shapes
-            .get(&window)
-            .copied()
-            .or(input_shape_property(&self.conn, &self.atoms, window)?);
-        let had_previous = previous.is_some();
-        if let Some(previous) = previous {
-            shape_input_rect(
-                &self.conn,
-                shape::SO::UNION,
-                window,
-                previous.width,
-                previous.top,
-            )?;
-            self.input_shapes.remove(&window);
-            delete_input_shape_property(&self.conn, &self.atoms, window)?;
-        }
-        if top == 0 {
-            if had_previous {
+    fn set_input_exclusion(&mut self, window: Window, rects: Vec<Rectangle>) -> Result<(), String> {
+        let previous = self.input_shapes.remove(&window).is_some()
+            || input_shape_property(&self.conn, &self.atoms, window)?;
+        reset_input_shape(&self.conn, window)?;
+        delete_input_shape_property(&self.conn, &self.atoms, window)?;
+        let clipped: Vec<Rectangle> = if rects.is_empty() {
+            Vec::new()
+        } else if let Some((width, height)) = self.window_geometry(window)? {
+            rects
+                .iter()
+                .filter_map(|rect| clip_input_shape_rect(*rect, width, height))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if clipped.is_empty() {
+            if previous {
                 debugln!("[decor] x11 input shape 0x{window:x} clear");
             }
             connector_flush(&self.conn)?;
             return Ok(());
         }
-        let Some((width, height)) = self.window_geometry(window)? else {
-            return Ok(());
-        };
-        let top = top.min(u32::from(height));
-        if width == 0 || top == 0 {
-            connector_flush(&self.conn)?;
-            return Ok(());
-        }
-        let state = InputShapeState { top, width };
-        shape_input_rect(
-            &self.conn,
-            shape::SO::SUBTRACT,
-            window,
-            state.width,
-            state.top,
-        )?;
-        write_input_shape_property(&self.conn, &self.atoms, window, state)?;
-        self.input_shapes.insert(window, state);
+        shape_input_subtract(&self.conn, window, &clipped)?;
+        write_input_shape_property(&self.conn, &self.atoms, window)?;
+        let count = rects.len();
+        self.input_shapes.insert(window, rects);
         connector_flush(&self.conn)?;
-        debugln!("[decor] x11 input shape 0x{window:x} top={top}");
+        debugln!("[decor] x11 input shape 0x{window:x} rects={count}");
         Ok(())
     }
 
     fn clear_input_exclusion(&mut self, window: Window) -> Result<(), String> {
-        self.set_input_exclusion(window, 0)
-    }
-
-    fn update_input_shape_geometry(
-        &mut self,
-        window: Window,
-        width: u16,
-        height: u16,
-    ) -> Result<(), String> {
-        let Some(previous) = self.input_shapes.get(&window).copied() else {
-            return Ok(());
-        };
-        if previous.width == width {
-            return Ok(());
-        }
-        shape_input_rect(
-            &self.conn,
-            shape::SO::UNION,
-            window,
-            previous.width,
-            previous.top,
-        )?;
-        let top = previous.top.min(u32::from(height));
-        if width == 0 || top == 0 {
-            self.input_shapes.remove(&window);
-            delete_input_shape_property(&self.conn, &self.atoms, window)?;
-            connector_flush(&self.conn)?;
-            return Ok(());
-        }
-        let state = InputShapeState { top, width };
-        shape_input_rect(
-            &self.conn,
-            shape::SO::SUBTRACT,
-            window,
-            state.width,
-            state.top,
-        )?;
-        write_input_shape_property(&self.conn, &self.atoms, window, state)?;
-        self.input_shapes.insert(window, state);
-        connector_flush(&self.conn)?;
-        Ok(())
+        self.set_input_exclusion(window, Vec::new())
     }
 
     fn publish_tag_entry(&self, window: Window) {
@@ -928,7 +868,9 @@ impl X11Helper {
 
     fn handle_configure_notify(&mut self, event: ConfigureNotifyEvent) -> Result<(), String> {
         let window = event.window;
-        self.update_input_shape_geometry(window, event.width, event.height)?;
+        if let Some(rects) = self.input_shapes.get(&window).cloned() {
+            self.set_input_exclusion(window, rects)?;
+        }
         let Some(&state) = self.windows.get(&window) else {
             return Ok(());
         };
@@ -959,31 +901,57 @@ impl X11Helper {
 
     fn handle_control_line(&mut self, line: &str) -> Result<(), String> {
         let mut parts = line.split_whitespace();
-        let Some(command) = parts.next() else {
+        if parts.next() != Some("shape") {
+            debugln!("[decor] x11 control: ignored {line}");
+            return Ok(());
+        }
+        let Some(window) = parts.next().and_then(parse_control_u32) else {
+            debugln!("[decor] x11 control: ignored {line}");
             return Ok(());
         };
-        let parse_window = |value: &str| {
-            if let Some(hex) = value.strip_prefix("0x") {
-                u32::from_str_radix(hex, 16).ok()
-            } else {
-                value.parse::<u32>().ok()
-            }
+        let Some(count) = parts
+            .next()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|count| *count <= MAX_INPUT_SHAPE_RECTS)
+        else {
+            debugln!("[decor] x11 control: ignored {line}");
+            return Ok(());
         };
-        match (command, parts.next(), parts.next(), parts.next()) {
-            ("shape", Some(window), Some(top), None) => {
-                let Some(window) = parse_window(window) else {
-                    debugln!("[decor] x11 control: invalid window {window}");
-                    return Ok(());
-                };
-                let Some(top) = top.parse::<u32>().ok() else {
-                    debugln!("[decor] x11 control: invalid top {top}");
-                    return Ok(());
-                };
-                self.set_input_exclusion(window, top)?;
+        let mut rects = Vec::with_capacity(count);
+        for _ in 0..count {
+            let values = (
+                parts.next().and_then(parse_control_u32),
+                parts.next().and_then(parse_control_u32),
+                parts.next().and_then(parse_control_u32),
+                parts.next().and_then(parse_control_u32),
+            );
+            let (Some(x), Some(y), Some(width), Some(height)) = values else {
+                debugln!("[decor] x11 control: ignored {line}");
+                return Ok(());
+            };
+            let (Ok(x), Ok(y), Ok(width), Ok(height)) = (
+                i16::try_from(x),
+                i16::try_from(y),
+                u16::try_from(width),
+                u16::try_from(height),
+            ) else {
+                debugln!("[decor] x11 control: ignored {line}");
+                return Ok(());
+            };
+            if width > 0 && height > 0 {
+                rects.push(Rectangle {
+                    x,
+                    y,
+                    width,
+                    height,
+                });
             }
-            _ => debugln!("[decor] x11 control: ignored {line}"),
         }
-        Ok(())
+        if parts.next().is_some() {
+            debugln!("[decor] x11 control: ignored {line}");
+            return Ok(());
+        }
+        self.set_input_exclusion(window, rects)
     }
 
     fn handle_event(&mut self, event: Event) -> Result<(), String> {
@@ -1095,6 +1063,14 @@ impl X11Helper {
 
 fn connector_flush(conn: &RustConnection) -> Result<(), String> {
     conn.flush().map_err(|error| format!("X11 flush: {error}"))
+}
+
+fn parse_control_u32(value: &str) -> Option<u32> {
+    if let Some(hex) = value.strip_prefix("0x") {
+        u32::from_str_radix(hex, 16).ok()
+    } else {
+        value.parse::<u32>().ok()
+    }
 }
 
 fn restore_window(conn: &RustConnection, atoms: &Atoms, window: Window) -> Result<(), String> {
@@ -1346,28 +1322,46 @@ mod tests {
 
     #[test]
     fn input_shape_backup_round_trips_and_rejects_invalid_words() {
-        let atom = Atom::from(321u32);
-        let state = InputShapeState {
-            top: 37,
-            width: 420,
-        };
-        let reply = property_reply(atom, 32, words_bytes(&encode_input_shape(state)));
-        assert_eq!(parse_input_shape(Some(&reply), atom), Some(state));
+        let cardinal: Atom = AtomEnum::CARDINAL.into();
+        let reply = property_reply(cardinal, 32, words_bytes(&encode_input_shape()));
+        assert!(parse_input_shape(Some(&reply)));
 
-        let wrong_type = Atom::from(322u32);
-        assert_eq!(parse_input_shape(Some(&reply), wrong_type), None);
-        assert_eq!(
-            parse_input_shape(Some(&property_reply(atom, 8, vec![0; 16])), atom),
-            None
-        );
-        for words in [
-            [0, 1, 37, 420],
-            [INPUT_SHAPE_MAGIC, 2, 37, 420],
-            [INPUT_SHAPE_MAGIC, 1, 0, 420],
-            [INPUT_SHAPE_MAGIC, 1, 37, 0],
-        ] {
-            let reply = property_reply(atom, 32, words_bytes(&words));
-            assert_eq!(parse_input_shape(Some(&reply), atom), None);
+        assert!(!parse_input_shape(Some(&property_reply(
+            Atom::from(322u32),
+            32,
+            words_bytes(&encode_input_shape()),
+        ))));
+        assert!(!parse_input_shape(None));
+        assert!(!parse_input_shape(Some(&property_reply(
+            cardinal,
+            8,
+            vec![0; 8],
+        ))));
+        for words in [[0, 3], [INPUT_SHAPE_MAGIC, 2]] {
+            let reply = property_reply(cardinal, 32, words_bytes(&words));
+            assert!(!parse_input_shape(Some(&reply)));
         }
+    }
+
+    #[test]
+    fn input_shape_rects_clip_to_window_bounds() {
+        let rect = Rectangle {
+            x: -5,
+            y: 10,
+            width: 30,
+            height: 40,
+        };
+        let clipped = clip_input_shape_rect(rect, 20, 30).unwrap();
+        assert_eq!(
+            (clipped.x, clipped.y, clipped.width, clipped.height),
+            (0, 10, 20, 20)
+        );
+        let outside = Rectangle {
+            x: 20,
+            y: 30,
+            width: 10,
+            height: 10,
+        };
+        assert!(clip_input_shape_rect(outside, 20, 30).is_none());
     }
 }

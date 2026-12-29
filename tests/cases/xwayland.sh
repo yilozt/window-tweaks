@@ -162,15 +162,18 @@ probe_read_state() {
 }
 
 probe_restored() {
-    local log=$1 pid=$2 expected_motif=$3 state motif tag backup
+    local log=$1 pid=$2 expected_motif=$3 state motif tag backup input_shape
     state=$(probe_state "$log" "$pid")
     motif=$(probe_state_value "$state" motif || true)
     tag=$(probe_state_value "$state" tag || true)
     backup=$(probe_state_value "$state" backup || true)
-    printf 'motif=%s tag=%s backup=%s\n' \
-        "${motif:-none}" "${tag:-none}" "${backup:-none}"
+    input_shape=$(probe_state_value "$state" input_shape || true)
+    printf 'motif=%s tag=%s backup=%s input_shape=%s\n' \
+        "${motif:-none}" "${tag:-none}" "${backup:-none}" \
+        "${input_shape:-none}"
     [ "$motif" = "$expected_motif" ] &&
-        [ "$tag" = absent ] && [ "$backup" = absent ]
+        [ "$tag" = absent ] && [ "$backup" = absent ] &&
+        [ "$input_shape" = absent ]
 }
 
 probe_delete_tag() {
@@ -489,9 +492,10 @@ echo "== sliding titlebar input on an X11 window =="
 sleep 0.8
 read -r SLIDE_X SLIDE_Y SLIDE_W SLIDE_H <<<"$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "x11-ssd-probe")')"
 SLIDE_MID=$((SLIDE_X + SLIDE_W / 2))
-SLIDE_TOP=$((SLIDE_Y + 2))
+SLIDE_TOP=$((SLIDE_Y + 19))
+SLIDE_TRIGGER=$((SLIDE_Y + 2))
 MARK=$(wc -l < "$LOG")
-call "$HOOK.PointerMove" "$SLIDE_MID" "$SLIDE_TOP"
+call "$HOOK.PointerMove" "$SLIDE_MID" "$SLIDE_TRIGGER"
 sleep 0.5
 SLIDE_VISIBLE=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "x11-ssd-probe"), False)')
 check 'hovering the top edge reveals the sliding titlebar on an X11 window' \
@@ -499,7 +503,14 @@ check 'hovering the top edge reveals the sliding titlebar on an X11 window' \
     "visible=${SLIDE_VISIBLE:-unknown}"
 check 'the helper excludes the sliding titlebar from the X11 input shape' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -q 'x11 input shape 0x[0-9a-f]* top=' && echo 1 || echo 0)"
+        grep -q 'x11 input shape 0x[0-9a-f]* rects=' && echo 1 || echo 0)"
+SLIDE_SHAPE=$(probe_state_value "$(probe_state "$SSD_LOG" "$X11_SSD_PID")" \
+    input_shape || true)
+check 'the helper writes the input shape backup property' \
+    "$([ "$SLIDE_SHAPE" = '0x57544953,0x3' ] && echo 1 || echo 0)" \
+    "input_shape=${SLIDE_SHAPE:-none}"
+call "$HOOK.PointerMove" "$SLIDE_MID" "$SLIDE_TOP"
+sleep 0.1
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerButton" 1 true
 sleep 0.2
@@ -518,9 +529,14 @@ check 'the revealed X11 sliding titlebar drags the window' \
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$SLIDE_NEW_X" "$((SLIDE_NEW_Y + 200))"
 sleep 0.6
-check 'retracting the sliding titlebar restores the X11 input shape' \
+check 'retracting the sliding titlebar leaves only resize-handle exclusions' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
-        grep -q 'x11 input shape 0x[0-9a-f]* clear' && echo 1 || echo 0)"
+        grep -q 'x11 input shape 0x[0-9a-f]* rects=8' && echo 1 || echo 0)"
+SLIDE_HANDLE_SHAPE=$(probe_state_value \
+    "$(probe_state "$SSD_LOG" "$X11_SSD_PID")" input_shape || true)
+check 'focused resize handles keep the input shape backup property' \
+    "$([ "$SLIDE_HANDLE_SHAPE" = '0x57544953,0x3' ] && echo 1 || echo 0)" \
+    "input_shape=${SLIDE_HANDLE_SHAPE:-none}"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode "$OLD_CHROME_MODE"
 sleep 0.5
 

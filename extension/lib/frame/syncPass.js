@@ -47,6 +47,7 @@ export class FrameSyncPass {
             frame.surface.setChromeVisible(false);
             if (view.resizeLayer)
                 view.resizeLayer.visible = false;
+            frame.syncInputShape();
             this._visible = false;
             return;
         }
@@ -144,6 +145,7 @@ export class FrameSyncPass {
             frame.surface.setChromeVisible(false);
             if (view.resizeLayer)
                 view.resizeLayer.visible = false;
+            frame.syncInputShape();
             this._visible = false;
             hover.closeModeImmediate();
             hover.closeOverlayBar(true);
@@ -269,6 +271,7 @@ export class FrameSyncPass {
                 !Main.overview.visible;
             view.resizeLayer.visible = resizeVisible;
         }
+        frame.syncInputShape();
         if (visible)
             frame.sampler.ensureSample();
         frame.syncHoverPolling();

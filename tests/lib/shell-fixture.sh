@@ -125,6 +125,7 @@ fixture_init() {
     PROBE=${PROXY_OVERRIDE:-$ROOT/target/debug/ssd-decoration-proxy}
     CLIENT=${SSD_FRAME_TEST_CLIENT:-$ROOT/tests/clients/test-client.gjs}
     X11_PROBE=${SSD_FRAME_TEST_X11_PROBE:-$ROOT/target/probe/x11-probe}
+    X11_POINTER=${SSD_FRAME_TEST_X11_POINTER:-$ROOT/target/probe/x11-pointer}
     EXT_UUID=window-tweaks@yilozt
     HOOK=org.gnome.Shell.Extensions.SsdFrame.Test
     HOOK_PATH=/org/gnome/Shell/Extensions/SsdFrame/Test
@@ -159,15 +160,19 @@ fixture_build() {
     fixture_build_client
 }
 
-fixture_build_x11_probe() {
-    if [ -n "${SSD_FRAME_TEST_X11_PROBE:-}" ]; then
-        [ -x "$X11_PROBE" ] ||
-            die "SSD_FRAME_TEST_X11_PROBE is not executable: $X11_PROBE"
-    else
-        "$ROOT/tests/build-x11-probe.sh" >/dev/null ||
-            die "could not build the X11 probe"
-    fi
-}
+ fixture_build_x11_probe() {
+     if [ -n "${SSD_FRAME_TEST_X11_PROBE:-}" ] && [ -x "$X11_POINTER" ]; then
+         [ -x "$X11_PROBE" ] ||
+             die "SSD_FRAME_TEST_X11_PROBE is not executable: $X11_PROBE"
+     else
+         "$ROOT/tests/build-x11-probe.sh" >/dev/null ||
+             die "could not build the X11 probes"
+     fi
+     [ -x "$X11_PROBE" ] ||
+         die "X11 probe is not executable: $X11_PROBE"
+     [ -x "$X11_POINTER" ] ||
+         die "X11 pointer helper is not executable: $X11_POINTER"
+ }
 
 # fixture_write_theme
 # Writes the user gtk.css fixture (imported palette, dark block, nested

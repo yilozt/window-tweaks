@@ -71,8 +71,8 @@ export class Frame {
         this._surfaceStackId = 0;
         this._titlebarInputId = 0;
         this._titlebarPress = null;
-        this._titlebarInputShape = 0;
-        this._onTitlebarInputShape = options.onTitlebarInputShape ?? null;
+        this._inputShapeKey = '';
+        this._onInputShape = options.onInputShape ?? null;
         this._onModeChanged = options.onModeChanged ?? null;
         this._chromeMode = this._chromeOnly
             ? 'hover-transparent'
@@ -608,19 +608,60 @@ export class Frame {
     }
 
     /**
-     * Report the part of the visible titlebar that overlaps the client's top
-     * edge. X11 clients need their input shape kept clear there; other
-     * backends ignore the callback.
+     * Report Shell-owned rectangles that overlap the client window. X11
+     * clients need their ShapeInput kept clear there so titlebar and resize
+     * handles receive the pointer; other backends ignore the callback.
      */
-    setTitlebarInputShape(top) {
-        const next = Math.max(0, Math.round(Number(top) || 0));
-        if (next === this._titlebarInputShape)
+    syncInputShape() {
+        if (!this._onInputShape)
             return;
-        this._titlebarInputShape = next;
+        const rects = [];
+        if (!this._destroyed && this.clientActor?.visible !== false &&
+            this._view?.actor?.visible !== false) {
+            let client = null;
+            try {
+                client = this.win.get_frame_rect();
+            } catch (_e) {
+                client = null;
+            }
+            if (client && client.width > 0 && client.height > 0) {
+                const add = (ax, ay, aw, ah) => {
+                    const left = Math.max(client.x, Math.round(ax));
+                    const top = Math.max(client.y, Math.round(ay));
+                    const right = Math.min(client.x + client.width,
+                        Math.round(ax + aw));
+                    const bottom = Math.min(client.y + client.height,
+                        Math.round(ay + ah));
+                    if (right > left && bottom > top) {
+                        rects.push([left - client.x, top - client.y,
+                            right - left, bottom - top]);
+                    }
+                };
+                const bar = this._view.titlebar;
+                if (bar?.visible && bar.mapped !== false) {
+                    try {
+                        const [ax, ay] = bar.get_transformed_position();
+                        const [aw, ah] = bar.get_transformed_size();
+                        add(ax, ay, aw, ah);
+                    } catch (_e) {
+                        // actor not allocated
+                    }
+                }
+                if (this._view.resizeLayer?.visible) {
+                    for (const rect of this.resizeController.inputRects) {
+                        add(rect.x, rect.y, rect.width, rect.height);
+                    }
+                }
+            }
+        }
+        const key = rects.map(rect => rect.join(',')).join(';');
+        if (key === this._inputShapeKey)
+            return;
+        this._inputShapeKey = key;
         try {
-            this._onTitlebarInputShape?.(next);
+            this._onInputShape(rects);
         } catch (e) {
-            debugLog(`[window-tweaks] titlebar input shape failed: ${e}`);
+            debugLog(`[window-tweaks] input shape sync failed: ${e}`);
         }
     }
 
@@ -836,7 +877,15 @@ export class Frame {
     destroy() {
         if (this._destroyed)
             return;
-        this.setTitlebarInputShape(0);
+        if (this._inputShapeKey) {
+            this._inputShapeKey = '';
+            try {
+                this._onInputShape?.([]);
+            } catch (e) {
+                debugLog(`[window-tweaks] input shape clear failed: ${e}`);
+            }
+        }
+        this._onInputShape = null;
         this._destroyed = true;
         this._layers.destroy();
         this._dragController?.endDrag();
@@ -1116,14 +1165,6 @@ export class Frame {
             isTitlebarOverlayActive: () => this._geometry.titlebarOverlayActive(),
             getHeight: () => this.height,
             getBorderWidth: () => this._appearance.borderWidth(),
-            getTopBarClearance: () => {
-                if (this._geometry.currentDecision().titlebarHidden)
-                    return 0;
-                const transition = this._mode?.transitionState?.() ?? null;
-                if (!transition?.slidingOpen && !transition?.slideClosing)
-                    return 0;
-                return this.height;
-            },
             resizeFrame: (x, y, width, height) =>
                 this._resizeFrame(x, y, width, height),
             resizeEdges: () => this._geometry.resizeEdges(),

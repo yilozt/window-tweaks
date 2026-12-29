@@ -1336,10 +1336,19 @@ export class TestHook {
                             ? (names.find(([key]) => key === legacy)?.[1] ?? '')
                             : (names.find(([key]) =>
                                 Clutter.CursorType?.[key] === type)?.[1] ?? '');
+                        const trackedInput = Boolean(
+                            Main.layoutManager?._trackedActors?.some(entry =>
+                                entry?.actor === handle &&
+                                entry.affectsInputRegion));
+                        const [handleX, handleY] =
+                            stagePositionOf(handle);
                         return {
                             cursor,
                             visible: Boolean(handle.visible),
                             reactive: Boolean(handle.reactive),
+                            stage_input: trackedInput,
+                            x: Math.round(handleX),
+                            y: Math.round(handleY),
                             width: Math.round(handle.width),
                             height: Math.round(handle.height),
                         };

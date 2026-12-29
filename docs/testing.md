@@ -31,8 +31,9 @@ tests/
     hotplug.sh
     rtl.sh
     xwayland.sh
+    x11-cursor.sh
   smoke-test.sh            # thin --list / --case dispatcher for cases/
-  build-x11-probe.sh       # build the deterministic X11 test client
+  build-x11-probe.sh       # build the deterministic X11 test clients
   check-*.sh
   test-*.gjs
 .github/workflows/scripts/
@@ -51,6 +52,7 @@ tests/run-tests.sh --case theme    # one smoke case
 tests/smoke-test.sh --list
 tests/smoke-test.sh --case chrome-modes --name my-debug-shell
 tests/smoke-test.sh --devkit --case theme   # nested/devkit Shell on the current display
+tests/run-test-shell.sh --name x11 --x11   # private GNOME 46-48 Shell on Xvfb
 ```
 
 `--fast` runs `test-geometry.gjs`, `test-contracts.gjs`,
@@ -136,7 +138,7 @@ hand-roll a second `stop_all` list.
 ## Private Shell fixture (`tests/lib/shell-fixture.sh`)
 
 `fixture_init PREFIX` initializes paths (`HERE`, `ROOT`, `RUN_SHELL`,
-`PROBE`, `CLIENT`, `X11_PROBE`, `EXT_UUID`, `HOOK`, `HOOK_PATH`), shell-version
+`PROBE`, `CLIENT`, `X11_PROBE`, `X11_POINTER`, `EXT_UUID`, `HOOK`, `HOOK_PATH`), shell-version
 constants (`SHELL_MAJOR`, `HAS_EXTERNAL_CONSTRAINT`, `ADW_DEFAULT_RADIUS`,
 `ADW_DEFAULT_LAYERS`, `ADW_SHADE_PATTERN`, `CSD_SHADOW_LAYERS`), captures the
 caller's display environment into `BASE_ENV`, selects the state dir and
@@ -150,9 +152,9 @@ honored.
   globals.
 - `fixture_build` builds (or validates `SSD_DECORATION_BIN` for) the proxy and
   validates the GJS GTK test client.
-- `fixture_build_x11_probe` builds `target/probe/x11-probe` through
-  `tests/build-x11-probe.sh` or validates an executable
-  `SSD_FRAME_TEST_X11_PROBE`; required by the `xwayland` case.
+- `fixture_build_x11_probe` builds `target/probe/x11-probe` and
+  `target/probe/x11-pointer` through `tests/build-x11-probe.sh` or validates
+  executable probe paths; required by the `xwayland` and `x11-cursor` cases.
 - `fixture_write_theme` writes the shared `gtk-4.0/{gtk,palette}.css` fixture
   and copies libadwaita to `$STATE/libadwaita.css` (`ADW_CSS`).
 - `fixture_start_shell` starts one registered private shell. Options:
@@ -183,7 +185,12 @@ uses the X11 helper's socket tag channel and exact client-XID matching, while
 continuity, X11 move handling, helper lifecycle and
 crash/restore recovery, live and one-shot hint preservation, dialog gating
 and rescan, stale-tag grace handling, pending restore retry blocking helper
-startup with an injected failing `--x11-restore`, and eligibility edges.
+ startup with an injected failing `--x11-restore`, and eligibility edges. The
+ `x11-cursor` case starts a private pure X11 Shell with Xvfb on GNOME Shell
+ 46-48 and skips on 49+, where no X11 session is available; it hovers a resize
+ handle with a real X11 pointer warp, checks the hovered handle's temporary
+ stage-input tracking and XFixes cursor image before pressing, then covers
+ leave and focus-loss cleanup.
 
 ## Hook API (`tests/lib/hook.sh` and `tests/shell/testHook.js`)
 
@@ -257,6 +264,7 @@ Environment variables used by the tests:
 | `SSD_DECORATION_BIN` | Use an existing proxy binary instead of building/copying. |
 | `SSD_FRAME_TEST_CLIENT` | Use an existing test client executable (default: `tests/clients/test-client.gjs`). |
 | `SSD_FRAME_TEST_X11_PROBE` | Use an existing X11 probe executable instead of building `target/probe/x11-probe` (`tests/build-x11-probe.sh`). |
+| `SSD_FRAME_TEST_X11_POINTER` | Use an existing X11 pointer/cursor helper instead of building `target/probe/x11-pointer` (`tests/build-x11-probe.sh`). |
 | `CARGO`, `CC` | Build tool overrides. |
 | `TMPDIR` | Parent directory for default state/artifact directories. |
 | `SSD_FRAME_TEST_HOOK=1` | Enable the test hook extension. |
@@ -265,6 +273,7 @@ Environment variables used by the tests:
 | `SSD_FRAME_TEST_ADWAITA_CSS` | Path to the libadwaita stylesheet copy the probe should read. |
 | `SSD_FRAME_SESSION_DISPLAY` | Proxy display name exposed by `run-test-shell.sh` (`wayland-ssd` by default); clients connect to it via `PROXY_DISPLAY`. |
 | `SSD_FRAME_TAG_FD` | Inherited tag-channel socket passed by the extension to the Wayland proxy on every Shell (tags on 46–48, client-PID metadata on 49+) and to the X11 helper on GNOME Shell 46–48. |
+| `SSD_FRAME_CONTROL_FD` | Inherited X11 helper control socket (descriptor 4) carrying `shape` commands that exclude Shell titlebar and resize-handle rectangles from `ShapeInput`. |
 | `SSD_FRAME_TEST_REVALIDATE_SECONDS` | Poll interval used by compatibility paths. |
 | `SSD_DECORATION_TEST_*` | Test client fixture controls (see `tests/clients/test-client.gjs`): `SINGLE`, `STAY`, `CSD_ONLY`, `CSD_CHILD`, `SSD_CHILD`, `DIALOG`, `PHOTO`, `SIDEBAR=ltr|rtl`, `SQUARE`, `CORNER`, `NAME`, `WIDTH`, `HEIGHT`, `RECOLOR_FILE`, `MAXIMIZE`, `RESTORE`, `RENAME`, `HOLD`, `MENU`, `MENU_OPEN`. |
 

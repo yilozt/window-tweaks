@@ -429,7 +429,7 @@ check 'the sliding bar keeps the compact outline around the window' \
 call "$HOOK.CaptureStage" "$STATE/chrome-sliding.png"
 
 TOP_X=$((SX + SW / 2))
-TOP_Y=$((SY + 2))
+TOP_Y=$((SY + 19))
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$TOP_X" "$TOP_Y"
 sleep 0.1

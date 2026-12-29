@@ -28,6 +28,8 @@ import {
     legacyCursorNameCandidates,
     normalizeCursorKey,
 } from '../extension/lib/compat/cursorPure.js';
+import {createStageInputTracker}
+    from '../extension/lib/compat/stageInputPure.js';
 import {mapBoxLayoutProps} from '../extension/lib/compat/layoutPure.js';
 import {buildChromeStrips}
     from '../extension/lib/chrome/chromeStrips.js';
@@ -1152,6 +1154,99 @@ uniform vec2 actorSize;`;
         .includes('EAST_RESIZE'), true, 'cursor e resolves 46-47 enum');
     check(legacyCursorNameCandidates(normalizeCursorKey('w-resize'))
         .includes('WEST_RESIZE'), true, 'cursor w resolves 46-47 enum');
+}
+
+// X11 hovered-handle stage input tracking lifecycle.
+{
+    const calls = [];
+    const errors = [];
+    let x11 = true;
+    const layout = {
+        trackChrome(actor, params) {
+            calls.push(`track:${actor.name}:${params.affectsInputRegion}`);
+        },
+        untrackChrome(actor) {
+            calls.push(`untrack:${actor.name}`);
+        },
+    };
+    const tracker = createStageInputTracker({
+        getLayout: () => layout,
+        isX11: () => x11,
+        onError: (action, error) => errors.push(`${action}:${error.message}`),
+    });
+    const edge = {name: 'e'};
+    const corner = {name: 'se'};
+    const top = {name: 'n'};
+
+    check(tracker.sync(edge), true, 'tracker tracks hovered handle on X11');
+    checkArray(calls, ['track:e:true'], 'tracker marks hovered handle input');
+    check(tracker.current(), edge, 'tracker remembers hovered handle');
+    check(tracker.sync(edge), true, 'tracker keeps current handle tracked');
+    checkArray(calls, ['track:e:true'], 'tracker does not retrack same handle');
+    check(tracker.sync(corner), true, 'tracker switches to next handle');
+    checkArray(calls, [
+        'track:e:true', 'untrack:e', 'track:se:true',
+    ], 'tracker untracks old handle before new one');
+    check(tracker.release(edge), false, 'tracker ignores stale handle release');
+    checkArray(calls, [
+        'track:e:true', 'untrack:e', 'track:se:true',
+    ], 'stale handle release leaves current tracking');
+    check(tracker.release(corner), true, 'tracker releases hovered handle');
+    check(tracker.current(), null, 'tracker clears released handle');
+    checkArray(calls, [
+        'track:e:true', 'untrack:e', 'track:se:true', 'untrack:se',
+    ], 'release untracks hovered handle');
+
+    x11 = false;
+    check(tracker.sync(top), false, 'tracker ignores Wayland handles');
+    check(tracker.current(), null, 'Wayland gate leaves no tracked handle');
+    x11 = true;
+    check(tracker.sync(top), true, 'tracker tracks after X11 gate');
+    x11 = false;
+    check(tracker.sync(top), false, 'tracker clears when X11 gate closes');
+    check(tracker.current(), null, 'closing X11 gate clears tracking');
+
+    const withoutLayout = createStageInputTracker({
+        getLayout: () => ({}),
+        isX11: () => true,
+    });
+    check(withoutLayout.sync(top), false, 'missing layout declines tracking');
+
+    let failTrack = true;
+    const failing = createStageInputTracker({
+        getLayout: () => ({
+            trackChrome() {
+                if (failTrack)
+                    throw new Error('track failed');
+            },
+            untrackChrome() {},
+        }),
+        isX11: () => true,
+        onError: (action, error) => errors.push(`${action}:${error.message}`),
+    });
+    check(failing.sync(top), false, 'track failure is contained');
+    check(failing.current(), null, 'track failure leaves no handle tracked');
+    checkArray(errors, ['track:track failed'], 'track failure is reported');
+    failTrack = false;
+    check(failing.sync(top), true, 'tracker retries after a failed track');
+    check(failing.release(top), true, 'tracker releases retried handle');
+
+    const flaky = createStageInputTracker({
+        getLayout: () => ({
+            trackChrome() {},
+            untrackChrome() {
+                throw new Error('untrack failed');
+            },
+        }),
+        isX11: () => true,
+        onError: (action, error) => errors.push(`${action}:${error.message}`),
+    });
+    flaky.sync(top);
+    check(flaky.release(top), false, 'untrack failure is contained');
+    check(flaky.current(), null, 'untrack failure still clears state');
+    checkArray(errors, [
+        'track:track failed', 'release-untrack:untrack failed',
+    ], 'untrack failure is reported');
 }
 
 // Tag channel frame parser, cache and matcher (GNOME Shell 46-48 fallback).

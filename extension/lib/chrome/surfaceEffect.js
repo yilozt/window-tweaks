@@ -106,6 +106,7 @@ class SurfaceEffect extends Clutter.Effect {
         this._pipelineContext = null;
         this._pipelineStyle = null;
         this._lastOpacity = -1;
+        this._lastActorSize = null;
         this._sampleSource = null;
         this._whiteTexture = null;
         this._boundTexture = null;
@@ -228,6 +229,7 @@ class SurfaceEffect extends Clutter.Effect {
         this._pipelineStyle = this._cornerStyle;
         this._boundTexture = null;
         this._lastSampledMode = -1;
+        this._lastActorSize = null;
         this._uploadAll(this._pipeline);
         this._lastOpacity = -1;
         return true;
@@ -279,6 +281,7 @@ class SurfaceEffect extends Clutter.Effect {
             this._lastOpacity = -1;
             this._lastScale = NaN;
             this._lastSampledMode = -1;
+            this._lastActorSize = null;
         }
         if (this._lastSampledMode !== sampledMode) {
             this._lastSampledMode = sampledMode;
@@ -293,8 +296,12 @@ class SurfaceEffect extends Clutter.Effect {
         }
         const actorWidth = Math.max(1, actor.width);
         const actorHeight = Math.max(1, actor.height);
-        this._snippet.setUniform(this._pipeline, 'actorSize',
-            [actorWidth, actorHeight]);
+        const size = this._lastActorSize;
+        if (!size || size[0] !== actorWidth || size[1] !== actorHeight) {
+            this._lastActorSize = [actorWidth, actorHeight];
+            this._snippet.setUniform(this._pipeline, 'actorSize',
+                this._lastActorSize);
+        }
         let scale = state.texelScale;
         if (!(scale > 0))
             scale = actor.get_resource_scale?.() || 1;
@@ -333,6 +340,7 @@ class SurfaceEffect extends Clutter.Effect {
         this._pipelineStyle = null;
         this._lastOpacity = -1;
         this._lastScale = NaN;
+        this._lastActorSize = null;
         this._whiteTexture = null;
         this._boundTexture = null;
         this._lastSampledMode = -1;

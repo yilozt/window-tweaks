@@ -24,22 +24,27 @@ export function stageAlignedBasis(ox, oy, rx, ry, dx, dy, epsilon = 1e-3) {
         rx > ox && dy > oy;
 }
 
-export function redrawClip(paintContext, actor, {aligned = true} = {}) {
+export function redrawClip(paintContext, actor, {
+    aligned = true, inClone = undefined, position = null, size = null,
+} = {}) {
     try {
         if (!aligned)
             return null;
-        if (actor?.is_in_clone_paint?.())
+        const clone = inClone === undefined
+            ? actor?.is_in_clone_paint?.()
+            : inClone;
+        if (clone)
             return null;
         const region = paintContext.get_redraw_clip?.();
         if (!region || region.is_empty?.())
             return null;
-        const size = actor.get_transformed_size?.() ??
-            [actor.width, actor.height];
-        if (!Array.isArray(size) || size.length < 2 ||
-            Math.abs(size[0] - actor.width) > 0.5 ||
-            Math.abs(size[1] - actor.height) > 0.5)
+        const transformedSize = size ??
+            actor.get_transformed_size?.() ?? [actor.width, actor.height];
+        if (!Array.isArray(transformedSize) || transformedSize.length < 2 ||
+            Math.abs(transformedSize[0] - actor.width) > 0.5 ||
+            Math.abs(transformedSize[1] - actor.height) > 0.5)
             return null;
-        const [ax, ay] = actor.get_transformed_position();
+        const [ax, ay] = position ?? actor.get_transformed_position();
         if (!Number.isFinite(ax) || !Number.isFinite(ay))
             return null;
         return {region, ox: ax, oy: ay, sx: 1, sy: 1};

@@ -112,6 +112,8 @@ class RoundedContentEffect extends Clutter.Effect {
         // Geometry updates suppress the full-window route until a resize settles.
         this._geometryChanged = 0;
         this._damageObserver = null;
+        // Last placement, reused while the actor and stage view stay put.
+        this._placeCache = null;
     }
 
     /**
@@ -236,6 +238,7 @@ class RoundedContentEffect extends Clutter.Effect {
             this._scale !== scale;
         if (this._windowSet && !geometryChanged && sameRadii)
             return;
+        this._placeCache = null;
         this._windowSet = true;
         if (geometryChanged) {
             this._geometryChanged = GLib.get_monotonic_time();
@@ -301,8 +304,9 @@ class RoundedContentEffect extends Clutter.Effect {
     }
 
     vfunc_paint(node, paintContext, flags) {
+        const actor = this.get_actor();
         if (this._bypass) {
-            node.add_child(Clutter.ActorNode.new(this.get_actor(), -1));
+            node.add_child(Clutter.ActorNode.new(actor, -1));
             return;
         }
         const dirty = (flags & Clutter.EffectPaintFlags.ACTOR_DIRTY) !== 0;
@@ -311,10 +315,23 @@ class RoundedContentEffect extends Clutter.Effect {
             KEEP_USEC)
             this._disposeFull();
 
+        const clone = actor.is_in_clone_paint?.() ?? false;
+        let position = null;
+        let size = null;
+        if (!clone) {
+            try {
+                position = actor.get_transformed_position?.() ?? null;
+                size = actor.get_transformed_size?.() ?? null;
+            } catch (_e) {
+                position = null;
+                size = null;
+            }
+        }
         const framebuffer = paintContext.get_framebuffer();
-        const place = this._placement(framebuffer);
-        const clip = redrawClip(paintContext, this.get_actor(),
-            {aligned: place.stageAligned});
+        const place = this._placementFor(framebuffer, actor, clone,
+            position, size);
+        const clip = redrawClip(paintContext, actor,
+            {aligned: place.stageAligned, inClone: clone, position, size});
         if (dirty && this._damageObserver)
             this._damageObserver(clip);
         if (this._paintInterior(node, place, clip))
@@ -370,24 +387,55 @@ class RoundedContentEffect extends Clutter.Effect {
             (0.5 - p.get_y() / p.get_w() / 2) * vh + vy];
     }
 
+    // Reuse the last placement while the framebuffer, viewport, actor
+    // transform and resource scale are unchanged. The common steady paint
+    // then skips the projection matrices, vector transforms and paint-volume
+    // query every frame.
+    _placementFor(framebuffer, actor, clone, position, size) {
+        const scale = actor.get_resource_scale();
+        const viewport = framebuffer.get_viewport4fv();
+        const cache = this._placeCache;
+        if (!clone && position && size && cache &&
+            cache.framebuffer === framebuffer &&
+            cache.vx === viewport[0] && cache.vy === viewport[1] &&
+            cache.vw === viewport[2] && cache.vh === viewport[3] &&
+            cache.x === position[0] && cache.y === position[1] &&
+            cache.width === size[0] && cache.height === size[1] &&
+            cache.scale === scale)
+            return cache.place;
+        const place = this._placement(framebuffer, actor, scale, viewport);
+        if (!clone && position && size) {
+            this._placeCache = {
+                framebuffer, vx: viewport[0], vy: viewport[1],
+                vw: viewport[2], vh: viewport[3],
+                x: position[0], y: position[1],
+                width: size[0], height: size[1], scale, place,
+            };
+        } else {
+            this._placeCache = null;
+        }
+        return place;
+    }
+
     // Where the actor is painted, with the density its pixels land on.
-    _placement(framebuffer) {
+    _placement(framebuffer, actor = this.get_actor(), scale = null,
+        viewport = null) {
         const modelview = framebuffer.get_modelview_matrix();
         const transform = modelview.multiply(framebuffer.get_projection_matrix());
-        const viewport = framebuffer.get_viewport4fv();
-        const [ox, oy] = this._project(transform, viewport, 0, 0);
-        const [rx, ry] = this._project(transform, viewport, 100, 0);
-        const [dx, dy] = this._project(transform, viewport, 0, 100);
+        const viewport4 = viewport ?? framebuffer.get_viewport4fv();
+        const [ox, oy] = this._project(transform, viewport4, 0, 0);
+        const [rx, ry] = this._project(transform, viewport4, 100, 0);
+        const [dx, dy] = this._project(transform, viewport4, 0, 100);
         const scaleX = (rx - ox) / 100;
         const scaleY = (dy - oy) / 100;
 
         // Rotated, mirrored and magnified paints are buffered at the actor's resource scale.
-        const scale = this.get_actor().get_resource_scale();
+        const resourceScale = scale ?? actor.get_resource_scale();
         const aligned = Math.abs(ry - oy) < 0.1 && Math.abs(dx - ox) < 0.1 &&
-            scaleX > 0 && scaleY > 0 && Math.max(scaleX, scaleY) <= scale + EPSILON;
+            scaleX > 0 && scaleY > 0 && Math.max(scaleX, scaleY) <= resourceScale + EPSILON;
         const place = aligned
             ? this._fit(true, scaleX, scaleY, ox, oy)
-            : this._fit(false, scale, scale);
+            : this._fit(false, resourceScale, resourceScale);
         // The clip helper only maps actor-local boxes by translation, so it
         // needs the exact framebuffer basis rather than the looser buffer
         // alignment tolerance above.
@@ -575,8 +623,11 @@ class RoundedContentEffect extends Clutter.Effect {
                 node.add_child(fill);
                 fill.add_child(Clutter.ActorNode.new(actor, 255));
                 const opacity = actor.get_paint_opacity() / 255;
-                this._color.init_from_4f(opacity, opacity, opacity, opacity);
-                full.pipeline.set_color(this._color);
+                if (full.colorOpacity !== opacity) {
+                    full.colorOpacity = opacity;
+                    this._color.init_from_4f(opacity, opacity, opacity, opacity);
+                    full.pipeline.set_color(this._color);
+                }
                 const draw = Clutter.PipelineNode.new(full.pipeline);
                 node.add_child(draw);
                 const {densityX, densityY, x1, y1, shiftX, shiftY,
@@ -790,6 +841,7 @@ class RoundedContentEffect extends Clutter.Effect {
                 size: [0, 0],
                 place: null,
                 box: new Clutter.ActorBox(),
+                colorOpacity: -1,
                 drawn: 0,
             };
             this._full = full;
@@ -955,6 +1007,7 @@ class RoundedContentEffect extends Clutter.Effect {
                     mapDensityX: NaN,
                     mapDensityY: NaN,
                     texelScale: [0],
+                    opacity: -1,
                 };
                 buffer.strips.set(strip.id, state);
             } else {
@@ -1020,7 +1073,7 @@ class RoundedContentEffect extends Clutter.Effect {
         const actor = this.get_actor();
         const place = buffer.place;
         const opacity = actor.get_paint_opacity() / 255;
-        this._color.init_from_4f(opacity, opacity, opacity, opacity);
+        let colorReady = false;
         const {densityX, densityY, x1, y1, shiftX, shiftY} = place;
         const left = x1 - shiftX / densityX;
         const top = y1 - shiftY / densityY;
@@ -1038,7 +1091,15 @@ class RoundedContentEffect extends Clutter.Effect {
             const ay2 = Math.min(strip.y2, top + placeHeight);
             if (ax2 <= ax1 || ay2 <= ay1)
                 continue;
-            state.pipeline.set_color(this._color);
+            if (state.opacity !== opacity) {
+                state.opacity = opacity;
+                if (!colorReady) {
+                    colorReady = true;
+                    this._color.init_from_4f(opacity, opacity, opacity,
+                        opacity);
+                }
+                state.pipeline.set_color(this._color);
+            }
             const pipelineNode = Clutter.PipelineNode.new(state.pipeline);
             node.add_child(pipelineNode);
             strip.box.init(ax1, ay1, ax2, ay2);
@@ -1192,6 +1253,7 @@ class RoundedContentEffect extends Clutter.Effect {
         this._recentKeys = [];
         this._layoutPlace = null;
         this._layout = null;
+        this._placeCache = null;
         this._windowSet = false;
         // Keep the configured radii: the tiled paint path needs the current
         // shape even when the cached buffers are dropped by reset()/enable

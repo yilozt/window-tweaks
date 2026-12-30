@@ -182,7 +182,10 @@ export class FrameAppearance {
         if (this._isDestroyed() || !view?.titlebar)
             return;
         this._stylist.applyTitlebar(view, this._themeStyle,
-            this._contentColors, this._styleState());
+            this._contentColors, this._styleState({
+                updateTitlebar: spec =>
+                    this._surface()?.setTitlebarState(spec),
+            }));
     }
 
     applyControlStyles() {

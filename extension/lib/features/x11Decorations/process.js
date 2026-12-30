@@ -103,13 +103,13 @@ export function subscribeX11DecorationTexture(xid, listener) {
     };
 }
 
-function dispatchDecorTexture(xid, pixels, width, height) {
+function dispatchDecorTexture(xid, pixels, width, height, kind) {
     const listeners = decorTextureListeners.get(xid);
     if (!listeners)
         return;
     for (const listener of [...listeners]) {
         try {
-            listener(pixels, width, height);
+            listener(pixels, width, height, kind);
         } catch (e) {
             debugLog(`[window-tweaks] decoration texture listener failed: ${e}`);
         }
@@ -422,6 +422,26 @@ class X11DecorationSupervisor {
             ? spec.outlineColor.slice(0, 4).map(value => Math.max(0, f(value)))
             : [];
         const layers = Array.isArray(spec.layers) ? spec.layers.slice(0, 8) : [];
+        const titlebarInput = spec.titlebar;
+        const titlebarColor = (value, fallback = [0, 0, 0, 0]) => {
+            if (!Array.isArray(value))
+                return [...fallback];
+            return value.slice(0, 4).map(entry =>
+                Math.max(0, Math.min(1, f(entry))));
+        };
+        const titlebar = {
+            visible: Boolean(titlebarInput?.visible) &&
+                Number(titlebarInput?.height) > 0,
+            height: f(titlebarInput?.height ?? 0),
+            fillColor: titlebarColor(titlebarInput?.fill),
+            separatorColor: titlebarColor(titlebarInput?.separator),
+            separatorHeight: Math.max(0,
+                f(titlebarInput?.separatorHeight ?? 0)),
+        };
+        if (titlebar.fillColor.length !== 4)
+            titlebar.fillColor = [0, 0, 0, 0];
+        if (titlebar.separatorColor.length !== 4)
+            titlebar.separatorColor = [0, 0, 0, 0];
         const normalized = {
             actorWidth: f(spec.actorWidth),
             actorHeight: f(spec.actorHeight),
@@ -442,6 +462,7 @@ class X11DecorationSupervisor {
                 color: Array.isArray(layer?.color)
                     ? layer.color.slice(0, 4).map(f) : [0, 0, 0, 0],
             })),
+            titlebar,
         };
         if (!(normalized.actorWidth > 0) || !(normalized.actorHeight > 0) ||
             !(normalized.windowWidth > 0) || !(normalized.windowHeight > 0) ||
@@ -471,6 +492,12 @@ class X11DecorationSupervisor {
             for (const layer of spec.layers) {
                 parts.push(...layer.shape.map(f), ...layer.color.map(f));
             }
+            parts.push(
+                spec.titlebar.visible ? '1' : '0',
+                f(spec.titlebar.height),
+                ...spec.titlebar.fillColor.map(f),
+                ...spec.titlebar.separatorColor.map(f),
+                f(spec.titlebar.separatorHeight));
             line = `${parts.join(' ')}\n`;
         }
         if (!this._writeControl(line))
@@ -547,6 +574,7 @@ class X11DecorationSupervisor {
                     this._closeRenderStream();
                     return;
                 }
+                const kind = view.getUint16(6, true);
                 const xid = view.getUint32(8, true);
                 const width = view.getUint32(12, true);
                 const height = view.getUint32(16, true);
@@ -564,7 +592,7 @@ class X11DecorationSupervisor {
                         this._closeRenderStream();
                         return;
                     }
-                    dispatchDecorTexture(xid, data, width, height);
+                    dispatchDecorTexture(xid, data, width, height, kind);
                     readHeader();
                 });
             });

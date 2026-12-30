@@ -10,6 +10,7 @@
 // turns on. It owns no timers and no window geometry policy.
 
 import Clutter from 'gi://Clutter';
+import Cogl from 'gi://Cogl';
 import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
@@ -19,6 +20,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {setActorCursor} from '../behavior/cursor.js';
 import {boxLayout} from '../compat/layout.js';
+import {getCoglContext} from '../compat/shell.js';
 import {damageActor} from '../chrome/redraw.js';
 import {SurfaceEffect} from '../chrome/surfaceEffect.js';
 import {WindowChrome} from '../chrome/windowChrome.js';
@@ -136,6 +138,8 @@ export class FrameView {
         this.titlebarBackdrop = null;
         this._titlebarBackdropHeight = 0;
         this._titlebarBackdropClip = null;
+        this.titlebarBg = null;
+        this._titlebarProxyVisible = false;
         this.sampleSource = null;
         this.sampledFillActive = false;
         this.capsuleLayer = null;
@@ -304,6 +308,79 @@ export class FrameView {
         const effect = this._attachSurface(actor);
         effect?.setSurface(state);
         return effect;
+    }
+
+    /** Remove a Shell surface effect when the proxy owns that layer. */
+    clearSurface(actor) {
+        if (!actor)
+            return;
+        actor._surfaceState = null;
+        const effect = actor._surfaceEffect;
+        if (!effect)
+            return;
+        try {
+            actor.remove_effect(effect);
+        } catch (_e) {
+            // actor is being disposed
+        }
+        actor._surfaceEffect = null;
+    }
+
+    ensureTitlebarBg() {
+        if (this.titlebarBg || this._destroyed)
+            return this.titlebarBg;
+        const bg = new St.Widget({
+            style_class: 'ssd-frame-titlebar-bg',
+            reactive: false,
+            visible: false,
+        });
+        bg.set_style('background-color: transparent; border: 0; ' +
+            'box-shadow: none; border-radius: 0;');
+        this.actor.insert_child_at_index(bg, 0);
+        this.titlebarBg = bg;
+        return bg;
+    }
+
+    setTitlebarTexture(bytes, width, height) {
+        const bg = this.ensureTitlebarBg();
+        if (!bg)
+            return false;
+        if (!bytes) {
+            bg.set_content(null);
+            bg.visible = false;
+            return false;
+        }
+        if (width <= 0 || height <= 0 || bytes.length < width * height * 4)
+            return false;
+        const context = getCoglContext(bg);
+        if (!context)
+            return false;
+        const pixels = bytes instanceof Uint8Array
+            ? bytes.subarray(0, width * height * 4)
+            : new Uint8Array(bytes, 0, width * height * 4);
+        const texture = Cogl.Texture2D.new_from_data(context, width, height,
+            Cogl.PixelFormat.RGBA_8888, width * 4, pixels);
+        bg.set_content(Clutter.TextureContent.new_from_texture(texture, null));
+        return true;
+    }
+
+    setTitlebarProxyVisible(visible) {
+        this._titlebarProxyVisible = Boolean(visible);
+        if (this.titlebarBg)
+            this.titlebarBg.visible = this._titlebarProxyVisible &&
+                Boolean(this.titlebarBg.get_content?.());
+    }
+
+    layoutTitlebarProxy(width, height) {
+        const bg = this.titlebarBg;
+        if (!bg)
+            return;
+        bg.set_position(0, 0);
+        bg.set_size(Math.max(1, Math.round(width)),
+            Math.max(1, Math.round(height)));
+        bg.visible = this._titlebarProxyVisible &&
+            Boolean(this.titlebar?.visible ?? true) &&
+            Boolean(bg.get_content?.());
     }
 
     /**

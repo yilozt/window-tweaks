@@ -214,6 +214,14 @@ pub(crate) struct DecorLayer {
     pub(crate) color: [f32; 4],
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TitlebarSpec {
+    pub(crate) height: f32,
+    pub(crate) fill: [f32; 4],
+    pub(crate) separator: [f32; 4],
+    pub(crate) separator_height: f32,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct DecorRequest {
     pub(crate) xid: u32,
@@ -227,6 +235,7 @@ pub(crate) struct DecorRequest {
     pub(crate) outline_width: f32,
     pub(crate) shadow_opacity: f32,
     pub(crate) layers: Vec<DecorLayer>,
+    pub(crate) titlebar: Option<TitlebarSpec>,
 }
 
 pub(crate) struct DecorTexture {
@@ -259,12 +268,111 @@ impl Drop for EglState {
     }
 }
 
+struct RenderTarget {
+    fbo: GLuint,
+    texture: GLuint,
+    size: (i32, i32),
+}
+
+impl RenderTarget {
+    fn ensure(&mut self, width: i32, height: i32) -> Result<(), String> {
+        if self.size == (width, height) && self.fbo != 0 && self.texture != 0 {
+            return Ok(());
+        }
+        unsafe {
+            if self.fbo != 0 {
+                glDeleteFramebuffers(1, &self.fbo);
+                self.fbo = 0;
+            }
+            if self.texture != 0 {
+                glDeleteTextures(1, &self.texture);
+                self.texture = 0;
+            }
+            glGenTextures(1, &mut self.texture);
+            glBindTexture(GL_TEXTURE_2D, self.texture);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST as i32);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST as i32);
+            glTexImage2D(
+                GL_TEXTURE_2D,
+                0,
+                GL_RGBA as i32,
+                width,
+                height,
+                0,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                ptr::null(),
+            );
+            glGenFramebuffers(1, &mut self.fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, self.fbo);
+            glFramebufferTexture2D(
+                GL_FRAMEBUFFER,
+                GL_COLOR_ATTACHMENT0,
+                GL_TEXTURE_2D,
+                self.texture,
+                0,
+            );
+            let status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+            if status != GL_FRAMEBUFFER_COMPLETE {
+                return Err(format!("decor framebuffer incomplete (0x{status:x})"));
+            }
+            self.size = (width, height);
+        }
+        Ok(())
+    }
+
+    fn read_flipped(&self, width: u32, height: u32) -> Result<DecorTexture, String> {
+        unsafe {
+            glFinish();
+            let mut pixels = vec![0u8; (width * height * 4) as usize];
+            glReadPixels(
+                0,
+                0,
+                width as i32,
+                height as i32,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                pixels.as_mut_ptr().cast(),
+            );
+            let error = glGetError();
+            if error != GL_NO_ERROR {
+                return Err(format!("decor GL error 0x{error:x}"));
+            }
+            let row = (width * 4) as usize;
+            let mut flipped = vec![0u8; pixels.len()];
+            for y in 0..height as usize {
+                let src = (height as usize - 1 - y) * row;
+                let dst = y * row;
+                flipped[dst..dst + row].copy_from_slice(&pixels[src..src + row]);
+            }
+            Ok(DecorTexture {
+                width,
+                height,
+                pixels: flipped,
+            })
+        }
+    }
+
+    fn destroy(&mut self) {
+        unsafe {
+            if self.fbo != 0 {
+                glDeleteFramebuffers(1, &self.fbo);
+                self.fbo = 0;
+            }
+            if self.texture != 0 {
+                glDeleteTextures(1, &self.texture);
+                self.texture = 0;
+            }
+        }
+    }
+}
+
 pub(crate) struct DecorRenderer {
     _egl: EglState,
     programs: HashMap<CornerStyle, GLuint>,
-    fbo: GLuint,
-    texture: GLuint,
-    fbo_size: (i32, i32),
+    titlebar_programs: HashMap<CornerStyle, GLuint>,
+    target: RenderTarget,
+    titlebar_target: RenderTarget,
     quad: GLuint,
     max_texture_size: i32,
 }
@@ -358,20 +466,37 @@ impl DecorRenderer {
                     context,
                 },
                 programs: HashMap::new(),
-                fbo: 0,
-                texture: 0,
-                fbo_size: (0, 0),
+                titlebar_programs: HashMap::new(),
+                target: RenderTarget {
+                    fbo: 0,
+                    texture: 0,
+                    size: (0, 0),
+                },
+                titlebar_target: RenderTarget {
+                    fbo: 0,
+                    texture: 0,
+                    size: (0, 0),
+                },
                 quad,
                 max_texture_size: max_texture_size.max(256),
             })
         }
     }
 
-    fn program(&mut self, style: CornerStyle) -> Result<GLuint, String> {
-        if let Some(&program) = self.programs.get(&style) {
+    fn compile_program(&mut self, style: CornerStyle, titlebar: bool) -> Result<GLuint, String> {
+        let cache = if titlebar {
+            &mut self.titlebar_programs
+        } else {
+            &mut self.programs
+        };
+        if let Some(&program) = cache.get(&style) {
             return Ok(program);
         }
-        let source = fragment_source(style);
+        let source = if titlebar {
+            titlebar_fragment_source(style)
+        } else {
+            fragment_source(style)
+        };
         unsafe {
             let vertex = compile_shader(GL_VERTEX_SHADER, VERTEX_SHADER)?;
             let fragment = compile_shader(GL_FRAGMENT_SHADER, &source)?;
@@ -392,73 +517,43 @@ impl DecorRenderer {
             }
             glDeleteShader(vertex);
             glDeleteShader(fragment);
-            self.programs.insert(style, program);
+            cache.insert(style, program);
             Ok(program)
         }
     }
 
-    fn ensure_target(&mut self, width: i32, height: i32) -> Result<(), String> {
-        if self.fbo_size == (width, height) && self.fbo != 0 && self.texture != 0 {
-            return Ok(());
-        }
+    fn bind_quad(&self) {
         unsafe {
-            if self.fbo != 0 {
-                glDeleteFramebuffers(1, &self.fbo);
-                self.fbo = 0;
-            }
-            if self.texture != 0 {
-                glDeleteTextures(1, &self.texture);
-                self.texture = 0;
-            }
-            glGenTextures(1, &mut self.texture);
-            glBindTexture(GL_TEXTURE_2D, self.texture);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST as i32);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST as i32);
-            glTexImage2D(
-                GL_TEXTURE_2D,
-                0,
-                GL_RGBA as i32,
-                width,
-                height,
-                0,
-                GL_RGBA,
-                GL_UNSIGNED_BYTE,
-                ptr::null(),
-            );
-            glGenFramebuffers(1, &mut self.fbo);
-            glBindFramebuffer(GL_FRAMEBUFFER, self.fbo);
-            glFramebufferTexture2D(
-                GL_FRAMEBUFFER,
-                GL_COLOR_ATTACHMENT0,
-                GL_TEXTURE_2D,
-                self.texture,
-                0,
-            );
-            let status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-            if status != GL_FRAMEBUFFER_COMPLETE {
-                return Err(format!("decor framebuffer incomplete (0x{status:x})"));
-            }
-            self.fbo_size = (width, height);
+            glBindBuffer(GL_ARRAY_BUFFER, self.quad);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 2, GL_FLOAT, 0, 0, ptr::null());
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }
-        Ok(())
+    }
+
+    fn target_size(&self, width: f32, height: f32, kind: &str) -> Result<(u32, u32), String> {
+        let px_width = width.round().max(1.0);
+        let px_height = height.round().max(1.0);
+        if px_width > self.max_texture_size as f32 || px_height > self.max_texture_size as f32 {
+            return Err(format!(
+                "{kind} texture {}x{} exceeds max {}",
+                px_width, px_height, self.max_texture_size
+            ));
+        }
+        Ok((px_width as u32, px_height as u32))
     }
 
     pub(crate) fn render(&mut self, request: &DecorRequest) -> Result<DecorTexture, String> {
         let scale = request.texel_scale.max(0.5);
-        let px_width_f = (request.actor_size[0] * scale).round().max(1.0);
-        let px_height_f = (request.actor_size[1] * scale).round().max(1.0);
-        if px_width_f > self.max_texture_size as f32 || px_height_f > self.max_texture_size as f32 {
-            return Err(format!(
-                "decoration texture {}x{} exceeds max {}",
-                px_width_f, px_height_f, self.max_texture_size
-            ));
-        }
-        let width = px_width_f as u32;
-        let height = px_height_f as u32;
-        self.ensure_target(width as i32, height as i32)?;
-        let program = self.program(request.style)?;
+        let (width, height) = self.target_size(
+            request.actor_size[0] * scale,
+            request.actor_size[1] * scale,
+            "decoration",
+        )?;
+        self.target.ensure(width as i32, height as i32)?;
+        let program = self.compile_program(request.style, false)?;
         unsafe {
-            glBindFramebuffer(GL_FRAMEBUFFER, self.fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, self.target.fbo);
             glViewport(0, 0, width as i32, height as i32);
             glClearColor(0.0, 0.0, 0.0, 0.0);
             glClear(GL_COLOR_BUFFER_BIT);
@@ -512,39 +607,65 @@ impl DecorRenderer {
                 glUniform4fv(uniform("shadowShape"), count as i32, shapes.as_ptr());
                 glUniform4fv(uniform("shadowColor"), count as i32, colors.as_ptr());
             }
-            glBindBuffer(GL_ARRAY_BUFFER, self.quad);
-            glEnableVertexAttribArray(0);
-            glVertexAttribPointer(0, 2, GL_FLOAT, 0, 0, ptr::null());
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-            glFinish();
-            let mut pixels = vec![0u8; (width * height * 4) as usize];
-            glReadPixels(
-                0,
-                0,
-                width as i32,
-                height as i32,
-                GL_RGBA,
-                GL_UNSIGNED_BYTE,
-                pixels.as_mut_ptr().cast(),
-            );
-            let error = glGetError();
-            if error != GL_NO_ERROR {
-                return Err(format!("decor GL error 0x{error:x}"));
-            }
-            // glReadPixels returns bottom-up rows; Clutter textures are top-down.
-            let row = (width * 4) as usize;
-            let mut flipped = vec![0u8; pixels.len()];
-            for y in 0..height as usize {
-                let src = (height as usize - 1 - y) * row;
-                let dst = y * row;
-                flipped[dst..dst + row].copy_from_slice(&pixels[src..src + row]);
-            }
-            Ok(DecorTexture {
-                width,
-                height,
-                pixels: flipped,
-            })
+            self.bind_quad();
         }
+        self.target.read_flipped(width, height)
+    }
+
+    pub(crate) fn render_titlebar(
+        &mut self,
+        request: &DecorRequest,
+        titlebar: &TitlebarSpec,
+    ) -> Result<DecorTexture, String> {
+        let scale = request.texel_scale.max(0.5);
+        let (width, height) = self.target_size(
+            request.window_size[0] * scale,
+            titlebar.height * scale,
+            "titlebar",
+        )?;
+        self.titlebar_target.ensure(width as i32, height as i32)?;
+        let program = self.compile_program(request.style, true)?;
+        unsafe {
+            glBindFramebuffer(GL_FRAMEBUFFER, self.titlebar_target.fbo);
+            glViewport(0, 0, width as i32, height as i32);
+            glClearColor(0.0, 0.0, 0.0, 0.0);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glUseProgram(program);
+            let uniform = |name: &str| {
+                let c_name = CString::new(name).unwrap();
+                glGetUniformLocation(program, c_name.as_ptr().cast())
+            };
+            glUniform2f(
+                uniform("titlebarSize"),
+                request.window_size[0],
+                titlebar.height,
+            );
+            glUniform4f(
+                uniform("radii"),
+                request.radii[0],
+                request.radii[1],
+                0.0,
+                0.0,
+            );
+            glUniform1f(uniform("texelScale"), scale);
+            glUniform4f(
+                uniform("fillColor"),
+                titlebar.fill[0],
+                titlebar.fill[1],
+                titlebar.fill[2],
+                titlebar.fill[3],
+            );
+            glUniform4f(
+                uniform("separatorColor"),
+                titlebar.separator[0],
+                titlebar.separator[1],
+                titlebar.separator[2],
+                titlebar.separator[3],
+            );
+            glUniform1f(uniform("separatorHeight"), titlebar.separator_height);
+            self.bind_quad();
+        }
+        self.titlebar_target.read_flipped(width, height)
     }
 }
 
@@ -554,12 +675,11 @@ impl Drop for DecorRenderer {
             for (_, program) in self.programs.drain() {
                 glDeleteProgram(program);
             }
-            if self.fbo != 0 {
-                glDeleteFramebuffers(1, &self.fbo);
+            for (_, program) in self.titlebar_programs.drain() {
+                glDeleteProgram(program);
             }
-            if self.texture != 0 {
-                glDeleteTextures(1, &self.texture);
-            }
+            self.target.destroy();
+            self.titlebar_target.destroy();
             if self.quad != 0 {
                 glDeleteBuffers(1, &self.quad);
             }
@@ -621,19 +741,17 @@ void main() {
 }
 "#;
 
-fn fragment_source(style: CornerStyle) -> String {
-    let (shape, arc) = match style {
-        CornerStyle::Round => (
+fn corner_shape_source(style: CornerStyle) -> &'static str {
+    match style {
+        CornerStyle::Round => {
             r#"
 float cornerDistance(vec2 p, vec2 halfSize, float r) {
     vec2 q = abs(p) - halfSize + r;
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
 }
-"#,
-            r#"
-        float x = qr * (1.0 - sqrt(max(1.0 - t * t, 0.0)));"#,
-        ),
-        CornerStyle::Squircle => (
+"#
+        }
+        CornerStyle::Squircle => {
             r#"
 float cornerDistance(vec2 p, vec2 halfSize, float r) {
     vec2 q = abs(p) - halfSize + r;
@@ -649,13 +767,9 @@ float cornerDistance(vec2 p, vec2 halfSize, float r) {
     float invG = inversesqrt(max(u6.x + u6.y, 1e-12));
     return r * (root4 - 1.0) * root4 * root2 * invG;
 }
-"#,
-            r#"
-        float t2 = t * t;
-        float t4 = t2 * t2;
-        float x = qr * (1.0 - sqrt(sqrt(max(1.0 - t4, 0.0))));"#,
-        ),
-        CornerStyle::Continuous => (
+"#
+        }
+        CornerStyle::Continuous => {
             r#"
 float cornerDistance(vec2 p, vec2 halfSize, float r) {
     vec2 q = abs(p) - halfSize + r;
@@ -672,7 +786,25 @@ float cornerDistance(vec2 p, vec2 halfSize, float r) {
     vec2 g = vec2(u.x * (g0 + w.y * g1), u.y * (g0 + w.x * g1));
     return r * 0.5 * f * inversesqrt(max(dot(g, g), 1e-12));
 }
-"#,
+"#
+        }
+    }
+}
+
+fn fragment_source(style: CornerStyle) -> String {
+    let shape = corner_shape_source(style);
+    let arc = match style {
+        CornerStyle::Round => {
+            r#"
+        float x = qr * (1.0 - sqrt(max(1.0 - t * t, 0.0)));"#
+        }
+        CornerStyle::Squircle => {
+            r#"
+        float t2 = t * t;
+        float t4 = t2 * t2;
+        float x = qr * (1.0 - sqrt(sqrt(max(1.0 - t4, 0.0))));"#
+        }
+        CornerStyle::Continuous => {
             r#"
         float z = t * t;
         float a = 1.0 + z * (-0.91109694 + 0.59549703 * z);
@@ -681,8 +813,8 @@ float cornerDistance(vec2 p, vec2 halfSize, float r) {
         float disc = max(b * b - 4.0 * a * c0, 0.0);
         float n = max(sqrt(disc) - b, 0.0);
         float u = n * inversesqrt(max(2.0 * a * n, 1e-20));
-        float x = qr * (1.0 - u);"#,
-        ),
+        float x = qr * (1.0 - u);"#
+        }
     };
     format!(
         r#"precision highp float;
@@ -795,6 +927,42 @@ void main() {{
     )
 }
 
+fn titlebar_fragment_source(style: CornerStyle) -> String {
+    let shape = corner_shape_source(style);
+    format!(
+        r#"precision highp float;
+uniform vec2 titlebarSize;
+uniform vec4 radii;
+uniform float texelScale;
+uniform vec4 fillColor;
+uniform vec4 separatorColor;
+uniform float separatorHeight;
+float cornerRadius(vec4 corners, vec2 p) {{
+    vec2 side = p.x < 0.0 ? corners.xw : corners.yz;
+    return p.y < 0.0 ? side.x : side.y;
+}}
+{shape}
+void main() {{
+    vec2 p = vec2(gl_FragCoord.x / texelScale,
+                  titlebarSize.y - gl_FragCoord.y / texelScale);
+    vec2 halfSize = titlebarSize * 0.5;
+    vec2 local = p - halfSize;
+    float r = min(cornerRadius(radii, local), min(halfSize.x, halfSize.y));
+    float d = cornerDistance(local, halfSize, r);
+    float inside = clamp(0.5 - d * texelScale, 0.0, 1.0);
+    vec4 result = vec4(fillColor.rgb * fillColor.a, fillColor.a) * inside;
+    if (separatorHeight > 0.001 && separatorColor.a > 0.0) {{
+        float sep = clamp((p.y - (titlebarSize.y - separatorHeight)) *
+            texelScale + 0.5, 0.0, 1.0) * inside;
+        float a = separatorColor.a * sep;
+        result = vec4(separatorColor.rgb * a, a) + result * (1.0 - a);
+    }}
+    gl_FragColor = result;
+}}
+"#
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -819,6 +987,12 @@ mod tests {
                 shape: [0.0, 2.0, 1.0, 3.0],
                 color: [0.0, 0.0, 0.0, 0.5],
             }],
+            titlebar: Some(TitlebarSpec {
+                height: 20.0,
+                fill: [1.0, 1.0, 1.0, 1.0],
+                separator: [0.0, 0.0, 0.0, 0.5],
+                separator_height: 1.0,
+            }),
         };
         let texture = renderer.render(&request).expect("render decoration");
         assert_eq!((texture.width, texture.height), (64, 64));
@@ -829,5 +1003,21 @@ mod tests {
         assert_eq!(alpha_at(32, 32), 0);
         assert!(alpha_at(11, 32) > 0);
         assert!(alpha_at(32, 9) > 0);
+        let titlebar = renderer
+            .render_titlebar(&request, request.titlebar.as_ref().unwrap())
+            .expect("render titlebar");
+        assert_eq!((titlebar.width, titlebar.height), (40, 20));
+        let pixel = |x: usize, y: usize| {
+            let index = (y * 40 + x) * 4;
+            [
+                titlebar.pixels[index],
+                titlebar.pixels[index + 1],
+                titlebar.pixels[index + 2],
+                titlebar.pixels[index + 3],
+            ]
+        };
+        assert!(pixel(20, 5)[3] > 200);
+        assert!(pixel(0, 0)[3] < 16);
+        assert_eq!(pixel(20, 19), [128, 128, 128, 255]);
     }
 }

@@ -1299,6 +1299,12 @@ export class Frame {
             setDecoration: (xid, spec) => this._setDecoration?.(xid, spec),
             subscribeDecoration: (xid, callback) =>
                 this._subscribeDecoration?.(xid, callback) ?? (() => {}),
+            setTitlebarTexture: (bytes, width, height) =>
+                this._view?.setTitlebarTexture(bytes, width, height) ?? false,
+            onTitlebarProxyActive: () => {
+                this._appearance?.invalidateTitlebar();
+                this._appearance?.applyTitlebar();
+            },
         });
         if (this._x11Bounding) {
             let xid = 0;
@@ -1622,6 +1628,8 @@ export class Frame {
         const decision = this._geometry.decision();
         return {
             winId: win?.get_id?.() ?? 0,
+            x11Proxy: this._x11Bounding,
+            proxyTitlebar: Boolean(this._surface?.titlebarProxyActive),
             focused: Boolean(win?.appears_focused),
             maximized: Boolean(isWindowMaximized(win)),
             compactMode: decision.compactMode,

@@ -127,6 +127,15 @@ check 'the proxy GPU decoration texture replaces the Shell chrome effect' \
     "$([ "${PROXY_CHROME:-False}" = True ] && echo 1 || echo 0)" \
     "proxy=${PROXY_CHROME:-False}"
 
+wait_field PROXY_TITLEBAR 10 \
+    "next((f.get(\"titlebar_proxy\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$TITLE\"), False)" \
+    True || true
+TITLEBAR_EFFECTS=$(field "next((f.get(\"titlebar_effects\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$TITLE\"), -1)")
+check 'the proxy GPU titlebar texture replaces the Shell titlebar surface' \
+    "$([ "${PROXY_TITLEBAR:-False}" = True ] &&
+        [ "$TITLEBAR_EFFECTS" = 0 ] && echo 1 || echo 0)" \
+    "proxy=${PROXY_TITLEBAR:-False} effects=${TITLEBAR_EFFECTS:-none}"
+
 # A CSD X11 window goes through the rounder's ShapeBounding path instead of
 # the RoundedContentEffect, while its original shape remains reversible.
 CSD_TITLE=x11-shape-csd

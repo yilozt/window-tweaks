@@ -1231,6 +1231,11 @@ export class TestHook {
                     };
                 })(),
                 titlebar_hidden: Boolean(state?.titlebarHidden),
+                titlebar_proxy: Boolean(
+                    state?.view?.titlebarBg?.visible &&
+                    state?.view?.titlebarBg?.get_content?.()),
+                titlebar_effects:
+                    state?.view?.titlebar?.get_effects?.()?.length ?? -1,
                 half_anchor: state?.halfAnchor ?? null,
                 snap_preview_visible:
                     Boolean(state?.snapPreviewVisible),

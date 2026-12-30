@@ -33,6 +33,8 @@ export class DecorationSurface {
         this._ownsChrome = Boolean(options.ownsChrome);
         this._setDecoration = options.setDecoration ?? null;
         this._subscribeDecoration = options.subscribeDecoration ?? null;
+        this._setTitlebarTexture = options.setTitlebarTexture ?? null;
+        this._onTitlebarProxyActive = options.onTitlebarProxyActive ?? null;
         this._exposeChromeOnClient = Boolean(options.exposeChromeOnClient);
         this._chromeParent = options.chromeParent ?? null;
         this._mask = null;
@@ -43,6 +45,8 @@ export class DecorationSurface {
         this._decorXid = 0;
         this._decorUnsubscribe = null;
         this._decorKey = '';
+        this._titlebar = null;
+        this._titlebarProxyActive = false;
         this._topSampler = null;
         this._topSamplerActive = false;
         this._topSamplerAttached = false;
@@ -70,6 +74,15 @@ export class DecorationSurface {
 
     get topSampler() {
         return this._topSampler;
+    }
+
+    get titlebarProxyActive() {
+        return this._titlebarProxyActive;
+    }
+
+    setTitlebarState(spec) {
+        this._titlebar = spec ?? null;
+        this.syncDecoration();
     }
 
     /**
@@ -144,17 +157,28 @@ export class DecorationSurface {
             this._setDecoration?.(this._decorXid, null);
         this._decorXid = next;
         this._decorKey = '';
+        this._titlebarProxyActive = false;
+        this._setTitlebarTexture?.(null);
         if (next > 0) {
             this._decorUnsubscribe = this._subscribeDecoration?.(next,
-                (bytes, width, height) =>
-                    this._onDecorationTexture(bytes, width, height));
+                (bytes, width, height, kind) =>
+                    this._onDecorationTexture(bytes, width, height, kind));
             this.syncDecoration();
         }
     }
 
-    _onDecorationTexture(bytes, width, height) {
+    _onDecorationTexture(bytes, width, height, kind = 0) {
         if (!this._chrome || !this._actor)
             return;
+        if (kind === 1) {
+            const applied = Boolean(
+                this._setTitlebarTexture?.(bytes, width, height));
+            if (applied && !this._titlebarProxyActive) {
+                this._titlebarProxyActive = true;
+                this._onTitlebarProxyActive?.();
+            }
+            return;
+        }
         try {
             this._chrome.setProxyTexture(bytes, width, height);
         } catch (e) {
@@ -176,7 +200,8 @@ export class DecorationSurface {
         const chrome = this._chrome;
         const state = chrome?.state;
         const rect = chrome?.frameRect;
-        if (!state?.active || !this.chromeVisible || !rect) {
+        if ((!state?.active && !this._titlebar?.visible) ||
+            !this.chromeVisible || !rect) {
             this._clearDecorationRequest();
             return;
         }
@@ -202,6 +227,18 @@ export class DecorationSurface {
                 shape: [...layer.shape],
                 color: [...layer.color],
             })),
+            titlebar: this._titlebar
+                ? {
+                    visible: Boolean(this._titlebar.visible),
+                    height: Number(this._titlebar.height) || 0,
+                    fill: Array.isArray(this._titlebar.fill)
+                        ? [...this._titlebar.fill] : [0, 0, 0, 0],
+                    separator: Array.isArray(this._titlebar.separator)
+                        ? [...this._titlebar.separator] : [0, 0, 0, 0],
+                    separatorHeight:
+                        Number(this._titlebar.separatorHeight) || 0,
+                }
+                : {visible: false},
         };
         const key = stateKey(spec);
         if (key === this._decorKey)

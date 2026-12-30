@@ -301,6 +301,7 @@ export class FrameLayoutPass {
         view.layoutTitlebarBackdrop?.(width, titlebarHeight);
         frame.mode.layoutTitlebar?.(frame.modeContext,
             {width, height, titlebarHidden});
+        view.layoutTitlebarProxy?.(width, titlebarHeight);
         frame.mode.apply(frame.modeContext);
         appearance.layoutPartition();
 

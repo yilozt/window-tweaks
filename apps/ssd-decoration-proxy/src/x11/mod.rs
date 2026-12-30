@@ -1733,7 +1733,8 @@ impl X11Helper {
                 return Ok(());
             }
         };
-        if tokens.len() != 19 + layer_count * 8
+        let base_len = 19 + layer_count * 8;
+        if (tokens.len() != base_len && tokens.len() != base_len + 11)
             || values[0] <= 0.0
             || values[1] <= 0.0
             || values[4] <= 0.0
@@ -1760,6 +1761,29 @@ impl X11Helper {
                 color: [parsed[4], parsed[5], parsed[6], parsed[7]],
             });
         }
+        let titlebar = if tokens.len() == base_len + 11 {
+            let visible = parse_control_u32(tokens[base_len]).unwrap_or(0) != 0;
+            if visible {
+                let mut parsed = [0.0f32; 10];
+                for (offset, slot) in parsed.iter_mut().enumerate() {
+                    let Some(value) = parse_f32(tokens[base_len + 1 + offset]) else {
+                        debugln!("[decor] x11 control: ignored {line}");
+                        return Ok(());
+                    };
+                    *slot = value;
+                }
+                (parsed[0] > 0.0 && parsed[9] >= 0.0).then_some(decor::TitlebarSpec {
+                    height: parsed[0],
+                    fill: [parsed[1], parsed[2], parsed[3], parsed[4]],
+                    separator: [parsed[5], parsed[6], parsed[7], parsed[8]],
+                    separator_height: parsed[9],
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let request = decor::DecorRequest {
             xid: window,
             actor_size: [values[0], values[1]],
@@ -1772,6 +1796,7 @@ impl X11Helper {
             outline_width: values[16],
             shadow_opacity: values[17],
             layers,
+            titlebar,
         };
         self.render_decor(&request);
         Ok(())
@@ -1805,18 +1830,46 @@ impl X11Helper {
             },
             None => return,
         };
+        if !self.send_decor_texture(fd, 0, request.xid, &texture) {
+            return;
+        }
+        let Some(titlebar) = request.titlebar.as_ref() else {
+            return;
+        };
+        let titlebar_texture = match self.decor_renderer.as_mut() {
+            Some(renderer) => match renderer.render_titlebar(request, titlebar) {
+                Ok(texture) => texture,
+                Err(error) => {
+                    debugln!("[decor] GPU titlebar render failed: {error}");
+                    return;
+                }
+            },
+            None => return,
+        };
+        self.send_decor_texture(fd, 1, request.xid, &titlebar_texture);
+    }
+
+    fn send_decor_texture(
+        &mut self,
+        fd: i32,
+        kind: u16,
+        xid: u32,
+        texture: &decor::DecorTexture,
+    ) -> bool {
         let mut frame = Vec::with_capacity(20 + texture.pixels.len());
         frame.extend_from_slice(RENDER_MAGIC);
         frame.extend_from_slice(&RENDER_VERSION.to_le_bytes());
-        frame.extend_from_slice(&0u16.to_le_bytes());
-        frame.extend_from_slice(&request.xid.to_le_bytes());
+        frame.extend_from_slice(&kind.to_le_bytes());
+        frame.extend_from_slice(&xid.to_le_bytes());
         frame.extend_from_slice(&texture.width.to_le_bytes());
         frame.extend_from_slice(&texture.height.to_le_bytes());
         frame.extend_from_slice(&texture.pixels);
         if let Err(error) = write_all_fd(fd, &frame) {
             debugln!("[decor] render channel write failed: {error}");
             self.render_fd = None;
+            return false;
         }
+        true
     }
 
     fn handle_control_line(&mut self, line: &str) -> Result<(), String> {

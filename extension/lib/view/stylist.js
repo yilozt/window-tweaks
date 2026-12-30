@@ -780,8 +780,25 @@ export class Stylist {
             ? colorTuple(shade)
             : (state.themeMode === 'hc' ? [1, 1, 1, 1] : empty);
         const separatorHeight = separator[3] > 0.001 ? 1 : 0;
+        const stripHeight = (state.height ?? 0) +
+            (state.titlebarOverlap ?? 0);
+        const proxyEligible = Boolean(state.x11Proxy) && !capsule &&
+            !overlayTitlebar && !state.floatingBar && !state.flatTitlebar &&
+            !partition;
+        const proxyFill = proxyEligible
+            ? (parseCssColor(bg) ? colorTuple(bg) : fallbackBackground(state))
+            : empty;
+        state.updateTitlebar?.(proxyEligible ? {
+            visible: true,
+            height: stripHeight,
+            fill: proxyFill,
+            separator: [...separator],
+            separatorHeight,
+        } : {visible: false});
+        const useProxy = proxyEligible && Boolean(state.proxyTitlebar);
         if (capsule) {
             view.setTitlebarBackdrop?.({visible: false});
+            view.setTitlebarProxyVisible?.(false);
             // The outer bar is only a transparent flex row holding the two
             // floating pills; each pill carries its own surface.
             const text = `spacing: ${CAPSULE_GAP}px; padding: 0;` +
@@ -849,8 +866,6 @@ export class Stylist {
             // match the window radius the content shader clips below. A
             // headerbar's own radius belongs to an inner headerbar, not to
             // the frame.
-            const stripHeight = (state.height ?? 0) +
-                (state.titlebarOverlap ?? 0);
             const topR0 = state.radii[0];
             const topR1 = state.radii[1];
             const stripWidth = Number.isFinite(state.titlebarWidth)
@@ -860,7 +875,7 @@ export class Stylist {
                     (stripWidth > 0 && topR0 + topR1 > stripWidth));
             // Sliding mode owns the bar's clip itself; a backdrop actor would
             // stay behind the client while the bar is retracted.
-            const moveBg = clamped && Boolean(bg) && !partition &&
+            const moveBg = !useProxy && clamped && Boolean(bg) && !partition &&
                 !overlayTitlebar && !state.sliding &&
                 typeof view.setTitlebarBackdrop === 'function';
             const topRadii = implicitClip ? [0, 0] : [topR0, topR1];
@@ -889,25 +904,31 @@ export class Stylist {
                 this._titlebarStyle = text;
                 view.titlebar.set_style(text);
             }
-            const titlebarSampledFill =
-                (moveBg || partition || overlayTitlebar) ? 0 : sampledFillMode;
-            const fill = (moveBg || partition || overlayTitlebar)
-                ? empty
-                : (parseCssColor(bg) ? colorTuple(bg)
-                    : fallbackBackground(state));
-            if (moveBg && sampledFillMode > 0)
-                sampledFillActive = true;
-            if (titlebarSampledFill > 0)
-                sampledFillActive = true;
-            view.setSurface?.(view.titlebar, {
-                cornerStyle: state.cornerStyle,
-                radii: implicitClip ? empty : [topR0, topR1, 0, 0],
-                fill,
-                border: empty, borderWidth: 0,
-                separator, separatorHeight,
-                shadow: empty, shadowShape: empty,
-                sampledFill: titlebarSampledFill,
-            });
+            if (useProxy) {
+                view.clearSurface?.(view.titlebar);
+                view.setTitlebarProxyVisible?.(true);
+            } else {
+                const titlebarSampledFill =
+                    (moveBg || partition || overlayTitlebar) ? 0 : sampledFillMode;
+                const fill = (moveBg || partition || overlayTitlebar)
+                    ? empty
+                    : (parseCssColor(bg) ? colorTuple(bg)
+                        : fallbackBackground(state));
+                if (moveBg && sampledFillMode > 0)
+                    sampledFillActive = true;
+                if (titlebarSampledFill > 0)
+                    sampledFillActive = true;
+                view.setTitlebarProxyVisible?.(false);
+                view.setSurface?.(view.titlebar, {
+                    cornerStyle: state.cornerStyle,
+                    radii: implicitClip ? empty : [topR0, topR1, 0, 0],
+                    fill,
+                    border: empty, borderWidth: 0,
+                    separator, separatorHeight,
+                    shadow: empty, shadowShape: empty,
+                    sampledFill: titlebarSampledFill,
+                });
+            }
         }
         view.sampledFillActive = sampledFillActive;
         this.applyTitleStyle(view, themeStyle, sampledColors, state);

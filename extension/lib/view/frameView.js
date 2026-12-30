@@ -140,7 +140,11 @@ export class FrameView {
         this._titlebarBackdropClip = null;
         this.titlebarBg = null;
         this._titlebarProxyVisible = false;
+        this._titlebarProxyWidth = 0;
+        this._titlebarProxyHeight = 0;
         this.proxyTitleText = false;
+        this.proxyButtons = false;
+        this._titleLayoutRefreshId = 0;
         this.sampleSource = null;
         this.sampledFillActive = false;
         this.capsuleLayer = null;
@@ -186,7 +190,8 @@ export class FrameView {
         if (!actor)
             return;
         for (const signal of ['notify::allocation', 'notify::x',
-            'notify::y', 'notify::width', 'notify::height']) {
+            'notify::y', 'notify::width', 'notify::height',
+            'notify::visible']) {
             try {
                 actor.connect(signal, () => {
                     if (!this._destroyed)
@@ -196,6 +201,25 @@ export class FrameView {
                 // older Clutter without notify::allocation
             }
         }
+    }
+
+    /** Re-sample button geometry after the next stage allocation. */
+    scheduleTitleLayoutRefresh() {
+        if (this._titleLayoutRefreshId || this._destroyed)
+            return;
+        const stage = global.stage;
+        const id = stage.connect('after-update', () => {
+            if (this._titleLayoutRefreshId === id)
+                this._titleLayoutRefreshId = 0;
+            try {
+                stage.disconnect(id);
+            } catch (_e) {
+                // already disconnected
+            }
+            if (!this._destroyed)
+                this.frame?.appearance?.applyTitlebar();
+        });
+        this._titleLayoutRefreshId = id;
     }
 
     /** Build the normal titlebar/control tree. Idempotent. */
@@ -272,8 +296,25 @@ export class FrameView {
         this.buttons = new Map();
         for (const [name, button] of [['minimize', this.minimizeButton],
             ['maximize', this.maximizeButton], ['close', this.closeButton]]) {
-            if (button)
-                this.buttons.set(name, button);
+            if (!button)
+                continue;
+            this.buttons.set(name, button);
+            this._watchTitleLayout(button);
+            const refresh = () => {
+                if (this._destroyed)
+                    return;
+                this.frame?.appearance?.applyTitlebar();
+                this.scheduleTitleLayoutRefresh();
+            };
+            button.connect('notify::hover', refresh);
+            button.connect('button-press-event', () => {
+                refresh();
+                return 0;
+            });
+            button.connect('button-release-event', () => {
+                refresh();
+                return 0;
+            });
         }
         this.controls = this.endBox;
         this._built = true;
@@ -362,14 +403,16 @@ export class FrameView {
     }
 
     setTitlebarTexture(bytes, width, height) {
+        if (!bytes) {
+            if (this.titlebarBg) {
+                this.titlebarBg.set_content(null);
+                this.titlebarBg.visible = false;
+            }
+            return false;
+        }
         const bg = this.ensureTitlebarBg();
         if (!bg)
             return false;
-        if (!bytes) {
-            bg.set_content(null);
-            bg.visible = false;
-            return false;
-        }
         if (width <= 0 || height <= 0 || bytes.length < width * height * 4)
             return false;
         const context = getCoglContext(bg);
@@ -381,6 +424,9 @@ export class FrameView {
         const texture = Cogl.Texture2D.new_from_data(context, width, height,
             Cogl.PixelFormat.RGBA_8888, width * 4, pixels);
         bg.set_content(Clutter.TextureContent.new_from_texture(texture, null));
+        if (this._titlebarProxyWidth > 0 && this._titlebarProxyHeight > 0)
+            this.layoutTitlebarProxy(this._titlebarProxyWidth,
+                this._titlebarProxyHeight);
         return true;
     }
 
@@ -388,16 +434,20 @@ export class FrameView {
         this._titlebarProxyVisible = Boolean(visible);
         if (this.titlebarBg)
             this.titlebarBg.visible = this._titlebarProxyVisible &&
+                Boolean(this.titlebar?.visible ?? true) &&
                 Boolean(this.titlebarBg.get_content?.());
     }
 
     layoutTitlebarProxy(width, height) {
+        const proxyWidth = Math.max(1, Math.round(width));
+        const proxyHeight = Math.max(1, Math.round(height));
+        this._titlebarProxyWidth = proxyWidth;
+        this._titlebarProxyHeight = proxyHeight;
         const bg = this.titlebarBg;
         if (!bg)
             return;
         bg.set_position(0, 0);
-        bg.set_size(Math.max(1, Math.round(width)),
-            Math.max(1, Math.round(height)));
+        bg.set_size(proxyWidth, proxyHeight);
         bg.visible = this._titlebarProxyVisible &&
             Boolean(this.titlebar?.visible ?? true) &&
             Boolean(bg.get_content?.());
@@ -732,6 +782,14 @@ export class FrameView {
         if (this._destroyed)
             return;
         this._destroyed = true;
+        if (this._titleLayoutRefreshId) {
+            try {
+                global.stage.disconnect(this._titleLayoutRefreshId);
+            } catch (_e) {
+                // already disconnected
+            }
+            this._titleLayoutRefreshId = 0;
+        }
         this.destroyResizeLayer();
         this.chrome?.destroy();
         this.chrome = null;

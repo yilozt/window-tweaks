@@ -14,6 +14,8 @@ import {borderShift, chromeContrast, parseCssColor,
 import {usesImplicitCornerShape} from '../core/cornerStyle.js';
 import {stateKey} from '../core/stateKey.js';
 import {parseShadowText} from '../chrome/windowChrome.js';
+import {analyticControlSupported, colorFromCss, visibleColor}
+    from './controlPaint.js';
 import {WindowControl} from './windowControl.js';
 
 const CAPSULE_GAP = 6;
@@ -29,6 +31,49 @@ const MAX_TITLE_RECT = 8192;
 const MAX_PARSE_CACHE = 16;
 const UTF8_ENCODER = new TextEncoder();
 const NO_OUTLINE = {parsed: null, shader: [0, 0, 0, 0]};
+const BUTTON_STATE_CHAINS = {
+    normal: ['normal'],
+    hover: ['normal', 'hover'],
+    active: ['normal', 'hover', 'active'],
+    backdrop: ['normal', 'backdrop'],
+    backdropHover: ['normal', 'backdrop', 'backdropHover'],
+    backdropActive: ['normal', 'backdrop', 'backdropHover',
+        'backdropActive'],
+};
+
+function controlDecls(controlStyle, variant, stateName) {
+    const variantStyle = controlStyle?.[variant] ?? controlStyle?.normal;
+    const button = {};
+    const image = {};
+    for (const name of BUTTON_STATE_CHAINS[stateName] ?? ['normal']) {
+        const entry = variantStyle?.[name];
+        if (!entry)
+            continue;
+        Object.assign(button, entry.button ?? {});
+        Object.assign(image, entry.image ?? {});
+    }
+    return {button, image};
+}
+
+
+function buttonRectWithin(button, titlebar) {
+    if (!button?.get_transformed_position || !titlebar)
+        return null;
+    try {
+        const [tx, ty] = titlebar.get_transformed_position();
+        const [tw, th] = titlebar.get_transformed_size();
+        const [bx, by] = button.get_transformed_position();
+        const [bw, bh] = button.get_transformed_size();
+        const width = Number(titlebar.width) || 0;
+        const height = Number(titlebar.height) || 0;
+        const scaleX = width > 0 && tw > 0 ? tw / width : 1;
+        const scaleY = height > 0 && th > 0 ? th / height : 1;
+        return [(bx - tx) / scaleX, (by - ty) / scaleY,
+            bw / scaleX, bh / scaleY];
+    } catch (_e) {
+        return null;
+    }
+}
 
 /** Read a CSS padding/margin shorthand as physical top/right/bottom/left. */
 function cssBox(value, fallback = {top: 0, right: 0, bottom: 0, left: 0}) {
@@ -229,6 +274,147 @@ export class Stylist {
         this._outlineCache = new Map();
         this._controlInputs = null;
         this._controlStructure = null;
+    }
+
+    /**
+     * Proxy button rects relative to the titlebar with theme/state colors.
+     * Only controls that exist, are visible and have an allocation are sent.
+     */
+    controlButtons(view, state, themeStyle, sampledColors, height) {
+        if (!view?.titlebar?.visible || !view.buttons?.size)
+            return [];
+        const styles = state.themeMode === 'hc' ? null : themeStyle?.controls;
+        const focused = Boolean(state.focused);
+        const backdrop = !focused;
+        const contentOpacity = Math.max(0,
+            Math.min(1, themeStyle?.contentOpacity ?? 0.5));
+        const foreground = this.effectiveForeground(themeStyle,
+            sampledColors, state);
+        const foregroundColor = parseCssColor(foreground);
+        const hc = state.themeMode === 'hc';
+        const darkSurface = foregroundColor
+            ? 0.2126 * foregroundColor.r + 0.7152 * foregroundColor.g +
+                0.0722 * foregroundColor.b > 127.5
+            : state.themeMode === 'dark';
+        const barWidth = Number(state.titlebarWidth) > 0
+            ? Number(state.titlebarWidth) : Number(view.titlebar.width) || 0;
+        const barHeight = Math.max(1, Math.min(MAX_TITLE_RECT,
+            Number(height) || 0));
+        if (!(barWidth > 0))
+            return [];
+        const round = value => Math.max(-MAX_TITLE_RECT,
+            Math.min(MAX_TITLE_RECT, Math.round(value * 1000) / 1000));
+        const buttons = [];
+        for (const [name, button] of view.buttons) {
+            if (!button || button.visible === false)
+                continue;
+            const rect = buttonRectWithin(button, view.titlebar);
+            if (!rect || !(rect[2] > 0) || !(rect[3] > 0))
+                continue;
+            const width = rect[2];
+            const heightValue = rect[3];
+            if (rect[0] >= barWidth || rect[1] >= barHeight ||
+                rect[0] + width <= 0 || rect[1] + heightValue <= 0)
+                continue;
+            const pressed = Boolean(button.pressedState);
+            const hover = Boolean(button.hoverState);
+            const stateCode = pressed ? 2 : hover ? 1 : 0;
+            const stateName = pressed
+                ? (backdrop ? 'backdropActive' : 'active')
+                : hover ? (backdrop ? 'backdropHover' : 'hover')
+                    : (backdrop ? 'backdrop' : 'normal');
+            const controlStyle = styles?.[name] ?? null;
+            const sideStyle = controlStyle?.sides?.[
+                view.getDecorationSide(button)] ?? controlStyle;
+            const variant = name === 'maximize' && state.maximized
+                ? 'maximized' : 'normal';
+            const decls = controlDecls(sideStyle, variant, stateName);
+            let glyphFallback;
+            if (hc)
+                glyphFallback = stateCode === 1
+                    ? [0, 0, 0, 1] : [1, 1, 1, 1];
+            else if (darkSurface)
+                glyphFallback = [1, 1, 1, stateCode === 0 ? 0.8 : 1];
+            else
+                glyphFallback = [0, 0, 0, stateCode === 0 ? 0.8 : 0.9];
+            const glyphColor = colorFromCss(
+                decls.image.color ?? decls.button.color ?? foreground,
+                glyphFallback);
+            let circle;
+            if (hc)
+                circle = stateCode === 1 ? [1, 1, 1, 1]
+                    : [1, 1, 1, stateCode === 2 ? 0.30 : 0.12];
+            else if (darkSurface)
+                circle = [1, 1, 1,
+                    stateCode === 0 ? 0.10 : stateCode === 1 ? 0.15 : 0.30];
+            else
+                circle = [0, 0, 0,
+                    stateCode === 0 ? 0.08 : stateCode === 1 ? 0.12 : 0.24];
+            const currentBase = visibleColor(decls.image.color ??
+                decls.button.color ?? foreground);
+            const imageBackground = visibleColor(
+                decls.image.backgroundColor);
+            const buttonBackground = visibleColor(
+                decls.button.backgroundColor);
+            const currentCircle = decls.image.backgroundColorCurrent !==
+                undefined && currentBase &&
+                decls.image.backgroundColorCurrent > 0;
+            const imageFill = Boolean(currentCircle || imageBackground);
+            const buttonFill = Boolean(buttonBackground);
+            const themed = Boolean(sideStyle);
+            const glyph = name === 'minimize' ? 1
+                : name === 'maximize' ? (state.maximized ? 3 : 2)
+                    : name === 'close' ? 4 : 0;
+            if (!analyticControlSupported(decls, themed,
+                {buttonFill, imageFill})) {
+                // Keep the control in request order with no proxy paint so
+                // the helper mask clears its bit and its St actor stays
+                // visible; its captured hover/press state remains reportable.
+                buttons.push({
+                    name,
+                    glyph,
+                    state: stateCode,
+                    x: round(rect[0]),
+                    y: round(rect[1]),
+                    width: round(Math.max(0, width)),
+                    height: round(Math.max(0, heightValue)),
+                    circle: [0, 0, 0, 0],
+                    glyphColor: [0, 0, 0, 0],
+                });
+                continue;
+            }
+            if (currentCircle) {
+                circle = [currentBase.r / 255, currentBase.g / 255,
+                    currentBase.b / 255, (currentBase.a ?? 1) *
+                        decls.image.backgroundColorCurrent];
+            } else if (imageBackground) {
+                circle = [imageBackground.r / 255, imageBackground.g / 255,
+                    imageBackground.b / 255, imageBackground.a ?? 1];
+            } else if (buttonBackground) {
+                circle = [buttonBackground.r / 255, buttonBackground.g / 255,
+                    buttonBackground.b / 255, buttonBackground.a ?? 1];
+            }
+            const opacity = themed
+                ? (Number.isFinite(decls.button.opacity)
+                    ? Math.max(0, Math.min(1, decls.button.opacity))
+                    : (backdrop ? contentOpacity : 1))
+                : 1;
+            circle[3] = Math.max(0, Math.min(1, circle[3] * opacity));
+            glyphColor[3] = Math.max(0, Math.min(1,
+                glyphColor[3] * opacity));
+            buttons.push({
+                name,
+                glyph,
+                state: stateCode,
+                x: round(rect[0]),
+                y: round(rect[1]),
+                width: round(Math.max(0, width)),
+                height: round(Math.max(0, heightValue)),
+                circle,
+                glyphColor,
+            });
+        }
+        return buttons;
     }
 
     /** Title rect relative to the titlebar, preferring the allocated label. */
@@ -666,17 +852,17 @@ export class Stylist {
 
     applyControlStyles(view, themeStyle, sampledColors, state) {
         if (!view || view.destroyed || !view.buttons)
-            return;
+            return false;
         if (this._controlInputsMatch(view, themeStyle, sampledColors,
             state) && this._controlStructureMatches(view))
-            return;
+            return false;
         const key = this._controlStyleKey(view, themeStyle,
             sampledColors, state);
         if (this._controlsThemeStyle === themeStyle &&
             this._controlsKey === key) {
             this._rememberControlState(view, themeStyle, sampledColors,
                 state);
-            return;
+            return false;
         }
         this._controlsThemeStyle = themeStyle;
         this._controlsKey = key;
@@ -701,6 +887,7 @@ export class Stylist {
                 ? Boolean(state.maximized) : false);
         }
         this.applyIconStyle(view, themeStyle, sampledColors, state);
+        return true;
     }
 
     /**
@@ -976,7 +1163,8 @@ export class Stylist {
             (state.titlebarOverlap ?? 0);
         const proxyEligible = Boolean(state.x11Proxy) && !capsule &&
             !overlayTitlebar && !state.floatingBar && !state.flatTitlebar &&
-            !partition;
+            !partition && !state.sliding && !state.compactMode &&
+            !state.borderMode;
         const proxyFill = proxyEligible
             ? (parseCssColor(bg) ? colorTuple(bg) : fallbackBackground(state))
             : empty;
@@ -995,6 +1183,9 @@ export class Stylist {
         const titleVisible = Boolean(proxyEligible && title && titleRect &&
             state.showTitle !== false && !state.compactMode &&
             view.title?.visible && view.titlebar?.visible);
+        const buttons = proxyEligible
+            ? this.controlButtons(view, state, themeStyle, sampledColors,
+                stripHeight) : [];
         state.updateTitlebar?.(proxyEligible ? {
             visible: true,
             height: stripHeight,
@@ -1012,10 +1203,21 @@ export class Stylist {
                 fontWeight: titleWeight,
                 title: titleVisible ? title : '',
             },
+            buttons,
         } : {visible: false});
         const useProxy = proxyEligible && Boolean(state.proxyTitlebar);
         view.proxyTitleText = useProxy && Boolean(state.proxyTitleText) &&
             titleVisible;
+        const proxyButtons = useProxy && Boolean(state.proxyButtons) &&
+            buttons.length > 0;
+        const mask = proxyButtons
+            ? (Number(state.proxyButtonMask) || 0) : 0;
+        const proxyNames = new Set(buttons
+            .filter((_button, index) => mask & (1 << index))
+            .map(button => button.name));
+        view.proxyButtons = proxyNames.size > 0;
+        for (const [name, button] of view.buttons ?? [])
+            button.setProxyHidden?.(proxyNames.has(name));
         this.syncTitleOpacity(view, themeStyle, state);
         if (capsule) {
             view.setTitlebarBackdrop?.({visible: false});
@@ -1153,7 +1355,8 @@ export class Stylist {
         }
         view.sampledFillActive = sampledFillActive;
         this.applyTitleStyle(view, themeStyle, sampledColors, state);
-        this.applyControlStyles(view, themeStyle, sampledColors, state);
+        if (this.applyControlStyles(view, themeStyle, sampledColors, state))
+            view.scheduleTitleLayoutRefresh?.();
         this.applyPartitionStyle(view, themeStyle, sampledColors, state);
         const info = `bg=${bg ?? 'theme'} fg=${fg ?? 'theme'} ` +
             `shade=${shade ?? 'none'} controls=${contrast ?? 'theme'}`;

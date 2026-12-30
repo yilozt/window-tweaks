@@ -192,8 +192,9 @@ export class FrameAppearance {
         const view = this._view();
         if (this._isDestroyed() || !view?.buttons)
             return;
-        this._stylist.applyControlStyles(view, this._themeStyle,
-            this._contentColors, this._styleState());
+        if (this._stylist.applyControlStyles(view, this._themeStyle,
+            this._contentColors, this._styleState()))
+            view.scheduleTitleLayoutRefresh?.();
     }
 
     applyFrame() {

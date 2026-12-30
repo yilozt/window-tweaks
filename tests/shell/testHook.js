@@ -116,6 +116,16 @@ const IFACE_XML = `<node>
       <arg type="b" direction="in"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="ShowShellOverlay">
+      <arg type="d" direction="in"/>
+      <arg type="d" direction="in"/>
+      <arg type="d" direction="in"/>
+      <arg type="d" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
+    <method name="HideShellOverlay">
+      <arg type="b" direction="out"/>
+    </method>
     <method name="SetLocked">
       <arg type="b" direction="in"/>
       <arg type="b" direction="out"/>
@@ -619,6 +629,7 @@ export class TestHook {
         this._workspaceAnimationWatchId = 0;
         this._workspaceAnimationGroupId = 0;
         this._lockGrab = null;
+        this._shellOverlay = null;
         this._startupWatchId = 0;
     }
 
@@ -696,6 +707,8 @@ export class TestHook {
         this._exported = null;
 
         this._clearWorkspaceWatches();
+        this._shellOverlay?.destroy?.();
+        this._shellOverlay = null;
         if (this._startupWatchId) {
             GLib.source_remove(this._startupWatchId);
             this._startupWatchId = 0;
@@ -1243,6 +1256,25 @@ export class TestHook {
                 title_text_proxy: Boolean(state?.view?.proxyTitleText),
                 titlebar_text_rendered:
                     Boolean(surface?.titlebarTextRendered),
+                proxy_buttons: Boolean(state?.view?.proxyButtons),
+                titlebar_buttons_rendered:
+                    Boolean(surface?.titlebarButtonsRendered),
+                titlebar_button_mask:
+                    Number(surface?.titlebarButtonMask) || 0,
+                titlebar_buttons: (surface?.titlebarButtons ?? []).map(
+                    button => ({
+                        name: button.name ?? '',
+                        glyph: Number(button.glyph) || 0,
+                        state: Number(button.state) || 0,
+                        x: Number(button.x) || 0,
+                        y: Number(button.y) || 0,
+                        width: Number(button.width) || 0,
+                        height: Number(button.height) || 0,
+                        circle: Array.isArray(button.circle)
+                            ? [...button.circle] : [],
+                        glyph_color: Array.isArray(button.glyphColor)
+                            ? [...button.glyphColor] : [],
+                    })),
                 titlebar_text: titlebarText
                     ? {
                         visible: Boolean(titlebarText.visible),
@@ -1537,6 +1569,7 @@ export class TestHook {
                         height: Math.round(bh),
                         opacity: actor.opacity,
                         visible: Boolean(actor.visible),
+                        reactive: Boolean(actor.reactive),
                         style: actor.get_style() ?? '',
                         icon_style: actor.get_first_child?.()?.get_style?.() ??
                             '',
@@ -2156,6 +2189,36 @@ export class TestHook {
             Main.overview.show();
         else
             Main.overview.hide();
+        return true;
+    }
+
+    ShowShellOverlay(x, y, width, height) {
+        if (!this._enabled)
+            return false;
+        const actor = this._shellOverlay ??
+            (this._shellOverlay = new St.Widget({
+                style_class: 'popup-menu-content',
+                reactive: true,
+                visible: true,
+                style: 'background-color: rgba(40, 40, 40, 0.95); ' +
+                    'border-radius: 6px;',
+            }));
+        if (!actor.get_parent())
+            Main.uiGroup.add_child(actor);
+        actor.set_position(Math.round(Number(x) || 0),
+            Math.round(Number(y) || 0));
+        actor.set_size(Math.max(1, Math.round(Number(width) || 1)),
+            Math.max(1, Math.round(Number(height) || 1)));
+        actor.visible = true;
+        actor.raise_top?.();
+        return true;
+    }
+
+    HideShellOverlay() {
+        if (!this._enabled)
+            return false;
+        this._shellOverlay?.destroy?.();
+        this._shellOverlay = null;
         return true;
     }
 

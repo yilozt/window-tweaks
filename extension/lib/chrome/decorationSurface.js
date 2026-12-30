@@ -48,6 +48,8 @@ export class DecorationSurface {
         this._titlebar = null;
         this._titlebarProxyActive = false;
         this._titlebarTextRendered = false;
+        this._titlebarButtonsRendered = false;
+        this._titlebarButtonMask = 0;
         this._topSampler = null;
         this._topSamplerActive = false;
         this._topSamplerAttached = false;
@@ -85,12 +87,31 @@ export class DecorationSurface {
         return this._titlebarTextRendered;
     }
 
+    get titlebarButtonsRendered() {
+        return this._titlebarButtonsRendered;
+    }
+
+    get titlebarButtonMask() {
+        return this._titlebarButtonMask;
+    }
+
     get titlebarText() {
         return this._titlebar?.text ?? null;
     }
 
+    get titlebarButtons() {
+        return this._titlebar?.buttons ?? [];
+    }
+
     setTitlebarState(spec) {
         this._titlebar = spec ?? null;
+        if (!this._titlebar?.visible) {
+            this._titlebarProxyActive = false;
+            this._titlebarTextRendered = false;
+            this._titlebarButtonsRendered = false;
+            this._titlebarButtonMask = 0;
+            this._setTitlebarTexture?.(null);
+        }
         this.syncDecoration();
     }
 
@@ -168,6 +189,8 @@ export class DecorationSurface {
         this._decorKey = '';
         this._titlebarProxyActive = false;
         this._titlebarTextRendered = false;
+        this._titlebarButtonsRendered = false;
+        this._titlebarButtonMask = 0;
         this._setTitlebarTexture?.(null);
         if (next > 0) {
             this._decorUnsubscribe = this._subscribeDecoration?.(next,
@@ -184,9 +207,11 @@ export class DecorationSurface {
      */
     invalidateProxy() {
         const hadTitlebar = this._titlebarProxyActive ||
-            this._titlebarTextRendered;
+            this._titlebarTextRendered || this._titlebarButtonsRendered;
         this._titlebarProxyActive = false;
         this._titlebarTextRendered = false;
+        this._titlebarButtonsRendered = false;
+        this._titlebarButtonMask = 0;
         this._setTitlebarTexture?.(null);
         try {
             this._chrome?.clearProxyTexture?.();
@@ -212,10 +237,17 @@ export class DecorationSurface {
                 this._setTitlebarTexture?.(bytes, width, height));
             const active = applied;
             const textRendered = applied && Boolean(flags & 1);
+            const buttonMask = applied && Boolean(flags & 2)
+                ? (flags >>> 2) & 7 : 0;
+            const buttonsRendered = applied && buttonMask !== 0;
             if (active !== this._titlebarProxyActive ||
-                textRendered !== this._titlebarTextRendered) {
+                textRendered !== this._titlebarTextRendered ||
+                buttonsRendered !== this._titlebarButtonsRendered ||
+                buttonMask !== this._titlebarButtonMask) {
                 this._titlebarProxyActive = active;
                 this._titlebarTextRendered = textRendered;
+                this._titlebarButtonsRendered = buttonsRendered;
+                this._titlebarButtonMask = buttonMask;
                 this._onTitlebarProxyActive?.();
             }
             return;
@@ -296,6 +328,20 @@ export class DecorationSurface {
                                 ? this._titlebar.text.title : '',
                         }
                         : {visible: false},
+                    buttons: Array.isArray(this._titlebar.buttons)
+                        ? this._titlebar.buttons.map(button => ({
+                            glyph: Number(button.glyph) || 0,
+                            state: Number(button.state) || 0,
+                            x: Number(button.x) || 0,
+                            y: Number(button.y) || 0,
+                            width: Number(button.width) || 0,
+                            height: Number(button.height) || 0,
+                            circle: Array.isArray(button.circle)
+                                ? [...button.circle] : [0, 0, 0, 0],
+                            glyphColor: Array.isArray(button.glyphColor)
+                                ? [...button.glyphColor] : [1, 1, 1, 1],
+                        }))
+                        : [],
                 }
                 : {visible: false},
         };

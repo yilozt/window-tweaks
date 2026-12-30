@@ -77,14 +77,36 @@ there (19 + 8*layer_count tokens), append the 11 titlebar-background tokens
 append those 11 plus the 12 title-text tokens:
 
 `text_visible tx ty tw th color_r color_g color_b color_a font_size font_weight title_hex`
-
-`tx/ty/tw/th` are logical pixels relative to the titlebar top-left; colors are
-normalized RGBA; `title_hex` is lowercase UTF-8 hex (empty when
-`text_visible=0`, whose omitted trailing token is also accepted by the
-helper). Font size is clamped to 4–128 logical px and title rect positions,
-width and height to bounded values (≤ 8192) in both the extension and helper.
-The helper rejects malformed fields and caps titles at 1024 UTF-8 bytes and
-control lines at 8192 bytes. `bounds` commands carry the rounded
+followed by button data: `button_count` (0–3), then 14 tokens per button:
+`glyph state x y w h circle_r circle_g circle_b circle_a glyph_r glyph_g
+glyph_b glyph_a`. `glyph` is 0 none, 1 minimize, 2 maximize, 3 restore, 4
+close; `state` is 0 normal, 1 hover, 2 pressed. Button rects are signed logical
+coordinates relative to the titlebar top-left (negative positions draw
+clipped inside the titlebar) and colors are normalized RGBA. The extension
+resolves circle/glyph colors from the theme control state (falling back to
+the light/dark/high-contrast palette, matching St's fallback opacity rather
+than dimming HC/fallback buttons for backdrop) and multiplies backdrop alpha
+like themed St controls; it sends the optional button extension after a
+title-hex token (a placeholder when hidden), while legacy base, +11, +22 and
++23 lines remain accepted. Non-themed buttons may use the fallback palette;
+themed controls are drawn analytically only when they resolve to exactly one
+pill fill (`9999px`) with no image art, `-gtk-icon-source`, explicit icon
+size, background size, border, shadow, button/image padding or image margin;
+image-filled controls also reject explicit button/image dimensions because
+the St circle belongs to the image child rather than the full button.
+Otherwise the button stays on its St actor instead of being approximated;
+the request still carries that control in order with zero circle/glyph alpha
+so metadata and mask indices stay stable.
+Explicit `transparent` and zero-alpha glyph declarations are preserved as
+transparent; only absent or unparsable colors use the fallback glyph color.
+`tx/ty/tw/th` are logical pixels relative to the titlebar
+top-left; colors are normalized RGBA; `title_hex` is lowercase UTF-8 hex
+(empty when `text_visible=0`, whose omitted trailing token is also accepted
+by the helper). Font size is clamped to 4–128 logical px and title/button
+rect positions, width and height to bounded values (≤ 8192) in both the
+extension and helper. Button count and glyph/state codes are validated; the
+helper rejects malformed lengths/fields and caps titles at 1024 UTF-8 bytes
+and control lines at 8192 bytes. `bounds` commands carry the rounded
 ShapeBounding spec. The extension coalesces pending control updates per
 window, spills overflow to a deferred queue that drains after the active queue,
 and writes them asynchronously so render-channel backpressure cannot block the
@@ -93,12 +115,41 @@ write succeeds; control-channel failure restarts the helper and replays
 authoritative state.
 
 The helper returns GPU-rendered ARGB textures on the render channel
-(`SSD_FRAME_RENDER_FD=5`) with a 24-byte little-endian header: `WTRD`, version
-2, kind (0 shadow/outline, 1 titlebar, 2 status), XID, width, height, and
-flags. Bit 0 of the flags is set only when the requested title text was
-actually rasterized and composited into the titlebar texture; the extension
-keeps the St title label visible until that flag confirms proxy title pixels
-exist. If a later titlebar/shadow render fails, the helper sends a kind-2
+(`SSD_FRAME_RENDER_FD=5`) with a little-endian header: `WTRD`, version, kind
+(0 shadow/outline, 1 titlebar, 2 status), XID, width, height, and—in version
+2 (24 bytes)—flags. Version 1 headers (20 bytes, no flags) remain accepted
+with flags taken as zero so an older helper falls back to St title/controls
+instead of restarting. Bit 0 of the v2 flags is set only when the requested
+title text was actually rasterized and composited into the titlebar texture;
+bit 1 reports that at least one proxy button was painted; bits 2–4 carry a
+per-button rendered mask in request order. The helper draws up to three
+button pill/circle fills and analytic glyphs in the titlebar GLES shader
+before the title text, using rounded-box SDFs so non-square controls match a
+full pill radius, using the requested state colors. The helper computes the
+per-button mask before uploading any button uniforms: a button is confirmed
+only when its rect corners lie inside the titlebar's actual rounded shape
+(using the selected corner style SDF), it is fully within the titlebar, and
+it is not overlapped by a later visible button. Unconfirmed buttons are
+omitted from the shader draw entirely and their mask bit stays clear, so the
+St actor is the only painter. The extension keeps St control actors for
+input/layout/accessibility but sets opacity 0 only for the buttons whose mask
+bit confirms proxy pixels, restoring them per button on fallback or when a
+style is not analytically representable; captured hover survives that
+per-button fallback. The extension
+updates button requests on focus/theme/layout and hover/press state changes
+(including captured pointer motion for embedded X11 frames where
+opacity-hidden controls cannot receive native hover). Pointer gating uses the
+same visibility source as sync (`clientActor.visible`, window visibility and
+`Main.overview.visible`), accepts picks owned by the frame/client or the same
+`meta_window`, rejects Shell UI above the window, and only allows a Shell
+background pick below the client when no higher overlapping window's client
+or Shell frame actor covers the pointer; hover/pressed states stay consistent
+during press-drag-off and release. Sliding, border/compact and capsule modes keep the full Shell
+titlebar/St control fallback and clear cached proxy titlebar state when the
+titlebar is hidden; clearing an absent titlebar texture creates no hidden
+background actor. The extension keeps the St title label visible
+until bit 0 confirms proxy title pixels exist. If a later titlebar/shadow
+render fails, the helper sends a kind-2
 status frame (zero width/height). The extension invalidates both proxy
 textures (clearing the titlebar texture content, setting the proxy titlebar
 inactive, and restoring the Shell chrome/titlebar effects plus the St title

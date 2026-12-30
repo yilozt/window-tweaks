@@ -1756,8 +1756,11 @@ impl X11Helper {
             },
             None => return,
         };
-        let text_flag = u32::from(titlebar_texture.text_rendered);
-        self.send_decor_texture(fd, 1, request.xid, &titlebar_texture, text_flag);
+        let mask = titlebar_texture.button_mask;
+        let flags = u32::from(titlebar_texture.text_rendered)
+            | (u32::from(mask != 0) << 1)
+            | (u32::from(mask) << 2);
+        self.send_decor_texture(fd, 1, request.xid, &titlebar_texture, flags);
     }
 
     fn send_decor_texture(
@@ -2012,10 +2015,21 @@ fn parse_decor_request(window: u32, tokens: &[&str]) -> Option<decor::DecorReque
     };
     let base_len = 19 + layer_count * 8;
     let len = tokens.len();
+    let has_buttons = len >= base_len + 24;
+    let button_count = if has_buttons {
+        let count = parse_control_u32(tokens[base_len + 23])? as usize;
+        if count > decor::MAX_BUTTONS || len != base_len + 24 + count * 14 {
+            return None;
+        }
+        count
+    } else {
+        0
+    };
     let length_ok = len == base_len
         || len == base_len + 11
         || len == base_len + 23
-        || (len == base_len + 22 && matches!(parse_control_u32(tokens[base_len + 11]), Some(0)));
+        || (len == base_len + 22 && matches!(parse_control_u32(tokens[base_len + 11]), Some(0)))
+        || has_buttons;
     if !length_ok
         || values[0] <= 0.0
         || values[1] <= 0.0
@@ -2064,7 +2078,7 @@ fn parse_decor_request(window: u32, tokens: &[&str]) -> Option<decor::DecorReque
             *slot = parse_f32(tokens[base_len + 12 + offset])?;
         }
         if text_visible != 0 {
-            if len != base_len + 23 {
+            if len < base_len + 23 {
                 return None;
             }
             let title = parse_hex_title(tokens[base_len + 22])?;
@@ -2096,6 +2110,60 @@ fn parse_decor_request(window: u32, tokens: &[&str]) -> Option<decor::DecorReque
     } else {
         None
     };
+    let mut buttons = Vec::with_capacity(button_count);
+    if has_buttons && button_count > 0 {
+        titlebar.as_ref()?;
+        for index in 0..button_count {
+            let base = base_len + 24 + index * 14;
+            let glyph = parse_control_u32(tokens[base])?;
+            let state = parse_control_u32(tokens[base + 1])?;
+            if glyph > 4 || state > 2 {
+                return None;
+            }
+            let mut parsed = [0.0f32; 12];
+            for (offset, slot) in parsed.iter_mut().enumerate() {
+                *slot = parse_f32(tokens[base + 2 + offset])?;
+            }
+            let [
+                x,
+                y,
+                width,
+                height,
+                circle_r,
+                circle_g,
+                circle_b,
+                circle_a,
+                glyph_r,
+                glyph_g,
+                glyph_b,
+                glyph_a,
+            ] = parsed;
+            if width <= 0.0 || height <= 0.0 {
+                return None;
+            }
+            let clamp = |value: f32| value.clamp(0.0, 1.0);
+            buttons.push(decor::ButtonSpec {
+                glyph: glyph as u8,
+                state: state as u8,
+                x: x.clamp(-decor::MAX_TITLE_RECT, decor::MAX_TITLE_RECT),
+                y: y.clamp(-decor::MAX_TITLE_RECT, decor::MAX_TITLE_RECT),
+                width: width.min(decor::MAX_TITLE_RECT),
+                height: height.min(decor::MAX_TITLE_RECT),
+                circle: [
+                    clamp(circle_r),
+                    clamp(circle_g),
+                    clamp(circle_b),
+                    clamp(circle_a),
+                ],
+                glyph_color: [
+                    clamp(glyph_r),
+                    clamp(glyph_g),
+                    clamp(glyph_b),
+                    clamp(glyph_a),
+                ],
+            });
+        }
+    }
     Some(decor::DecorRequest {
         xid: window,
         actor_size: [values[0], values[1]],
@@ -2110,6 +2178,7 @@ fn parse_decor_request(window: u32, tokens: &[&str]) -> Option<decor::DecorReque
         layers,
         titlebar,
         title_text,
+        buttons,
     })
 }
 
@@ -2738,6 +2807,94 @@ mod tests {
             [text.x, text.y, text.width, text.height],
             [4.0, 2.0, 80.0, 16.0]
         );
+    }
+
+    #[test]
+    fn decor_request_parser_accepts_button_tokens() {
+        let mut tokens = decor_base_tokens();
+        tokens.extend(decor_titlebar_tokens("1"));
+        tokens.extend([
+            "0", "4", "2", "80", "16", "0", "0", "0", "1", "13", "600", "00", "2",
+        ]);
+        tokens.extend([
+            "1", "0", "-4", "2", "20", "20", "0", "0", "0", "0.1", "0", "0", "0", "1",
+        ]);
+        tokens.extend([
+            "4", "2", "80", "2", "20", "20", "0.2", "0.3", "0.4", "0.8", "1", "1", "1", "1",
+        ]);
+        assert_eq!(tokens.len(), 19 + 11 + 12 + 1 + 2 * 14);
+        let parsed = parse_decor_request(8, &tokens).expect("button request");
+        assert!(parsed.title_text.is_none());
+        assert_eq!(parsed.buttons.len(), 2);
+        assert_eq!(parsed.buttons[0].glyph, 1);
+        assert_eq!(parsed.buttons[0].state, 0);
+        assert_eq!(
+            [
+                parsed.buttons[0].x,
+                parsed.buttons[0].y,
+                parsed.buttons[0].width,
+                parsed.buttons[0].height
+            ],
+            [-4.0, 2.0, 20.0, 20.0]
+        );
+        assert_eq!(parsed.buttons[0].circle, [0.0, 0.0, 0.0, 0.1]);
+        assert_eq!(parsed.buttons[1].glyph, 4);
+        assert_eq!(parsed.buttons[1].state, 2);
+        assert_eq!(parsed.buttons[1].glyph_color, [1.0, 1.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn decor_request_parser_rejects_malformed_button_tokens() {
+        let mut base = decor_base_tokens();
+        base.extend(decor_titlebar_tokens("1"));
+        base.extend([
+            "0", "4", "2", "80", "16", "0", "0", "0", "1", "13", "600", "00",
+        ]);
+        let button = [
+            "4", "0", "4", "2", "20", "20", "0", "0", "0", "0.1", "1", "1", "1", "1",
+        ];
+
+        let mut too_many = base.clone();
+        too_many.push("4");
+        assert!(parse_decor_request(1, &too_many).is_none());
+
+        let mut short = base.clone();
+        short.push("1");
+        short.extend(&button[..13]);
+        assert!(parse_decor_request(1, &short).is_none());
+
+        let mut bad_glyph = base.clone();
+        bad_glyph.push("1");
+        bad_glyph.extend(button);
+        bad_glyph[base.len() + 1] = "5";
+        assert!(parse_decor_request(1, &bad_glyph).is_none());
+
+        let mut bad_state = base.clone();
+        bad_state.push("1");
+        bad_state.extend(button);
+        bad_state[base.len() + 2] = "3";
+        assert!(parse_decor_request(1, &bad_state).is_none());
+
+        let mut bad_number = base.clone();
+        bad_number.push("1");
+        bad_number.extend(button);
+        bad_number[base.len() + 3] = "x";
+        assert!(parse_decor_request(1, &bad_number).is_none());
+
+        let mut zero_width = base.clone();
+        zero_width.push("1");
+        zero_width.extend(button);
+        zero_width[base.len() + 5] = "0";
+        assert!(parse_decor_request(1, &zero_width).is_none());
+
+        let mut hidden_titlebar = decor_base_tokens();
+        hidden_titlebar.extend(decor_titlebar_tokens("0"));
+        hidden_titlebar.extend([
+            "0", "4", "2", "80", "16", "0", "0", "0", "1", "13", "600", "00",
+        ]);
+        hidden_titlebar.push("1");
+        hidden_titlebar.extend(button);
+        assert!(parse_decor_request(1, &hidden_titlebar).is_none());
     }
 
     #[test]

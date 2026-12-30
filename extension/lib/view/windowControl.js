@@ -221,6 +221,7 @@ export const WindowControl = GObject.registerClass({
         this._maximized = false;
         this._hover = false;
         this._active = false;
+        this._proxyHidden = false;
         this._lastApplied = false;
         this._lastResolved = null;
         this._lastScale = NaN;
@@ -235,6 +236,8 @@ export const WindowControl = GObject.registerClass({
         this._resolved = null;
 
         this.connect('notify::hover', () => {
+            if (this._proxyHidden)
+                return;
             const hover = Boolean(this.hover);
             if (hover === this._hover)
                 return;
@@ -275,6 +278,34 @@ export const WindowControl = GObject.registerClass({
 
     get pressedState() {
         return Boolean(this._active);
+    }
+
+    /** Hide the St painting while the proxy titlebar texture owns the button. */
+    setProxyHidden(hidden) {
+        const value = Boolean(hidden);
+        if (value === this._proxyHidden)
+            return;
+        this._proxyHidden = value;
+        if (value) {
+            this.opacity = 0;
+            return;
+        }
+        // Captured hover was tracked while the proxy owned the control; do not
+        // let a native hover event that was ignored in the meantime clear it.
+        if (this.hover)
+            this._hover = true;
+        this._lastApplied = false;
+        this._apply();
+    }
+
+    /** Update hover state while the St painting is opacity-hidden. */
+    setProxyHover(hover) {
+        const value = Boolean(hover);
+        if (value === this._hover)
+            return false;
+        this._hover = value;
+        this._apply();
+        return true;
     }
 
     /** Update the active visual state while a press is held. */
@@ -364,7 +395,7 @@ export const WindowControl = GObject.registerClass({
         const variant = this._maximized ? 'maximized' : 'normal';
         if (!this._controlStyle) {
             this._clearTheme();
-            this.opacity = 255;
+            this.opacity = this._proxyHidden ? 0 : 255;
             return;
         }
         if (this._resolvedSource !== this._controlStyle ||
@@ -439,7 +470,8 @@ export const WindowControl = GObject.registerClass({
         let opacity = button.opacity;
         if (opacity === undefined)
             opacity = this._backdrop ? this._contentOpacity : 1;
-        this.opacity = Math.round(clamp(opacity, 0, 1) * 255);
+        this.opacity = this._proxyHidden ? 0 :
+            Math.round(clamp(opacity, 0, 1) * 255);
     }
 
     _clearTheme() {
@@ -463,5 +495,6 @@ export const WindowControl = GObject.registerClass({
         this._resolvedState = null;
         this._resolved = null;
         this._icon.opacity = 255;
+        this.opacity = this._proxyHidden ? 0 : 255;
     }
 });

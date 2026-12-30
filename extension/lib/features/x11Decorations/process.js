@@ -53,13 +53,15 @@ const CONTROL_FD_TARGET = 4;
 const CONTROL_FD_ENV = 'SSD_FRAME_CONTROL_FD';
 const RENDER_FD_TARGET = 5;
 const RENDER_FD_ENV = 'SSD_FRAME_RENDER_FD';
-const RENDER_HEADER_SIZE = 24;
+const RENDER_HEADER_SIZE = 20;
+const RENDER_HEADER_V2_SIZE = 24;
 const RENDER_VERSION = 2;
 const MAX_RENDER_PIXELS = 128 * 1024 * 1024;
 const MAX_TITLE_BYTES = 1024;
 const MIN_TITLE_FONT_SIZE = 4;
 const MAX_TITLE_FONT_SIZE = 128;
 const MAX_TITLE_RECT = 8192;
+const MAX_BUTTONS = 3;
 const MAX_CONTROL_PENDING = 256;
 const MAX_INPUT_RECTS = 32;
 const UTF8_ENCODER = new TextEncoder();
@@ -452,7 +454,16 @@ class X11DecorationSupervisor {
             ...text.color.map(f),
             f(text.fontSize),
             String(text.fontWeight),
-            titleHex(text.title));
+            titleHex(text.title) || '00',
+            String(spec.titlebar.buttons.length));
+        for (const button of spec.titlebar.buttons) {
+            parts.push(
+                String(button.glyph),
+                String(button.state),
+                f(button.x), f(button.y), f(button.width), f(button.height),
+                ...button.circle.map(f),
+                ...button.glyphColor.map(f));
+        }
         return {line: `${parts.join(' ')}\n`, clear: false};
     }
 
@@ -622,16 +633,35 @@ class X11DecorationSupervisor {
         const layers = Array.isArray(spec.layers) ? spec.layers.slice(0, 8) : [];
         const titlebarInput = spec.titlebar;
         const titlebarColor = (value, fallback = [0, 0, 0, 0]) => {
+            const result = [...fallback];
             if (!Array.isArray(value))
-                return [...fallback];
-            return value.slice(0, 4).map(entry =>
-                Math.max(0, Math.min(1, f(entry))));
+                return result;
+            for (let index = 0; index < 4; index++) {
+                if (value[index] !== undefined)
+                    result[index] = Math.max(0, Math.min(1, f(value[index])));
+            }
+            return result;
         };
         const titlebarTextInput = titlebarInput?.text;
         const titleTextColor = titlebarColor(titlebarTextInput?.color,
             [1, 1, 1, 1]);
-        if (titleTextColor.length !== 4)
-            titleTextColor.splice(0, titleTextColor.length, 1, 1, 1, 1);
+        const rawButtons = Array.isArray(titlebarInput?.buttons)
+            ? titlebarInput.buttons.slice(0, MAX_BUTTONS) : [];
+        const buttons = rawButtons.map(button => {
+            const width = clamp(f(button?.width ?? 0), 0, MAX_TITLE_RECT);
+            const height = clamp(f(button?.height ?? 0), 0, MAX_TITLE_RECT);
+            return {
+                glyph: clamp(Math.round(Number(button?.glyph) || 0), 0, 4),
+                state: clamp(Math.round(Number(button?.state) || 0), 0, 2),
+                x: clamp(f(button?.x ?? 0), -MAX_TITLE_RECT, MAX_TITLE_RECT),
+                y: clamp(f(button?.y ?? 0), -MAX_TITLE_RECT, MAX_TITLE_RECT),
+                width,
+                height,
+                circle: titlebarColor(button?.circle, [0, 0, 0, 0]),
+                glyphColor: titlebarColor(button?.glyphColor,
+                    [1, 1, 1, 1]),
+            };
+        }).filter(button => button.width > 0 && button.height > 0);
         const titlebarTitle = Boolean(titlebarInput?.visible) &&
             Boolean(titlebarTextInput?.visible) &&
             typeof titlebarTextInput?.title === 'string'
@@ -659,6 +689,7 @@ class X11DecorationSupervisor {
                     Number(titlebarTextInput?.fontWeight) || 600), 0, 1000),
                 title: titlebarTitle,
             },
+            buttons,
         };
         if (titlebar.fillColor.length !== 4)
             titlebar.fillColor = [0, 0, 0, 0];
@@ -759,40 +790,60 @@ class X11DecorationSupervisor {
                 }
                 const view = new DataView(header.buffer, header.byteOffset,
                     header.byteLength);
+                const version = view.getUint16(4, true);
                 if (header[0] !== 0x57 || header[1] !== 0x54 ||
                     header[2] !== 0x52 || header[3] !== 0x44 ||
-                    view.getUint16(4, true) !== RENDER_VERSION) {
+                    (version !== 1 && version !== RENDER_VERSION)) {
                     debugLog('[window-tweaks] invalid decoration texture header');
                     this._handleRenderFailure(proc);
                     return;
                 }
-                const kind = view.getUint16(6, true);
-                const xid = view.getUint32(8, true);
-                const width = view.getUint32(12, true);
-                const height = view.getUint32(16, true);
-                const flags = view.getUint32(20, true);
-                if (kind === 2) {
-                    dispatchDecorTexture(xid, new Uint8Array(0), 0, 0, kind,
-                        flags);
-                    readHeader();
-                    return;
-                }
-                const length = width * height * 4;
-                if (width <= 0 || height <= 0 ||
-                    length <= 0 || length > MAX_RENDER_PIXELS) {
-                    debugLog('[window-tweaks] invalid decoration texture size');
-                    this._handleRenderFailure(proc);
-                    return;
-                }
-                this._readExact(input, length, data => {
+                const finish = flags => {
                     if (this._renderClosed || this._proc !== proc)
                         return;
-                    if (!data) {
+                    const kind = view.getUint16(6, true);
+                    const xid = view.getUint32(8, true);
+                    const width = view.getUint32(12, true);
+                    const height = view.getUint32(16, true);
+                    if (kind === 2) {
+                        dispatchDecorTexture(xid, new Uint8Array(0), 0, 0,
+                            kind, flags);
+                        readHeader();
+                        return;
+                    }
+                    const length = width * height * 4;
+                    if (width <= 0 || height <= 0 ||
+                        length <= 0 || length > MAX_RENDER_PIXELS) {
+                        debugLog('[window-tweaks] invalid decoration texture size');
                         this._handleRenderFailure(proc);
                         return;
                     }
-                    dispatchDecorTexture(xid, data, width, height, kind, flags);
-                    readHeader();
+                    this._readExact(input, length, data => {
+                        if (this._renderClosed || this._proc !== proc)
+                            return;
+                        if (!data) {
+                            this._handleRenderFailure(proc);
+                            return;
+                        }
+                        dispatchDecorTexture(xid, data, width, height,
+                            kind, flags);
+                        readHeader();
+                    });
+                };
+                if (version === 1) {
+                    finish(0);
+                    return;
+                }
+                this._readExact(input, RENDER_HEADER_V2_SIZE -
+                    RENDER_HEADER_SIZE, extra => {
+                    if (this._renderClosed || this._proc !== proc)
+                        return;
+                    if (!extra) {
+                        this._handleRenderFailure(proc);
+                        return;
+                    }
+                    finish(new DataView(extra.buffer, extra.byteOffset,
+                        extra.byteLength).getUint32(0, true));
                 });
             });
         };

@@ -4,6 +4,8 @@ import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
 import {ColorSampler} from './behavior/colorSampler.js';
 import {CompactPopup} from './behavior/compactPopup.js';
 import {FullscreenHandle} from './behavior/fullscreenHandle.js';
@@ -1434,13 +1436,15 @@ export class Frame {
         }
     }
 
-    _titlebarControlAt(x, y) {
+    _titlebarControlAt(x, y, requireMapped = true) {
         const view = this._view;
         if (this._destroyed || !view?.titlebar?.visible ||
-            !view.actor?.visible || view.actor.mapped === false)
+            !view.actor?.visible ||
+            (requireMapped && view.actor.mapped === false))
             return null;
         for (const control of view.buttons?.values() ?? []) {
-            if (!control.visible || control.mapped === false)
+            if (!control.visible ||
+                (requireMapped && control.mapped === false))
                 continue;
             try {
                 const [left, top] = control.get_transformed_position();
@@ -1486,24 +1490,159 @@ export class Frame {
         const press = this._titlebarPress;
         this._titlebarPress = null;
         press?.control?.setPressed(false);
+        this._refreshProxyButtonStates();
+    }
+
+    _refreshProxyButtonStates() {
+        if (!this._view?.proxyButtons)
+            return;
+        this._appearance?.applyTitlebar();
+        this._view?.scheduleTitleLayoutRefresh?.();
+    }
+
+    _actorBelow(actor, target) {
+        if (!actor || !target || actor === target)
+            return false;
+        const actorPath = [];
+        for (let node = actor; node; node = node.get_parent?.() ?? null)
+            actorPath.push(node);
+        const targetPath = [];
+        for (let node = target; node; node = node.get_parent?.() ?? null)
+            targetPath.push(node);
+        actorPath.reverse();
+        targetPath.reverse();
+        let prefix = 0;
+        while (prefix < actorPath.length && prefix < targetPath.length &&
+            actorPath[prefix] === targetPath[prefix])
+            prefix++;
+        if (prefix === 0)
+            return false;
+        const parent = actorPath[prefix - 1];
+        const actorChild = actorPath[prefix] ?? null;
+        const targetChild = targetPath[prefix] ?? null;
+        if (!actorChild)
+            return true;
+        if (!targetChild)
+            return false;
+        const children = parent.get_children?.() ?? [];
+        const actorIndex = children.indexOf(actorChild);
+        const targetIndex = children.indexOf(targetChild);
+        return actorIndex >= 0 && targetIndex >= 0 &&
+            actorIndex < targetIndex;
+    }
+
+    _actorCoversPoint(actor, x, y, depth = 0) {
+        if (!actor || actor.visible === false)
+            return false;
+        try {
+            const [ox, oy] = actor.get_transformed_position();
+            const [ow, oh] = actor.get_transformed_size();
+            if (ow > 0 && oh > 0 && x >= ox && x < ox + ow &&
+                y >= oy && y < oy + oh)
+                return true;
+        } catch (_e) {
+            // actor is being torn down
+        }
+        if (depth >= 2)
+            return false;
+        for (const child of actor.get_children?.() ?? []) {
+            if (this._actorCoversPoint(child, x, y, depth + 1))
+                return true;
+        }
+        return false;
+    }
+
+    _proxyPointerAllowed(x, y) {
+        const view = this._view;
+        if (this._destroyed || !view || !this.windowVisible ||
+            !this.clientActor?.visible || Main.overview.visible ||
+            view.titlebar?.visible === false)
+            return false;
+        const picked = this._pickedActorAt(x, y);
+        if (!picked)
+            return false;
+        if (picked === this.clientActor || picked === view.actor ||
+            this.clientActor?.contains?.(picked) ||
+            view.actor?.contains?.(picked))
+            return true;
+        const pickedWindow = picked?.meta_window ?? null;
+        if (pickedWindow)
+            return pickedWindow === this.win;
+        if (!this._actorBelow(picked, this.clientActor))
+            return false;
+        // A Shell background below the window can still be the pick target
+        // when an overlapping higher window is not reactive.
+        const parent = this.clientActor?.get_parent?.() ?? null;
+        const siblings = parent?.get_children?.() ?? [];
+        const index = siblings.indexOf(this.clientActor);
+        if (index < 0)
+            return false;
+        for (let i = index + 1; i < siblings.length; i++) {
+            const other = siblings[i];
+            const otherWindow = other?.meta_window ?? null;
+            if (!otherWindow || otherWindow === this.win ||
+                other.visible === false || otherWindow.minimized)
+                continue;
+            // The client surface actor may cover only the content rect; a
+            // Shell-drawn frame/titlebar is a child actor above it.
+            if (this._actorCoversPoint(other, x, y))
+                return false;
+        }
+        return true;
+    }
+
+    _proxyControlAt(x, y) {
+        const view = this._view;
+        if (!view?.proxyButtons || this._destroyed ||
+            !this.windowVisible || !this.clientActor?.visible ||
+            Main.overview.visible || view.titlebar?.visible === false)
+            return null;
+        const hit = this._titlebarControlAt(x, y, false);
+        if (!hit)
+            return null;
+        return this._proxyPointerAllowed(x, y) ? hit : null;
+    }
+
+    _updateProxyHover(x, y) {
+        const view = this._view;
+        if (!view?.proxyButtons)
+            return false;
+        const hit = this._proxyControlAt(x, y);
+        let changed = false;
+        for (const control of view.buttons?.values() ?? [])
+            if (control.setProxyHover?.(control === hit))
+                changed = true;
+        return changed;
     }
 
     _onTitlebarCapturedEvent(event) {
         const type = event.type();
+        if (type === Clutter.EventType.MOTION && !this._titlebarPress) {
+            const [x, y] = event.get_coords();
+            if (this._updateProxyHover(x, y))
+                this._refreshProxyButtonStates();
+            return Clutter.EVENT_PROPAGATE;
+        }
         if (type === Clutter.EventType.BUTTON_PRESS) {
             const button = event.get_button();
             const [x, y] = event.get_coords();
             if (this._titlebarPress)
                 return Clutter.EVENT_PROPAGATE;
             if (button === 1) {
-                const control = this._titlebarControlAt(x, y);
+                const proxy = Boolean(this._view?.proxyButtons);
+                const control = proxy ? this._proxyControlAt(x, y)
+                    : this._titlebarControlAt(x, y);
                 if (control) {
-                    const picked = this._pickedActorAt(x, y);
-                    if (!picked ||
-                        !this.clientActor?.contains?.(picked))
-                        return Clutter.EVENT_PROPAGATE;
+                    if (!proxy) {
+                        const picked = this._pickedActorAt(x, y);
+                        if (!picked ||
+                            !this.clientActor?.contains?.(picked))
+                            return Clutter.EVENT_PROPAGATE;
+                    }
                     this._titlebarPress = {control};
                     control.setPressed(true);
+                    this._updateProxyHover(x, y);
+                    this._refreshProxyButtonStates();
                     return Clutter.EVENT_STOP;
                 }
             }
@@ -1525,17 +1664,26 @@ export class Frame {
         const press = this._titlebarPress;
         if (!press)
             return Clutter.EVENT_PROPAGATE;
+        const proxy = Boolean(this._view?.proxyButtons);
         if (type === Clutter.EventType.MOTION) {
             const [x, y] = event.get_coords();
-            press.control.setPressed(
-                this._titlebarControlAt(x, y) === press.control);
+            const wasPressed = press.control.pressedState;
+            const hit = proxy ? this._proxyControlAt(x, y)
+                : this._titlebarControlAt(x, y);
+            press.control.setPressed(hit === press.control);
+            const hoverChanged = this._updateProxyHover(x, y);
+            if (press.control.pressedState !== wasPressed || hoverChanged)
+                this._refreshProxyButtonStates();
             return Clutter.EVENT_STOP;
         }
         if (type === Clutter.EventType.BUTTON_RELEASE) {
             const [x, y] = event.get_coords();
-            const activate =
-                this._titlebarControlAt(x, y) === press.control;
+            const hit = proxy ? this._proxyControlAt(x, y)
+                : this._titlebarControlAt(x, y);
+            const activate = hit === press.control;
             this._cancelTitlebarPress();
+            if (this._updateProxyHover(x, y))
+                this._refreshProxyButtonStates();
             if (activate)
                 press.control.emit('clicked', 0);
             return Clutter.EVENT_STOP;
@@ -1631,9 +1779,12 @@ export class Frame {
             x11Proxy: this._x11Bounding,
             proxyTitlebar: Boolean(this._surface?.titlebarProxyActive),
             proxyTitleText: Boolean(this._surface?.titlebarTextRendered),
+            proxyButtons: Boolean(this._surface?.titlebarButtonsRendered),
+            proxyButtonMask: Number(this._surface?.titlebarButtonMask) || 0,
             focused: Boolean(win?.appears_focused),
             maximized: Boolean(isWindowMaximized(win)),
             compactMode: decision.compactMode,
+            borderMode: decision.borderMode,
             sliding: decision.sliding,
             capsuleMode: decision.capsuleMode,
             floatingBar: decision.floatingBar,

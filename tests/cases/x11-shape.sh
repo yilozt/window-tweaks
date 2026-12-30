@@ -17,6 +17,12 @@ fixture_init ssd-x11-shape
 fixture_build_x11_probe
 fixture_build_proxy
 fixture_prepare_theme_shell
+# Prime the virtual pointer/keyboard before any pointer-driven assertion:
+# the first absolute motion after device creation can lose one axis.
+call "$HOOK.Warmup" >/dev/null || true
+call "$HOOK.Key" 65307 || true
+call "$HOOK.PointerMove" 4 700 || true
+sleep 0.2
 
 probe_state() {
     local log=$1 pid=$2 mark line
@@ -252,6 +258,208 @@ check 'refocusing restores the focused proxy title alpha' \
     "$([ "${TITLE_ALPHA_RESTORED:-}" = "$TITLE_ALPHA_FOCUSED" ] && echo 1 || echo 0)" \
     "restored=${TITLE_ALPHA_RESTORED:-none} focused=${TITLE_ALPHA_FOCUSED:-none}"
 
+BTN_META_EXPR="next(('ok' if len(f.get('titlebar_buttons', [])) == 3 and sorted(b.get('glyph') for b in f['titlebar_buttons']) == [1, 2, 4] and all(b.get('state') == 0 and b.get('width') > 8 and b.get('height') > 8 and b.get('circle', [0])[3] > 0 and b.get('glyph_color', [0, 0, 0, 0])[3] == 0 and any(abs((r['x'] - f['titlebar_x']) - b['x']) <= 1 and abs((r['y'] - f['titlebar_stage_y']) - b['y']) <= 1 and abs(r['width'] - b['width']) <= 1 and abs(r['height'] - b['height']) <= 1 for r in f.get('button_rects', [])) for b in f['titlebar_buttons']) and len(f.get('button_rects', [])) == 3 else 'bad') for f in d.get('frames', []) if f.get('title') == '$TITLE')"
+BTN_ACTIVE_EXPR="next(('ok' if f.get('proxy_buttons') and f.get('titlebar_buttons_rendered') and f.get('titlebar_button_mask') == 7 and len(f.get('button_rects', [])) == 3 and all(b.get('visible') and b.get('reactive') and b.get('opacity') == 0 for b in f['button_rects']) else 'bad') for f in d.get('frames', []) if f.get('title') == '$TITLE')"
+BTN_FALLBACK_EXPR="next(('ok' if not f.get('proxy_buttons') and not f.get('titlebar_buttons_rendered') and len(f.get('button_rects', [])) == 3 and all(b.get('visible') and b.get('opacity', 0) > 0 for b in f['button_rects']) else 'bad') for f in d.get('frames', []) if f.get('title') == '$TITLE')"
+wait_field BTN_META 10 "$BTN_META_EXPR" ok || true
+check 'the proxy titlebar carries button metadata matching the control rects' \
+    "$([ "${BTN_META:-bad}" = ok ] && echo 1 || echo 0)" \
+    "state=${BTN_META:-bad}"
+wait_field BTN_ACTIVE 10 "$BTN_ACTIVE_EXPR" ok || true
+check 'proxy buttons replace St button painting while keeping actors live' \
+    "$([ "${BTN_ACTIVE:-bad}" = ok ] && echo 1 || echo 0)" \
+    "state=${BTN_ACTIVE:-bad}"
+BTN_SAMPLE=$(field "next('%d %d %d %d' % (int(round(r['x'])), int(round(r['y'])), int(round(r['width'])), int(round(r['height']))) for f in d.get('frames', []) if f.get('title') == '$TITLE' for r in f.get('button_rects', []) if r.get('name') == 'Close')")
+read -r BTN_X BTN_Y BTN_W BTN_H <<<"$BTN_SAMPLE"
+sleep 0.2
+call "$HOOK.CaptureStage" "$STATE/x11-shape-buttons.png" || true
+BUTTON_PIXELS=$(shot_check text "$STATE/x11-shape-buttons.png" \
+    "$BTN_X" "$BTN_Y" "$BTN_W" "$BTN_H" "$TEXT_BG_X" "$TEXT_BG_Y" 10 30 &&
+    echo yes || echo no)
+check 'the proxy renders visible button pixels inside the button rect' \
+    "$([ "$BUTTON_PIXELS" = yes ] && echo 1 || echo 0)" \
+    "pixels=${BUTTON_PIXELS:-no} rect=${BTN_X},${BTN_Y} ${BTN_W}x${BTN_H}"
+call "$HOOK.PointerMove" "$((BTN_X + BTN_W / 2))" "$((BTN_Y + BTN_H / 2))" || true
+sleep 0.1
+call "$HOOK.PointerMove" "$((BTN_X + BTN_W / 2))" "$((BTN_Y + BTN_H / 2))" || true
+wait_field BTN_HOVER 10 \
+    "next((b.get('state') for f in d.get('frames', []) if f.get('title') == '$TITLE' for b in f.get('titlebar_buttons', []) if b.get('glyph') == 4), -1)" \
+    1 || true
+check 'hovering a proxy button updates its titlebar state' \
+    "$([ "${BTN_HOVER:-0}" = 1 ] && echo 1 || echo 0)" \
+    "state=${BTN_HOVER:-none}"
+# The fixture hover rule pads the control, so the hovered button cannot be
+# drawn analytically: it must fall back to its St actor, leaving the other
+# buttons on the proxy and never painting both owners for the close button.
+BTN_HOVER_OWNER=$(field "next('%d %d %d' % (f.get('titlebar_button_mask', 0), next((r.get('opacity', -1) for r in f.get('button_rects', []) if r.get('name') == 'Close'), -1), 1 if f.get('proxy_buttons') else 0) for f in d.get('frames', []) if f.get('title') == '$TITLE')")
+read -r BTN_HOVER_MASK BTN_HOVER_OPACITY BTN_HOVER_PROXY <<<"$BTN_HOVER_OWNER"
+check 'a padded hover control falls back to its St actor without proxy paint' \
+    "$([ "${BTN_HOVER_MASK:-0}" = 3 ] &&
+        [ "${BTN_HOVER_OPACITY:-0}" -gt 0 ] &&
+        [ "${BTN_HOVER_PROXY:-0}" = 1 ] && echo 1 || echo 0)" \
+    "mask=${BTN_HOVER_MASK:-none} opacity=${BTN_HOVER_OPACITY:-none} proxy=${BTN_HOVER_PROXY:-none}"
+BTN_HOVER_RECT=$(field "next('%d %d %d %d' % (r['x'], r['y'], r['width'], r['height']) for f in d.get('frames', []) if f.get('title') == '$TITLE' for r in f.get('button_rects', []) if r.get('name') == 'Close')")
+read -r HOVER_X HOVER_Y HOVER_W HOVER_H <<<"$BTN_HOVER_RECT"
+call "$HOOK.CaptureStage" "$STATE/x11-shape-hover.png" || true
+HOVER_PIXEL=$(shot_check pixel "$STATE/x11-shape-hover.png" \
+    "$((HOVER_X + HOVER_W / 2))" "$((HOVER_Y + HOVER_H / 2))" \
+    0 255 0 24 && echo yes || echo no)
+check 'the padded fallback control paints its St hover background once' \
+    "$([ "$HOVER_PIXEL" = yes ] && echo 1 || echo 0)" \
+    "pixels=${HOVER_PIXEL:-no} rect=${HOVER_X},${HOVER_Y} ${HOVER_W}x${HOVER_H}"
+call "$HOOK.PointerMove" 5 500 || true
+sleep 0.1
+call "$HOOK.PointerMove" 5 500 || true
+wait_field BTN_UNHOVER 10 \
+    "next((b.get('state') for f in d.get('frames', []) if f.get('title') == '$TITLE' for b in f.get('titlebar_buttons', []) if b.get('glyph') == 4), -1)" \
+    0 || true
+check 'leaving a proxy button restores its normal state' \
+    "$([ "${BTN_UNHOVER:-1}" = 0 ] && echo 1 || echo 0)" \
+    "state=${BTN_UNHOVER:-none}"
+call "$HOOK.PointerMove" "$((BTN_X + BTN_W / 2))" "$((BTN_Y + BTN_H / 2))" || true
+sleep 0.1
+call "$HOOK.PointerMove" "$((BTN_X + BTN_W / 2))" "$((BTN_Y + BTN_H / 2))" || true
+wait_field BTN_HOVER_AGAIN 10 \
+    "next((b.get('state') for f in d.get('frames', []) if f.get('title') == '$TITLE' for b in f.get('titlebar_buttons', []) if b.get('glyph') == 4), -1)" \
+    1 || true
+call "$HOOK.PointerButton" 1 true || true
+wait_field BTN_PRESSED 10 \
+    "next((b.get('state') for f in d.get('frames', []) if f.get('title') == '$TITLE' for b in f.get('titlebar_buttons', []) if b.get('glyph') == 4), -1)" \
+    2 || true
+check 'pressing a proxy button shows its pressed state' \
+    "$([ "${BTN_PRESSED:-0}" = 2 ] && echo 1 || echo 0)" \
+    "state=${BTN_PRESSED:-none}"
+call "$HOOK.PointerMove" 5 500 || true
+sleep 0.1
+call "$HOOK.PointerMove" 5 500 || true
+wait_field BTN_DRAG_OFF 10 \
+    "next((b.get('state') for f in d.get('frames', []) if f.get('title') == '$TITLE' for b in f.get('titlebar_buttons', []) if b.get('glyph') == 4), -1)" \
+    0 || true
+check 'dragging off a pressed proxy button clears hover and pressed' \
+    "$([ "${BTN_DRAG_OFF:-1}" = 0 ] && echo 1 || echo 0)" \
+    "state=${BTN_DRAG_OFF:-none}"
+call "$HOOK.PointerButton" 1 false || true
+sleep 0.1
+wait_field BTN_RELEASE_OUT 10 \
+    "next((b.get('state') for f in d.get('frames', []) if f.get('title') == '$TITLE' for b in f.get('titlebar_buttons', []) if b.get('glyph') == 4), -1)" \
+    0 || true
+WINDOW_AFTER_RELEASE=$(field "sum(1 for f in d.get('frames', []) if f.get('title') == '$TITLE')")
+check 'releasing a dragged-off proxy button leaves the window open' \
+    "$([ "${BTN_RELEASE_OUT:-1}" = 0 ] &&
+        [ "${WINDOW_AFTER_RELEASE:-0}" = 1 ] && echo 1 || echo 0)" \
+    "state=${BTN_RELEASE_OUT:-none} frames=${WINDOW_AFTER_RELEASE:-0}"
+wait_field BTN_SETTLED 10 "$BTN_META_EXPR" ok || true
+
+# Denial checks: while the captured hover is geometrically over the close
+# button, another opaque window, Shell UI above the client, the overview, and
+# an off-workspace window must each keep/clear the proxy hover instead of
+# stealing the pointer target.
+BTN_HOVER_EXPR="next((b.get('state') for f in d.get('frames', []) if f.get('title') == '$TITLE' for b in f.get('titlebar_buttons', []) if b.get('glyph') == 4), -1)"
+BTN_CX=$((BTN_X + BTN_W / 2))
+BTN_CY=$((BTN_Y + BTN_H / 2))
+BTN_DX=$((BTN_X + BTN_W / 2 - 2))
+call "$HOOK.PointerMove" 5 500 || true
+sleep 0.1
+call "$HOOK.PointerMove" "$BTN_CX" "$BTN_CY" || true
+wait_field DENY_BASE 10 "$BTN_HOVER_EXPR" 1 || true
+check 'baseline proxy hover before overlap denial' \
+    "$([ "${DENY_BASE:-0}" = 1 ] && echo 1 || echo 0)" \
+    "state=${DENY_BASE:-none}"
+OVERLAP_TITLE=x11-shape-overlap
+OVERLAP_LOG=$STATE/x11-shape-overlap.log
+spawn_group "$X11_PROBE" --title "$OVERLAP_TITLE" \
+    --class org.example.X11ShapeOverlap --instance x11-shape-overlap \
+    --geometry 320x220+430+140 --decorated >"$OVERLAP_LOG" 2>&1
+OVERLAP_PID=$SPAWNED_PID
+wait_log_contains "$OVERLAP_LOG" '^x11-probe ready xid=' 5 || true
+wait_field OVERLAP_FRAME 10 \
+    "sum(1 for f in d.get('frames', []) if f.get('title') == '$OVERLAP_TITLE')" 1 || true
+call "$HOOK.Focus" "$OVERLAP_TITLE" || true
+sleep 0.3
+call "$HOOK.PointerMove" "$BTN_DX" "$BTN_CY" || true
+sleep 0.1
+call "$HOOK.PointerMove" "$BTN_DX" "$BTN_CY" || true
+wait_field DENY_OVERLAP 5 "$BTN_HOVER_EXPR" 0 || true
+check 'an overlapping higher window denies proxy hover' \
+    "$([ "${DENY_OVERLAP:-1}" = 0 ] && echo 1 || echo 0)" \
+    "state=${DENY_OVERLAP:-none}"
+stop_spawned "$OVERLAP_PID"
+wait "$OVERLAP_PID" 2>/dev/null || true
+call "$HOOK.Focus" "$TITLE" || true
+sleep 0.3
+
+call "$HOOK.PointerMove" 5 500 || true
+sleep 0.1
+call "$HOOK.PointerMove" "$BTN_CX" "$BTN_CY" || true
+wait_field DENY_OVERLAY_BASE 10 "$BTN_HOVER_EXPR" 1 || true
+check 'proxy hover recovers after the higher window closes' \
+    "$([ "${DENY_OVERLAY_BASE:-0}" = 1 ] && echo 1 || echo 0)" \
+    "state=${DENY_OVERLAY_BASE:-none}"
+call "$HOOK.ShowShellOverlay" "$BTN_X" "$BTN_Y" "$BTN_W" "$BTN_H" || true
+sleep 0.1
+call "$HOOK.PointerMove" "$BTN_DX" "$BTN_CY" || true
+sleep 0.1
+call "$HOOK.PointerMove" "$BTN_DX" "$BTN_CY" || true
+wait_field DENY_OVERLAY 5 "$BTN_HOVER_EXPR" 0 || true
+check 'Shell UI above the client denies proxy hover' \
+    "$([ "${DENY_OVERLAY:-1}" = 0 ] && echo 1 || echo 0)" \
+    "state=${DENY_OVERLAY:-none}"
+call "$HOOK.HideShellOverlay" || true
+sleep 0.1
+
+call "$HOOK.PointerMove" 5 500 || true
+sleep 0.1
+call "$HOOK.PointerMove" "$BTN_CX" "$BTN_CY" || true
+wait_field DENY_OVERVIEW_BASE 10 "$BTN_HOVER_EXPR" 1 || true
+check 'proxy hover recovers after Shell UI closes' \
+    "$([ "${DENY_OVERVIEW_BASE:-0}" = 1 ] && echo 1 || echo 0)" \
+    "state=${DENY_OVERVIEW_BASE:-none}"
+call "$HOOK.SetOverview" true || true
+sleep 0.5
+call "$HOOK.PointerMove" "$BTN_DX" "$BTN_CY" || true
+sleep 0.1
+call "$HOOK.PointerMove" "$BTN_DX" "$BTN_CY" || true
+wait_field DENY_OVERVIEW 5 "$BTN_HOVER_EXPR" 0 || true
+check 'the overview denies proxy hover' \
+    "$([ "${DENY_OVERVIEW:-1}" = 0 ] && echo 1 || echo 0)" \
+    "state=${DENY_OVERVIEW:-none}"
+call "$HOOK.SetOverview" false || true
+sleep 0.5
+call "$HOOK.Focus" "$TITLE" || true
+sleep 0.3
+
+call "$HOOK.PointerMove" 5 500 || true
+sleep 0.1
+call "$HOOK.PointerMove" "$BTN_CX" "$BTN_CY" || true
+wait_field DENY_WORKSPACE_BASE 10 "$BTN_HOVER_EXPR" 1 || true
+check 'proxy hover recovers after leaving the overview' \
+    "$([ "${DENY_WORKSPACE_BASE:-0}" = 1 ] && echo 1 || echo 0)" \
+    "state=${DENY_WORKSPACE_BASE:-none}"
+call "$HOOK.SwitchWorkspace" 1 true || true
+sleep 0.5
+call "$HOOK.PointerMove" "$BTN_DX" "$BTN_CY" || true
+sleep 0.1
+call "$HOOK.PointerMove" "$BTN_DX" "$BTN_CY" || true
+wait_field DENY_WORKSPACE 5 "$BTN_HOVER_EXPR" 0 || true
+check 'off-workspace visibility denies proxy hover' \
+    "$([ "${DENY_WORKSPACE:-1}" = 0 ] && echo 1 || echo 0)" \
+    "state=${DENY_WORKSPACE:-none}"
+call "$HOOK.SwitchWorkspace" 0 false || true
+sleep 0.5
+call "$HOOK.Focus" "$TITLE" || true
+sleep 0.3
+call "$HOOK.PointerMove" 5 500 || true
+sleep 0.1
+call "$HOOK.PointerMove" "$BTN_CX" "$BTN_CY" || true
+wait_field DENY_RESTORED 10 "$BTN_HOVER_EXPR" 1 || true
+check 'proxy hover recovers after returning to the workspace' \
+    "$([ "${DENY_RESTORED:-0}" = 1 ] && echo 1 || echo 0)" \
+    "state=${DENY_RESTORED:-none}"
+call "$HOOK.PointerMove" 5 500 || true
+sleep 0.1
+call "$HOOK.PointerMove" 5 500 || true
+wait_field DENY_RESTORED_OFF 10 "$BTN_HOVER_EXPR" 0 || true
+
 # A render-failure status (kind 2) must drop both the stale proxy titlebar
 # texture and its baked title glyphs, restoring the Shell titlebar effect and
 # the St title label until a later successful render.
@@ -280,6 +488,10 @@ check 'a render failure drops stale proxy textures and restores the St fallback'
         [ "${FAIL_TITLE_VISIBLE:-False}" = True ] &&
         [ "${FAIL_TITLEBAR_EFFECTS:-0}" != 0 ] && echo 1 || echo 0)" \
     "titlebar=${FAIL_TITLEBAR_PROXY:-none} text=${FAIL_TITLE_TEXT_PROXY:-none} rendered=${FAIL_TEXT_RENDERED:-none} opacity=${FAIL_TITLE_OPACITY:-none} chrome=${FAIL_CHROME_PROXY:-none} effects=${FAIL_TITLEBAR_EFFECTS:-none}"
+wait_field FAIL_BUTTONS 5 "$BTN_FALLBACK_EXPR" ok || true
+check 'a render failure restores St button visuals' \
+    "$([ "${FAIL_BUTTONS:-bad}" = ok ] && echo 1 || echo 0)" \
+    "state=${FAIL_BUTTONS:-bad}"
 
 call "$HOOK.Focus" "$RENAMED_TITLE" || true
 wait_field FAIL_REACT_TITLEBAR 10 \
@@ -288,6 +500,10 @@ wait_field FAIL_REACT_TITLEBAR 10 \
 check 'a later successful render reactivates the proxy titlebar and title text' \
     "$([ "${FAIL_REACT_TITLEBAR:-off}" = on ] && echo 1 || echo 0)" \
     "state=${FAIL_REACT_TITLEBAR:-off}"
+wait_field FAIL_REACT_BUTTONS 10 "$BTN_ACTIVE_EXPR" ok || true
+check 'a later successful render reactivates proxy button painting' \
+    "$([ "${FAIL_REACT_BUTTONS:-bad}" = ok ] && echo 1 || echo 0)" \
+    "state=${FAIL_REACT_BUTTONS:-bad}"
 call "$HOOK.Focus" "$TITLE" || true
 wait_field FAIL_REFOCUS 5 'd.get("focus", {}).get("title", "")' "$TITLE" || true
 wait_field FAIL_REFOCUS_PROXY 5 \
@@ -296,6 +512,10 @@ wait_field FAIL_REFOCUS_PROXY 5 \
 check 'refocusing after failure recovery keeps the proxy title active' \
     "$([ "${FAIL_REFOCUS_PROXY:-off}" = on ] && echo 1 || echo 0)" \
     "state=${FAIL_REFOCUS_PROXY:-off}"
+wait_field FAIL_REFOCUS_BUTTONS 5 "$BTN_ACTIVE_EXPR" ok || true
+check 'refocusing after failure recovery keeps proxy buttons active' \
+    "$([ "${FAIL_REFOCUS_BUTTONS:-bad}" = ok ] && echo 1 || echo 0)" \
+    "state=${FAIL_REFOCUS_BUTTONS:-bad}"
 
 stop_spawned "$RENAME_PID"
 wait "$RENAME_PID" 2>/dev/null || true
@@ -326,6 +546,10 @@ check 'proxy textures recover after the helper exits and restarts' \
         [ "$HELPER_RESTARTED_PID" != "$HELPER_PID" ] &&
         [ "${HELPER_RECOVERED:-off}" = on ] && echo 1 || echo 0)" \
     "pid=${HELPER_PID:-none} new_pid=${HELPER_RESTARTED_PID:-none} log=${HELPER_LOG_OK} state=${HELPER_RECOVERED:-off}"
+wait_field HELPER_BUTTONS 20 "$BTN_ACTIVE_EXPR" ok || true
+check 'proxy buttons recover after the helper exits and restarts' \
+    "$([ "${HELPER_BUTTONS:-bad}" = ok ] && echo 1 || echo 0)" \
+    "state=${HELPER_BUTTONS:-bad}"
 
 SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
 GSETTINGS=(gsettings --schemadir "$SCHEMA_DIR")
@@ -346,9 +570,9 @@ check 're-enabling show-title restores the proxy title text' \
 
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode border
 wait_field BORDER_MODE 10 \
-    "next(('ok' if f.get('titlebar_height') == 16 and not f.get('titlebar_text', {}).get('visible', True) and not f.get('title_text_proxy', True) and not f.get('title_visible', True) and not f.get('titlebar_text_rendered', True) else 'no') for f in d.get('frames', []) if f.get('title') == '$TITLE')" \
+    "next(('ok' if f.get('titlebar_height') == 16 and not f.get('titlebar_proxy', True) and not f.get('proxy_buttons', True) and not f.get('titlebar_buttons_rendered', True) and len(f.get('button_rects', [])) == 3 and all(b.get('opacity', 0) > 0 for b in f.get('button_rects', [])) else 'no') for f in d.get('frames', []) if f.get('title') == '$TITLE')" \
     ok || true
-check 'the compact border mode hides the proxy title text' \
+check 'the compact border mode uses full Shell fallback with St controls visible' \
     "$([ "${BORDER_MODE:-}" = ok ] && echo 1 || echo 0)" \
     "state=${BORDER_MODE:-none}"
 sleep 0.2
@@ -370,11 +594,25 @@ check 'the compact border strip has no proxy title pixels' \
     "flat=${BORDER_FLAT:-no} region=${BORDER_LEFT}+${BORDER_W}x$((BH - 6))"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode always
 wait_field ALWAYS_MODE 10 \
-    "next(('ok' if f.get('titlebar_height') > 16 and f.get('titlebar_text', {}).get('visible') and f.get('title_text_proxy') and f.get('titlebar_text_rendered') and f.get('title_visible') else 'no') for f in d.get('frames', []) if f.get('title') == '$TITLE')" \
+    "next(('ok' if f.get('titlebar_height') > 16 and (f.get('titlebar_text') or {}).get('visible') and f.get('title_text_proxy') and f.get('titlebar_text_rendered') and f.get('title_visible') else 'no') for f in d.get('frames', []) if f.get('title') == '$TITLE')" \
     ok || true
 check 'leaving compact border restores the proxy title text' \
     "$([ "${ALWAYS_MODE:-}" = ok ] && echo 1 || echo 0)" \
     "state=${ALWAYS_MODE:-none}"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode sliding
+wait_field SLIDING_FALLBACK 10 \
+    "next(('off' if not f.get('titlebar_proxy', True) and not f.get('proxy_buttons', True) and not f.get('titlebar_buttons_rendered', True) and len(f.get('button_rects', [])) == 3 and all(b.get('visible') and b.get('opacity', 0) > 0 for b in f.get('button_rects', [])) else 'on') for f in d.get('frames', []) if f.get('title') == '$TITLE')" \
+    off || true
+check 'sliding mode uses full Shell fallback with St controls visible' \
+    "$([ "${SLIDING_FALLBACK:-on}" = off ] && echo 1 || echo 0)" \
+    "state=${SLIDING_FALLBACK:-on}"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode always
+wait_field SLIDING_RESTORED 10 \
+    "next(('ok' if f.get('titlebar_proxy') and f.get('proxy_buttons') and f.get('titlebar_buttons_rendered') and f.get('titlebar_button_mask') == 7 and all(b.get('opacity', -1) == 0 for b in f.get('button_rects', [])) else 'no') for f in d.get('frames', []) if f.get('title') == '$TITLE')" \
+    ok || true
+check 'leaving sliding mode restores proxy titlebar and buttons' \
+    "$([ "${SLIDING_RESTORED:-}" = ok ] && echo 1 || echo 0)" \
+    "state=${SLIDING_RESTORED:-none}"
 
 # A CSD X11 window goes through the rounder's ShapeBounding path instead of
 # the RoundedContentEffect, while its original shape remains reversible.

@@ -32,6 +32,11 @@ import {
     isSteamRuntimeLibrary,
     steamGameFromMaps,
 } from '../extension/lib/features/steamGames/detect.js';
+import {
+    analyticControlSupported,
+    colorFromCss,
+    visibleColor,
+} from '../extension/lib/view/controlPaint.js';
 
 let checks = 0;
 
@@ -804,6 +809,121 @@ function throws(fn, pattern, label) {
         'index sorts entries deterministically by key');
     check(sorted[1].tag, 'ssd-frame:csd',
         'index keeps the second deterministic entry');
+}
+
+{
+    const base = {
+        button: {backgroundColor: '#345678', borderRadius: '9999px'},
+        image: {},
+    };
+    const buttonFill = {buttonFill: true, imageFill: false};
+    const imageFill = {buttonFill: false, imageFill: true};
+    check(analyticControlSupported(base, true, buttonFill), true,
+        'themed analytic button accepts a solid pill button');
+    check(analyticControlSupported(base, false), true,
+        'fallback analytic button accepts default palette');
+    check(analyticControlSupported({button: {}, image: {}}, true,
+        {buttonFill: false, imageFill: false}), false,
+        'themed empty control falls back to St');
+    check(analyticControlSupported({
+        button: {backgroundColor: 'transparent'},
+        image: {backgroundColor: 'transparent'},
+    }, true, {buttonFill: false, imageFill: false}), false,
+    'themed transparent surface falls back to St');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678', borderRadius: '9999px'},
+        image: {backgroundColor: 'transparent'},
+    }, true, buttonFill), true,
+    'themed transparent image over pill button stays analytic');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678'},
+        image: {backgroundImage: {uri: 'theme.svg'}},
+    }, true, buttonFill), false, 'themed image art falls back to St');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678'},
+        image: {iconSource: {iconName: 'custom'}},
+    }, true, buttonFill), false, 'themed icon source falls back to St');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678', borderRadius: '9999px',
+            boxShadow: {color: '#000'}},
+        image: {},
+    }, true, buttonFill), false, 'themed box shadow falls back to St');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678', borderRadius: '4px'},
+        image: {},
+    }, true, buttonFill), false, 'themed custom radius falls back to St');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678'},
+        image: {},
+    }, true, buttonFill), false,
+    'themed solid background without pill radius falls back to St');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678', borderRadius: '9999px',
+            padding: '2px'},
+        image: {},
+    }, true, buttonFill), false, 'themed padding falls back to St');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678', borderRadius: '9999px'},
+        image: {padding: '1px'},
+    }, true, buttonFill), false, 'themed image padding falls back to St');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678', borderRadius: '9999px'},
+        image: {margin: '1px'},
+    }, true, buttonFill), false, 'themed image margin falls back to St');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678', borderRadius: '9999px'},
+        image: {iconSize: 16},
+    }, true, buttonFill), false, 'themed icon size falls back to St');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678', borderRadius: '9999px'},
+        image: {backgroundSize: '16px'},
+    }, true, buttonFill), false, 'themed background size falls back to St');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678', borderRadius: '9999px'},
+        image: {borderWidth: '1px'},
+    }, true, buttonFill), false, 'themed border falls back to St');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678', borderRadius: '9999px'},
+        image: {backgroundColor: '#ffffff', borderRadius: '9999px'},
+    }, true, {buttonFill: true, imageFill: true}), false,
+    'themed button and image fills fall back to St');
+    check(analyticControlSupported({
+        button: {},
+        image: {backgroundColorCurrent: 0.1, borderRadius: '9999px'},
+    }, true, imageFill), true,
+    'themed currentColor image circle stays analytic');
+    check(analyticControlSupported({
+        button: {minWidth: '12px'},
+        image: {backgroundColor: '#ffffff', borderRadius: '9999px'},
+    }, true, imageFill), false,
+    'image-fill control rejects explicit button dimensions');
+    check(analyticControlSupported({
+        button: {},
+        image: {backgroundColor: '#ffffff', borderRadius: '9999px',
+            width: '12px'},
+    }, true, imageFill), false,
+    'image-fill control rejects explicit image dimensions');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678', borderRadius: '9999px',
+            minWidth: '12px', minHeight: '12px'},
+        image: {},
+    }, true, buttonFill), true,
+    'button-fill control accepts explicit button dimensions');
+    check(analyticControlSupported({
+        button: {backgroundColor: '#345678', borderRadius: '9999px'},
+        image: {height: '12px'},
+    }, true, buttonFill), false,
+    'button-fill control rejects explicit image dimensions');
+    check(visibleColor('rgba(0, 0, 0, 0)'), null,
+        'transparent backgrounds are not treated as visible fills');
+    check(colorFromCss('transparent', [1, 1, 1, 0.5]).join(','),
+        '0,0,0,0', 'explicit transparent glyph keeps zero alpha');
+    check(colorFromCss('rgba(0, 0, 0, 0)', [1, 1, 1, 0.5]).join(','),
+        '0,0,0,0', 'explicit zero-alpha glyph is preserved');
+    check(colorFromCss(undefined, [1, 1, 1, 0.5]).join(','),
+        '1,1,1,0.5', 'absent glyph color uses the fallback');
+    check(colorFromCss('not-a-color', [1, 1, 1, 0.5]).join(','),
+        '1,1,1,0.5', 'unparsable glyph color uses the fallback');
 }
 
 console.log(`contracts: ${checks} checks passed`);

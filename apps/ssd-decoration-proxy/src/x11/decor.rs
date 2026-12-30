@@ -24,6 +24,7 @@ pub(crate) const MAX_TITLE_BYTES: usize = 1024;
 pub(crate) const MIN_TITLE_FONT_SIZE: f32 = 4.0;
 pub(crate) const MAX_TITLE_FONT_SIZE: f32 = 128.0;
 pub(crate) const MAX_TITLE_RECT: f32 = 8192.0;
+pub(crate) const MAX_BUTTONS: usize = 3;
 
 type EGLDisplay = *mut c_void;
 type EGLConfig = *mut c_void;
@@ -251,6 +252,18 @@ pub(crate) struct TitleTextSpec {
     pub(crate) title: String,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ButtonSpec {
+    pub(crate) glyph: u8,
+    pub(crate) state: u8,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    pub(crate) circle: [f32; 4],
+    pub(crate) glyph_color: [f32; 4],
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct DecorRequest {
     pub(crate) xid: u32,
@@ -266,6 +279,7 @@ pub(crate) struct DecorRequest {
     pub(crate) layers: Vec<DecorLayer>,
     pub(crate) titlebar: Option<TitlebarSpec>,
     pub(crate) title_text: Option<TitleTextSpec>,
+    pub(crate) buttons: Vec<ButtonSpec>,
 }
 
 pub(crate) struct DecorTexture {
@@ -273,6 +287,8 @@ pub(crate) struct DecorTexture {
     pub(crate) height: u32,
     pub(crate) pixels: Vec<u8>,
     pub(crate) text_rendered: bool,
+    pub(crate) buttons_rendered: bool,
+    pub(crate) button_mask: u8,
 }
 
 struct EglState {
@@ -381,6 +397,8 @@ impl RenderTarget {
                 height,
                 pixels: flipped,
                 text_rendered: false,
+                buttons_rendered: false,
+                button_mask: 0,
             })
         }
     }
@@ -667,6 +685,66 @@ impl DecorRenderer {
             titlebar.height * scale,
             "titlebar",
         )?;
+        let width_logical = request.window_size[0];
+        let height_logical = titlebar.height;
+        let mut possible = [false; MAX_BUTTONS];
+        let mut confirmed = [false; MAX_BUTTONS];
+        let mut rects = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); MAX_BUTTONS];
+        for (index, button) in request.buttons.iter().take(MAX_BUTTONS).enumerate() {
+            if button.width <= 0.0 || button.height <= 0.0 {
+                continue;
+            }
+            let x0 = button.x;
+            let y0 = button.y;
+            let x1 = x0 + button.width;
+            let y1 = y0 + button.height;
+            if x0 >= width_logical || y0 >= height_logical || x1 <= 0.0 || y1 <= 0.0 {
+                continue;
+            }
+            let has_circle = button.circle[3].clamp(0.0, 1.0) > 0.0;
+            let has_glyph =
+                (1..=4).contains(&button.glyph) && button.glyph_color[3].clamp(0.0, 1.0) > 0.0;
+            if !has_circle && !has_glyph {
+                continue;
+            }
+            possible[index] = true;
+            rects[index] = (x0, y0, x1, y1);
+            confirmed[index] = button_rect_inside_titlebar(
+                request.style,
+                (x0, y0, x1, y1),
+                width_logical,
+                height_logical,
+                request.radii[0].max(0.0),
+                request.radii[1].max(0.0),
+            );
+        }
+        let mut button_mask = 0u8;
+        for index in 0..MAX_BUTTONS {
+            if !confirmed[index] {
+                continue;
+            }
+            let (x0, y0, x1, y1) = rects[index];
+            let overlapped = ((index + 1)..MAX_BUTTONS).any(|later| {
+                if !possible[later] {
+                    return false;
+                }
+                let (lx0, ly0, lx1, ly1) = rects[later];
+                x0 < lx1 && lx0 < x1 && y0 < ly1 && ly0 < y1
+            });
+            if !overlapped {
+                button_mask |= 1 << index;
+            } else {
+                confirmed[index] = false;
+            }
+        }
+        let buttons: Vec<&ButtonSpec> = request
+            .buttons
+            .iter()
+            .take(MAX_BUTTONS)
+            .enumerate()
+            .filter(|(index, _)| confirmed[*index])
+            .map(|(_, button)| button)
+            .collect();
         self.titlebar_target.ensure(width as i32, height as i32)?;
         let program = self.compile_program(request.style, true)?;
         unsafe {
@@ -707,6 +785,34 @@ impl DecorRenderer {
                 titlebar.separator[3],
             );
             glUniform1f(uniform("separatorHeight"), titlebar.separator_height);
+            glUniform1i(uniform("buttonCount"), buttons.len() as i32);
+            if !buttons.is_empty() {
+                let mut button_rects = [0.0f32; 12];
+                let mut circles = [0.0f32; 12];
+                let mut glyph_colors = [0.0f32; 12];
+                let mut meta = [0.0f32; 12];
+                for (index, button) in buttons.iter().enumerate() {
+                    let base = index * 4;
+                    button_rects[base..base + 4].copy_from_slice(&[
+                        button.x,
+                        button.y,
+                        button.width,
+                        button.height,
+                    ]);
+                    circles[base..base + 4].copy_from_slice(&button.circle);
+                    glyph_colors[base..base + 4].copy_from_slice(&button.glyph_color);
+                    meta[base..base + 4].copy_from_slice(&[
+                        f32::from(button.glyph),
+                        f32::from(button.state),
+                        0.0,
+                        0.0,
+                    ]);
+                }
+                glUniform4fv(uniform("buttonRect"), 3, button_rects.as_ptr());
+                glUniform4fv(uniform("buttonCircle"), 3, circles.as_ptr());
+                glUniform4fv(uniform("buttonGlyphColor"), 3, glyph_colors.as_ptr());
+                glUniform4fv(uniform("buttonMeta"), 3, meta.as_ptr());
+            }
             self.bind_quad();
         }
         let mut text_rendered = false;
@@ -715,6 +821,8 @@ impl DecorRenderer {
         }
         let mut texture = self.titlebar_target.read_flipped(width, height)?;
         texture.text_rendered = text_rendered;
+        texture.buttons_rendered = button_mask != 0;
+        texture.button_mask = button_mask;
         Ok(texture)
     }
 
@@ -1035,6 +1143,68 @@ void main() {
 }
 "#;
 
+fn titlebar_shape_distance(style: CornerStyle, p: [f32; 2], half: [f32; 2], r: f32) -> f32 {
+    let q = [p[0].abs() - half[0] + r, p[1].abs() - half[1] + r];
+    let rounded = q[0].max(q[1]).min(0.0) + q[0].max(0.0).hypot(q[1].max(0.0)) - r;
+    if r <= 0.0 || q[0] <= 0.0 || q[1] <= 0.0 {
+        return rounded;
+    }
+    let u = [q[0] / r, q[1] / r];
+    match style {
+        CornerStyle::Round => rounded,
+        CornerStyle::Squircle => {
+            let u2 = [u[0] * u[0], u[1] * u[1]];
+            let u4 = [u2[0] * u2[0], u2[1] * u2[1]];
+            let u6 = [u4[0] * u2[0], u4[1] * u2[1]];
+            let root2 = (u4[0] + u4[1]).sqrt();
+            let root4 = root2.sqrt();
+            let inv_g = 1.0 / (u6[0] + u6[1]).max(1e-12).sqrt();
+            r * (root4 - 1.0) * root4 * root2 * inv_g
+        }
+        CornerStyle::Continuous => {
+            let w = [u[0] * u[0], u[1] * u[1]];
+            let sym = w[0] + w[1];
+            let prod = w[0] * w[1];
+            let k = -0.911097 * sym + 0.595497 * prod;
+            let f = sym * (sym - 1.0) + prod * k;
+            let g0 = 2.0 * sym - 1.0 - 0.91109694 * prod;
+            let g1 = k + 0.595497 * prod;
+            let gx = u[0] * (g0 + w[1] * g1);
+            let gy = u[1] * (g0 + w[0] * g1);
+            r * 0.5 * f / (gx * gx + gy * gy).max(1e-12).sqrt()
+        }
+    }
+}
+
+fn button_rect_inside_titlebar(
+    style: CornerStyle,
+    rect: (f32, f32, f32, f32),
+    width: f32,
+    height: f32,
+    top_left: f32,
+    top_right: f32,
+) -> bool {
+    let (x0, y0, x1, y1) = rect;
+    if x0 < 0.0 || y0 < 0.0 || x1 > width || y1 > height {
+        return false;
+    }
+    let half = [width * 0.5, height * 0.5];
+    for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
+        let p = [x - half[0], y - half[1]];
+        let radius = if p[0] < 0.0 {
+            if p[1] < 0.0 { top_left } else { 0.0 }
+        } else if p[1] < 0.0 {
+            top_right
+        } else {
+            0.0
+        };
+        if titlebar_shape_distance(style, p, half, radius) > 0.0 {
+            return false;
+        }
+    }
+    true
+}
+
 fn corner_shape_source(style: CornerStyle) -> &'static str {
     match style {
         CornerStyle::Round => {
@@ -1073,10 +1243,10 @@ float cornerDistance(vec2 p, vec2 halfSize, float r) {
     vec2 w = u * u;
     float sym = w.x + w.y;
     float prod = w.x * w.y;
-    float k = 0.0 + (-0.91109694) * sym + 0.59549703 * prod;
+    float k = 0.0 + (-0.911097) * sym + 0.595497 * prod;
     float f = sym * (sym - 1.0) + prod * k;
-    float g0 = 2.0 * sym - 1.0 + (-0.91109694) * prod;
-    float g1 = k + 0.59549703 * prod;
+    float g0 = 2.0 * sym - 1.0 + (-0.911097) * prod;
+    float g1 = k + 0.595497 * prod;
     vec2 g = vec2(u.x * (g0 + w.y * g1), u.y * (g0 + w.x * g1));
     return r * 0.5 * f * inversesqrt(max(dot(g, g), 1e-12));
 }
@@ -1101,8 +1271,8 @@ fn fragment_source(style: CornerStyle) -> String {
         CornerStyle::Continuous => {
             r#"
         float z = t * t;
-        float a = 1.0 + z * (-0.91109694 + 0.59549703 * z);
-        float b = z * (0.0 + (-0.91109694) * z) - 1.0;
+        float a = 1.0 + z * (-0.911097 + 0.595497 * z);
+        float b = z * (0.0 + (-0.911097) * z) - 1.0;
         float c0 = z * (z - 1.0);
         float disc = max(b * b - 4.0 * a * c0, 0.0);
         float n = max(sqrt(disc) - b, 0.0);
@@ -1231,9 +1401,86 @@ uniform float texelScale;
 uniform vec4 fillColor;
 uniform vec4 separatorColor;
 uniform float separatorHeight;
+uniform int buttonCount;
+uniform vec4 buttonRect[3];
+uniform vec4 buttonCircle[3];
+uniform vec4 buttonGlyphColor[3];
+uniform vec4 buttonMeta[3];
 float cornerRadius(vec4 corners, vec2 p) {{
     vec2 side = p.x < 0.0 ? corners.xw : corners.yz;
     return p.y < 0.0 ? side.x : side.y;
+}}
+float boxDistance(vec2 p, vec2 halfSize) {{
+    vec2 q = abs(p) - halfSize;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}}
+float roundedBoxDistance(vec2 p, vec2 halfSize, float radius) {{
+    vec2 q = abs(p) - halfSize + radius;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}}
+float buttonGlyphCoverage(vec2 v, float radius, float glyph, float state) {{
+    if (glyph < 0.5 || glyph > 4.5)
+        return 0.0;
+    float pressedScale = state > 1.5 ? 0.92 : 1.0;
+    v /= pressedScale;
+    float thickness = max(0.11, 1.4 / max(radius, 1.0));
+    float aa = radius * texelScale;
+    if (glyph < 1.5) {{
+        float d = boxDistance(v, vec2(0.44, thickness * 0.5));
+        return clamp(0.5 - d * aa, 0.0, 1.0);
+    }}
+    if (glyph < 2.5) {{
+        float d = abs(boxDistance(v, vec2(0.38))) - thickness * 0.5;
+        return clamp(0.5 - d * aa, 0.0, 1.0);
+    }}
+    if (glyph < 3.5) {{
+        float d1 = abs(boxDistance(v - vec2(-0.12, 0.12), vec2(0.28))) -
+            thickness * 0.5;
+        float d2 = abs(boxDistance(v - vec2(0.12, -0.12), vec2(0.28))) -
+            thickness * 0.5;
+        return clamp(0.5 - min(d1, d2) * aa, 0.0, 1.0);
+    }}
+    vec2 a = vec2(-0.36, -0.36);
+    vec2 b = vec2(0.36, 0.36);
+    vec2 pa = v - a;
+    vec2 ba = b - a;
+    float h1 = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    float d1 = length(pa - ba * h1) - thickness * 0.5;
+    vec2 c = vec2(-0.36, 0.36);
+    vec2 d = vec2(0.36, -0.36);
+    vec2 pc = v - c;
+    vec2 dc = d - c;
+    float h2 = clamp(dot(pc, dc) / dot(dc, dc), 0.0, 1.0);
+    float d2 = length(pc - dc * h2) - thickness * 0.5;
+    return clamp(0.5 - min(d1, d2) * aa, 0.0, 1.0);
+}}
+vec4 buttonLayer(vec2 p) {{
+    vec4 layer = vec4(0.0);
+    for (int i = 0; i < 3; i++) {{
+        if (i < buttonCount) {{
+            vec4 rect = buttonRect[i];
+            vec4 circle = buttonCircle[i];
+            vec4 glyphColor = buttonGlyphColor[i];
+            vec2 halfSize = rect.zw * 0.5;
+            float radius = min(halfSize.x, halfSize.y);
+            if (radius <= 0.0)
+                continue;
+            vec2 center = rect.xy + halfSize;
+            vec2 offset = p - center;
+            float circleDistance = roundedBoxDistance(offset, halfSize, radius);
+            float circleCoverage = clamp(0.5 - circleDistance * texelScale,
+                0.0, 1.0);
+            float glyphCoverage = buttonGlyphCoverage(offset / radius, radius,
+                buttonMeta[i].x, buttonMeta[i].y);
+            vec4 circleColor = vec4(circle.rgb * circle.a, circle.a) *
+                circleCoverage;
+            vec4 glyph = vec4(glyphColor.rgb * glyphColor.a, glyphColor.a) *
+                glyphCoverage;
+            vec4 button = glyph + circleColor * (1.0 - glyph.a);
+            layer = button + layer * (1.0 - button.a);
+        }}
+    }}
+    return layer;
 }}
 {shape}
 void main() {{
@@ -1250,6 +1497,10 @@ void main() {{
             texelScale + 0.5, 0.0, 1.0) * inside;
         float a = separatorColor.a * sep;
         result = vec4(separatorColor.rgb * a, a) + result * (1.0 - a);
+    }}
+    if (buttonCount > 0) {{
+        vec4 buttons = buttonLayer(p) * inside;
+        result = buttons + result * (1.0 - buttons.a);
     }}
     gl_FragColor = result;
 }}
@@ -1288,6 +1539,7 @@ mod tests {
                 separator_height: 1.0,
             }),
             title_text: None,
+            buttons: vec![],
         };
         let texture = renderer.render(&request).expect("render decoration");
         assert_eq!((texture.width, texture.height), (64, 64));
@@ -1350,6 +1602,7 @@ mod tests {
                 font_weight: 700,
                 title: "Window Tweaks".to_string(),
             }),
+            buttons: vec![],
         };
         let texture = renderer
             .render_titlebar(&request, request.titlebar.as_ref().unwrap())
@@ -1415,6 +1668,7 @@ mod tests {
                 font_weight: 600,
                 title: String::new(),
             }),
+            buttons: vec![],
         };
         let texture = renderer
             .render_titlebar(&request, request.titlebar.as_ref().unwrap())
@@ -1456,6 +1710,7 @@ mod tests {
                 font_weight: 700,
                 title: "WWWWWWWW".to_string(),
             }),
+            buttons: vec![],
         };
         let texture = renderer
             .render_titlebar(&request, request.titlebar.as_ref().unwrap())
@@ -1477,5 +1732,243 @@ mod tests {
         } else {
             assert!(text_pixels > 0);
         }
+    }
+
+    #[test]
+    fn renders_button_circles_and_glyphs() {
+        let Ok(mut renderer) = DecorRenderer::new() else {
+            return;
+        };
+        let mut request = DecorRequest {
+            xid: 5,
+            actor_size: [100.0, 24.0],
+            window_offset: [0.0, 0.0],
+            window_size: [100.0, 24.0],
+            radii: [0.0, 0.0, 0.0, 0.0],
+            style: CornerStyle::Round,
+            texel_scale: 1.0,
+            outline_color: [0.0, 0.0, 0.0, 0.0],
+            outline_width: 0.0,
+            shadow_opacity: 0.0,
+            layers: vec![],
+            titlebar: Some(TitlebarSpec {
+                height: 24.0,
+                fill: [1.0, 1.0, 1.0, 1.0],
+                separator: [0.0, 0.0, 0.0, 0.0],
+                separator_height: 0.0,
+            }),
+            title_text: None,
+            buttons: vec![ButtonSpec {
+                glyph: 4,
+                state: 0,
+                x: 72.0,
+                y: 2.0,
+                width: 20.0,
+                height: 20.0,
+                circle: [0.0, 0.0, 0.0, 0.25],
+                glyph_color: [1.0, 0.0, 0.0, 1.0],
+            }],
+        };
+        let texture = renderer
+            .render_titlebar(&request, request.titlebar.as_ref().unwrap())
+            .expect("render titlebar with buttons");
+        assert!(texture.buttons_rendered);
+        assert_eq!(texture.button_mask, 1);
+        assert_eq!((texture.width, texture.height), (100, 24));
+        let mut dark_pixels = 0;
+        let mut red_pixels = 0;
+        for y in 2..22 {
+            for x in 72..92 {
+                let index = (y * 100 + x) * 4;
+                let pixel = [
+                    texture.pixels[index],
+                    texture.pixels[index + 1],
+                    texture.pixels[index + 2],
+                ];
+                if pixel != [255, 255, 255] {
+                    dark_pixels += 1;
+                }
+                if pixel[0] > 100 && pixel[1] < 120 && pixel[2] < 120 {
+                    red_pixels += 1;
+                }
+            }
+        }
+        assert!(dark_pixels > 40, "expected a painted button circle");
+        assert!(red_pixels > 0, "expected a painted close glyph");
+        assert_eq!(&texture.pixels[0..4], &[255, 255, 255, 255]);
+
+        request.buttons[0].state = 2;
+        request.buttons[0].circle = [0.0, 0.0, 0.0, 0.8];
+        let hovered = renderer
+            .render_titlebar(&request, request.titlebar.as_ref().unwrap())
+            .expect("render pressed button");
+        assert_ne!(texture.pixels, hovered.pixels);
+
+        request.buttons[0].circle = [0.0, 0.0, 0.0, 0.0];
+        request.buttons[0].glyph_color = [0.0, 0.0, 0.0, 0.0];
+        let hidden = renderer
+            .render_titlebar(&request, request.titlebar.as_ref().unwrap())
+            .expect("render transparent button");
+        assert!(!hidden.buttons_rendered);
+        assert_eq!(hidden.button_mask, 0);
+    }
+
+    #[test]
+    fn renders_non_square_button_as_pill() {
+        let Ok(mut renderer) = DecorRenderer::new() else {
+            return;
+        };
+        let request = DecorRequest {
+            xid: 6,
+            actor_size: [100.0, 24.0],
+            window_offset: [0.0, 0.0],
+            window_size: [100.0, 24.0],
+            radii: [0.0, 0.0, 0.0, 0.0],
+            style: CornerStyle::Round,
+            texel_scale: 1.0,
+            outline_color: [0.0, 0.0, 0.0, 0.0],
+            outline_width: 0.0,
+            shadow_opacity: 0.0,
+            layers: vec![],
+            titlebar: Some(TitlebarSpec {
+                height: 24.0,
+                fill: [1.0, 1.0, 1.0, 1.0],
+                separator: [0.0, 0.0, 0.0, 0.0],
+                separator_height: 0.0,
+            }),
+            title_text: None,
+            buttons: vec![ButtonSpec {
+                glyph: 1,
+                state: 0,
+                x: 58.0,
+                y: 4.0,
+                width: 24.0,
+                height: 16.0,
+                circle: [0.0, 0.0, 0.0, 0.5],
+                glyph_color: [0.0, 0.0, 0.0, 1.0],
+            }],
+        };
+        let texture = renderer
+            .render_titlebar(&request, request.titlebar.as_ref().unwrap())
+            .expect("render pill button");
+        assert_eq!(texture.button_mask, 1);
+        let index = (12 * 100 + 59) * 4;
+        assert!(texture.pixels[index] < 200);
+    }
+
+    #[test]
+    fn button_mask_skips_clipped_and_overlapped_controls() {
+        let Ok(mut renderer) = DecorRenderer::new() else {
+            return;
+        };
+        let mut request = DecorRequest {
+            xid: 7,
+            actor_size: [100.0, 24.0],
+            window_offset: [0.0, 0.0],
+            window_size: [100.0, 24.0],
+            radii: [12.0, 12.0, 0.0, 0.0],
+            style: CornerStyle::Round,
+            texel_scale: 1.0,
+            outline_color: [0.0, 0.0, 0.0, 0.0],
+            outline_width: 0.0,
+            shadow_opacity: 0.0,
+            layers: vec![],
+            titlebar: Some(TitlebarSpec {
+                height: 24.0,
+                fill: [1.0, 1.0, 1.0, 1.0],
+                separator: [0.0, 0.0, 0.0, 0.0],
+                separator_height: 0.0,
+            }),
+            title_text: None,
+            buttons: vec![
+                ButtonSpec {
+                    glyph: 1,
+                    state: 0,
+                    x: 0.0,
+                    y: 0.0,
+                    width: 16.0,
+                    height: 16.0,
+                    circle: [1.0, 0.0, 0.0, 1.0],
+                    glyph_color: [1.0, 0.0, 0.0, 1.0],
+                },
+                ButtonSpec {
+                    glyph: 0,
+                    state: 0,
+                    x: 40.0,
+                    y: 4.0,
+                    width: 16.0,
+                    height: 16.0,
+                    circle: [1.0, 0.0, 0.0, 1.0],
+                    glyph_color: [1.0, 0.0, 0.0, 1.0],
+                },
+                ButtonSpec {
+                    glyph: 0,
+                    state: 0,
+                    x: 48.0,
+                    y: 4.0,
+                    width: 16.0,
+                    height: 16.0,
+                    circle: [0.0, 1.0, 0.0, 1.0],
+                    glyph_color: [0.0, 1.0, 0.0, 1.0],
+                },
+            ],
+        };
+        let texture = renderer
+            .render_titlebar(&request, request.titlebar.as_ref().unwrap())
+            .expect("render masked buttons");
+        assert_eq!(texture.button_mask, 1 << 2);
+        assert!(texture.buttons_rendered);
+        let pixel = |x: usize, y: usize| {
+            let index = (y * 100 + x) * 4;
+            [
+                texture.pixels[index],
+                texture.pixels[index + 1],
+                texture.pixels[index + 2],
+                texture.pixels[index + 3],
+            ]
+        };
+        assert_eq!(pixel(8, 8), [255, 255, 255, 255]);
+        assert_eq!(pixel(42, 12), [255, 255, 255, 255]);
+        assert_eq!(pixel(52, 12), [0, 255, 0, 255]);
+
+        request.buttons = vec![ButtonSpec {
+            glyph: 4,
+            state: 0,
+            x: 78.0,
+            y: 4.0,
+            width: 16.0,
+            height: 16.0,
+            circle: [0.0, 0.0, 0.0, 0.5],
+            glyph_color: [0.0, 0.0, 0.0, 1.0],
+        }];
+        let corner = renderer
+            .render_titlebar(&request, request.titlebar.as_ref().unwrap())
+            .expect("render button inside rounded corner");
+        assert_eq!(corner.button_mask, 1);
+        assert!(corner.buttons_rendered);
+        let corner_index = (12 * 100 + 86) * 4;
+        assert!(corner.pixels[corner_index] < 200);
+
+        request.radii = [0.0, 0.0, 0.0, 0.0];
+        request.buttons = vec![ButtonSpec {
+            glyph: 1,
+            state: 0,
+            x: 92.0,
+            y: 4.0,
+            width: 16.0,
+            height: 16.0,
+            circle: [1.0, 0.0, 0.0, 1.0],
+            glyph_color: [1.0, 0.0, 0.0, 1.0],
+        }];
+        let clipped = renderer
+            .render_titlebar(&request, request.titlebar.as_ref().unwrap())
+            .expect("render clipped button");
+        assert_eq!(clipped.button_mask, 0);
+        assert!(!clipped.buttons_rendered);
+        let clipped_index = (12 * 100 + 98) * 4;
+        assert_eq!(
+            &clipped.pixels[clipped_index..clipped_index + 4],
+            &[255, 255, 255, 255]
+        );
     }
 }

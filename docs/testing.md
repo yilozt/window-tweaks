@@ -57,7 +57,10 @@ tests/run-test-shell.sh --name x11 --x11   # private GNOME 46-48 Shell on Xvfb
 ```
 
 `--fast` runs `test-geometry.gjs`, `test-contracts.gjs`,
-`test-state-key.gjs`, `test-modes.gjs`, `test-compat.gjs`,
+`test-state-key.gjs`, `test-modes.gjs`, `test-compat.gjs` (including analytic
+control-paint fallback checks for themed fills, pill radii, padding/image
+margins, image art/borders/shadows, image-fill dimensions, and explicit
+transparent colors),
 `check-boundaries.sh`, `check-colors.gjs`,
 `check-install.sh`, `bash -n` on all shell scripts, `shellcheck -x -S warning`
 (when installed) and `python3 -m compileall tests`.
@@ -196,7 +199,15 @@ stage-input tracking and XFixes cursor image before pressing, then covers
 leave and focus-loss cleanup. The `x11-shape` case checks the proxy title-text
 protocol: rendered title pixels inside the title rect and clear of controls,
 runtime title renames, backdrop dimming, `show-title` toggles, and compact
-border mode hiding the title while keeping the strip flat. Its screenshot
+border mode hiding the title while keeping the strip flat. It also verifies
+proxy titlebar button metadata/rects, hidden but live St controls, proxy button
+paint in a screenshot, hover/press state updates including press-drag-off and
+release-outside, the padded-hover per-button St fallback (verified by mask,
+opacity and pixel), pointer-gating denials for an overlapping higher window,
+Shell UI above the client, the overview and an off-workspace window, St button
+restoration on render failure, and compact/sliding full-Shell fallback. Its
+pointer assertions prime the virtual pointer first because the first absolute
+motion after device creation can lose an axis. Its screenshot
 pixel checks require at least one usable system font; the headless container
 image installs `fonts-dejavu-core` for this, and the Rust title tests skip
 their glyph pixel assertion with a message when cosmic-text finds no matching

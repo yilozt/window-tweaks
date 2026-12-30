@@ -204,14 +204,44 @@ the window, shutting down, or `--x11-restore` resets the default input shape
 and removes the `_WINDOW_TWEAKS_INPUT_SHAPE` marker. The control channel also
 carries `bounds` ShapeBounding requests and `decor` GPU decoration requests
 (shadow/outline plus the optional titlebar background and title-text tokens:
-`text_visible tx ty tw th rgba font_size font_weight title_hex`). Lines are
-newline-delimited and capped at 8192 bytes; titles are capped at 1024 UTF-8
-bytes, font sizes are clamped to 4–128 logical px, and title rect coordinates
-and sizes are bounded. The helper renders title glyphs into the titlebar
-texture with cosmic-text and reports a text-rendered flag in the version-2
-24-byte render header (`WTRD`, kind, XID, width, height, flags). When no
-glyphs can be rendered the titlebar background is still returned with the
-flag clear and the Shell keeps its St title label as the fallback. If a
+`text_visible tx ty tw th rgba font_size font_weight title_hex`). New requests
+append optional button data after the title-hex token: `button_count` (0–3)
+then 14 tokens per `glyph state x y w h circle_rgba glyph_rgba`, where glyph
+is 0 none/1 minimize/2 maximize/3 restore/4 close, state is 0 normal/1
+hover/2 pressed, and rects are signed logical coordinates relative to the
+titlebar (negative positions clip inside the titlebar). Legacy
+base/+11/+22/+23 lines stay accepted. Lines are newline-delimited and capped
+at 8192 bytes; titles are capped at 1024 UTF-8 bytes, font sizes are clamped
+to 4–128 logical px, and title/button rect coordinates and sizes are bounded;
+malformed button counts/codes/fields are rejected. The helper renders title
+glyphs with cosmic-text and up to three button pill/circle fills and analytic
+glyphs in the GLES titlebar shader before the title text; non-square controls
+use a full-radius rounded-box SDF. Version-2 24-byte render headers (`WTRD`,
+kind, XID, width, height, flags) report bit 0 for rendered title text, bit 1
+for any rendered proxy button, and bits 2–4 for the per-button rendered mask;
+legacy 20-byte version-1 headers are accepted with zero flags so older helpers
+fall back to St title/controls. The mask is computed before painting and is
+conservative: a button is confirmed only when its rect is fully inside the
+titlebar, all four rect corners lie inside the rounded titlebar shape (using
+the selected corner SDF), and it is not overlapped by a later visible button.
+Unconfirmed buttons are left out of the shader draw so their St actor is the
+only painter. When no glyphs can be rendered the titlebar background is
+still returned with the text flag clear and the Shell keeps its St title
+label; the extension hides St button visuals with opacity 0 only for
+mask-confirmed proxy buttons. Themed controls fall back to their St actor
+unless they resolve to exactly one pill fill (`9999px`) with no image art,
+icon sources, icon/background sizes, borders, shadows, button/image padding
+or image margin, and image-filled controls also reject explicit button/image
+dimensions; unsupported controls still travel in request order with zero
+proxy colors so mask indices stay stable. Explicit transparent/zero-alpha
+glyph colors are preserved and only absent/unparsable colors use the
+fallback. The extension gates
+pointer hover/presses by the same visibility as sync (`clientActor.visible`,
+window visibility, `Main.overview.visible`) and frame/client or same-window
+pick ownership, rejecting Shell UI above the window while allowing a lower
+Shell background pick when no higher overlapping window covers the pointer.
+Input/layout/accessibility actors stay live and restore on fallback; sliding
+and border/compact modes use the full Shell fallback. If a
 titlebar/shadow render errors after a previous success, the helper sends a
 kind-2 status frame (zero width/height). The extension drops both proxy
 textures (no stale titlebar background or baked title glyphs remain), restores

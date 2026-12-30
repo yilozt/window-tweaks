@@ -103,6 +103,22 @@ SH
 chmod +x "$WRAPPER_BIN"
 PROBE=$WRAPPER_BIN
 fixture_prepare_theme_shell
+# Mutter opens its X11 display lazily on the first client connection. A window
+# mapped before that finishes is picked up by manage_all_xwindows() without
+# the configure pass that marks it ready and queues it for showing, leaving it
+# hidden. Spend that first connection on a throwaway undecorated window.
+X11_WARMUP_LOG=$STATE/x11-warmup.log
+spawn_group "$X11_PROBE" --title x11-warmup \
+    --class org.example.X11Warmup --instance x11-warmup \
+    --geometry 120x90+0+0 --undecorated >"$X11_WARMUP_LOG" 2>&1
+X11_WARMUP_PID=$SPAWNED_PID
+wait_log_contains "$X11_WARMUP_LOG" '^x11-probe ready xid=' 5 || true
+wait_field X11_WARMUP_WINDOW 5 \
+    'sum(1 for w in d["windows"] if w["title"] == "x11-warmup")' 1 || true
+stop_spawned "$X11_WARMUP_PID"
+wait "$X11_WARMUP_PID" 2>/dev/null || true
+wait_field X11_WARMUP_GONE 5 \
+    'sum(1 for w in d["windows"] if w["title"] == "x11-warmup")' 0 || true
 ERROR_MARK=$(wc -l < "$LOG")
 
 # Explicit --motif-decorated hints are (flags, functions, decorations, 0, 0):

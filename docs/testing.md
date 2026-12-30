@@ -32,6 +32,7 @@ tests/
     rtl.sh
     xwayland.sh
     x11-cursor.sh
+    x11-proxy-visual.sh
   smoke-test.sh            # thin --list / --case dispatcher for cases/
   build-x11-probe.sh       # build the deterministic X11 test clients
   check-*.sh
@@ -110,7 +111,7 @@ Source it before any check. It sets `LIB_DIR`, `HERE` (tests/) and `ROOT`
 | `wait_until TIMEOUT LABEL CMD...` | Poll CMD (0.1 s interval) until it succeeds or TIMEOUT seconds pass; timeout reports the last captured output. |
 | `wait_log_since LOG MARK PATTERN [TIMEOUT]` | Wait for an ERE in lines appended after line MARK (`0` = whole log); timeout prints the newest log line. |
 | `wait_log_contains LOG PATTERN [TIMEOUT]` | `wait_log_since` from line 0. |
-| `shot_check MODE PNG ...` | Screenshot helper via `lib/check-shot.gjs`: `pixel`/`avoid <png> x y r g b tol`, `same <png> x1 y1 x2 y2 tol`, `text <png> x y w h bx by tol min`, and `flat <png> x y w h bx by tol max`. `text`/`flat` count pixels differing from the sampled `(bx, by)` background by more than `tol`. |
+| `shot_check MODE PNG ARGS...` | Screenshot helper via `lib/check-shot.gjs`: `pixel`/`avoid <png> x y r g b tol`, `same`/`different <png> x1 y1 x2 y2 tol`, `text <png> x y w h bx by tol min`, and `flat <png> x y w h bx by tol max`. `text`/`flat` count pixels differing from the sampled `(bx, by)` background by more than `tol`. |
 | `finish_checks [STATE]` | Print `== N checks, M failed ==` (and state dir) and return non-zero on failure. |
 
 Polished tests use `wait_until`/`wait_field`/`wait_log_since` for observable
@@ -155,7 +156,8 @@ honored.
   validates the GJS GTK test client.
 - `fixture_build_x11_probe` builds `target/probe/x11-probe` and
   `target/probe/x11-pointer` through `tests/build-x11-probe.sh` or validates
-  executable probe paths; required by the `xwayland` and `x11-cursor` cases.
+  executable probe paths; required by the `xwayland`, `x11-cursor` and
+  `x11-proxy-visual` cases.
 - `fixture_write_theme` writes the shared `gtk-4.0/{gtk,palette}.css` fixture
   and copies libadwaita to `$STATE/libadwaita.css` (`ADW_CSS`).
 - `fixture_start_shell` starts one registered private shell. Options:
@@ -200,7 +202,10 @@ image installs `fonts-dejavu-core` for this, and the Rust title tests skip
 their glyph pixel assertion with a message when cosmic-text finds no matching
 font. It also injects a kind-2 decoration failure through the test hook and
 checks that stale proxy textures are dropped, the Shell/St fallbacks return,
-and a later successful render reactivates the proxy.
+and a later successful render reactivates the proxy. The `x11-proxy-visual`
+case captures an X11 SSD probe window with proxy GPU decoration and proxy
+titlebar background active, then checks the themed titlebar fill, rounded top
+corners, 1 px bottom separator and outside shadow at geometry-derived pixels.
 
 ## Hook API (`tests/lib/hook.sh` and `tests/shell/testHook.js`)
 

@@ -3,26 +3,28 @@
 //   gjs -m tests/lib/check-shot.gjs pixel <png> <x> <y> <r> <g> <b> <tol>
 //   gjs -m tests/lib/check-shot.gjs avoid <png> <x> <y> <r> <g> <b> <tol>
 //   gjs -m tests/lib/check-shot.gjs same  <png> <x1> <y1> <x2> <y2> <tol>
+//   gjs -m tests/lib/check-shot.gjs different <png> <x1> <y1> <x2> <y2> <tol>
 //   gjs -m tests/lib/check-shot.gjs text  <png> <x> <y> <w> <h> <bx> <by> <tol> <min>
 //   gjs -m tests/lib/check-shot.gjs flat  <png> <x> <y> <w> <h> <bx> <by> <tol> <max>
 //
 // `pixel` requires the colour to be within the tolerance, `avoid` requires it
-// to be outside, and `same` requires two pixels to match within the tolerance
-// (a transparent bar over the content shows the same colour). `text` counts
-// pixels in a region differing from the sampled background (bx, by) by more
-// than tol and requires at least min; `flat` requires at most max. Prints
-// `ok`/`fail` and exits non-zero on a failure, so a shell test can use it like
-// any other check.
+// to be outside, `same` requires two pixels to match within the tolerance (a
+// transparent bar over the content shows the same colour), and `different`
+// requires them to differ by more than the tolerance. `text` counts pixels in
+// a region differing from the sampled background (bx, by) by more than tol and
+// requires at least min; `flat` requires at most max. Prints `ok`/`fail` and
+// exits non-zero on a failure, so a shell test can use it like any other check.
 
 import GdkPixbuf from 'gi://GdkPixbuf';
 
 const [mode, path, ...rest] = ARGV;
 const numbers = rest.map(Number);
 const usage = 'usage: tests/lib/check-shot.gjs pixel|avoid <png> <x> <y> ' +
-    '<r> <g> <b> <tolerance> | same <png> <x1> <y1> <x2> <y2> <tolerance> | ' +
-    'text|flat <png> <x> <y> <w> <h> <bx> <by> <tol> <count>';
-const modes = ['pixel', 'avoid', 'same', 'text', 'flat'];
-const expected = mode === 'same' ? 5 : ['text', 'flat'].includes(mode) ? 8 : 6;
+    '<r> <g> <b> <tolerance> | same|different <png> <x1> <y1> <x2> <y2> ' +
+    '<tolerance> | text|flat <png> <x> <y> <w> <h> <bx> <by> <tol> <count>';
+const modes = ['pixel', 'avoid', 'same', 'different', 'text', 'flat'];
+const pairMode = mode === 'same' || mode === 'different';
+const expected = pairMode ? 5 : ['text', 'flat'].includes(mode) ? 8 : 6;
 if (!modes.includes(mode) || !path || numbers.length !== expected ||
     numbers.some(value => !Number.isFinite(value))) {
     printerr(usage);
@@ -75,14 +77,14 @@ if (mode === 'text' || mode === 'flat') {
     imports.system.exit(ok ? 0 : 1);
 }
 
-if (mode === 'same') {
+if (pairMode) {
     const [x1, y1, x2, y2, tol] = numbers;
     const first = readPixel(x1, y1);
     const second = readPixel(x2, y2);
     const distance = Math.max(...first.map((value, index) =>
         Math.abs(value - second[index])));
-    const ok = distance <= tol;
-    print(`${ok ? 'ok' : 'fail'} same ${x1},${y1} ` +
+    const ok = mode === 'same' ? distance <= tol : distance > tol;
+    print(`${ok ? 'ok' : 'fail'} ${mode} ${x1},${y1} ` +
         `pixel=${first.join(',')} ${x2},${y2} ` +
         `pixel=${second.join(',')} distance=${distance} tolerance=${tol}`);
     imports.system.exit(ok ? 0 : 1);

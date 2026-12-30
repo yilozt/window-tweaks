@@ -37,7 +37,7 @@ usage() {
         sed '$d; s/^# \{0,1\}//'
 }
 
-CASES=(theme chrome-modes tile-modes input-geometry fullscreen lock-screen proxy-systemd topstrip-input monitors scale hotplug rtl xwayland x11-shape x11-cursor x11-proxy-visual)
+CASES=(theme chrome-modes tile-modes input-geometry fullscreen lock-screen proxy-systemd topstrip-input monitors scale hotplug rtl xwayland x11-shape x11-cursor x11-proxy-visual x11-csd-visual)
 case_description() {
     case "$1" in
         theme) echo 'private shell, tagging, published list, colour/theme reload, contrast, metrics' ;;
@@ -56,6 +56,7 @@ case_description() {
         x11-shape) echo 'X11 ShapeBounding backup/restore and proxy GPU decoration' ;;
         x11-cursor) echo 'pure X11 hover resize cursor and stage input tracking' ;;
         x11-proxy-visual) echo 'X11 proxy GPU decoration and titlebar rendered pixels' ;;
+        x11-csd-visual) echo 'X11 CSD rounded ShapeBounding mask and proxy shadow pixels' ;;
         *) return 1 ;;
     esac
 }

@@ -33,6 +33,7 @@ tests/
     xwayland.sh
     x11-cursor.sh
     x11-proxy-visual.sh
+    x11-csd-visual.sh
   smoke-test.sh            # thin --list / --case dispatcher for cases/
   build-x11-probe.sh       # build the deterministic X11 test clients
   check-*.sh
@@ -159,8 +160,8 @@ honored.
   validates the GJS GTK test client.
 - `fixture_build_x11_probe` builds `target/probe/x11-probe` and
   `target/probe/x11-pointer` through `tests/build-x11-probe.sh` or validates
-  executable probe paths; required by the `xwayland`, `x11-cursor` and
-  `x11-proxy-visual` cases.
+  executable probe paths; required by the `xwayland`, `x11-cursor`,
+  `x11-proxy-visual` and `x11-csd-visual` cases.
 - `fixture_write_theme` writes the shared `gtk-4.0/{gtk,palette}.css` fixture
   and copies libadwaita to `$STATE/libadwaita.css` (`ADW_CSS`).
 - `fixture_start_shell` starts one registered private shell. Options:
@@ -217,6 +218,10 @@ and a later successful render reactivates the proxy. The `x11-proxy-visual`
 case captures an X11 SSD probe window with proxy GPU decoration and proxy
 titlebar background active, then checks the themed titlebar fill, rounded top
 corners, 1 px bottom separator and outside shadow at geometry-derived pixels.
+The `x11-csd-visual` case checks an undecorated X11 window with
+_GTK_FRAME_EXTENTS: no Meta.WindowActor ClutterEffect, the CSD rounder's
+rounded ShapeBounding mask clips the client content at the top corners, and
+the proxy chrome paints the fixture shadow outside the rounded frame.
 
 ## Hook API (`tests/lib/hook.sh` and `tests/shell/testHook.js`)
 

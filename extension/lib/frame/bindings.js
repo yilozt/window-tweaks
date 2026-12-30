@@ -103,7 +103,8 @@ export class FrameBindings {
         const frame = this._frame;
         if (frame.destroyed)
             return;
-        const active = frame.autoColors && frame.windowVisible;
+        const active = frame.autoColors && frame.windowVisible &&
+            !frame.isX11Bounding;
         const effect = frame.surface?.effect;
         frame.surface?.setTopSamplerActive?.(active);
         const topSampler = frame.surface?.topSampler ?? null;

@@ -443,6 +443,7 @@ function chromeInfo(chrome) {
         height: Math.round(actor.height),
         visible: Boolean(actor.visible),
         active: Boolean(state?.active),
+        proxy: Boolean(chrome._proxyActive),
         shadow_layers: layers.length,
         shadows: layers.map(layer => ({
             shape: [...layer.shape],

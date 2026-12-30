@@ -115,6 +115,9 @@ typedef struct {
     Atom tag;
     Atom backup;
     Atom input_shape;
+    Atom net_wm_opaque_region;
+    Atom bounding_shape;
+    Atom opaque_backup;
     Atom wm_delete_window;
     Atom net_wm_state;
     Atom net_wm_state_skip_taskbar;
@@ -125,6 +128,7 @@ typedef struct {
     const char *reclass;
     int decorated;
     int mapped;
+    int depth;
 } Probe;
 
 static void usage(FILE *stream) {
@@ -134,7 +138,8 @@ static void usage(FILE *stream) {
         "                  [--decorated|--undecorated|--motif-decorated]\n"
         "                  [--motif-raw W0,...,W4] [--backup-raw W0,...,Wn]\n"
         "                  [--tag VALUE] [--frame-extents L,R,T,B]\n"
-        "                  [--input-rect X,Y,W,H]...\n"
+        "                  [--input-rect X,Y,W,H]... [--bounding-rect X,Y,W,H]...\n"
+        "                  [--opaque-rect X,Y,W,H]... [--argb]\n"
         "                  [--skip-taskbar] [--override-redirect] [--dialog]\n"
         "                  [--modal] [--transient-for XID] [--withdrawn]\n"
         "                  [--second-window] [--second-title TITLE]\n"
@@ -395,7 +400,60 @@ static void dump_state(Probe *probe) {
         XFree(shape_rects);
     }
 
-    printf(" skip_taskbar=%d mapped=%d\n", skip_taskbar, probe->mapped);
+    int bound_count = 0;
+    int bound_ordering = 0;
+    XRectangle *bound_rects = XShapeGetRectangles(probe->dpy, probe->win,
+        ShapeBounding, &bound_count, &bound_ordering);
+    printf(" bounding_region=");
+    if (!bound_rects)
+        printf("error");
+    else {
+        printf("%d", bound_count);
+        for (int i = 0; i < bound_count; i++)
+            printf("%s%d,%d,%u,%u", i ? ";" : ":", bound_rects[i].x,
+                bound_rects[i].y, bound_rects[i].width, bound_rects[i].height);
+        XFree(bound_rects);
+    }
+
+    data = read_property(probe, probe->net_wm_opaque_region, &format,
+        &nitems);
+    if (!data)
+        printf(" opaque_region=absent");
+    else if (format != 32 || nitems % 4 != 0)
+        printf(" opaque_region=invalid");
+    else {
+        printf(" opaque_region=");
+        print_words(data, nitems);
+    }
+    if (data)
+        XFree(data);
+
+    data = read_property(probe, probe->bounding_shape, &format, &nitems);
+    if (!data)
+        printf(" bounding_backup=absent");
+    else if (format != 32)
+        printf(" bounding_backup=invalid");
+    else {
+        printf(" bounding_backup=");
+        print_words(data, nitems);
+    }
+    if (data)
+        XFree(data);
+
+    data = read_property(probe, probe->opaque_backup, &format, &nitems);
+    if (!data)
+        printf(" opaque_backup=absent");
+    else if (format != 32)
+        printf(" opaque_backup=invalid");
+    else {
+        printf(" opaque_backup=");
+        print_words(data, nitems);
+    }
+    if (data)
+        XFree(data);
+
+    printf(" depth=%d skip_taskbar=%d mapped=%d\n", probe->depth,
+        skip_taskbar, probe->mapped);
     fflush(stdout);
 }
 
@@ -510,6 +568,11 @@ int main(int argc, char **argv) {
     int has_frame_extents = 0;
     int input_rects[MAX_INPUT_RECTS][4] = {{0}};
     int input_rect_count = 0;
+    int bounding_rects[MAX_INPUT_RECTS][4] = {{0}};
+    int bounding_rect_count = 0;
+    int opaque_rects[MAX_INPUT_RECTS][4] = {{0}};
+    int opaque_rect_count = 0;
+    int argb = 0;
     int decorated = 1;
     int initial_motif = 0; /* 0 absent, 1 undecorated, 2 explicit decorated */
     int skip_taskbar = 0;
@@ -604,6 +667,8 @@ int main(int argc, char **argv) {
             strcmp(arg, "--max-size") == 0 ||
             strcmp(arg, "--frame-extents") == 0 ||
             strcmp(arg, "--input-rect") == 0 ||
+            strcmp(arg, "--bounding-rect") == 0 ||
+            strcmp(arg, "--opaque-rect") == 0 ||
             strcmp(arg, "--transient-for") == 0 ||
             strcmp(arg, "--motif-raw") == 0 ||
             strcmp(arg, "--backup-raw") == 0 ||
@@ -640,6 +705,34 @@ int main(int argc, char **argv) {
                         value);
                     return 2;
                 }
+            } else if (strcmp(arg, "--bounding-rect") == 0) {
+                if (bounding_rect_count >= MAX_INPUT_RECTS) {
+                    fprintf(stderr,
+                        "x11-probe: too many --bounding-rect options\n");
+                    return 2;
+                }
+                int *rect = bounding_rects[bounding_rect_count];
+                if (parse_extents(value, rect) != 0 ||
+                    rect[2] <= 0 || rect[3] <= 0) {
+                    fprintf(stderr, "x11-probe: invalid --bounding-rect '%s'\n",
+                        value);
+                    return 2;
+                }
+                bounding_rect_count++;
+            } else if (strcmp(arg, "--opaque-rect") == 0) {
+                if (opaque_rect_count >= MAX_INPUT_RECTS) {
+                    fprintf(stderr,
+                        "x11-probe: too many --opaque-rect options\n");
+                    return 2;
+                }
+                int *rect = opaque_rects[opaque_rect_count];
+                if (parse_extents(value, rect) != 0 ||
+                    rect[2] <= 0 || rect[3] <= 0) {
+                    fprintf(stderr, "x11-probe: invalid --opaque-rect '%s'\n",
+                        value);
+                    return 2;
+                }
+                opaque_rect_count++;
             } else if (strcmp(arg, "--input-rect") == 0) {
                 if (input_rect_count >= MAX_INPUT_RECTS) {
                     fprintf(stderr,
@@ -706,6 +799,8 @@ int main(int argc, char **argv) {
             }
             if (strcmp(arg, "--frame-extents") == 0)
                 has_frame_extents = 1;
+        } else if (strcmp(arg, "--argb") == 0) {
+            argb = 1;
         } else if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
             usage(stdout);
             return 0;
@@ -734,12 +829,26 @@ int main(int argc, char **argv) {
 
     int screen = DefaultScreen(dpy);
     Window root = RootWindow(dpy, screen);
+    int depth = DefaultDepth(dpy, screen);
+    Visual *visual = DefaultVisual(dpy, screen);
+    Colormap colormap = DefaultColormap(dpy, screen);
+    if (argb) {
+        XVisualInfo visual_info;
+        if (!XMatchVisualInfo(dpy, screen, 32, TrueColor, &visual_info)) {
+            fprintf(stderr, "x11-probe: no 32-bit ARGB visual available\n");
+            XCloseDisplay(dpy);
+            return 1;
+        }
+        depth = 32;
+        visual = visual_info.visual;
+        colormap = XCreateColormap(dpy, root, visual, AllocNone);
+    }
     XColor background;
     memset(&background, 0, sizeof(background));
     background.red = BACKGROUND_RED * 257;
     background.green = BACKGROUND_GREEN * 257;
     background.blue = BACKGROUND_BLUE * 257;
-    if (!XAllocColor(dpy, DefaultColormap(dpy, screen), &background)) {
+    if (!XAllocColor(dpy, colormap, &background)) {
         fprintf(stderr, "x11-probe: cannot allocate the background colour\n");
         XCloseDisplay(dpy);
         return 1;
@@ -750,14 +859,16 @@ int main(int argc, char **argv) {
     attributes.background_pixel = background.pixel;
     attributes.border_pixel = 0;
     attributes.event_mask = ExposureMask | StructureNotifyMask;
-    unsigned long attribute_mask = CWBackPixel | CWBorderPixel | CWEventMask;
+    attributes.colormap = colormap;
+    unsigned long attribute_mask =
+        CWBackPixel | CWBorderPixel | CWEventMask | CWColormap;
     if (override_redirect) {
         attributes.override_redirect = True;
         attribute_mask |= CWOverrideRedirect;
     }
     Window win = XCreateWindow(dpy, root, x, y, (unsigned int)width,
-        (unsigned int)height, 0, DefaultDepth(dpy, screen), InputOutput,
-        DefaultVisual(dpy, screen), attribute_mask, &attributes);
+        (unsigned int)height, 0, (unsigned int)depth, InputOutput,
+        visual, attribute_mask, &attributes);
     if (!win) {
         fprintf(stderr, "x11-probe: cannot create the window\n");
         XCloseDisplay(dpy);
@@ -778,6 +889,20 @@ int main(int argc, char **argv) {
             input_rect_count, ShapeSet, Unsorted);
     }
 
+    if (bounding_rect_count > 0) {
+        XRectangle shape_rects[MAX_INPUT_RECTS];
+        for (int i = 0; i < bounding_rect_count; i++) {
+            shape_rects[i] = (XRectangle){
+                .x = (short)bounding_rects[i][0],
+                .y = (short)bounding_rects[i][1],
+                .width = (unsigned short)bounding_rects[i][2],
+                .height = (unsigned short)bounding_rects[i][3],
+            };
+        }
+        XShapeCombineRectangles(dpy, win, ShapeBounding, 0, 0, shape_rects,
+            bounding_rect_count, ShapeSet, Unsorted);
+    }
+
     Atom motif_hints = XInternAtom(dpy, "_MOTIF_WM_HINTS", False);
     Atom gtk_frame_extents = XInternAtom(dpy, "_GTK_FRAME_EXTENTS", False);
     Atom net_wm_name = XInternAtom(dpy, "_NET_WM_NAME", False);
@@ -788,6 +913,12 @@ int main(int argc, char **argv) {
     Atom backup_atom = XInternAtom(dpy, "_WINDOW_TWEAKS_ORIG_MOTIF", False);
     Atom input_shape_atom =
         XInternAtom(dpy, "_WINDOW_TWEAKS_INPUT_SHAPE", False);
+    Atom net_wm_opaque_region =
+        XInternAtom(dpy, "_NET_WM_OPAQUE_REGION", False);
+    Atom bounding_shape_atom =
+        XInternAtom(dpy, "_WINDOW_TWEAKS_BOUNDING_SHAPE", False);
+    Atom opaque_backup_atom =
+        XInternAtom(dpy, "_WINDOW_TWEAKS_OPAQUE_REGION", False);
     Atom net_wm_state = XInternAtom(dpy, "_NET_WM_STATE", False);
     Atom net_wm_state_modal = XInternAtom(dpy, "_NET_WM_STATE_MODAL", False);
     Atom net_wm_state_skip_taskbar =
@@ -796,6 +927,19 @@ int main(int argc, char **argv) {
     Atom net_wm_window_type_dialog =
         XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DIALOG", False);
     Atom wm_transient_for = XInternAtom(dpy, "WM_TRANSIENT_FOR", False);
+
+    if (opaque_rect_count > 0) {
+        unsigned long words[MAX_INPUT_RECTS * 4];
+        int count = 0;
+        for (int i = 0; i < opaque_rect_count; i++) {
+            words[count++] = (unsigned long)opaque_rects[i][0];
+            words[count++] = (unsigned long)opaque_rects[i][1];
+            words[count++] = (unsigned long)opaque_rects[i][2];
+            words[count++] = (unsigned long)opaque_rects[i][3];
+        }
+        XChangeProperty(dpy, win, net_wm_opaque_region, XA_CARDINAL, 32,
+            PropModeReplace, (const unsigned char *)words, count);
+    }
 
     XStoreName(dpy, win, title);
     XChangeProperty(dpy, win, net_wm_name, utf8_string, 8, PropModeReplace,
@@ -912,6 +1056,10 @@ int main(int argc, char **argv) {
         .tag = tag_atom,
         .backup = backup_atom,
         .input_shape = input_shape_atom,
+        .net_wm_opaque_region = net_wm_opaque_region,
+        .bounding_shape = bounding_shape_atom,
+        .opaque_backup = opaque_backup_atom,
+        .depth = depth,
         .wm_delete_window = wm_delete_window,
         .net_wm_state = net_wm_state,
         .net_wm_state_skip_taskbar = net_wm_state_skip_taskbar,

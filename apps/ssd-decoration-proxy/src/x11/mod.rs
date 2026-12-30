@@ -10,6 +10,8 @@
 //! property for crash recovery, and restores everything on release or
 //! shutdown.
 
+mod corner_shape;
+mod decor;
 mod logic;
 
 use std::{
@@ -53,6 +55,19 @@ const INPUT_SHAPE_KIND_DEFAULT: u32 = 0;
 const INPUT_SHAPE_KIND_RECTS: u32 = 1;
 const MAX_INPUT_SHAPE_RECTS: usize = 32;
 const MAX_INPUT_SHAPE_ORIGINAL_RECTS: usize = (PROPERTY_LONG_LENGTH as usize - 4) / 4;
+const BOUNDING_SHAPE_PROPERTY: &str = "_WINDOW_TWEAKS_BOUNDING_SHAPE";
+const BOUNDING_SHAPE_MAGIC: u32 = 0x5754_4253; // "WTBS"
+const BOUNDING_SHAPE_VERSION: u32 = 1;
+const OPAQUE_REGION_PROPERTY: &str = "_WINDOW_TWEAKS_OPAQUE_REGION";
+const OPAQUE_REGION_MAGIC: u32 = 0x5754_4f50; // "WTO P" -> "WTOP"
+const OPAQUE_REGION_VERSION: u32 = 1;
+const OPAQUE_REGION_KIND_ABSENT: u32 = 0;
+const OPAQUE_REGION_KIND_RECTS: u32 = 1;
+const RENDER_FD_ENV: &str = "SSD_FRAME_RENDER_FD";
+const RENDER_MAGIC: &[u8; 4] = b"WTRD";
+const RENDER_VERSION: u16 = 1;
+const MAX_SHAPE_RADIUS: u16 = 64;
+const BOUNDING_INSET: u16 = 1;
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
@@ -83,6 +98,9 @@ struct Atoms {
     tag: Atom,
     backup: Atom,
     input_shape: Atom,
+    bounding_shape: Atom,
+    opaque_region: Atom,
+    net_wm_opaque_region: Atom,
     client_list: Atom,
     client_list_stacking: Atom,
     wm_type: Atom,
@@ -127,6 +145,9 @@ impl Atoms {
             tag: intern(conn, logic::TAG_PROPERTY)?,
             backup: intern(conn, logic::ORIG_MOTIF_PROPERTY)?,
             input_shape: intern(conn, INPUT_SHAPE_PROPERTY)?,
+            bounding_shape: intern(conn, BOUNDING_SHAPE_PROPERTY)?,
+            opaque_region: intern(conn, OPAQUE_REGION_PROPERTY)?,
+            net_wm_opaque_region: intern(conn, "_NET_WM_OPAQUE_REGION")?,
             client_list: intern(conn, "_NET_CLIENT_LIST")?,
             client_list_stacking: intern(conn, "_NET_CLIENT_LIST_STACKING")?,
             wm_type: intern(conn, "_NET_WM_WINDOW_TYPE")?,
@@ -152,6 +173,21 @@ struct InputShapeState {
     original: InputShapeBackup,
 }
 
+#[derive(Clone)]
+struct BoundingShapeState {
+    spec: corner_shape::ShapeSpec,
+    applied: Vec<Rectangle>,
+    /// Empty means the client had the default full-window bounding shape.
+    original: Vec<Rectangle>,
+    opaque_original: Option<OpaqueRegionBackup>,
+}
+
+#[derive(Clone, Debug)]
+enum OpaqueRegionBackup {
+    Absent,
+    Rects(Vec<Rectangle>),
+}
+
 struct X11Helper {
     conn: RustConnection,
     root: Window,
@@ -160,6 +196,10 @@ struct X11Helper {
     windows: BTreeMap<Window, ManageState>,
     snapshots: BTreeMap<Window, WindowSnapshot>,
     input_shapes: BTreeMap<Window, InputShapeState>,
+    bounding_shapes: BTreeMap<Window, BoundingShapeState>,
+    render_fd: Option<i32>,
+    decor_renderer: Option<decor::DecorRenderer>,
+    decor_failed: bool,
     publisher: TagPublisher,
 }
 
@@ -622,6 +662,385 @@ fn restore_input_shape_raw(
     delete_input_shape_property(conn, atoms, window)
 }
 
+fn encode_rect_backup(magic: u32, version: u32, rects: &[Rectangle]) -> Vec<u32> {
+    let rects = if rects.len() <= MAX_INPUT_SHAPE_ORIGINAL_RECTS {
+        rects
+    } else {
+        &[]
+    };
+    let kind = if rects.is_empty() {
+        INPUT_SHAPE_KIND_DEFAULT
+    } else {
+        INPUT_SHAPE_KIND_RECTS
+    };
+    let mut words = Vec::with_capacity(4 + rects.len() * 4);
+    words.extend([magic, version, kind, rects.len() as u32]);
+    for rect in rects {
+        words.extend([
+            u32::from(rect.x as u16),
+            u32::from(rect.y as u16),
+            u32::from(rect.width),
+            u32::from(rect.height),
+        ]);
+    }
+    words
+}
+
+fn parse_rect_backup(
+    reply: Option<&GetPropertyReply>,
+    magic: u32,
+    version: u32,
+) -> Option<Vec<Rectangle>> {
+    let reply = reply?;
+    if reply.type_ != AtomEnum::CARDINAL.into() || reply.format != 32 {
+        return None;
+    }
+    let words = parse_u32s(&reply.value);
+    if words.len() < 4 || words[0] != magic || words[1] != version {
+        return None;
+    }
+    let kind = words[2];
+    let count = words[3] as usize;
+    match kind {
+        INPUT_SHAPE_KIND_DEFAULT if count == 0 && words.len() == 4 => Some(Vec::new()),
+        INPUT_SHAPE_KIND_RECTS
+            if count <= MAX_INPUT_SHAPE_ORIGINAL_RECTS && words.len() == 4 + count * 4 =>
+        {
+            let mut rects = Vec::with_capacity(count);
+            for chunk in words[4..].as_chunks::<4>().0 {
+                rects.push(Rectangle {
+                    x: chunk[0] as u16 as i16,
+                    y: chunk[1] as u16 as i16,
+                    width: chunk[2] as u16,
+                    height: chunk[3] as u16,
+                });
+            }
+            Some(rects)
+        }
+        _ => None,
+    }
+}
+
+fn rects_equal(a: &[Rectangle], b: &[Rectangle]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(left, right)| {
+            left.x == right.x
+                && left.y == right.y
+                && left.width == right.width
+                && left.height == right.height
+        })
+}
+
+fn shape_rects_are_full(rects: &[Rectangle], width: u16, height: u16) -> bool {
+    rects.len() == 1
+        && rects[0].x == 0
+        && rects[0].y == 0
+        && rects[0].width == width
+        && rects[0].height == height
+}
+
+fn reset_bounding_shape(conn: &RustConnection, window: Window) -> Result<(), String> {
+    conn.shape_mask(shape::SO::SET, shape::SK::BOUNDING, window, 0, 0, 0u32)
+        .map_err(|error| format!("X11 bounding shape reset 0x{window:x}: {error}"))
+        .map(|_| ())
+}
+
+fn apply_bounding_shape_backup(
+    conn: &RustConnection,
+    window: Window,
+    original: &[Rectangle],
+) -> Result<(), String> {
+    if original.is_empty() {
+        reset_bounding_shape(conn, window)
+    } else {
+        conn.shape_rectangles(
+            shape::SO::SET,
+            shape::SK::BOUNDING,
+            ClipOrdering::UNSORTED,
+            window,
+            0,
+            0,
+            original,
+        )
+        .map_err(|error| format!("X11 bounding shape restore 0x{window:x}: {error}"))
+        .map(|_| ())
+    }
+}
+
+fn capture_bounding_shape(
+    conn: &RustConnection,
+    window: Window,
+    width: u16,
+    height: u16,
+) -> Result<Vec<Rectangle>, String> {
+    let cookie = conn
+        .shape_get_rectangles(window, shape::SK::BOUNDING)
+        .map_err(|error| format!("X11 shape_get_rectangles bounding 0x{window:x}: {error}"))?;
+    let reply = reply_or_none(
+        cookie.reply(),
+        &format!("shape_get_rectangles bounding 0x{window:x}"),
+    )?;
+    let Some(reply) = reply else {
+        return Ok(Vec::new());
+    };
+    if shape_rects_are_full(&reply.rectangles, width, height) {
+        Ok(Vec::new())
+    } else {
+        Ok(reply.rectangles)
+    }
+}
+
+fn read_bounding_shape_backup(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+) -> Result<Option<Vec<Rectangle>>, String> {
+    let reply = get_property_raw(
+        conn,
+        window,
+        atoms.bounding_shape,
+        AtomEnum::CARDINAL.into(),
+    )?;
+    Ok(parse_rect_backup(
+        reply.as_ref(),
+        BOUNDING_SHAPE_MAGIC,
+        BOUNDING_SHAPE_VERSION,
+    ))
+}
+
+fn write_bounding_shape_property(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+    original: &[Rectangle],
+) -> Result<(), String> {
+    let words = encode_rect_backup(BOUNDING_SHAPE_MAGIC, BOUNDING_SHAPE_VERSION, original);
+    conn.change_property32(
+        PropMode::REPLACE,
+        window,
+        atoms.bounding_shape,
+        AtomEnum::CARDINAL,
+        &words,
+    )
+    .map_err(|error| format!("X11 set bounding shape backup 0x{window:x}: {error}"))
+    .map(|_| ())
+}
+
+fn delete_bounding_shape_property(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+) -> Result<(), String> {
+    conn.delete_property(window, atoms.bounding_shape)
+        .map_err(|error| format!("X11 delete bounding shape backup 0x{window:x}: {error}"))
+        .map(|_| ())
+}
+
+fn restore_bounding_shape_raw(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+) -> Result<(), String> {
+    let Some(original) = read_bounding_shape_backup(conn, atoms, window)? else {
+        return Ok(());
+    };
+    apply_bounding_shape_backup(conn, window, &original)?;
+    delete_bounding_shape_property(conn, atoms, window)?;
+    restore_opaque_region_raw(conn, atoms, window)
+}
+
+fn parse_opaque_rects(words: &[u32]) -> Vec<Rectangle> {
+    let count = words.len() / 4;
+    let mut rects = Vec::with_capacity(count);
+    for chunk in words[..count * 4].as_chunks::<4>().0 {
+        let width = chunk[2] as u16;
+        let height = chunk[3] as u16;
+        if width == 0 || height == 0 {
+            continue;
+        }
+        rects.push(Rectangle {
+            x: chunk[0] as u16 as i16,
+            y: chunk[1] as u16 as i16,
+            width,
+            height,
+        });
+    }
+    rects
+}
+
+fn read_opaque_region_raw(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+) -> Result<Option<Vec<Rectangle>>, String> {
+    let reply = get_property_raw(
+        conn,
+        window,
+        atoms.net_wm_opaque_region,
+        AtomEnum::CARDINAL.into(),
+    )?;
+    let Some(reply) = reply else {
+        return Ok(None);
+    };
+    if reply.type_ == 0 {
+        return Ok(None);
+    }
+    if reply.type_ != AtomEnum::CARDINAL.into() || reply.format != 32 {
+        return Ok(None);
+    }
+    let words = parse_u32s(&reply.value);
+    if words.len() % 4 != 0 {
+        return Ok(None);
+    }
+    Ok(Some(parse_opaque_rects(&words)))
+}
+
+fn encode_rects_words(rects: &[Rectangle]) -> Vec<u32> {
+    let mut words = Vec::with_capacity(rects.len() * 4);
+    for rect in rects {
+        words.extend([
+            u32::from(rect.x as u16),
+            u32::from(rect.y as u16),
+            u32::from(rect.width),
+            u32::from(rect.height),
+        ]);
+    }
+    words
+}
+
+fn apply_opaque_rects(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+    rects: &[Rectangle],
+) -> Result<(), String> {
+    if rects.is_empty() {
+        delete_opaque_region_property(conn, atoms, window)
+    } else {
+        let words = encode_rects_words(rects);
+        conn.change_property32(
+            PropMode::REPLACE,
+            window,
+            atoms.net_wm_opaque_region,
+            AtomEnum::CARDINAL,
+            &words,
+        )
+        .map_err(|error| format!("X11 set opaque region 0x{window:x}: {error}"))
+        .map(|_| ())
+    }
+}
+
+fn delete_opaque_region_property(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+) -> Result<(), String> {
+    conn.delete_property(window, atoms.net_wm_opaque_region)
+        .map_err(|error| format!("X11 delete opaque region 0x{window:x}: {error}"))
+        .map(|_| ())
+}
+
+fn read_opaque_region_backup(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+) -> Result<Option<OpaqueRegionBackup>, String> {
+    let reply = get_property_raw(conn, window, atoms.opaque_region, AtomEnum::CARDINAL.into())?;
+    Ok(parse_opaque_region_backup(reply.as_ref()))
+}
+
+fn parse_opaque_region_backup(reply: Option<&GetPropertyReply>) -> Option<OpaqueRegionBackup> {
+    let reply = reply?;
+    if reply.type_ != AtomEnum::CARDINAL.into() || reply.format != 32 {
+        return None;
+    }
+    let words = parse_u32s(&reply.value);
+    if words.len() < 4 || words[0] != OPAQUE_REGION_MAGIC || words[1] != OPAQUE_REGION_VERSION {
+        return None;
+    }
+    let kind = words[2];
+    let count = words[3] as usize;
+    match kind {
+        OPAQUE_REGION_KIND_ABSENT if count == 0 && words.len() == 4 => {
+            Some(OpaqueRegionBackup::Absent)
+        }
+        OPAQUE_REGION_KIND_RECTS
+            if count <= MAX_INPUT_SHAPE_ORIGINAL_RECTS && words.len() == 4 + count * 4 =>
+        {
+            Some(OpaqueRegionBackup::Rects(parse_opaque_rects(&words[4..])))
+        }
+        _ => None,
+    }
+}
+
+fn write_opaque_region_backup(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+    original: &OpaqueRegionBackup,
+) -> Result<(), String> {
+    let mut words = match original {
+        OpaqueRegionBackup::Absent => vec![
+            OPAQUE_REGION_MAGIC,
+            OPAQUE_REGION_VERSION,
+            OPAQUE_REGION_KIND_ABSENT,
+            0,
+        ],
+        OpaqueRegionBackup::Rects(rects) => {
+            let mut words = vec![
+                OPAQUE_REGION_MAGIC,
+                OPAQUE_REGION_VERSION,
+                OPAQUE_REGION_KIND_RECTS,
+                rects.len() as u32,
+            ];
+            words.extend(encode_rects_words(rects));
+            words
+        }
+    };
+    if words.len() > PROPERTY_LONG_LENGTH as usize {
+        words = vec![
+            OPAQUE_REGION_MAGIC,
+            OPAQUE_REGION_VERSION,
+            OPAQUE_REGION_KIND_ABSENT,
+            0,
+        ];
+    }
+    conn.change_property32(
+        PropMode::REPLACE,
+        window,
+        atoms.opaque_region,
+        AtomEnum::CARDINAL,
+        &words,
+    )
+    .map_err(|error| format!("X11 set opaque region backup 0x{window:x}: {error}"))
+    .map(|_| ())
+}
+
+fn delete_opaque_region_backup(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+) -> Result<(), String> {
+    conn.delete_property(window, atoms.opaque_region)
+        .map_err(|error| format!("X11 delete opaque region backup 0x{window:x}: {error}"))
+        .map(|_| ())
+}
+
+fn restore_opaque_region_raw(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: Window,
+) -> Result<(), String> {
+    let Some(original) = read_opaque_region_backup(conn, atoms, window)? else {
+        return Ok(());
+    };
+    delete_opaque_region_backup(conn, atoms, window)?;
+    match original {
+        OpaqueRegionBackup::Absent => delete_opaque_region_property(conn, atoms, window),
+        OpaqueRegionBackup::Rects(rects) => apply_opaque_rects(conn, atoms, window, &rects),
+    }
+}
+
 impl X11Helper {
     fn new(conn: RustConnection, screen_num: usize) -> Result<Self, String> {
         let root = root_for_screen(&conn, screen_num)?;
@@ -638,6 +1057,10 @@ impl X11Helper {
             windows: BTreeMap::new(),
             snapshots: BTreeMap::new(),
             input_shapes: BTreeMap::new(),
+            bounding_shapes: BTreeMap::new(),
+            render_fd: None,
+            decor_renderer: None,
+            decor_failed: false,
             publisher: TagPublisher::new(),
         };
         helper.sync_client_list()?;
@@ -665,6 +1088,160 @@ impl X11Helper {
             .map_err(|error| format!("X11 get_geometry 0x{window:x}: {error}"))?;
         let reply = reply_or_none(cookie.reply(), &format!("get_geometry 0x{window:x}"))?;
         Ok(reply.map(|reply| (reply.width, reply.height)))
+    }
+
+    fn window_geometry_depth(&self, window: Window) -> Result<Option<(u16, u16, u8)>, String> {
+        let cookie = self
+            .conn
+            .get_geometry(window)
+            .map_err(|error| format!("X11 get_geometry 0x{window:x}: {error}"))?;
+        let reply = reply_or_none(cookie.reply(), &format!("get_geometry 0x{window:x}"))?;
+        Ok(reply.map(|reply| (reply.width, reply.height, reply.depth)))
+    }
+
+    fn set_bounding_shape(
+        &mut self,
+        window: Window,
+        spec: Option<corner_shape::ShapeSpec>,
+    ) -> Result<(), String> {
+        let Some(spec) = spec else {
+            return self.clear_bounding_shape(window);
+        };
+        let Some((width, height, depth)) = self.window_geometry_depth(window)? else {
+            return Ok(());
+        };
+        if corner_shape::is_full_window_rectangle(width, height, spec) {
+            return self.clear_bounding_shape(window);
+        }
+        let rects = corner_shape::shape_rectangles(width, height, spec, BOUNDING_INSET);
+        if rects.is_empty() {
+            debugln!("[decor] x11 bounding shape 0x{window:x} empty");
+            return self.clear_bounding_shape(window);
+        }
+
+        let existing = self.bounding_shapes.remove(&window);
+        let (original, opaque_original) = match existing {
+            Some(state) => (state.original, state.opaque_original),
+            None => {
+                let original = match read_bounding_shape_backup(&self.conn, &self.atoms, window)? {
+                    Some(original) => original,
+                    None => {
+                        let captured = capture_bounding_shape(&self.conn, window, width, height)?;
+                        write_bounding_shape_property(&self.conn, &self.atoms, window, &captured)?;
+                        captured
+                    }
+                };
+                let opaque_original = if depth == 32 {
+                    match read_opaque_region_backup(&self.conn, &self.atoms, window)? {
+                        Some(backup) => Some(backup),
+                        None => {
+                            let backup =
+                                match read_opaque_region_raw(&self.conn, &self.atoms, window)? {
+                                    Some(rects) => OpaqueRegionBackup::Rects(rects),
+                                    None => OpaqueRegionBackup::Absent,
+                                };
+                            write_opaque_region_backup(&self.conn, &self.atoms, window, &backup)?;
+                            Some(backup)
+                        }
+                    }
+                } else {
+                    None
+                };
+                (original, opaque_original)
+            }
+        };
+
+        self.conn
+            .shape_rectangles(
+                shape::SO::SET,
+                shape::SK::BOUNDING,
+                ClipOrdering::UNSORTED,
+                window,
+                0,
+                0,
+                &rects,
+            )
+            .map_err(|error| format!("X11 bounding shape 0x{window:x}: {error}"))?;
+
+        if let Some(opaque_backup) = opaque_original.as_ref() {
+            let opaque = corner_shape::opaque_rectangles(width, height, spec);
+            apply_opaque_rects(&self.conn, &self.atoms, window, &opaque)?;
+            let _ = opaque_backup;
+        }
+        connector_flush(&self.conn)?;
+        let count = rects.len();
+        self.bounding_shapes.insert(
+            window,
+            BoundingShapeState {
+                spec,
+                applied: rects,
+                original,
+                opaque_original,
+            },
+        );
+        debugln!(
+            "[decor] x11 bounding shape 0x{window:x} rects={count} radii={:?} style={:?}",
+            spec.radii,
+            spec.style
+        );
+        Ok(())
+    }
+
+    fn clear_bounding_shape(&mut self, window: Window) -> Result<(), String> {
+        let had_state = self.bounding_shapes.remove(&window).is_some();
+        let backup = read_bounding_shape_backup(&self.conn, &self.atoms, window)?;
+        if had_state || backup.is_some() {
+            restore_bounding_shape_raw(&self.conn, &self.atoms, window)?;
+            connector_flush(&self.conn)?;
+            debugln!("[decor] x11 bounding shape 0x{window:x} clear");
+        }
+        Ok(())
+    }
+
+    fn reapply_bounding_shape(&mut self, window: Window) -> Result<(), String> {
+        let Some(spec) = self.bounding_shapes.get(&window).map(|state| state.spec) else {
+            return Ok(());
+        };
+        self.set_bounding_shape(window, Some(spec))
+    }
+
+    fn handle_shape_notify(&mut self, event: shape::NotifyEvent) -> Result<(), String> {
+        if event.shape_kind != shape::SK::BOUNDING
+            || !self.bounding_shapes.contains_key(&event.affected_window)
+        {
+            return Ok(());
+        }
+        let window = event.affected_window;
+        let Some(state) = self.bounding_shapes.get(&window).cloned() else {
+            return Ok(());
+        };
+        let Some((width, height, _)) = self.window_geometry_depth(window)? else {
+            return Ok(());
+        };
+        let current = capture_bounding_shape(&self.conn, window, width, height)?;
+        if rects_equal(&current, &state.applied) {
+            return Ok(());
+        }
+        write_bounding_shape_property(&self.conn, &self.atoms, window, &current)?;
+        let rects = corner_shape::shape_rectangles(width, height, state.spec, BOUNDING_INSET);
+        self.conn
+            .shape_rectangles(
+                shape::SO::SET,
+                shape::SK::BOUNDING,
+                ClipOrdering::UNSORTED,
+                window,
+                0,
+                0,
+                &rects,
+            )
+            .map_err(|error| format!("X11 reapply bounding shape 0x{window:x}: {error}"))?;
+        if let Some(state) = self.bounding_shapes.get_mut(&window) {
+            state.original = current;
+            state.applied = rects;
+        }
+        connector_flush(&self.conn)?;
+        debugln!("[decor] x11 client changed bounding shape 0x{window:x}; reapplied");
+        Ok(())
     }
 
     fn set_input_exclusion(&mut self, window: Window, rects: Vec<Rectangle>) -> Result<(), String> {
@@ -901,6 +1478,7 @@ impl X11Helper {
             return Ok(());
         };
         self.clear_input_exclusion(window)?;
+        self.clear_bounding_shape(window)?;
         self.clear_window_state(window);
         if let ManageState::TakenOver(original) = state {
             let current = self.read_motif(window)?;
@@ -932,6 +1510,9 @@ impl X11Helper {
         self.conn
             .change_window_attributes(window, &aux)
             .map_err(|error| format!("X11 select client events 0x{window:x}: {error}"))?;
+        self.conn
+            .shape_select_input(window, true)
+            .map_err(|error| format!("X11 select client shape events 0x{window:x}: {error}"))?;
 
         let backup_reply = self.get_property(window, self.atoms.backup, AtomEnum::ANY.into())?;
         let (state, cleanup) = match parse_backup(backup_reply.as_ref()) {
@@ -1014,6 +1595,9 @@ impl X11Helper {
             let rects = state.rects.clone();
             self.set_input_exclusion(window, rects)?;
         }
+        if self.bounding_shapes.contains_key(&window) {
+            self.reapply_bounding_shape(window)?;
+        }
         let Some(&state) = self.windows.get(&window) else {
             return Ok(());
         };
@@ -1039,14 +1623,212 @@ impl X11Helper {
         self.windows.remove(&window);
         self.clients.remove(&window);
         self.input_shapes.remove(&window);
+        self.bounding_shapes.remove(&window);
         self.clear_window_state(window);
+    }
+
+    fn handle_bounds_line<'a>(
+        &mut self,
+        line: &str,
+        mut parts: impl Iterator<Item = &'a str>,
+    ) -> Result<(), String> {
+        let Some(window) = parts.next().and_then(parse_control_u32) else {
+            debugln!("[decor] x11 control: ignored {line}");
+            return Ok(());
+        };
+        let tokens: Vec<&str> = parts.collect();
+        if tokens == ["clear"] {
+            return self.clear_bounding_shape(window);
+        }
+        if tokens.len() != 9 {
+            debugln!("[decor] x11 control: ignored {line}");
+            return Ok(());
+        }
+        let parse_i32 = |value: &str| value.parse::<i32>().ok();
+        let parse_radius = |value: &str| {
+            value
+                .parse::<u16>()
+                .ok()
+                .filter(|radius| *radius <= MAX_SHAPE_RADIUS)
+        };
+        let (Some(x), Some(y), Some(width), Some(height)) = (
+            parse_i32(tokens[0]),
+            parse_i32(tokens[1]),
+            parse_i32(tokens[2]),
+            parse_i32(tokens[3]),
+        ) else {
+            debugln!("[decor] x11 control: ignored {line}");
+            return Ok(());
+        };
+        let (Some(tl), Some(tr), Some(br), Some(bl)) = (
+            parse_radius(tokens[4]),
+            parse_radius(tokens[5]),
+            parse_radius(tokens[6]),
+            parse_radius(tokens[7]),
+        ) else {
+            debugln!("[decor] x11 control: ignored {line}");
+            return Ok(());
+        };
+        let Some(style) = corner_shape::CornerStyle::parse(tokens[8]) else {
+            debugln!("[decor] x11 control: ignored {line}");
+            return Ok(());
+        };
+        if width <= 0 || height <= 0 || width > i16::MAX as i32 || height > i16::MAX as i32 {
+            debugln!("[decor] x11 control: ignored {line}");
+            return Ok(());
+        }
+        self.set_bounding_shape(
+            window,
+            Some(corner_shape::ShapeSpec {
+                x,
+                y,
+                width,
+                height,
+                radii: [tl, tr, br, bl],
+                style,
+            }),
+        )
+    }
+
+    fn handle_decor_line<'a>(
+        &mut self,
+        line: &str,
+        mut parts: impl Iterator<Item = &'a str>,
+    ) -> Result<(), String> {
+        let Some(window) = parts.next().and_then(parse_control_u32) else {
+            debugln!("[decor] x11 control: ignored {line}");
+            return Ok(());
+        };
+        let tokens: Vec<&str> = parts.collect();
+        if tokens == ["clear"] {
+            return Ok(());
+        }
+        if tokens.len() < 19 {
+            debugln!("[decor] x11 control: ignored {line}");
+            return Ok(());
+        }
+        let parse_f32 = |value: &str| value.parse::<f32>().ok().filter(|v| v.is_finite());
+        let mut values = [0.0f32; 18];
+        for index in 0..18 {
+            if index == 10 {
+                continue;
+            }
+            let Some(value) = parse_f32(token_from_index(&tokens, index)) else {
+                debugln!("[decor] x11 control: ignored {line}");
+                return Ok(());
+            };
+            values[index] = value;
+        }
+        let style = match corner_shape::CornerStyle::parse(tokens[10]) {
+            Some(style) => style,
+            None => {
+                debugln!("[decor] x11 control: ignored {line}");
+                return Ok(());
+            }
+        };
+        let layer_count = match tokens[18].parse::<usize>() {
+            Ok(count) if count <= 8 => count,
+            _ => {
+                debugln!("[decor] x11 control: ignored {line}");
+                return Ok(());
+            }
+        };
+        if tokens.len() != 19 + layer_count * 8
+            || values[0] <= 0.0
+            || values[1] <= 0.0
+            || values[4] <= 0.0
+            || values[5] <= 0.0
+            || values[6..10].iter().any(|radius| *radius < 0.0)
+            || values[11] <= 0.0
+        {
+            debugln!("[decor] x11 control: ignored {line}");
+            return Ok(());
+        }
+        let mut layers = Vec::with_capacity(layer_count);
+        for index in 0..layer_count {
+            let base = 19 + index * 8;
+            let mut parsed = [0.0f32; 8];
+            for (offset, slot) in parsed.iter_mut().enumerate() {
+                let Some(value) = parse_f32(tokens[base + offset]) else {
+                    debugln!("[decor] x11 control: ignored {line}");
+                    return Ok(());
+                };
+                *slot = value;
+            }
+            layers.push(decor::DecorLayer {
+                shape: [parsed[0], parsed[1], parsed[2], parsed[3]],
+                color: [parsed[4], parsed[5], parsed[6], parsed[7]],
+            });
+        }
+        let request = decor::DecorRequest {
+            xid: window,
+            actor_size: [values[0], values[1]],
+            window_offset: [values[2], values[3]],
+            window_size: [values[4], values[5]],
+            radii: [values[6], values[7], values[8], values[9]],
+            style,
+            texel_scale: values[11],
+            outline_color: [values[12], values[13], values[14], values[15]],
+            outline_width: values[16],
+            shadow_opacity: values[17],
+            layers,
+        };
+        self.render_decor(&request);
+        Ok(())
+    }
+
+    fn render_decor(&mut self, request: &decor::DecorRequest) {
+        let Some(fd) = self.render_fd else {
+            return;
+        };
+        if self.decor_failed {
+            return;
+        }
+        if self.decor_renderer.is_none() {
+            match decor::DecorRenderer::new() {
+                Ok(renderer) => self.decor_renderer = Some(renderer),
+                Err(error) => {
+                    self.decor_failed = true;
+                    debugln!("[decor] GPU decoration unavailable: {error}");
+                    return;
+                }
+            }
+        }
+        let texture = match self.decor_renderer.as_mut() {
+            Some(renderer) => match renderer.render(request) {
+                Ok(texture) => texture,
+                Err(error) => {
+                    self.decor_failed = true;
+                    debugln!("[decor] GPU decoration render failed: {error}");
+                    return;
+                }
+            },
+            None => return,
+        };
+        let mut frame = Vec::with_capacity(20 + texture.pixels.len());
+        frame.extend_from_slice(RENDER_MAGIC);
+        frame.extend_from_slice(&RENDER_VERSION.to_le_bytes());
+        frame.extend_from_slice(&0u16.to_le_bytes());
+        frame.extend_from_slice(&request.xid.to_le_bytes());
+        frame.extend_from_slice(&texture.width.to_le_bytes());
+        frame.extend_from_slice(&texture.height.to_le_bytes());
+        frame.extend_from_slice(&texture.pixels);
+        if let Err(error) = write_all_fd(fd, &frame) {
+            debugln!("[decor] render channel write failed: {error}");
+            self.render_fd = None;
+        }
     }
 
     fn handle_control_line(&mut self, line: &str) -> Result<(), String> {
         let mut parts = line.split_whitespace();
-        if parts.next() != Some("shape") {
-            debugln!("[decor] x11 control: ignored {line}");
-            return Ok(());
+        match parts.next() {
+            Some("bounds") => return self.handle_bounds_line(line, parts),
+            Some("decor") => return self.handle_decor_line(line, parts),
+            Some("shape") => {}
+            _ => {
+                debugln!("[decor] x11 control: ignored {line}");
+                return Ok(());
+            }
         }
         let Some(window) = parts.next().and_then(parse_control_u32) else {
             debugln!("[decor] x11 control: ignored {line}");
@@ -1120,6 +1902,9 @@ impl X11Helper {
             Event::ConfigureNotify(event) => {
                 self.handle_configure_notify(event)?;
             }
+            Event::ShapeNotify(event) => {
+                self.handle_shape_notify(event)?;
+            }
             Event::MapNotify(event) => {
                 if event.event == self.root {
                     self.sync_client_list()?;
@@ -1163,6 +1948,7 @@ impl X11Helper {
     fn shutdown(&mut self) {
         let mut shape_windows: BTreeSet<Window> = self.clients.clone();
         shape_windows.extend(self.input_shapes.keys().copied());
+        shape_windows.extend(self.bounding_shapes.keys().copied());
         for window in shape_windows {
             let result = if let Some(state) = self.input_shapes.remove(&window) {
                 apply_input_shape_backup(&self.conn, window, &state.original)
@@ -1173,8 +1959,13 @@ impl X11Helper {
             if let Err(error) = result {
                 debugln!("[decor] x11 shutdown input shape 0x{window:x}: {error}");
             }
+            self.bounding_shapes.remove(&window);
+            if let Err(error) = restore_bounding_shape_raw(&self.conn, &self.atoms, window) {
+                debugln!("[decor] x11 shutdown bounding shape 0x{window:x}: {error}");
+            }
         }
         self.input_shapes.clear();
+        self.bounding_shapes.clear();
         let windows: Vec<(Window, ManageState)> = self
             .windows
             .iter()
@@ -1223,8 +2014,38 @@ fn parse_control_u32(value: &str) -> Option<u32> {
     }
 }
 
+fn token_from_index<'a>(tokens: &'a [&'a str], index: usize) -> &'a str {
+    tokens.get(index).copied().unwrap_or("")
+}
+
+fn write_all_fd(fd: i32, mut bytes: &[u8]) -> Result<(), String> {
+    while !bytes.is_empty() {
+        match uapi::write(fd, bytes) {
+            Ok(0) => return Err("connection closed".into()),
+            Ok(written) => bytes = &bytes[written..],
+            Err(error) if error == uapi::Errno(uapi::c::EINTR) => continue,
+            Err(error) if error == uapi::Errno(uapi::c::EAGAIN) => {
+                let pollfd = uapi::c::pollfd {
+                    fd,
+                    events: uapi::c::POLLOUT,
+                    revents: 0,
+                };
+                match uapi::poll(&mut [pollfd], 1000) {
+                    Ok(_) => continue,
+                    Err(error) if error == uapi::Errno(uapi::c::EINTR) => continue,
+                    Err(error) => return Err(format!("{error}")),
+                }
+            }
+            Err(error) => return Err(format!("{error}")),
+        }
+    }
+    Ok(())
+}
+
 fn restore_window(conn: &RustConnection, atoms: &Atoms, window: Window) -> Result<(), String> {
     restore_input_shape_raw(conn, atoms, window)?;
+    restore_bounding_shape_raw(conn, atoms, window)?;
+    restore_opaque_region_raw(conn, atoms, window)?;
     let backup_reply = get_property_raw(conn, window, atoms.backup, AtomEnum::ANY.into())?;
     match parse_backup(backup_reply.as_ref()) {
         BackupRead::Absent => Ok(()),
@@ -1264,6 +2085,10 @@ pub(crate) fn run() -> Result<(), String> {
         return Ok(());
     }
     let mut helper = X11Helper::new(conn, screen_num)?;
+    helper.render_fd = env::var(RENDER_FD_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse::<i32>().ok())
+        .filter(|fd| *fd > 2);
     let fd = helper.conn.stream().as_raw_fd();
     let control_fd = env::var(CONTROL_FD_ENV)
         .ok()
@@ -1577,5 +2402,96 @@ mod tests {
             height: 10,
         };
         assert!(clip_input_shape_rect(outside, 20, 30).is_none());
+    }
+
+    #[test]
+    fn bounding_and_opaque_backups_round_trip() {
+        let cardinal: Atom = AtomEnum::CARDINAL.into();
+        let rects = vec![
+            Rectangle {
+                x: 20,
+                y: 20,
+                width: 200,
+                height: 160,
+            },
+            Rectangle {
+                x: -4,
+                y: 7,
+                width: 10,
+                height: 12,
+            },
+        ];
+        let words = encode_rect_backup(BOUNDING_SHAPE_MAGIC, BOUNDING_SHAPE_VERSION, &rects);
+        let reply = property_reply(cardinal, 32, words_bytes(&words));
+        let parsed =
+            parse_rect_backup(Some(&reply), BOUNDING_SHAPE_MAGIC, BOUNDING_SHAPE_VERSION).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(
+            (parsed[0].x, parsed[0].y, parsed[0].width, parsed[0].height),
+            (20, 20, 200, 160)
+        );
+        assert_eq!(
+            (parsed[1].x, parsed[1].y, parsed[1].width, parsed[1].height),
+            (-4, 7, 10, 12)
+        );
+        let default_reply = property_reply(
+            cardinal,
+            32,
+            words_bytes(&encode_rect_backup(
+                BOUNDING_SHAPE_MAGIC,
+                BOUNDING_SHAPE_VERSION,
+                &[],
+            )),
+        );
+        assert!(
+            parse_rect_backup(
+                Some(&default_reply),
+                BOUNDING_SHAPE_MAGIC,
+                BOUNDING_SHAPE_VERSION
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert!(
+            parse_rect_backup(
+                Some(&reply),
+                BOUNDING_SHAPE_MAGIC,
+                BOUNDING_SHAPE_VERSION + 1
+            )
+            .is_none()
+        );
+
+        let absent_words = [
+            OPAQUE_REGION_MAGIC,
+            OPAQUE_REGION_VERSION,
+            OPAQUE_REGION_KIND_ABSENT,
+            0,
+        ];
+        let absent_reply = property_reply(cardinal, 32, words_bytes(&absent_words));
+        assert!(matches!(
+            parse_opaque_region_backup(Some(&absent_reply)),
+            Some(OpaqueRegionBackup::Absent)
+        ));
+        let rect_words = [
+            OPAQUE_REGION_MAGIC,
+            OPAQUE_REGION_VERSION,
+            OPAQUE_REGION_KIND_RECTS,
+            1,
+            10,
+            10,
+            50,
+            50,
+        ];
+        let rect_reply = property_reply(cardinal, 32, words_bytes(&rect_words));
+        match parse_opaque_region_backup(Some(&rect_reply)).unwrap() {
+            OpaqueRegionBackup::Rects(rects) => {
+                assert_eq!(rects.len(), 1);
+                assert_eq!(
+                    (rects[0].x, rects[0].y, rects[0].width, rects[0].height),
+                    (10, 10, 50, 50)
+                );
+            }
+            _ => panic!("expected rect opaque backup"),
+        }
     }
 }

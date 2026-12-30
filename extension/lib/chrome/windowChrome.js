@@ -410,6 +410,7 @@ export class WindowChrome {
         this._stripHeight = -1;
         this._actorSize = [0, 0];
         this._texelScale = 1;
+        this._proxyActive = false;
     }
 
     _sameState(state) {
@@ -512,6 +513,41 @@ export class WindowChrome {
             layers,
             hasOutline,
         };
+    }
+
+    /**
+     * Replace the analytic Shell effect with a proxy-rendered RGBA texture.
+     * The texture uses the same actor rectangle (frame plus shadow pads);
+     * transparent interior pixels leave the client untouched.
+     */
+    setProxyTexture(bytes, width, height) {
+        if (!this.actor || !bytes || width <= 0 || height <= 0)
+            return false;
+        const expected = width * height * 4;
+        if (bytes.length < expected) {
+            debugLog(`[window-tweaks] proxy texture short ${bytes.length} < ${expected}`);
+            return false;
+        }
+        const context = getCoglContext(this.actor);
+        if (!context) {
+            debugLog('[window-tweaks] proxy texture: no Cogl context');
+            return false;
+        }
+        const pixels = bytes instanceof Uint8Array
+            ? bytes.subarray(0, expected) : new Uint8Array(bytes, 0, expected);
+        const texture = Cogl.Texture2D.new_from_data(context, width, height,
+            Cogl.PixelFormat.RGBA_8888, width * 4, pixels);
+        const content = Clutter.TextureContent.new_from_texture(texture, null);
+        this.actor.set_content(content);
+        if (!this._proxyActive) {
+            try {
+                this.actor.remove_effect(this.effect);
+                this._proxyActive = true;
+            } catch (_e) {
+                // keep the effect if the actor is being disposed
+            }
+        }
+        return true;
     }
 
     /**

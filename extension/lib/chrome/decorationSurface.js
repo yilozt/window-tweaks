@@ -6,6 +6,8 @@
 // clone layer description. This module owns that rendering lifecycle; callers
 // keep their own geometry, chrome-mode, toolkit, RWC and theme-look policy.
 
+import {stateKey} from '../core/stateKey.js';
+import {debugLog} from '../infra/log.js';
 import {RoundedMaskMap} from './decorationEffect.js';
 import {RoundedContentEffect} from './sharpContentEffect.js';
 import {TopSampleEffect} from './topSampleEffect.js';
@@ -29,6 +31,8 @@ export class DecorationSurface {
         this._chrome = options.chrome ?? null;
         this._chromeRole = options.chromeRole ?? 'frame';
         this._ownsChrome = Boolean(options.ownsChrome);
+        this._setDecoration = options.setDecoration ?? null;
+        this._subscribeDecoration = options.subscribeDecoration ?? null;
         this._exposeChromeOnClient = Boolean(options.exposeChromeOnClient);
         this._chromeParent = options.chromeParent ?? null;
         this._mask = null;
@@ -36,6 +40,9 @@ export class DecorationSurface {
             ? null
             : new RoundedContentEffect();
         this._effectAttached = false;
+        this._decorXid = 0;
+        this._decorUnsubscribe = null;
+        this._decorKey = '';
         this._topSampler = null;
         this._topSamplerActive = false;
         this._topSamplerAttached = false;
@@ -119,6 +126,88 @@ export class DecorationSurface {
 
     get chromeVisible() {
         return Boolean(this._chrome?.actor?.visible);
+    }
+
+    /**
+     * Register this surface as the decoration client for one X11 window.
+     * The GPU renderer returns shadow/outline textures over the inherited
+     * render channel; while no texture has arrived the Shell effect remains
+     * attached as the fallback.
+     */
+    setX11DecorationTarget(xid) {
+        const next = Number(xid) || 0;
+        if (next === this._decorXid)
+            return;
+        this._decorUnsubscribe?.();
+        this._decorUnsubscribe = null;
+        if (this._decorXid > 0)
+            this._setDecoration?.(this._decorXid, null);
+        this._decorXid = next;
+        this._decorKey = '';
+        if (next > 0) {
+            this._decorUnsubscribe = this._subscribeDecoration?.(next,
+                (bytes, width, height) =>
+                    this._onDecorationTexture(bytes, width, height));
+            this.syncDecoration();
+        }
+    }
+
+    _onDecorationTexture(bytes, width, height) {
+        if (!this._chrome || !this._actor)
+            return;
+        try {
+            this._chrome.setProxyTexture(bytes, width, height);
+        } catch (e) {
+            debugLog(`[window-tweaks] proxy texture upload failed: ${e}`);
+        }
+    }
+
+    _clearDecorationRequest() {
+        if (!this._decorXid || !this._decorKey)
+            return;
+        this._decorKey = '';
+        this._setDecoration?.(this._decorXid, null);
+    }
+
+    /** Ask the proxy to re-render the shadow/outline layer when its inputs change. */
+    syncDecoration() {
+        if (!this._decorXid)
+            return;
+        const chrome = this._chrome;
+        const state = chrome?.state;
+        const rect = chrome?.frameRect;
+        if (!state?.active || !this.chromeVisible || !rect) {
+            this._clearDecorationRequest();
+            return;
+        }
+        const pads = chrome.pads ?? {left: 0, right: 0, top: 0, bottom: 0};
+        const actorWidth = Math.max(1,
+            Math.round(rect.width) + pads.left + pads.right);
+        const actorHeight = Math.max(1,
+            Math.round(rect.height) + pads.top + pads.bottom);
+        const spec = {
+            actorWidth,
+            actorHeight,
+            offsetX: pads.left,
+            offsetY: pads.top,
+            windowWidth: Math.max(1, Math.round(rect.width)),
+            windowHeight: Math.max(1, Math.round(rect.height)),
+            radii: [...state.radii],
+            cornerStyle: state.cornerStyle,
+            texelScale: Number(chrome._texelScale) || 1,
+            outlineColor: [...state.outlineColor],
+            outlineWidth: state.outlineWidth,
+            shadowOpacity: state.layers.length ? 1 : 0,
+            layers: state.layers.map(layer => ({
+                shape: [...layer.shape],
+                color: [...layer.color],
+            })),
+        };
+        const key = stateKey(spec);
+        if (key === this._decorKey)
+            return;
+        this._decorKey = key;
+        this._setDecoration?.(this._decorXid, spec);
     }
 
     /**
@@ -223,16 +312,20 @@ export class DecorationSurface {
             chrome.setState(state);
         if (rect !== null && rect !== undefined)
             chrome.layout(rect, options);
+        this.syncDecoration();
         return true;
     }
 
     layoutChrome(rect, options = {}) {
-        if (this._chrome)
+        if (this._chrome) {
             this._chrome.layout(rect, options);
+            this.syncDecoration();
+        }
     }
 
     setChromeVisible(visible) {
         this._chrome?.setVisible(visible);
+        this.syncDecoration();
     }
 
     restackChrome(anchor) {
@@ -263,11 +356,18 @@ export class DecorationSurface {
 
     /** Remove rendered effects/chrome while keeping the surface reusable. */
     clear() {
+        this._clearDecorationRequest();
         this._removeContent();
         this._clearChrome();
     }
 
     destroy() {
+        this._decorUnsubscribe?.();
+        this._decorUnsubscribe = null;
+        if (this._decorXid > 0)
+            this._setDecoration?.(this._decorXid, null);
+        this._decorXid = 0;
+        this._decorKey = '';
         this.clear();
         this._actor = null;
     }

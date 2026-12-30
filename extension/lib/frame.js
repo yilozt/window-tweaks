@@ -8,7 +8,7 @@ import {ColorSampler} from './behavior/colorSampler.js';
 import {CompactPopup} from './behavior/compactPopup.js';
 import {FullscreenHandle} from './behavior/fullscreenHandle.js';
 import {readNativeWindowTag} from './compat/tags.js';
-import {isWindowMaximized, supportsExternalConstraint}
+import {isWindowMaximized, isX11Window, supportsExternalConstraint}
     from './compat/window.js';
 import {DragController} from './behavior/dragController.js';
 import {FrameFollow} from './frame/follow.js';
@@ -73,6 +73,13 @@ export class Frame {
         this._titlebarPress = null;
         this._inputShapeKey = '';
         this._onInputShape = options.onInputShape ?? null;
+        this._setDecoration = options.setDecoration ?? null;
+        this._subscribeDecoration = options.subscribeDecoration ?? null;
+        this._onBoundingShape = options.onBoundingShape ?? null;
+        this._x11Bounding = isX11Window(win) && !this._chromeOnly &&
+            Boolean(this._onBoundingShape);
+        this._boundingShapeKey = '';
+        this._boundingShapeSpec = null;
         this._onModeChanged = options.onModeChanged ?? null;
         this._chromeMode = this._chromeOnly
             ? 'hover-transparent'
@@ -671,6 +678,66 @@ export class Frame {
         this.syncInputShape();
     }
 
+    /** Whether this frame uses the X11 ShapeBounding path instead of a content effect. */
+    get isX11Bounding() {
+        return this._x11Bounding;
+    }
+
+    /**
+     * Sync the conservative rounded ShapeBounding region for this X11 client.
+     * The extension sends the visible frame rect in client-window coordinates
+     * and already-scaled corner radii; the helper owns the row geometry.
+     */
+    syncBoundingShape({x = 0, y = 0, width, height, radii, cornerStyle} = {}) {
+        if (!this._x11Bounding || !this._onBoundingShape)
+            return;
+        const values = Array.from(radii ?? [0, 0, 0, 0], value => {
+            const radius = Math.round(Number(value) || 0);
+            return radius >= 0 ? radius : 0;
+        });
+        while (values.length < 4)
+            values.push(0);
+        if (!(width > 0) || !(height > 0))
+            return;
+        const spec = {
+            x: Math.round(Number(x) || 0),
+            y: Math.round(Number(y) || 0),
+            width: Math.round(Number(width)),
+            height: Math.round(Number(height)),
+            radii: values.slice(0, 4),
+            cornerStyle: cornerStyle ?? this.cornerStyle,
+        };
+        const key = stateKey([spec.x, spec.y, spec.width, spec.height,
+            spec.radii, spec.cornerStyle]);
+        this._boundingShapeSpec = spec;
+        if (key === this._boundingShapeKey)
+            return;
+        this._boundingShapeKey = key;
+        try {
+            this._onBoundingShape(spec);
+        } catch (e) {
+            debugLog(`[window-tweaks] bounding shape sync failed: ${e}`);
+        }
+    }
+
+    /** Re-send the last ShapeBounding request after the X11 helper restarts. */
+    resyncBoundingShape() {
+        if (!this._x11Bounding || !this._onBoundingShape ||
+            !this._boundingShapeSpec)
+            return;
+        this._boundingShapeKey = '';
+        try {
+            this._onBoundingShape(this._boundingShapeSpec);
+        } catch (e) {
+            debugLog(`[window-tweaks] bounding shape resync failed: ${e}`);
+        }
+        if (this._boundingShapeSpec) {
+            const spec = this._boundingShapeSpec;
+            this._boundingShapeKey = stateKey([spec.x, spec.y, spec.width,
+                spec.height, spec.radii, spec.cornerStyle]);
+        }
+    }
+
     /** Update overlay state and invalidate the cached geometry decision. */
     setOverlay(overlay) {
         const next = Boolean(overlay);
@@ -892,6 +959,17 @@ export class Frame {
             }
         }
         this._onInputShape = null;
+        if (this._x11Bounding) {
+            try {
+                this._onBoundingShape?.(null);
+            } catch (e) {
+                debugLog(`[window-tweaks] bounding shape clear failed: ${e}`);
+            }
+        }
+        this._onBoundingShape = null;
+        this._x11Bounding = false;
+        this._boundingShapeSpec = null;
+        this._boundingShapeKey = '';
         this._destroyed = true;
         this._layers.destroy();
         this._dragController?.endDrag();
@@ -1217,8 +1295,21 @@ export class Frame {
         // provides the hover capsule, the drag and the resize strips.
         this._surface = new DecorationSurface(this.clientActor, {
             chrome: this._view.chrome,
-            createEffect: !this._chromeOnly,
+            createEffect: !this._chromeOnly && !this._x11Bounding,
+            setDecoration: (xid, spec) => this._setDecoration?.(xid, spec),
+            subscribeDecoration: (xid, callback) =>
+                this._subscribeDecoration?.(xid, callback) ?? (() => {}),
         });
+        if (this._x11Bounding) {
+            let xid = 0;
+            try {
+                xid = Number(this.win.xwindow) || 0;
+            } catch (_e) {
+                xid = 0;
+            }
+            if (xid > 0)
+                this._surface.setX11DecorationTarget(xid);
+        }
         this._appearance = new FrameAppearance({
             win,
             isDialog: this._isDialog,

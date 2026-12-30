@@ -21,13 +21,18 @@ import {stateKey} from '../../core/stateKey.js';
 import {normalizeCornerStyle, scaleCornerRadii}
     from '../../core/cornerStyle.js';
 import {readNativeWindowTag} from '../../compat/tags.js';
-import {isWindowMaximized} from '../../compat/window.js';
+import {isWindowMaximized, isX11Window} from '../../compat/window.js';
 import {CloneSourceGroup} from '../../chrome/cloneSource.js';
 import {DecorationSurface} from '../../chrome/decorationSurface.js';
 import {TAG_SSD} from '../../core/tags.js';
 import {SELF_ROUNDING} from '../../core/toolkit.js';
 import {probeToolkit} from './toolkitProbe.js';
 import {parseShadowColor, parseShadowText} from '../../chrome/windowChrome.js';
+import {
+    setX11BoundingShape,
+    setX11Decoration,
+    subscribeX11DecorationTexture,
+} from '../x11Decorations/process.js';
 
 const RWC_UUID = 'rounded-window-corners@ztrahmet.github.io';
 const ROUNDABLE_TYPES = new Set([
@@ -357,6 +362,9 @@ export class CsdRounder {
                 ownsChrome: true,
                 exposeChromeOnClient: true,
                 createEffect: false,
+                setDecoration: (xid, spec) => setX11Decoration(xid, spec),
+                subscribeDecoration: (xid, callback) =>
+                    subscribeX11DecorationTexture(xid, callback),
             }),
             toolkit: null,
             probing: true,
@@ -368,7 +376,18 @@ export class CsdRounder {
             chromeRestacked: false,
             chromeVisible: false,
             bufferState: null,
+            x11ShapeKey: '',
         };
+        if (isX11Window(win)) {
+            let xid = 0;
+            try {
+                xid = Number(win.xwindow) || 0;
+            } catch (_e) {
+                xid = 0;
+            }
+            if (xid > 0)
+                record.surface.setX11DecorationTarget(xid);
+        }
         this._windows.set(win, record);
         // Window and actor geometry notifications can arrive in either
         // order; both use the local-geometry fast path to coalesce.
@@ -691,49 +710,56 @@ export class CsdRounder {
         const surface = record.surface;
         if (!surface)
             return;
-        const effectCreated = surface.ensureContent({mask: true});
-        if (effectCreated) {
-            debugLog(`[window-tweaks] csd round ${win.get_id()} ` +
-                `toolkit=${record.toolkit ?? 'unknown'} ` +
-                `radius=${Math.round(radii[0])}`);
-        }
-        const localChanged = !geometry ||
-            geometry.actorWidth !== actorWidth ||
-            geometry.actorHeight !== actorHeight ||
-            geometry.offsetX !== offsetX ||
-            geometry.offsetY !== offsetY ||
-            geometry.width !== frame.width ||
-            geometry.height !== frame.height ||
-            geometry.texelScale !== texelScale;
-        const contentState = record.contentState;
-        const contentChanged = effectCreated || localChanged || !contentState ||
-            !sameValues(contentState.radii, radii) ||
-            contentState.cornerStyle !== this._cornerStyle;
-        if (contentChanged) {
-            // A zero radius still masks the frame as a square through the
-            // shader, clipping the application's own square shadow margin.
-            // Clip the offscreen mask to the visible frame rect so a CSD
-            // client's square shadow margin is neither rendered nor buffered.
-            const clip = [offsetX, offsetY, offsetX + frame.width,
-                offsetY + frame.height];
-            surface.updateContent({
-                attached: true,
-                enabled: true,
-                actorWidth,
-                actorHeight,
-                offsetX,
-                offsetY,
-                width: frame.width,
-                height: frame.height,
-                radii,
-                texelScale,
-                clip,
-                cornerStyle: this._cornerStyle,
-            });
-            record.contentState = {
-                radii: [...radii],
-                cornerStyle: this._cornerStyle,
-            };
+        const x11 = isX11Window(win);
+        if (x11) {
+            this._syncX11BoundingShape(record, frame, offsetX, offsetY,
+                radii);
+        } else {
+            const effectCreated = surface.ensureContent({mask: true});
+            if (effectCreated) {
+                debugLog(`[window-tweaks] csd round ${win.get_id()} ` +
+                    `toolkit=${record.toolkit ?? 'unknown'} ` +
+                    `radius=${Math.round(radii[0])}`);
+            }
+            const localChanged = !geometry ||
+                geometry.actorWidth !== actorWidth ||
+                geometry.actorHeight !== actorHeight ||
+                geometry.offsetX !== offsetX ||
+                geometry.offsetY !== offsetY ||
+                geometry.width !== frame.width ||
+                geometry.height !== frame.height ||
+                geometry.texelScale !== texelScale;
+            const contentState = record.contentState;
+            const contentChanged = effectCreated || localChanged ||
+                !contentState ||
+                !sameValues(contentState.radii, radii) ||
+                contentState.cornerStyle !== this._cornerStyle;
+            if (contentChanged) {
+                // A zero radius still masks the frame as a square through the
+                // shader, clipping the application's own square shadow margin.
+                // Clip the offscreen mask to the visible frame rect so a CSD
+                // client's square shadow margin is neither rendered nor buffered.
+                const clip = [offsetX, offsetY, offsetX + frame.width,
+                    offsetY + frame.height];
+                surface.updateContent({
+                    attached: true,
+                    enabled: true,
+                    actorWidth,
+                    actorHeight,
+                    offsetX,
+                    offsetY,
+                    width: frame.width,
+                    height: frame.height,
+                    radii,
+                    texelScale,
+                    clip,
+                    cornerStyle: this._cornerStyle,
+                });
+                record.contentState = {
+                    radii: [...radii],
+                    cornerStyle: this._cornerStyle,
+                };
+            }
         }
 
         // One chrome actor above the window carries the theme shadow and
@@ -837,7 +863,38 @@ export class CsdRounder {
         return null;
     }
 
+    _syncX11BoundingShape(record, frame, offsetX, offsetY, radii) {
+        const xid = Number(record.win?.xwindow) || 0;
+        if (xid <= 0)
+            return;
+        const key = stateKey([
+            offsetX, offsetY, frame.width, frame.height,
+            radii, this._cornerStyle,
+        ]);
+        if (record.x11ShapeKey === key)
+            return;
+        record.x11ShapeKey = key;
+        setX11BoundingShape(xid, {
+            x: offsetX,
+            y: offsetY,
+            width: frame.width,
+            height: frame.height,
+            radii,
+            cornerStyle: this._cornerStyle,
+        });
+    }
+
+    _clearX11BoundingShape(record) {
+        if (!record.x11ShapeKey)
+            return;
+        record.x11ShapeKey = '';
+        const xid = Number(record.win?.xwindow) || 0;
+        if (xid > 0)
+            setX11BoundingShape(xid, null);
+    }
+
     _removeEffect(record) {
+        this._clearX11BoundingShape(record);
         if (!record.syncSignature && !record.surface?.hasEffect &&
             !record.surface?.hasChrome)
             return;

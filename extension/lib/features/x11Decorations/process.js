@@ -51,8 +51,13 @@ const HELPER_ARGS = ['--x11-decorations', '--exit-with-parent'];
 const RESTORE_ARGS = ['--x11-restore', '--exit-with-parent'];
 const CONTROL_FD_TARGET = 4;
 const CONTROL_FD_ENV = 'SSD_FRAME_CONTROL_FD';
+const RENDER_FD_TARGET = 5;
+const RENDER_FD_ENV = 'SSD_FRAME_RENDER_FD';
+const RENDER_HEADER_SIZE = 20;
+const MAX_RENDER_PIXELS = 128 * 1024 * 1024;
 
 const stateListeners = new Set();
+const decorTextureListeners = new Map();
 let supervisor = null;
 let lastHelperAlive = false;
 
@@ -79,6 +84,38 @@ function syncX11HelperAlive() {
  * read `x11HelperAlive()` / `x11DecorationsActive()` to distinguish a live
  * process from a configured but starting/restarting helper.
  */
+/** Subscribe to GPU decoration textures for one X11 window. */
+export function subscribeX11DecorationTexture(xid, listener) {
+    const window = Number(xid);
+    if (!Number.isInteger(window) || window <= 0 ||
+        typeof listener !== 'function')
+        return () => {};
+    let listeners = decorTextureListeners.get(window);
+    if (!listeners) {
+        listeners = new Set();
+        decorTextureListeners.set(window, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0)
+            decorTextureListeners.delete(window);
+    };
+}
+
+function dispatchDecorTexture(xid, pixels, width, height) {
+    const listeners = decorTextureListeners.get(xid);
+    if (!listeners)
+        return;
+    for (const listener of [...listeners]) {
+        try {
+            listener(pixels, width, height);
+        } catch (e) {
+            debugLog(`[window-tweaks] decoration texture listener failed: ${e}`);
+        }
+    }
+}
+
 export function subscribeX11DecorationsState(listener) {
     if (typeof listener !== 'function')
         return () => {};
@@ -92,8 +129,15 @@ class X11DecorationSupervisor {
         this._proc = null;
         this._tagChannel = null;
         this._controlStream = null;
+        this._renderStream = null;
+        this._renderInput = null;
+        this._renderClosed = true;
+        this._decorRequests = new Map();
+        this._decorClears = new Set();
         this._inputShapes = new Map();
         this._inputShapeClears = new Set();
+        this._boundingShapes = new Map();
+        this._boundingShapeClears = new Set();
         this._enabled = false;
         this._stopping = false;
         this._needsRestore = false;
@@ -138,6 +182,10 @@ class X11DecorationSupervisor {
         this._enabled = false;
         this._inputShapes.clear();
         this._inputShapeClears.clear();
+        this._decorRequests.clear();
+        this._decorClears.clear();
+        this._boundingShapes.clear();
+        this._boundingShapeClears.clear();
         syncX11HelperAlive();
         if (this._restartId) {
             GLib.source_remove(this._restartId);
@@ -213,6 +261,24 @@ class X11DecorationSupervisor {
         }
     }
 
+    _closeRenderStream() {
+        this._renderClosed = true;
+        const input = this._renderInput;
+        const stream = this._renderStream;
+        this._renderInput = null;
+        this._renderStream = null;
+        try {
+            input?.close(null);
+        } catch (_e) {
+            // already closed
+        }
+        try {
+            stream?.close(null);
+        } catch (_e) {
+            // already closed
+        }
+    }
+
     _writeControl(line) {
         if (!this._controlStream)
             return false;
@@ -276,6 +342,236 @@ class X11DecorationSupervisor {
             this._flushInputShape(window);
     }
 
+    /**
+     * Set the conservative rounded ShapeBounding region for one X11 client.
+     * `spec` is null to restore the client's original bounding shape.
+     */
+    setBoundingShape(xid, spec) {
+        const window = Number(xid);
+        if (!Number.isInteger(window) || window <= 0)
+            return;
+        if (!this._enabled)
+            return;
+        if (!spec) {
+            this._boundingShapes.delete(window);
+            this._boundingShapeClears.add(window);
+            this._flushBoundingShape(window);
+            return;
+        }
+        const x = Math.round(Number(spec.x) || 0);
+        const y = Math.round(Number(spec.y) || 0);
+        const width = Math.round(Number(spec.width) || 0);
+        const height = Math.round(Number(spec.height) || 0);
+        const radii = Array.isArray(spec.radii)
+            ? spec.radii.slice(0, 4).map(value => {
+                const radius = Math.round(Number(value) || 0);
+                return radius >= 0 && radius <= 64 ? radius : -1;
+            })
+            : [];
+        const style = spec.cornerStyle === 'squircle' ||
+            spec.cornerStyle === 'continuous' ? spec.cornerStyle : 'round';
+        if (width <= 0 || height <= 0 || width > 32767 ||
+            height > 32767 || radii.length !== 4 ||
+            radii.some(radius => radius < 0))
+            return;
+        this._boundingShapes.set(window,
+            {x, y, width, height, radii, style});
+        this._boundingShapeClears.delete(window);
+        this._flushBoundingShape(window);
+    }
+
+    _flushBoundingShape(window) {
+        const spec = this._boundingShapes.get(window);
+        let line;
+        if (spec) {
+            const {x, y, width, height, radii, style} = spec;
+            line = `bounds ${window} ${x} ${y} ${width} ${height} ` +
+                `${radii.join(' ')} ${style}`;
+        } else {
+            line = `bounds ${window} clear`;
+        }
+        if (!this._writeControl(`${line}\n`))
+            return;
+        this._boundingShapeClears.delete(window);
+    }
+
+    _flushBoundingShapes() {
+        for (const window of [...this._boundingShapeClears])
+            this._flushBoundingShape(window);
+        for (const window of this._boundingShapes.keys())
+            this._flushBoundingShape(window);
+    }
+
+    setDecoration(xid, spec) {
+        const window = Number(xid);
+        if (!Number.isInteger(window) || window <= 0)
+            return;
+        if (!this._enabled)
+            return;
+        if (!spec) {
+            this._decorRequests.delete(window);
+            this._decorClears.add(window);
+            this._flushDecorRequest(window);
+            return;
+        }
+        const f = value => Math.round(Number(value) * 1000) / 1000;
+        const radii = Array.isArray(spec.radii)
+            ? spec.radii.slice(0, 4).map(value => Math.max(0, f(value)))
+            : [];
+        const outline = Array.isArray(spec.outlineColor)
+            ? spec.outlineColor.slice(0, 4).map(value => Math.max(0, f(value)))
+            : [];
+        const layers = Array.isArray(spec.layers) ? spec.layers.slice(0, 8) : [];
+        const normalized = {
+            actorWidth: f(spec.actorWidth),
+            actorHeight: f(spec.actorHeight),
+            offsetX: f(spec.offsetX),
+            offsetY: f(spec.offsetY),
+            windowWidth: f(spec.windowWidth),
+            windowHeight: f(spec.windowHeight),
+            radii,
+            style: spec.cornerStyle === 'squircle' ||
+                spec.cornerStyle === 'continuous' ? spec.cornerStyle : 'round',
+            texelScale: Math.max(0.5, f(spec.texelScale) || 1),
+            outlineColor: outline,
+            outlineWidth: Math.max(0, f(spec.outlineWidth)),
+            shadowOpacity: Math.max(0, Math.min(1, f(spec.shadowOpacity))),
+            layers: layers.map(layer => ({
+                shape: Array.isArray(layer?.shape)
+                    ? layer.shape.slice(0, 4).map(f) : [0, 0, 0, 0],
+                color: Array.isArray(layer?.color)
+                    ? layer.color.slice(0, 4).map(f) : [0, 0, 0, 0],
+            })),
+        };
+        if (!(normalized.actorWidth > 0) || !(normalized.actorHeight > 0) ||
+            !(normalized.windowWidth > 0) || !(normalized.windowHeight > 0) ||
+            radii.length !== 4 || outline.length !== 4)
+            return;
+        this._decorRequests.set(window, normalized);
+        this._decorClears.delete(window);
+        this._flushDecorRequest(window);
+    }
+
+    _flushDecorRequest(window) {
+        const spec = this._decorRequests.get(window);
+        let line;
+        if (!spec) {
+            line = `decor ${window} clear\n`;
+        } else {
+            const f = value => Number(value).toFixed(4);
+            const parts = [
+                `decor ${window}`,
+                f(spec.actorWidth), f(spec.actorHeight),
+                f(spec.offsetX), f(spec.offsetY),
+                f(spec.windowWidth), f(spec.windowHeight),
+                ...spec.radii.map(f), spec.style, f(spec.texelScale),
+                ...spec.outlineColor.map(f), f(spec.outlineWidth),
+                f(spec.shadowOpacity), String(spec.layers.length),
+            ];
+            for (const layer of spec.layers) {
+                parts.push(...layer.shape.map(f), ...layer.color.map(f));
+            }
+            line = `${parts.join(' ')}\n`;
+        }
+        if (!this._writeControl(line))
+            return;
+        this._decorClears.delete(window);
+    }
+
+    _flushDecorRequests() {
+        for (const window of [...this._decorClears])
+            this._flushDecorRequest(window);
+        for (const window of this._decorRequests.keys())
+            this._flushDecorRequest(window);
+    }
+
+    _readExact(input, count, callback) {
+        const chunks = [];
+        let total = 0;
+        const step = () => {
+            input.read_bytes_async(count - total, GLib.PRIORITY_DEFAULT,
+                null, (source, result) => {
+                    let bytes = null;
+                    try {
+                        bytes = source.read_bytes_finish(result);
+                    } catch (e) {
+                        debugLog(`[window-tweaks] render channel read failed: ${e}`);
+                        callback(null);
+                        return;
+                    }
+                    const chunk = bytes ? new Uint8Array(bytes.get_data()) : null;
+                    if (!chunk || chunk.length === 0) {
+                        callback(null);
+                        return;
+                    }
+                    chunks.push(chunk.slice());
+                    total += chunk.length;
+                    if (total < count) {
+                        step();
+                        return;
+                    }
+                    const out = new Uint8Array(count);
+                    let offset = 0;
+                    for (const part of chunks) {
+                        out.set(part, offset);
+                        offset += part.length;
+                    }
+                    callback(out);
+                });
+        };
+        if (count <= 0) {
+            callback(new Uint8Array(0));
+            return;
+        }
+        step();
+    }
+
+    _readDecorFrames(proc, input) {
+        this._renderClosed = false;
+        const readHeader = () => {
+            if (this._renderClosed || this._proc !== proc)
+                return;
+            this._readExact(input, RENDER_HEADER_SIZE, header => {
+                if (this._renderClosed || this._proc !== proc)
+                    return;
+                if (!header) {
+                    this._closeRenderStream();
+                    return;
+                }
+                const view = new DataView(header.buffer, header.byteOffset,
+                    header.byteLength);
+                if (header[0] !== 0x57 || header[1] !== 0x54 ||
+                    header[2] !== 0x52 || header[3] !== 0x44 ||
+                    view.getUint16(4, true) !== 1) {
+                    debugLog('[window-tweaks] invalid decoration texture header');
+                    this._closeRenderStream();
+                    return;
+                }
+                const xid = view.getUint32(8, true);
+                const width = view.getUint32(12, true);
+                const height = view.getUint32(16, true);
+                const length = width * height * 4;
+                if (width <= 0 || height <= 0 ||
+                    length <= 0 || length > MAX_RENDER_PIXELS) {
+                    debugLog('[window-tweaks] invalid decoration texture size');
+                    this._closeRenderStream();
+                    return;
+                }
+                this._readExact(input, length, data => {
+                    if (this._renderClosed || this._proc !== proc)
+                        return;
+                    if (!data) {
+                        this._closeRenderStream();
+                        return;
+                    }
+                    dispatchDecorTexture(xid, data, width, height);
+                    readHeader();
+                });
+            });
+        };
+        readHeader();
+    }
+
     _beginStopRestore() {
         if (!this._needsRestore) {
             this._restorePending = false;
@@ -329,6 +625,13 @@ class X11DecorationSupervisor {
         } catch (e) {
             debugLog(`[window-tweaks] x11 control channel unavailable: ${e}`);
         }
+        let renderReadFd = -1;
+        let renderWriteFd = -1;
+        try {
+            [renderReadFd, renderWriteFd] = createTagChannelPair();
+        } catch (e) {
+            debugLog(`[window-tweaks] x11 render channel unavailable: ${e}`);
+        }
         let proc = null;
         let launcher = null;
         try {
@@ -349,6 +652,12 @@ class X11DecorationSupervisor {
                 launcher.setenv(CONTROL_FD_ENV,
                     String(CONTROL_FD_TARGET), true);
             }
+            if (renderWriteFd >= 0) {
+                launcher.take_fd(renderWriteFd, RENDER_FD_TARGET);
+                renderWriteFd = -1;
+                launcher.setenv(RENDER_FD_ENV,
+                    String(RENDER_FD_TARGET), true);
+            }
             proc = launcher.spawnv([this._binary, ...HELPER_ARGS]);
             launcher.run_dispose?.();
             launcher = null;
@@ -366,6 +675,10 @@ class X11DecorationSupervisor {
                 closeTagChannelFd(controlReadFd);
             if (controlWriteFd >= 0)
                 closeTagChannelFd(controlWriteFd);
+            if (renderReadFd >= 0)
+                closeTagChannelFd(renderReadFd);
+            if (renderWriteFd >= 0)
+                closeTagChannelFd(renderWriteFd);
             debugLog(`[window-tweaks] could not start x11 decorations: ${e}`);
             this._scheduleRestart();
             return;
@@ -383,7 +696,31 @@ class X11DecorationSupervisor {
                 controlWriteFd = -1;
             }
         }
+        this._closeRenderStream();
+        if (renderReadFd >= 0) {
+            try {
+                const stream = GioUnix.InputStream.new(renderReadFd, true);
+                renderReadFd = -1;
+                this._renderStream = stream;
+                this._renderInput = new Gio.DataInputStream({
+                    base_stream: stream,
+                });
+                this._readDecorFrames(proc, this._renderInput);
+            } catch (e) {
+                debugLog(`[window-tweaks] x11 render stream failed: ${e}`);
+                if (renderReadFd >= 0) {
+                    closeTagChannelFd(renderReadFd);
+                    renderReadFd = -1;
+                }
+            }
+        }
+        if (renderWriteFd >= 0) {
+            closeTagChannelFd(renderWriteFd);
+            renderWriteFd = -1;
+        }
         this._flushInputShapes();
+        this._flushBoundingShapes();
+        this._flushDecorRequests();
         this._needsRestore = true;
         this._armStability(proc);
         if (readFd >= 0) {
@@ -473,6 +810,7 @@ class X11DecorationSupervisor {
         this._proc = null;
         this._closeTagChannel();
         this._closeControlStream();
+        this._closeRenderStream();
         this._clearStability();
         if (this._stopTimerId) {
             GLib.source_remove(this._stopTimerId);
@@ -675,6 +1013,16 @@ export function stopX11Decorations() {
 /** Exclude Shell-owned rectangles from an X11 client's input shape. */
 export function setX11InputExclusion(xid, rects) {
     supervisor?.setInputShape(xid, rects);
+}
+
+/** Set or clear the conservative rounded ShapeBounding region for one X11 window. */
+export function setX11BoundingShape(xid, spec) {
+    supervisor?.setBoundingShape(xid, spec);
+}
+
+/** Request a GPU decoration texture for one X11 window, or clear it. */
+export function setX11Decoration(xid, spec) {
+    supervisor?.setDecoration(xid, spec);
 }
 
 /**

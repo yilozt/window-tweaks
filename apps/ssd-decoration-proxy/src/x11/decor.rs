@@ -1,0 +1,833 @@
+//! Headless EGL/GLES2 decoration renderer for X11/XWayland windows.
+//!
+//! The proxy renders only the window shadow and inner outline into an
+//! offscreen texture. The texture is read back only when the decoration state
+//! or geometry changes; client content never passes through this renderer.
+//! EGL initialization is lazy so a machine without a usable EGL driver keeps
+//! the helper running and the extension falls back to its existing Shell
+//! effect.
+
+use std::{
+    collections::HashMap,
+    ffi::{CString, c_void},
+    ptr,
+};
+
+use crate::{debugln, x11::corner_shape::CornerStyle};
+
+type EGLDisplay = *mut c_void;
+type EGLConfig = *mut c_void;
+type EGLSurface = *mut c_void;
+type EGLContext = *mut c_void;
+type EGLint = i32;
+type EGLBoolean = u32;
+type EGLenum = u32;
+
+const EGL_NO_CONTEXT: EGLContext = ptr::null_mut();
+const EGL_NO_SURFACE: EGLSurface = ptr::null_mut();
+const EGL_NONE: EGLint = 0x3038;
+const EGL_PLATFORM_SURFACELESS_MESA: EGLenum = 0x31DD;
+const EGL_SURFACE_TYPE: EGLint = 0x3033;
+const EGL_PBUFFER_BIT: EGLint = 0x0001;
+const EGL_RENDERABLE_TYPE: EGLint = 0x3040;
+const EGL_OPENGL_ES2_BIT: EGLint = 0x0004;
+const EGL_RED_SIZE: EGLint = 0x3024;
+const EGL_GREEN_SIZE: EGLint = 0x3023;
+const EGL_BLUE_SIZE: EGLint = 0x3022;
+const EGL_ALPHA_SIZE: EGLint = 0x3021;
+const EGL_OPENGL_ES_API: EGLenum = 0x30A0;
+const EGL_CONTEXT_CLIENT_VERSION: EGLint = 0x3098;
+const EGL_WIDTH: EGLint = 0x3057;
+const EGL_HEIGHT: EGLint = 0x3056;
+
+#[link(name = "EGL")]
+unsafe extern "C" {
+    fn eglGetPlatformDisplay(
+        platform: EGLenum,
+        native: *mut c_void,
+        attrib: *const EGLint,
+    ) -> EGLDisplay;
+    fn eglGetDisplay(native: *mut c_void) -> EGLDisplay;
+    fn eglInitialize(display: EGLDisplay, major: *mut EGLint, minor: *mut EGLint) -> EGLBoolean;
+    fn eglChooseConfig(
+        display: EGLDisplay,
+        attrib: *const EGLint,
+        config: *mut EGLConfig,
+        config_size: EGLint,
+        num: *mut EGLint,
+    ) -> EGLBoolean;
+    fn eglBindAPI(api: EGLenum) -> EGLBoolean;
+    fn eglCreateContext(
+        display: EGLDisplay,
+        config: EGLConfig,
+        share: EGLContext,
+        attrib: *const EGLint,
+    ) -> EGLContext;
+    fn eglCreatePbufferSurface(
+        display: EGLDisplay,
+        config: EGLConfig,
+        attrib: *const EGLint,
+    ) -> EGLSurface;
+    fn eglMakeCurrent(
+        display: EGLDisplay,
+        draw: EGLSurface,
+        read: EGLSurface,
+        context: EGLContext,
+    ) -> EGLBoolean;
+    fn eglDestroySurface(display: EGLDisplay, surface: EGLSurface) -> EGLBoolean;
+    fn eglDestroyContext(display: EGLDisplay, context: EGLContext) -> EGLBoolean;
+    fn eglTerminate(display: EGLDisplay) -> EGLBoolean;
+    fn eglGetError() -> EGLint;
+}
+
+type GLenum = u32;
+type GLint = i32;
+type GLuint = u32;
+type GLsizei = i32;
+type GLboolean = u8;
+
+const GL_FRAGMENT_SHADER: GLenum = 0x8B30;
+const GL_VERTEX_SHADER: GLenum = 0x8B31;
+const GL_COMPILE_STATUS: GLenum = 0x8B81;
+const GL_LINK_STATUS: GLenum = 0x8B82;
+const GL_INFO_LOG_LENGTH: GLenum = 0x8B84;
+const GL_TEXTURE_2D: GLenum = 0x0DE1;
+const GL_RGBA: GLenum = 0x1908;
+const GL_UNSIGNED_BYTE: GLenum = 0x1401;
+const GL_TEXTURE_MIN_FILTER: GLenum = 0x2801;
+const GL_TEXTURE_MAG_FILTER: GLenum = 0x2800;
+const GL_NEAREST: GLenum = 0x2600;
+const GL_FRAMEBUFFER: GLenum = 0x8D40;
+const GL_COLOR_ATTACHMENT0: GLenum = 0x8CE0;
+const GL_FRAMEBUFFER_COMPLETE: GLenum = 0x8CD5;
+const GL_ARRAY_BUFFER: GLenum = 0x8892;
+const GL_STATIC_DRAW: GLenum = 0x88E4;
+const GL_FLOAT: GLenum = 0x1406;
+const GL_TRIANGLE_STRIP: GLenum = 0x0005;
+const GL_PACK_ALIGNMENT: GLenum = 0x0D05;
+const GL_MAX_TEXTURE_SIZE: GLenum = 0x0D33;
+const GL_COLOR_BUFFER_BIT: GLenum = 0x00004000;
+const GL_DEPTH_TEST: GLenum = 0x0B71;
+const GL_BLEND: GLenum = 0x0BE2;
+const GL_NO_ERROR: GLenum = 0;
+
+#[link(name = "GLESv2")]
+unsafe extern "C" {
+    fn glGetError() -> GLenum;
+    fn glGetString(name: GLenum) -> *const u8;
+    fn glGetIntegerv(pname: GLenum, data: *mut GLint);
+    fn glCreateShader(shader_type: GLenum) -> GLuint;
+    fn glShaderSource(
+        shader: GLuint,
+        count: GLsizei,
+        string: *const *const u8,
+        length: *const GLint,
+    );
+    fn glCompileShader(shader: GLuint);
+    fn glGetShaderiv(shader: GLuint, pname: GLenum, params: *mut GLint);
+    fn glGetShaderInfoLog(
+        shader: GLuint,
+        buf_size: GLsizei,
+        length: *mut GLsizei,
+        info_log: *mut u8,
+    );
+    fn glDeleteShader(shader: GLuint);
+    fn glCreateProgram() -> GLuint;
+    fn glAttachShader(program: GLuint, shader: GLuint);
+    fn glBindAttribLocation(program: GLuint, index: GLuint, name: *const u8);
+    fn glLinkProgram(program: GLuint);
+    fn glGetProgramiv(program: GLuint, pname: GLenum, params: *mut GLint);
+    fn glGetProgramInfoLog(
+        program: GLuint,
+        buf_size: GLsizei,
+        length: *mut GLsizei,
+        info_log: *mut u8,
+    );
+    fn glDeleteProgram(program: GLuint);
+    fn glUseProgram(program: GLuint);
+    fn glGetUniformLocation(program: GLuint, name: *const u8) -> GLint;
+    fn glUniform1f(location: GLint, v0: f32);
+    fn glUniform1i(location: GLint, v0: i32);
+    fn glUniform2f(location: GLint, v0: f32, v1: f32);
+    fn glUniform4f(location: GLint, v0: f32, v1: f32, v2: f32, v3: f32);
+    fn glUniform4fv(location: GLint, count: GLsizei, value: *const f32);
+    fn glGenFramebuffers(n: GLsizei, framebuffers: *mut GLuint);
+    fn glDeleteFramebuffers(n: GLsizei, framebuffers: *const GLuint);
+    fn glBindFramebuffer(target: GLenum, framebuffer: GLuint);
+    fn glFramebufferTexture2D(
+        target: GLenum,
+        attachment: GLenum,
+        textarget: GLenum,
+        texture: GLuint,
+        level: GLint,
+    );
+    fn glCheckFramebufferStatus(target: GLenum) -> GLenum;
+    fn glGenTextures(n: GLsizei, textures: *mut GLuint);
+    fn glDeleteTextures(n: GLsizei, textures: *const GLuint);
+    fn glBindTexture(target: GLenum, texture: GLuint);
+    fn glTexImage2D(
+        target: GLenum,
+        level: GLint,
+        internalformat: GLint,
+        width: GLsizei,
+        height: GLsizei,
+        border: GLint,
+        format: GLenum,
+        type_: GLenum,
+        pixels: *const c_void,
+    );
+    fn glTexParameteri(target: GLenum, pname: GLenum, param: GLint);
+    fn glViewport(x: GLint, y: GLint, width: GLsizei, height: GLsizei);
+    fn glClearColor(red: f32, green: f32, blue: f32, alpha: f32);
+    fn glClear(mask: GLuint);
+    fn glDisable(cap: GLenum);
+    fn glPixelStorei(pname: GLenum, param: GLint);
+    fn glGenBuffers(n: GLsizei, buffers: *mut GLuint);
+    fn glDeleteBuffers(n: GLsizei, buffers: *const GLuint);
+    fn glBindBuffer(target: GLenum, buffer: GLuint);
+    fn glBufferData(target: GLenum, size: isize, data: *const c_void, usage: GLenum);
+    fn glEnableVertexAttribArray(index: GLuint);
+    fn glVertexAttribPointer(
+        index: GLuint,
+        size: GLint,
+        type_: GLenum,
+        normalized: GLboolean,
+        stride: GLsizei,
+        pointer: *const c_void,
+    );
+    fn glDrawArrays(mode: GLenum, first: GLint, count: GLsizei);
+    fn glReadPixels(
+        x: GLint,
+        y: GLint,
+        width: GLsizei,
+        height: GLsizei,
+        format: GLenum,
+        type_: GLenum,
+        pixels: *mut c_void,
+    );
+    fn glFinish();
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DecorLayer {
+    pub(crate) shape: [f32; 4],
+    pub(crate) color: [f32; 4],
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct DecorRequest {
+    pub(crate) xid: u32,
+    pub(crate) actor_size: [f32; 2],
+    pub(crate) window_offset: [f32; 2],
+    pub(crate) window_size: [f32; 2],
+    pub(crate) radii: [f32; 4],
+    pub(crate) style: CornerStyle,
+    pub(crate) texel_scale: f32,
+    pub(crate) outline_color: [f32; 4],
+    pub(crate) outline_width: f32,
+    pub(crate) shadow_opacity: f32,
+    pub(crate) layers: Vec<DecorLayer>,
+}
+
+pub(crate) struct DecorTexture {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pixels: Vec<u8>,
+}
+
+struct EglState {
+    display: EGLDisplay,
+    surface: EGLSurface,
+    context: EGLContext,
+}
+
+impl Drop for EglState {
+    fn drop(&mut self) {
+        if self.display.is_null() {
+            return;
+        }
+        unsafe {
+            eglMakeCurrent(self.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            if !self.surface.is_null() {
+                eglDestroySurface(self.display, self.surface);
+            }
+            if !self.context.is_null() {
+                eglDestroyContext(self.display, self.context);
+            }
+            eglTerminate(self.display);
+        }
+    }
+}
+
+pub(crate) struct DecorRenderer {
+    _egl: EglState,
+    programs: HashMap<CornerStyle, GLuint>,
+    fbo: GLuint,
+    texture: GLuint,
+    fbo_size: (i32, i32),
+    quad: GLuint,
+    max_texture_size: i32,
+}
+
+impl DecorRenderer {
+    pub(crate) fn new() -> Result<Self, String> {
+        unsafe {
+            let mut display =
+                eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, ptr::null_mut(), ptr::null());
+            if display.is_null() {
+                display = eglGetDisplay(ptr::null_mut());
+            }
+            if display.is_null() {
+                return Err(format!("EGL has no display (0x{:x})", eglGetError()));
+            }
+            let mut major = 0;
+            let mut minor = 0;
+            if eglInitialize(display, &mut major, &mut minor) == 0 {
+                return Err(format!("eglInitialize failed (0x{:x})", eglGetError()));
+            }
+            let config_attribs = [
+                EGL_SURFACE_TYPE,
+                EGL_PBUFFER_BIT,
+                EGL_RENDERABLE_TYPE,
+                EGL_OPENGL_ES2_BIT,
+                EGL_RED_SIZE,
+                8,
+                EGL_GREEN_SIZE,
+                8,
+                EGL_BLUE_SIZE,
+                8,
+                EGL_ALPHA_SIZE,
+                8,
+                EGL_NONE,
+            ];
+            let mut config: EGLConfig = ptr::null_mut();
+            let mut num_config = 0;
+            if eglChooseConfig(
+                display,
+                config_attribs.as_ptr(),
+                &mut config,
+                1,
+                &mut num_config,
+            ) == 0
+                || num_config < 1
+                || config.is_null()
+            {
+                return Err(format!("eglChooseConfig failed (0x{:x})", eglGetError()));
+            }
+            if eglBindAPI(EGL_OPENGL_ES_API) == 0 {
+                return Err(format!("eglBindAPI failed (0x{:x})", eglGetError()));
+            }
+            let context_attribs = [EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE];
+            let context =
+                eglCreateContext(display, config, EGL_NO_CONTEXT, context_attribs.as_ptr());
+            if context.is_null() {
+                return Err(format!("eglCreateContext failed (0x{:x})", eglGetError()));
+            }
+            let mut surface = EGL_NO_SURFACE;
+            if eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context) == 0 {
+                let pbuffer_attribs = [EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE];
+                surface = eglCreatePbufferSurface(display, config, pbuffer_attribs.as_ptr());
+                if surface.is_null() || eglMakeCurrent(display, surface, surface, context) == 0 {
+                    return Err(format!("eglMakeCurrent failed (0x{:x})", eglGetError()));
+                }
+            }
+            let version = glGetString(0x1F02);
+            if !version.is_null() {
+                let version = std::ffi::CStr::from_ptr(version as *const _).to_string_lossy();
+                debugln!("[decor] EGL initialized {major}.{minor} GL {version}");
+            }
+            let mut max_texture_size = 0;
+            glGetIntegerv(GL_MAX_TEXTURE_SIZE, &mut max_texture_size);
+            let mut quad = 0;
+            glGenBuffers(1, &mut quad);
+            let vertices: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0];
+            glBindBuffer(GL_ARRAY_BUFFER, quad);
+            glBufferData(
+                GL_ARRAY_BUFFER,
+                std::mem::size_of_val(&vertices) as isize,
+                vertices.as_ptr().cast(),
+                GL_STATIC_DRAW,
+            );
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_BLEND);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            Ok(Self {
+                _egl: EglState {
+                    display,
+                    surface,
+                    context,
+                },
+                programs: HashMap::new(),
+                fbo: 0,
+                texture: 0,
+                fbo_size: (0, 0),
+                quad,
+                max_texture_size: max_texture_size.max(256),
+            })
+        }
+    }
+
+    fn program(&mut self, style: CornerStyle) -> Result<GLuint, String> {
+        if let Some(&program) = self.programs.get(&style) {
+            return Ok(program);
+        }
+        let source = fragment_source(style);
+        unsafe {
+            let vertex = compile_shader(GL_VERTEX_SHADER, VERTEX_SHADER)?;
+            let fragment = compile_shader(GL_FRAGMENT_SHADER, &source)?;
+            let program = glCreateProgram();
+            glAttachShader(program, vertex);
+            glAttachShader(program, fragment);
+            let position = CString::new("position").unwrap();
+            glBindAttribLocation(program, 0, position.as_ptr().cast());
+            glLinkProgram(program);
+            let mut status = 0;
+            glGetProgramiv(program, GL_LINK_STATUS, &mut status);
+            if status == 0 {
+                let log = program_log(program);
+                glDeleteProgram(program);
+                glDeleteShader(vertex);
+                glDeleteShader(fragment);
+                return Err(format!("decor shader link failed: {log}"));
+            }
+            glDeleteShader(vertex);
+            glDeleteShader(fragment);
+            self.programs.insert(style, program);
+            Ok(program)
+        }
+    }
+
+    fn ensure_target(&mut self, width: i32, height: i32) -> Result<(), String> {
+        if self.fbo_size == (width, height) && self.fbo != 0 && self.texture != 0 {
+            return Ok(());
+        }
+        unsafe {
+            if self.fbo != 0 {
+                glDeleteFramebuffers(1, &self.fbo);
+                self.fbo = 0;
+            }
+            if self.texture != 0 {
+                glDeleteTextures(1, &self.texture);
+                self.texture = 0;
+            }
+            glGenTextures(1, &mut self.texture);
+            glBindTexture(GL_TEXTURE_2D, self.texture);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST as i32);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST as i32);
+            glTexImage2D(
+                GL_TEXTURE_2D,
+                0,
+                GL_RGBA as i32,
+                width,
+                height,
+                0,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                ptr::null(),
+            );
+            glGenFramebuffers(1, &mut self.fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, self.fbo);
+            glFramebufferTexture2D(
+                GL_FRAMEBUFFER,
+                GL_COLOR_ATTACHMENT0,
+                GL_TEXTURE_2D,
+                self.texture,
+                0,
+            );
+            let status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+            if status != GL_FRAMEBUFFER_COMPLETE {
+                return Err(format!("decor framebuffer incomplete (0x{status:x})"));
+            }
+            self.fbo_size = (width, height);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn render(&mut self, request: &DecorRequest) -> Result<DecorTexture, String> {
+        let scale = request.texel_scale.max(0.5);
+        let px_width_f = (request.actor_size[0] * scale).round().max(1.0);
+        let px_height_f = (request.actor_size[1] * scale).round().max(1.0);
+        if px_width_f > self.max_texture_size as f32 || px_height_f > self.max_texture_size as f32 {
+            return Err(format!(
+                "decoration texture {}x{} exceeds max {}",
+                px_width_f, px_height_f, self.max_texture_size
+            ));
+        }
+        let width = px_width_f as u32;
+        let height = px_height_f as u32;
+        self.ensure_target(width as i32, height as i32)?;
+        let program = self.program(request.style)?;
+        unsafe {
+            glBindFramebuffer(GL_FRAMEBUFFER, self.fbo);
+            glViewport(0, 0, width as i32, height as i32);
+            glClearColor(0.0, 0.0, 0.0, 0.0);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glUseProgram(program);
+            let uniform = |name: &str| {
+                let c_name = CString::new(name).unwrap();
+                glGetUniformLocation(program, c_name.as_ptr().cast())
+            };
+            glUniform2f(
+                uniform("actorSize"),
+                request.actor_size[0],
+                request.actor_size[1],
+            );
+            glUniform2f(
+                uniform("windowOffset"),
+                request.window_offset[0],
+                request.window_offset[1],
+            );
+            glUniform2f(
+                uniform("windowSize"),
+                request.window_size[0],
+                request.window_size[1],
+            );
+            glUniform4f(
+                uniform("radii"),
+                request.radii[0],
+                request.radii[1],
+                request.radii[2],
+                request.radii[3],
+            );
+            glUniform1f(uniform("texelScale"), scale);
+            glUniform1f(uniform("paintOpacity"), 1.0);
+            glUniform1f(uniform("shadowOpacity"), request.shadow_opacity);
+            glUniform4f(
+                uniform("outlineColor"),
+                request.outline_color[0],
+                request.outline_color[1],
+                request.outline_color[2],
+                request.outline_color[3],
+            );
+            glUniform1f(uniform("outlineWidth"), request.outline_width);
+            let count = request.layers.len().min(8);
+            glUniform1i(uniform("layerCount"), count as i32);
+            if count > 0 {
+                let mut shapes = [0.0f32; 32];
+                let mut colors = [0.0f32; 32];
+                for (i, layer) in request.layers.iter().take(count).enumerate() {
+                    shapes[i * 4..i * 4 + 4].copy_from_slice(&layer.shape);
+                    colors[i * 4..i * 4 + 4].copy_from_slice(&layer.color);
+                }
+                glUniform4fv(uniform("shadowShape"), count as i32, shapes.as_ptr());
+                glUniform4fv(uniform("shadowColor"), count as i32, colors.as_ptr());
+            }
+            glBindBuffer(GL_ARRAY_BUFFER, self.quad);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 2, GL_FLOAT, 0, 0, ptr::null());
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            glFinish();
+            let mut pixels = vec![0u8; (width * height * 4) as usize];
+            glReadPixels(
+                0,
+                0,
+                width as i32,
+                height as i32,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                pixels.as_mut_ptr().cast(),
+            );
+            let error = glGetError();
+            if error != GL_NO_ERROR {
+                return Err(format!("decor GL error 0x{error:x}"));
+            }
+            // glReadPixels returns bottom-up rows; Clutter textures are top-down.
+            let row = (width * 4) as usize;
+            let mut flipped = vec![0u8; pixels.len()];
+            for y in 0..height as usize {
+                let src = (height as usize - 1 - y) * row;
+                let dst = y * row;
+                flipped[dst..dst + row].copy_from_slice(&pixels[src..src + row]);
+            }
+            Ok(DecorTexture {
+                width,
+                height,
+                pixels: flipped,
+            })
+        }
+    }
+}
+
+impl Drop for DecorRenderer {
+    fn drop(&mut self) {
+        unsafe {
+            for (_, program) in self.programs.drain() {
+                glDeleteProgram(program);
+            }
+            if self.fbo != 0 {
+                glDeleteFramebuffers(1, &self.fbo);
+            }
+            if self.texture != 0 {
+                glDeleteTextures(1, &self.texture);
+            }
+            if self.quad != 0 {
+                glDeleteBuffers(1, &self.quad);
+            }
+        }
+    }
+}
+
+unsafe fn compile_shader(kind: GLenum, source: &str) -> Result<GLuint, String> {
+    let shader = unsafe { glCreateShader(kind) };
+    let bytes = source.as_bytes();
+    let ptr = bytes.as_ptr();
+    let len = bytes.len() as GLint;
+    unsafe {
+        glShaderSource(shader, 1, &ptr, &len);
+        glCompileShader(shader);
+    }
+    let mut status = 0;
+    unsafe {
+        glGetShaderiv(shader, GL_COMPILE_STATUS, &mut status);
+    }
+    if status == 0 {
+        let log = unsafe { shader_log(shader) };
+        unsafe { glDeleteShader(shader) };
+        return Err(format!("decor shader compile failed: {log}"));
+    }
+    Ok(shader)
+}
+
+unsafe fn shader_log(shader: GLuint) -> String {
+    unsafe {
+        let mut length = 0;
+        glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &mut length);
+        if length <= 1 {
+            return String::new();
+        }
+        let mut buffer = vec![0u8; length as usize];
+        glGetShaderInfoLog(shader, length, ptr::null_mut(), buffer.as_mut_ptr());
+        String::from_utf8_lossy(&buffer[..length as usize - 1]).into_owned()
+    }
+}
+
+unsafe fn program_log(program: GLuint) -> String {
+    unsafe {
+        let mut length = 0;
+        glGetProgramiv(program, GL_INFO_LOG_LENGTH, &mut length);
+        if length <= 1 {
+            return String::new();
+        }
+        let mut buffer = vec![0u8; length as usize];
+        glGetProgramInfoLog(program, length, ptr::null_mut(), buffer.as_mut_ptr());
+        String::from_utf8_lossy(&buffer[..length as usize - 1]).into_owned()
+    }
+}
+
+const VERTEX_SHADER: &str = r#"
+attribute vec2 position;
+void main() {
+    gl_Position = vec4(position, 0.0, 1.0);
+}
+"#;
+
+fn fragment_source(style: CornerStyle) -> String {
+    let (shape, arc) = match style {
+        CornerStyle::Round => (
+            r#"
+float cornerDistance(vec2 p, vec2 halfSize, float r) {
+    vec2 q = abs(p) - halfSize + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+"#,
+            r#"
+        float x = qr * (1.0 - sqrt(max(1.0 - t * t, 0.0)));"#,
+        ),
+        CornerStyle::Squircle => (
+            r#"
+float cornerDistance(vec2 p, vec2 halfSize, float r) {
+    vec2 q = abs(p) - halfSize + r;
+    if (r <= 0.0 || q.x <= 0.0 || q.y <= 0.0)
+        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+    vec2 u = q / r;
+    vec2 u2 = u * u;
+    vec2 u4 = u2 * u2;
+    float sum = u4.x + u4.y;
+    float root2 = sqrt(sum);
+    float root4 = sqrt(root2);
+    vec2 u6 = u4 * u2;
+    float invG = inversesqrt(max(u6.x + u6.y, 1e-12));
+    return r * (root4 - 1.0) * root4 * root2 * invG;
+}
+"#,
+            r#"
+        float t2 = t * t;
+        float t4 = t2 * t2;
+        float x = qr * (1.0 - sqrt(sqrt(max(1.0 - t4, 0.0))));"#,
+        ),
+        CornerStyle::Continuous => (
+            r#"
+float cornerDistance(vec2 p, vec2 halfSize, float r) {
+    vec2 q = abs(p) - halfSize + r;
+    if (r <= 0.0 || q.x <= 0.0 || q.y <= 0.0)
+        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+    vec2 u = q / r;
+    vec2 w = u * u;
+    float sym = w.x + w.y;
+    float prod = w.x * w.y;
+    float k = 0.0 + (-0.91109694) * sym + 0.59549703 * prod;
+    float f = sym * (sym - 1.0) + prod * k;
+    float g0 = 2.0 * sym - 1.0 + (-0.91109694) * prod;
+    float g1 = k + 0.59549703 * prod;
+    vec2 g = vec2(u.x * (g0 + w.y * g1), u.y * (g0 + w.x * g1));
+    return r * 0.5 * f * inversesqrt(max(dot(g, g), 1e-12));
+}
+"#,
+            r#"
+        float z = t * t;
+        float a = 1.0 + z * (-0.91109694 + 0.59549703 * z);
+        float b = z * (0.0 + (-0.91109694) * z) - 1.0;
+        float c0 = z * (z - 1.0);
+        float disc = max(b * b - 4.0 * a * c0, 0.0);
+        float n = max(sqrt(disc) - b, 0.0);
+        float u = n * inversesqrt(max(2.0 * a * n, 1e-20));
+        float x = qr * (1.0 - u);"#,
+        ),
+    };
+    format!(
+        r#"precision highp float;
+uniform vec2 actorSize;
+uniform vec2 windowOffset;
+uniform vec2 windowSize;
+uniform vec4 radii;
+uniform float texelScale;
+uniform float paintOpacity;
+uniform float shadowOpacity;
+uniform vec4 outlineColor;
+uniform float outlineWidth;
+uniform int layerCount;
+uniform vec4 shadowShape[8];
+uniform vec4 shadowColor[8];
+const float INV_SQRT_2 = 0.7071067811865476;
+const float INV_SQRT_2PI = 0.3989422804014327;
+
+float coverage(float distance) {{ return clamp(0.5 - distance * texelScale, 0.0, 1.0); }}
+float cornerRadius(vec4 corners, vec2 p) {{
+    vec2 side = p.x < 0.0 ? corners.xw : corners.yz;
+    return p.y < 0.0 ? side.x : side.y;
+}}
+{shape}
+float erfApprox1(float x) {{
+    float s = sign(x);
+    float a = abs(x);
+    x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    x *= x;
+    return s - s / (x * x);
+}}
+float erfRange(vec2 x) {{
+    vec2 values = vec2(erfApprox1(x.x), erfApprox1(x.y));
+    vec2 fromTo = 0.5 - 0.5 * values;
+    return fromTo.y - fromTo.x;
+}}
+float blurCornerInBounds(vec2 q, float qr) {{
+    if (qr <= 0.0) return 0.0;
+    if (min(q.x, q.y) <= -2.95 || max(q.x, q.y) - qr >= 2.95) return 0.0;
+    float invQr = 1.0 / qr;
+    float start = max(q.y - 3.0, 0.0);
+    float step = (min(q.y + 3.0, qr) - start) / 7.0;
+    float lower = 0.5 * erfApprox1(-q.x * INV_SQRT_2);
+    float result = 0.0;
+    for (int i = 0; i < 8; i++) {{
+        float y = start + float(i) * step;
+        float t = clamp((qr - y) * invQr, 0.0, 1.0);{arc}
+        float upper = 0.5 * erfApprox1((x - q.x) * INV_SQRT_2);
+        result -= exp(-0.5 * (q.y - y) * (q.y - y)) * INV_SQRT_2PI * (lower - upper);
+    }}
+    return step * result;
+}}
+float shadowLayer(vec2 p, vec2 halfSize, float spread, float sigma) {{
+    vec2 h = halfSize + spread;
+    vec4 corners = max(radii + sign(radii) * spread, 0.0);
+    if (sigma == 0.0) {{
+        return coverage(cornerDistance(p, h, min(cornerRadius(corners, p), min(h.x, h.y))));
+    }}
+    float reach = 4.0 * sigma;
+    if (p.x < -h.x - reach || p.x > h.x + reach ||
+        p.y < -h.y - reach || p.y > h.y + reach) return 0.0;
+    float invSigma = 1.0 / sigma;
+    float invScale = invSigma * INV_SQRT_2;
+    float shadowX = -1.0;
+    if (p.x <= -h.x + reach || p.x >= h.x - reach)
+        shadowX = erfRange(vec2(-h.x - p.x, h.x - p.x) * invScale);
+    float shadowY = -1.0;
+    if (p.y <= -h.y + reach || p.y >= h.y - reach)
+        shadowY = erfRange(vec2(-h.y - p.y, h.y - p.y) * invScale);
+    float shadow = shadowX * shadowY;
+    vec2 qBase = p * invSigma;
+    vec2 qHalf = h * invSigma;
+    if (corners.x > 0.0) shadow -= blurCornerInBounds(qBase + qHalf, corners.x * invSigma);
+    if (corners.y > 0.0) shadow -= blurCornerInBounds(vec2(qHalf.x - qBase.x, qBase.y + qHalf.y), corners.y * invSigma);
+    if (corners.z > 0.0) shadow -= blurCornerInBounds(qHalf - qBase, corners.z * invSigma);
+    if (corners.w > 0.0) shadow -= blurCornerInBounds(vec2(qBase.x + qHalf.x, qHalf.y - qBase.y), corners.w * invSigma);
+    return shadow;
+}}
+vec4 shadow(vec2 p, vec2 halfSize) {{
+    vec4 result = vec4(0.0);
+    for (int i = 0; i < 8; i++) {{
+        if (i < layerCount) {{
+            vec4 shape = shadowShape[i];
+            vec4 color = shadowColor[i];
+            float a = color.a * shadowLayer(p - shape.xy, halfSize, shape.z, shape.w);
+            result = vec4(color.rgb * a, a) + result * (1.0 - a);
+        }}
+    }}
+    return result;
+}}
+void main() {{
+    vec2 actorPixel = vec2(gl_FragCoord.x / texelScale,
+                           actorSize.y - gl_FragCoord.y / texelScale);
+    vec2 p = actorPixel - windowOffset - windowSize * 0.5;
+    vec2 halfSize = windowSize * 0.5;
+    float r = min(cornerRadius(radii, p), min(halfSize.x, halfSize.y));
+    float d = cornerDistance(p, halfSize, r);
+    float inside = clamp(coverage(d), 0.0, 1.0);
+    vec4 result = vec4(0.0);
+    if (shadowOpacity > 0.0 && inside < 1.0) {{
+        result = shadow(p, halfSize) * shadowOpacity * (1.0 - inside);
+    }}
+    if (outlineWidth > 0.001 && outlineColor.a > 0.0) {{
+        float ring = clamp(inside - coverage(d + outlineWidth), 0.0, 1.0);
+        result += vec4(outlineColor.rgb, 1.0) * (outlineColor.a * ring);
+    }}
+    gl_FragColor = result * paintOpacity;
+}}
+"#
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_shadow_and_outline_when_egl_is_available() {
+        let Ok(mut renderer) = DecorRenderer::new() else {
+            return;
+        };
+        let request = DecorRequest {
+            xid: 1,
+            actor_size: [64.0, 64.0],
+            window_offset: [12.0, 12.0],
+            window_size: [40.0, 40.0],
+            radii: [8.0, 8.0, 8.0, 8.0],
+            style: CornerStyle::Round,
+            texel_scale: 1.0,
+            outline_color: [0.0, 0.0, 0.0, 1.0],
+            outline_width: 1.0,
+            shadow_opacity: 1.0,
+            layers: vec![DecorLayer {
+                shape: [0.0, 2.0, 1.0, 3.0],
+                color: [0.0, 0.0, 0.0, 0.5],
+            }],
+        };
+        let texture = renderer.render(&request).expect("render decoration");
+        assert_eq!((texture.width, texture.height), (64, 64));
+        assert_eq!(texture.pixels.len(), 64 * 64 * 4);
+        let alpha_at = |x: usize, y: usize| texture.pixels[(y * 64 + x) * 4 + 3];
+        // The transparent interior must remain untouched; the outline and
+        // shadow must contribute alpha around the rounded window.
+        assert_eq!(alpha_at(32, 32), 0);
+        assert!(alpha_at(11, 32) > 0);
+        assert!(alpha_at(32, 9) > 0);
+    }
+}

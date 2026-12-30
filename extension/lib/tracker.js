@@ -47,7 +47,10 @@ import {
     x11DialogWatchBypass,
 } from './features/x11Decorations/gating.js';
 import {
+    setX11BoundingShape,
+    setX11Decoration,
     setX11InputExclusion,
+    subscribeX11DecorationTexture,
     subscribeX11DecorationsState,
     x11HelperAlive,
 } from './features/x11Decorations/process.js';
@@ -646,8 +649,10 @@ export class FrameTracker {
         const alive = x11HelperAlive();
         if (alive && !this._x11HelperAlive) {
             for (const [win, frame] of this._frames) {
-                if (isX11Window(win))
+                if (isX11Window(win)) {
                     frame.resyncInputShape();
+                    frame.resyncBoundingShape();
+                }
             }
             for (const [win, frame] of this._csdFrames ?? []) {
                 if (isX11Window(win))
@@ -819,6 +824,10 @@ export class FrameTracker {
             layout: this._layout,
             keyboard: this._keyboard,
             onInputShape: rects => this._syncX11InputShape(win, rects),
+            onBoundingShape: spec => this._syncX11BoundingShape(win, spec),
+            setDecoration: (xid, spec) => setX11Decoration(xid, spec),
+            subscribeDecoration: (xid, callback) =>
+                subscribeX11DecorationTexture(xid, callback),
         });
         frame.applyUserStyle(theme?.userStyle ?? null);
         this._frames.set(win, frame);
@@ -837,6 +846,19 @@ export class FrameTracker {
         }
         if (xid > 0)
             setX11InputExclusion(xid, rects);
+    }
+
+    _syncX11BoundingShape(win, spec) {
+        if (!isX11Window(win))
+            return;
+        let xid = 0;
+        try {
+            xid = Number(win.xwindow) || 0;
+        } catch (_e) {
+            return;
+        }
+        if (xid > 0)
+            setX11BoundingShape(xid, spec);
     }
 
     _forget(win) {

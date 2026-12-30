@@ -309,20 +309,20 @@ export class FrameLayoutPass {
         frame.resizeController.layout();
         frame.syncInputShape();
 
+        // Reserved modes put the titlebar strip above the client. One
+        // rounded window mask clips its own content and the frame child
+        // together; the mask rect starts at the titlebar strip and includes
+        // all four corners.
+        const texelScale = frame.clientActor.get_resource_scale() || 1;
+        const reservedBar = !decision.compactMode &&
+            !decision.titlebarOverlayActive && !overlay ?
+            frame.height : 0;
+        const radii = frame.effectRadii()
+            .map(value => Math.max(0, value));
         if (frame.surface.hasEffect) {
             // Radii are actor pixels, like the frame and buffer rectangles; the
             // theme radius is logical, so it is not multiplied by the monitor
             // scale. The shader antialiases at the actor's resource scale.
-            const texelScale = frame.clientActor.get_resource_scale() || 1;
-            // Reserved modes put the titlebar strip above the client. One
-            // rounded window mask on the client actor clips its own content
-            // and the frame child together; the mask rect starts at the
-            // titlebar strip and includes all four corners.
-            const reservedBar = !decision.compactMode &&
-                !decision.titlebarOverlayActive && !overlay ?
-                frame.height : 0;
-            const radii = frame.effectRadii()
-                .map(value => Math.max(0, value));
             // A zero effective radius leaves nothing for the shader to mask,
             // so disable the effect to avoid its full-window buffer. Keep it
             // attached outside the square state so the rounded-content effect
@@ -354,6 +354,25 @@ export class FrameLayoutPass {
             // Whether the colour sampler can observe top-band damage depends
             // on the effect being attached and enabled.
             frame.syncSamplerDamage();
+        }
+        if (frame.isX11Bounding) {
+            // ShapeBounding clips the X11 client, which starts below a
+            // reserved titlebar strip. Zero the top radii there; the ARGB
+            // decoration border owns the top corners, while bottom corners
+            // still need the conservative client shape.
+            const contentRadii = [...radii];
+            if (reservedBar > 0) {
+                contentRadii[0] = 0;
+                contentRadii[1] = 0;
+            }
+            frame.syncBoundingShape({
+                x: Math.round(r.x - buffer.x),
+                y: Math.round(r.y - buffer.y),
+                width,
+                height,
+                radii: contentRadii,
+                cornerStyle: frame.cornerStyle,
+            });
         }
 
         const key = `${frame.chromeMode}:${overlay}:` +

@@ -80,13 +80,35 @@ inset/gap is filled by the overlay border below.
 
 ### Decorations: proxy-rendered ARGB layers
 
-The proxy renders cached ARGB decoration layers:
+The proxy renders cached ARGB decoration layers with EGL and OpenGL
+(OpenGL ES or desktop GL):
 
 - an underlay for shadow and any outer outline;
 - an overlay for the titlebar, border, window controls, and the antialiased
   rounded outline;
 - optional small state layers for hover/focus changes, rendered only when the
   state changes.
+
+The X11 renderer is GPU-only for border, shadow, rounded outline, and titlebar
+surface. Do not add a CPU rasterizer for these layers:
+
+- create an EGL display/context without a visible window (surfaceless or
+  device platform, with a GLES/GL context) and render into an offscreen
+  FBO/texture;
+- port the existing analytic border/shadow/rounded-shape shader math to GLSL
+  (`ChromeEffect`/`SurfaceEffect` in the Shell currently define the same
+  templates), and render only the decoration region rather than a full client
+  frame;
+- cache the resulting GPU textures/FBOs and redraw only on title, focus/hover,
+  theme, scale, radius/style, or window-state changes;
+- shape text with `cosmic-text`/`parley` and upload glyph atlases; border,
+  shadow, rounded mask, and titlebar fills remain GPU work;
+- prefer a shared GPU texture/dmabuf/EGLImage handoff to the Shell. If the
+  Shell/Cogl texture path cannot import it directly, use a PBO/readback only
+  when the decoration changes, then upload the texture; never read back a
+  client content frame per frame for decoration rendering;
+- if EGL initialization fails, fall back to the existing Shell effect (or
+  square/frameless presentation), not to a CPU decoration renderer.
 
 The overlay's outline is painted along the ideal rounded boundary and covers
 the conservative shape gap. This is the selected X11 antialiasing technique:
@@ -119,15 +141,17 @@ Decoration actors must not become an unculled overdraw source:
 - the window actor's own opaque region remains the client/shape region; the
   shadow/outline texture is alpha and must not be added to it.
 
-This is the `XShape` conservative-shape + ARGB border coverage design. It
-solves the performance issue without a Mutter patch and without capturing
-client pixels.
+This is the `XShape` conservative-shape + EGL/OpenGL ARGB border coverage
+design. It solves the performance issue without a Mutter patch and without
+capturing client pixels.
 
 ### X11 alternatives considered
 
 - **Raw XShape only**: cheapest, but visible stair-stepped corners; not the
   default visual path.
-- **ARGB decoration textures + conservative XShape**: selected architecture.
+- **EGL/OpenGL ARGB decoration textures + conservative XShape**: selected
+  architecture. Border/shadow/rounded outline are rendered in a GPU FBO and
+  presented as an ARGB texture; no CPU rasterizer is used for those layers.
 - **XComposite redirect + proxy ARGB single-window output**: would provide
   fully antialiased client content and arbitrary baked decorations, but
   requires redirecting/duplicating the client window, an overlay presentation
@@ -309,8 +333,8 @@ per-window scale.
   cross-section directly from a distance field
   ([blurred rounded rects][raph-shadow]). The existing Shell `ChromeEffect`
   uses this family of math; the proxy can reuse the same shape/shadow
-  templates or precompute scale-specific 9-slice/atlas layers if CPU rendering
-  is faster on a given workload.
+  templates in GLSL or precompute scale-specific 9-slice/atlas textures once
+  and sample them on the GPU.
 - Never use smoothed edge alpha to claim an opaque region. Opaque regions are
   conservative geometric interiors; alpha coverage is rendered separately.
 
@@ -370,41 +394,52 @@ eligibility.
 ## Rust renderer candidates (2026 survey)
 
 The proxy is currently a small static-musl Rust binary with no graphics stack.
-Library choice is therefore split by path: the X11 path only renders cached
-decoration layers (titlebar, border, shadow), while the Wayland path needs to
-import and export client buffers frame by frame. Versions below are a snapshot
-checked on 2026-12-30; re-check current releases before pinning.
+The X11 path renders cached decoration layers (titlebar, border, shadow) with
+EGL/OpenGL; the Wayland path needs the same GPU stack to import and export
+client buffers frame by frame. Versions below are a snapshot checked on
+2026-12-30; re-check current releases before pinning.
 
 | Crate / stack | Rendering | dmabuf import/export | Text / vector support | Fit | Main tradeoff |
 | --- | --- | --- | --- | --- | --- |
-| [`tiny-skia`][tiny-skia] 0.12 + [`cosmic-text`][cosmic-text] 0.19 + [`resvg`][resvg] 0.51 | CPU | None | Good 2D paths, shaping, SVG | **Preferred X11 decoration layer and SHM-first Wayland prototype** | CPU only; slower than Skia, but decoration output is cached/event-driven ([benchmarks][tiny-skia-benches]) |
-| [`femtovg`][femtovg] 0.29 + EGL/GBM | GPU OpenGL ES | Through Slint-style EGL/GBM plumbing; not built into the renderer | Antialiased paths, text, layers, masks | Good GL-based GPU option; [Slint LinuxKMS][slint-femtovg-dmabuf] has a dmabuf reference | Manual context/EGL/GBM integration |
+| [`tiny-skia`][tiny-skia] 0.12 + [`cosmic-text`][cosmic-text] 0.19 + [`resvg`][resvg] 0.51 | CPU | None | Good 2D paths, shaping, SVG | Reference/test only; not selected for X11 runtime | CPU rasterization violates the GPU-only X11 requirement ([benchmarks][tiny-skia-benches]) |
+| [`femtovg`][femtovg] 0.29 + EGL/GLES | GPU OpenGL ES | Through Slint-style EGL/GBM plumbing; not built into the renderer | Antialiased paths, text, layers, masks | **Preferred high-level X11 GPU vector renderer**; [Slint LinuxKMS][slint-femtovg-dmabuf] has a dmabuf reference | Manual context/EGL/GBM integration; verify text/theme fidelity |
 | [`smithay`][smithay] 0.7 renderer subset (`GlesRenderer`, [`ImportDma`][smithay-import-dma], `OutputDamageTracker`) | GPU EGL/GLES | Imports dmabuf; output export uses EGL/GBM plumbing | Texture/element blitting; no high-level UI toolkit | **Most mature Rust stack for Wayland dmabuf proxy** | Large compositor-oriented API and EGL/GBM dependencies; not static-musl friendly |
 | [`wgpu`][wgpu] 31 + [`vello_gpu`][vello-gpu] 0.5 (+ [`wgpu-dmabuf`][wgpu-dmabuf] 0.1) | GPU compute/2D vector | `wgpu-dmabuf` imports/exports dmabuf, modifiers and sync_file; Vulkan only | High-quality vector/text/glyph runs; new sparse-strip GPU pipeline | Promising modern high-level GPU spike; easiest safe-ish 2D API | Young dmabuf bridge/API; synchronization and backend maturity must be tested |
 | [`skia-safe`][skia-safe] 0.159 | CPU/GPU (Skia) | No built-in dmabuf integration | Best-in-class 2D/text/SVG; HarfBuzz/ICU | Prototype/reference only | Large C++ build/binary, native dependencies, static-musl hostile |
-| [`cairo-rs`][cairo-rs] 0.22 + [`pangocairo`][pangocairo] 0.22 | CPU | None | Exact GTK/Pango text shaping and theme metrics | Optional if GNOME text parity outweighs packaging cost | Native C/GLib/Pango dependencies; dynamic binary, not static musl |
-| Low-level [`khronos-egl`][khronos-egl] 6 + [`gbm`][gbm] 0.18 + [`glow`][glow] 0.18 | GPU EGL/GLES | Manual `EGLImage`/`ExportDMABUFImageMESA`/GBM | None; bring shaders and text | Fallback/full-control implementation | Most unsafe glue to write and maintain |
+| [`cairo-rs`][cairo-rs] 0.22 + [`pangocairo`][pangocairo] 0.22 | CPU | None | Exact GTK/Pango text shaping and theme metrics | Optional text-metric reference only | CPU rendering; native C/GLib/Pango dependencies; not for border/shadow |
+| [`khronos-egl`][khronos-egl] 6 + [`glow`][glow] 0.18 + custom GLSL | GPU EGL/GLES | Manual `EGLImage`/`ExportDMABUFImageMESA`/GBM | None; bring GLSL shaders and glyph atlas | **Selected X11 shader path when exact analytic border/shadow is required** | Most unsafe glue to write and maintain; port and validate shaders |
 
 ### Recommended combinations
 
-1. **X11/XWayland decoration renderer**: `tiny-skia` + `cosmic-text` +
-   `resvg`/`usvg`.
-   - Pure-Rust CPU rasterization keeps the proxy static-musl and small;
-   - titlebar/border/shadow is cached and only redrawn on title, focus/hover,
-     theme, scale, or window-state changes, so CPU cost is not per frame;
-   - `cosmic-text` covers shaping/BiDi/fallback and `resvg` covers SVG icons;
-   - if visual tests show GNOME Pango metrics or theme text needs exact
-     parity, consider `pangocairo` as an optional dynamic build rather than
-     making every proxy depend on system GTK libraries;
-   - the X11 client content itself is clipped by XShape, so this path needs no
-     GPU client-buffer renderer.
+1. **X11/XWayland decoration renderer**: **EGL + OpenGL/GLES offscreen FBO**,
+   with GLSL shaders ported from the Shell's analytic `ChromeEffect` /
+   `SurfaceEffect` templates.
+   - Use `khronos-egl` + `glow` (or another GL loader) for direct GLSL control,
+     or `femtovg` on an EGL/GLES context for higher-level vector/text drawing;
+   - create a surfaceless/device EGL context and render border, shadow,
+     rounded outline, and titlebar fills into a cached FBO texture; no CPU
+     rasterizer is allowed for these layers;
+   - shape text with `cosmic-text` (or `parley`/`fontique`) and upload glyph
+     atlases; SVG icon preparation may happen once at asset load time, but
+     the titlebar/border/shadow pass stays on the GPU;
+   - redraw only on title, focus/hover, theme, scale, corner style, or
+     window-state changes; cache FBOs/textures and avoid per-frame readback;
+   - prefer GPU texture/dmabuf/EGLImage sharing with the Shell; if the
+     GJS/Cogl texture path cannot import it directly, use a PBO/readback only
+     on decoration changes and upload the resulting texture;
+   - the X11 client content itself is clipped by XShape, so this path does not
+     need a client-buffer GPU renderer; an EGL failure falls back to the
+     existing Shell effect or square/frameless presentation, never CPU
+     decoration rendering.
 
-2. **Wayland SHM-first prototype**: the same `tiny-skia` stack plus `memfd`
-   output pools.
+2. **Wayland SHM-first prototype**: use the same EGL/GLES renderer with SHM
+   input uploaded to a GPU texture and a final transfer to the SHM output
+   buffer.
    - Validates geometry, damage, opaque-region, and ARGB semantics without
-     adding EGL/Vulkan dependencies;
-   - only suitable for SHM or low-resolution test clients; do not treat it as
-     the production path for 4K/high-refresh dmabuf clients.
+     dmabuf plumbing;
+   - SHM output requires a final GPU-to-SHM copy/readback because SHM is CPU
+     memory; keep this as a protocol/test fallback, not the production path
+     for 4K/high-refresh clients.
 
 3. **Wayland GPU production candidate**: `smithay` GlesRenderer/ImportDma +
    `OutputDamageTracker` first, because it already has `linux-dmabuf` import,
@@ -451,24 +486,27 @@ older shapers in cosmic-text,
 parley, and egui, and text layout remains split between cosmic-text,
 parley/fontique, and platform stacks. That supports keeping the proxy's
 rendering backend and text/layout stack behind small internal traits rather
-than adopting a full UI framework. For the X11 path, `tiny-skia` plus a
-shaping stack (`cosmic-text`, or `parley`/`fontique` if starting fresh) is
-considerably smaller than any of these toolkits and keeps the static-musl
-build option open.
+than adopting a full UI framework. For the X11 path, an EGL/GLES renderer
+(`glow` or `femtovg`) plus a shaping stack (`cosmic-text`, or
+`parley`/`fontique` if starting fresh) is considerably smaller than any of
+these toolkits and keeps border/shadow rendering on the GPU.
 
 ### Packaging consequences
 
-The static-musl proxy target cannot assume dlopen of system libc-linked EGL,
-GBM, or Vulkan drivers. Keep the pure-Rust CPU renderer on the existing static
-X11 path; put GPU Wayland rendering in a feature-gated build or a separate
-dynamic proxy binary, and measure both. Do not make the static X11 helper link
-the graphics stack just to draw a cached titlebar.
+Both target paths now require EGL/OpenGL/GLES: the X11 decoration renderer must
+not regress to CPU rasterization, and the Wayland production path needs
+dmabuf/GPU support. The existing static-musl proxy target cannot assume
+dlopen of system libc-linked EGL, GL, GBM, or Vulkan drivers. Build the GPU
+proxy as a dynamic binary (or separate GPU helper) with explicit EGL/GL
+dependencies; keep the old static proxy only as a legacy/fallback artifact if
+needed. Validate startup, EGL context creation, texture sharing, and failure
+fallback on both X11/XWayland and Wayland sessions.
 
 ## Decision matrix
 
 | Option | X11 Steam | Wayland apps | Visual quality | Cost / risk | Recommendation |
 | --- | --- | --- | --- | --- | --- |
-| Conservative XShape + proxy ARGB decoration layers | Yes | No | Antialiased outer edge; content clipped conservatively | Medium: shape backup, texture presentation, culling of chrome actors | **Primary X11 path** |
+| Conservative XShape + EGL/OpenGL ARGB decoration layers | Yes | No | Antialiased outer edge; content clipped conservatively | Medium: shape backup, EGL/GLES context, texture presentation, chrome culling | **Primary X11 path** |
 | Raw XShape only | Yes | No | Stair-stepped corners | Low | Fallback/testing only |
 | XComposite redirect + ARGB single-window output | Yes | No | Fully antialiased content | High: capture, overlay, input/stacking/overview integration | Later, only if visual tests require it |
 | Full-buffer Wayland proxy with cached decoration + damage | No | Yes | Full antialiased content and chrome | High: dmabuf, format negotiation, sync, buffer lifecycle | **Primary Wayland path** if content must be rounded |
@@ -512,10 +550,12 @@ fullscreen scanout eligibility.
 1. **X11 shape foundation**: add `ShapeBounding` backup/reapply beside the
    existing `ShapeInput` path; remove X11 `RoundedContentEffect`; verify shape
    events, culling, and screenshots with raw XShape.
-2. **X11 ARGB decoration renderer**: render shadow/titlebar/border layers in
-   Rust; present them from the extension without effects; keep input
-   controllers; expose state/theme IPC; verify conservative outline coverage
-   and no hidden-window decoration overdraw.
+2. **X11 EGL/OpenGL decoration renderer**: render shadow/titlebar/border
+   layers into an EGL/GLES offscreen FBO with GLSL shaders (port the Shell
+   analytic templates); cache GPU textures; present them from the extension
+   without effects; keep input controllers; expose state/theme IPC; verify
+   conservative outline coverage, texture handoff/readback cost, and no
+   hidden-window decoration overdraw. No CPU rasterizer for these layers.
 3. **Wayland renderer**: implement the full-buffer proxy with damage pools and
    explicit sync; add decoration layer caching and pass-through states.
 4. **Optional experiments**: decoration subsurfaces (geometry/configure
@@ -531,9 +571,11 @@ fullscreen scanout eligibility.
 - Confirm Xwayland shape-event timing under resize and maximize, and whether
   Mutter consistently rebuilds the X11 mask and opaque region on every shape
   change.
-- Choose the X11 decoration presentation API: `Clutter.Image` bytes versus a
-  cached file/St texture, and verify its update cost and scale behavior across
-  Shell 46–51.
+- Choose the X11 decoration presentation API: shared GPU texture/dmabuf/EGLImage
+  versus `Clutter.Image` bytes or a cached file/St texture, and verify update
+  cost, readback policy, and scale behavior across Shell 46–51.
+- Verify EGL surfaceless/device context creation in the proxy on X11/XWayland
+  and Wayland sessions, including fallback behavior when EGL is unavailable.
 - Decide the conservative inset/outline width policy per theme/style. The
   inset must be large enough to hide XShape stairs but small enough not to
   clip visible content.
@@ -614,7 +656,6 @@ fullscreen scanout eligibility.
 [cairo-rs]: https://github.com/gtk-rs/gtk-rs-core
 [pangocairo]: https://github.com/gtk-rs/gtk-rs-core
 [khronos-egl]: https://github.com/timothee-haudebourg/khronos-egl
-[gbm]: https://docs.rs/gbm/latest/gbm/
 [glow]: https://github.com/grovesNL/glow
 [wgpu]: https://github.com/gfx-rs/wgpu
 [kwin-scene]: https://github.com/KDE/kwin/blob/master/src/scene/workspacescene.cpp

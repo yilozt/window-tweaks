@@ -6,10 +6,10 @@ Wayland decoration negotiation and tags toplevels; the Shell extension tracks
 those tags and draws the frame.
 
 The proposed effect-free path moves single-window pixel rendering into the
-proxy (X11 conservative shape plus ARGB decoration layers; Wayland buffer
-output) while leaving input, IME and global composition in Mutter. See
-[`proxy-renderer.md`](proxy-renderer.md) for that architecture and the
-algorithm survey behind it.
+proxy (X11 conservative shape plus EGL/OpenGL-rendered ARGB decoration
+layers; Wayland buffer output) while leaving input, IME and global composition
+in Mutter. See [`proxy-renderer.md`](proxy-renderer.md) for that architecture
+and the algorithm survey behind it.
 
 ## Topology
 

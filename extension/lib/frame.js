@@ -1630,6 +1630,7 @@ export class Frame {
             winId: win?.get_id?.() ?? 0,
             x11Proxy: this._x11Bounding,
             proxyTitlebar: Boolean(this._surface?.titlebarProxyActive),
+            proxyTitleText: Boolean(this._surface?.titlebarTextRendered),
             focused: Boolean(win?.appears_focused),
             maximized: Boolean(isWindowMaximized(win)),
             compactMode: decision.compactMode,

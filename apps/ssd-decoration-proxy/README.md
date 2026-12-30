@@ -201,7 +201,28 @@ When a Shell titlebar or visible resize handle overlaps the client rectangle,
 the extension sends those rectangles over the control channel and the helper
 subtracts them from the client's `ShapeInput`; clearing the overlap, releasing
 the window, shutting down, or `--x11-restore` resets the default input shape
-and removes the `_WINDOW_TWEAKS_INPUT_SHAPE` marker.
+and removes the `_WINDOW_TWEAKS_INPUT_SHAPE` marker. The control channel also
+carries `bounds` ShapeBounding requests and `decor` GPU decoration requests
+(shadow/outline plus the optional titlebar background and title-text tokens:
+`text_visible tx ty tw th rgba font_size font_weight title_hex`). Lines are
+newline-delimited and capped at 8192 bytes; titles are capped at 1024 UTF-8
+bytes, font sizes are clamped to 4–128 logical px, and title rect coordinates
+and sizes are bounded. The helper renders title glyphs into the titlebar
+texture with cosmic-text and reports a text-rendered flag in the version-2
+24-byte render header (`WTRD`, kind, XID, width, height, flags). When no
+glyphs can be rendered the titlebar background is still returned with the
+flag clear and the Shell keeps its St title label as the fallback. If a
+titlebar/shadow render errors after a previous success, the helper sends a
+kind-2 status frame (zero width/height). The extension drops both proxy
+textures (no stale titlebar background or baked title glyphs remain), restores
+the Shell titlebar effect and St title fallback, and reactivates on a later
+successful render. The next decoration input change retries; kind-2 does not
+loop on its own. Renderer initialization/render failures are not permanently
+latched, so later requests retry. Render-channel writes have a 5 s deadline
+and check poll revents; a failed or timed-out write marks the channel failed,
+runs the normal X11 shutdown, and exits nonzero so the supervisor restarts the
+helper and the extension invalidates proxy textures on render-stream close or
+helper exit.
 
 Release reverses the order: clear the tag, then restore the original hints
 (or delete the property if the client had none), then delete the backup. A
@@ -270,7 +291,7 @@ forcing a one-shot restore first.
 | `SSD_FRAME_READY_PATH` | readiness marker path override for a test shell |
 | `SSD_DECORATION_NO_TAG` | do not set `xdg_toplevel_tag` or publish entries on any tag channel |
 | `SSD_FRAME_TAG_FD` | inherited tag channel descriptor (3) passed by the extension to the Wayland proxy on every Shell and to the X11 helper on GNOME Shell 46–48 |
-| `SSD_FRAME_CONTROL_FD` | inherited X11 helper control descriptor (4) carrying `shape` commands for `ShapeInput` exclusions |
+| `SSD_FRAME_CONTROL_FD` | inherited X11 helper control descriptor (4) carrying `shape`, `bounds` and `decor` commands |
 | `SSD_DECORATION_DECISION_FILE` | write the latest JSON decision for a toplevel |
 | `SSD_DECORATION_CHILD_DEBUG` | keep the client's stdout and stderr attached |
 | `DISPLAY`, `XAUTHORITY` | X11 helper and `--x11-restore`: Xwayland display and authentication cookie |
@@ -282,6 +303,9 @@ manager so clients keep client-side decorations. See
 [`../../docs/session.md`](../../docs/session.md).
 
 ## Limits
+
+- The headless container image installs `fonts-dejavu-core` so proxy title
+  glyph integration tests always have at least one system sans-serif font.
 
 - X11/XWayland takeover requires GNOME Shell 46–51, the `x11-decorations`
   setting enabled, the executable `ssd-decoration-proxy` binary, `DISPLAY`
@@ -302,6 +326,11 @@ manager so clients keep client-side decorations. See
 - The X11 helper is an ordinary X11 client and cannot preempt Mutter's
   `MapRequest`, so a newly mapped window may briefly show Mutter's frame
   before the property changes settle.
+- Proxy title text uses cosmic-text's sans-serif family and system fallback
+  fonts; the resolved St/theme `font-family` is not yet carried over the
+  control channel, so unusual custom title fonts may render with the closest
+  system sans-serif match. Missing glyphs keep the titlebar background and
+  leave the St title label visible through the status flag.
 - X11 CSD classification follows `_MOTIF_WM_HINTS` only: `decorations=0`
   means the client keeps its own chrome, and `_GTK_FRAME_EXTENTS` is not
   used. Only the `_MOTIF_WM_HINTS` type, 32-bit format and exactly five words

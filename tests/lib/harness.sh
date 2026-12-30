@@ -89,7 +89,11 @@ finish_checks() {
 }
 
 shot_check() {
-    # shot_check MODE PNG X Y R G B TOLERANCE - 'pixel' matches, 'avoid' must not.
+    # Dispatches to lib/check-shot.gjs:
+    #   pixel/avoid PNG X Y R G B TOL    exact pixel matches / avoids
+    #   same PNG X1 Y1 X2 Y2 TOL        two pixels match
+    #   text PNG X Y W H BX BY TOL MIN  at least MIN pixels differ from (BX,BY)
+    #   flat PNG X Y W H BX BY TOL MAX  at most MAX pixels differ from (BX,BY)
     # A screenshot can still be flushing on slower hosts right after
     # CaptureStage returns; check-shot exits 2 for a read error, so retry only
     # that transient case, never a colour mismatch (exit 1).

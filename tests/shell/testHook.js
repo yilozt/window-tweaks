@@ -40,6 +40,10 @@ const IFACE_XML = `<node>
       <arg type="s" direction="in"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="FailDecoration">
+      <arg type="s" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
     <method name="Warmup">
       <arg type="b" direction="out"/>
     </method>
@@ -1171,6 +1175,8 @@ export class TestHook {
             const chrome = actorDebug?.chrome ?? state?.chrome ?? null;
             const resizeLayer = actorDebug?.resizeLayer ??
                 state?.resizeLayer ?? null;
+            const surface = state?.frame?.surface ?? null;
+            const titlebarText = surface?.titlebarText ?? null;
             knownFrameActors.add(top);
             const frame = {
                 frame_id: frameIdentity(top, impl),
@@ -1234,6 +1240,23 @@ export class TestHook {
                 titlebar_proxy: Boolean(
                     state?.view?.titlebarBg?.visible &&
                     state?.view?.titlebarBg?.get_content?.()),
+                title_text_proxy: Boolean(state?.view?.proxyTitleText),
+                titlebar_text_rendered:
+                    Boolean(surface?.titlebarTextRendered),
+                titlebar_text: titlebarText
+                    ? {
+                        visible: Boolean(titlebarText.visible),
+                        title: titlebarText.title ?? '',
+                        x: Number(titlebarText.x) || 0,
+                        y: Number(titlebarText.y) || 0,
+                        width: Number(titlebarText.width) || 0,
+                        height: Number(titlebarText.height) || 0,
+                        color: Array.isArray(titlebarText.color)
+                            ? [...titlebarText.color] : [],
+                        font_size: Number(titlebarText.fontSize) || 0,
+                        font_weight: Number(titlebarText.fontWeight) || 0,
+                    }
+                    : null,
                 titlebar_effects:
                     state?.view?.titlebar?.get_effects?.()?.length ?? -1,
                 half_anchor: state?.halfAnchor ?? null,
@@ -1641,6 +1664,30 @@ export class TestHook {
             return false;
         }
         return this._focusAndWait(win);
+    }
+
+    /** Deliver a kind-2 proxy render failure to the matching frame's surface. */
+    FailDecoration(match) {
+        if (!this._enabled)
+            return false;
+        const win = this._findWindow(match);
+        if (!win)
+            return false;
+        for (const top of frameActors()) {
+            const actorDebug = debugStateOf(top);
+            const state = actorDebug?.frame?.debugState?.({partition: true}) ??
+                null;
+            const window = actorDebug?.window ?? state?.window ?? null;
+            if (window !== win)
+                continue;
+            const surface = state?.frame?.surface ??
+                actorDebug?.frame?.surface ?? null;
+            if (!surface?._onDecorationTexture)
+                continue;
+            surface._onDecorationTexture(new Uint8Array(0), 0, 0, 2, 0);
+            return true;
+        }
+        return false;
     }
 
     /**

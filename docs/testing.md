@@ -110,7 +110,7 @@ Source it before any check. It sets `LIB_DIR`, `HERE` (tests/) and `ROOT`
 | `wait_until TIMEOUT LABEL CMD...` | Poll CMD (0.1 s interval) until it succeeds or TIMEOUT seconds pass; timeout reports the last captured output. |
 | `wait_log_since LOG MARK PATTERN [TIMEOUT]` | Wait for an ERE in lines appended after line MARK (`0` = whole log); timeout prints the newest log line. |
 | `wait_log_contains LOG PATTERN [TIMEOUT]` | `wait_log_since` from line 0. |
-| `shot_check MODE PNG X Y R G B TOL` | Screenshot pixel helper; `pixel` matches, `avoid` must not, via `lib/check-shot.gjs`. |
+| `shot_check MODE PNG ...` | Screenshot helper via `lib/check-shot.gjs`: `pixel`/`avoid <png> x y r g b tol`, `same <png> x1 y1 x2 y2 tol`, `text <png> x y w h bx by tol min`, and `flat <png> x y w h bx by tol max`. `text`/`flat` count pixels differing from the sampled `(bx, by)` background by more than `tol`. |
 | `finish_checks [STATE]` | Print `== N checks, M failed ==` (and state dir) and return non-zero on failure. |
 
 Polished tests use `wait_until`/`wait_field`/`wait_log_since` for observable
@@ -191,7 +191,16 @@ startup with an injected failing `--x11-restore`, and eligibility edges. The
 46-48 and skips on 49+, where no X11 session is available; it hovers a resize
 handle with a real X11 pointer warp, checks the hovered handle's temporary
 stage-input tracking and XFixes cursor image before pressing, then covers
-leave and focus-loss cleanup.
+leave and focus-loss cleanup. The `x11-shape` case checks the proxy title-text
+protocol: rendered title pixels inside the title rect and clear of controls,
+runtime title renames, backdrop dimming, `show-title` toggles, and compact
+border mode hiding the title while keeping the strip flat. Its screenshot
+pixel checks require at least one usable system font; the headless container
+image installs `fonts-dejavu-core` for this, and the Rust title tests skip
+their glyph pixel assertion with a message when cosmic-text finds no matching
+font. It also injects a kind-2 decoration failure through the test hook and
+checks that stale proxy textures are dropped, the Shell/St fallbacks return,
+and a later successful render reactivates the proxy.
 
 ## Hook API (`tests/lib/hook.sh` and `tests/shell/testHook.js`)
 
@@ -219,7 +228,7 @@ Hook methods (as declared in `tests/shell/testHook.js`):
 - state/query: `GetInfo`, `GetEnv`
 - input: `PointerMove`, `PointerClick`, `PointerButton`, `Scroll`, `Key`,
   `KeyCombo`, `DragWindow`
-- window/menu/dialog: `Focus`, `WindowClose`, `WindowMove`, `SetMinimized`,
+- window/menu/dialog: `Focus`, `FailDecoration`, `WindowClose`, `WindowMove`, `SetMinimized`,
   `SetMaximized`, `SetMaximizeFlags`, `SetFullscreen`, `ShowWindowMenu`,
   `ActivateWindowMenuItem`, `ActivateMenu`, `ClickDialogButton`
 - compositor: `Warmup`, `SwitchWorkspace`, `SetOverview`, `SetLocked`,
@@ -274,7 +283,7 @@ Environment variables used by the tests:
 | `SSD_FRAME_TEST_ADWAITA_CSS` | Path to the libadwaita stylesheet copy the probe should read. |
 | `SSD_FRAME_SESSION_DISPLAY` | Proxy display name exposed by `run-test-shell.sh` (`wayland-ssd` by default); clients connect to it via `PROXY_DISPLAY`. |
 | `SSD_FRAME_TAG_FD` | Inherited tag-channel socket passed by the extension to the Wayland proxy on every Shell (tags on 46–48, client-PID metadata on 49+) and to the X11 helper on GNOME Shell 46–48. |
-| `SSD_FRAME_CONTROL_FD` | Inherited X11 helper control socket (descriptor 4) carrying `shape` commands that exclude Shell titlebar and resize-handle rectangles from `ShapeInput`. |
+| `SSD_FRAME_CONTROL_FD` | Inherited X11 helper control socket (descriptor 4) carrying `shape`, `bounds` and `decor` requests, including optional titlebar background and title-text tokens. |
 | `SSD_FRAME_TEST_REVALIDATE_SECONDS` | Poll interval used by compatibility paths. |
 | `SSD_DECORATION_TEST_*` | Test client fixture controls (see `tests/clients/test-client.gjs`): `SINGLE`, `STAY`, `CSD_ONLY`, `CSD_CHILD`, `SSD_CHILD`, `DIALOG`, `PHOTO`, `SIDEBAR=ltr|rtl`, `SQUARE`, `CORNER`, `NAME`, `WIDTH`, `HEIGHT`, `RECOLOR_FILE`, `MAXIMIZE`, `RESTORE`, `RENAME`, `HOLD`, `MENU`, `MENU_OPEN`. |
 

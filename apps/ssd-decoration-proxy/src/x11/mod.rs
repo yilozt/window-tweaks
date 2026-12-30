@@ -19,6 +19,7 @@ use std::{
     env,
     os::fd::AsRawFd,
     sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
 };
 
 use x11rb::{
@@ -65,7 +66,9 @@ const OPAQUE_REGION_KIND_ABSENT: u32 = 0;
 const OPAQUE_REGION_KIND_RECTS: u32 = 1;
 const RENDER_FD_ENV: &str = "SSD_FRAME_RENDER_FD";
 const RENDER_MAGIC: &[u8; 4] = b"WTRD";
-const RENDER_VERSION: u16 = 1;
+const RENDER_VERSION: u16 = 2;
+const RENDER_WRITE_TIMEOUT: Duration = Duration::from_millis(5000);
+const MAX_CONTROL_LINE_BYTES: usize = 8192;
 const MAX_SHAPE_RADIUS: u16 = 64;
 const BOUNDING_INSET: u16 = 1;
 
@@ -199,7 +202,7 @@ struct X11Helper {
     bounding_shapes: BTreeMap<Window, BoundingShapeState>,
     render_fd: Option<i32>,
     decor_renderer: Option<decor::DecorRenderer>,
-    decor_failed: bool,
+    render_failed: bool,
     publisher: TagPublisher,
 }
 
@@ -889,7 +892,7 @@ fn read_opaque_region_raw(
         return Ok(None);
     }
     let words = parse_u32s(&reply.value);
-    if words.len() % 4 != 0 {
+    if !words.len().is_multiple_of(4) {
         return Ok(None);
     }
     Ok(Some(parse_opaque_rects(&words)))
@@ -1060,7 +1063,7 @@ impl X11Helper {
             bounding_shapes: BTreeMap::new(),
             render_fd: None,
             decor_renderer: None,
-            decor_failed: false,
+            render_failed: false,
             publisher: TagPublisher::new(),
         };
         helper.sync_client_list()?;
@@ -1703,100 +1706,9 @@ impl X11Helper {
         if tokens == ["clear"] {
             return Ok(());
         }
-        if tokens.len() < 19 {
+        let Some(request) = parse_decor_request(window, &tokens) else {
             debugln!("[decor] x11 control: ignored {line}");
             return Ok(());
-        }
-        let parse_f32 = |value: &str| value.parse::<f32>().ok().filter(|v| v.is_finite());
-        let mut values = [0.0f32; 18];
-        for index in 0..18 {
-            if index == 10 {
-                continue;
-            }
-            let Some(value) = parse_f32(token_from_index(&tokens, index)) else {
-                debugln!("[decor] x11 control: ignored {line}");
-                return Ok(());
-            };
-            values[index] = value;
-        }
-        let style = match corner_shape::CornerStyle::parse(tokens[10]) {
-            Some(style) => style,
-            None => {
-                debugln!("[decor] x11 control: ignored {line}");
-                return Ok(());
-            }
-        };
-        let layer_count = match tokens[18].parse::<usize>() {
-            Ok(count) if count <= 8 => count,
-            _ => {
-                debugln!("[decor] x11 control: ignored {line}");
-                return Ok(());
-            }
-        };
-        let base_len = 19 + layer_count * 8;
-        if (tokens.len() != base_len && tokens.len() != base_len + 11)
-            || values[0] <= 0.0
-            || values[1] <= 0.0
-            || values[4] <= 0.0
-            || values[5] <= 0.0
-            || values[6..10].iter().any(|radius| *radius < 0.0)
-            || values[11] <= 0.0
-        {
-            debugln!("[decor] x11 control: ignored {line}");
-            return Ok(());
-        }
-        let mut layers = Vec::with_capacity(layer_count);
-        for index in 0..layer_count {
-            let base = 19 + index * 8;
-            let mut parsed = [0.0f32; 8];
-            for (offset, slot) in parsed.iter_mut().enumerate() {
-                let Some(value) = parse_f32(tokens[base + offset]) else {
-                    debugln!("[decor] x11 control: ignored {line}");
-                    return Ok(());
-                };
-                *slot = value;
-            }
-            layers.push(decor::DecorLayer {
-                shape: [parsed[0], parsed[1], parsed[2], parsed[3]],
-                color: [parsed[4], parsed[5], parsed[6], parsed[7]],
-            });
-        }
-        let titlebar = if tokens.len() == base_len + 11 {
-            let visible = parse_control_u32(tokens[base_len]).unwrap_or(0) != 0;
-            if visible {
-                let mut parsed = [0.0f32; 10];
-                for (offset, slot) in parsed.iter_mut().enumerate() {
-                    let Some(value) = parse_f32(tokens[base_len + 1 + offset]) else {
-                        debugln!("[decor] x11 control: ignored {line}");
-                        return Ok(());
-                    };
-                    *slot = value;
-                }
-                (parsed[0] > 0.0 && parsed[9] >= 0.0).then_some(decor::TitlebarSpec {
-                    height: parsed[0],
-                    fill: [parsed[1], parsed[2], parsed[3], parsed[4]],
-                    separator: [parsed[5], parsed[6], parsed[7], parsed[8]],
-                    separator_height: parsed[9],
-                })
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let request = decor::DecorRequest {
-            xid: window,
-            actor_size: [values[0], values[1]],
-            window_offset: [values[2], values[3]],
-            window_size: [values[4], values[5]],
-            radii: [values[6], values[7], values[8], values[9]],
-            style,
-            texel_scale: values[11],
-            outline_color: [values[12], values[13], values[14], values[15]],
-            outline_width: values[16],
-            shadow_opacity: values[17],
-            layers,
-            titlebar,
         };
         self.render_decor(&request);
         Ok(())
@@ -1806,15 +1718,12 @@ impl X11Helper {
         let Some(fd) = self.render_fd else {
             return;
         };
-        if self.decor_failed {
-            return;
-        }
         if self.decor_renderer.is_none() {
             match decor::DecorRenderer::new() {
                 Ok(renderer) => self.decor_renderer = Some(renderer),
                 Err(error) => {
-                    self.decor_failed = true;
                     debugln!("[decor] GPU decoration unavailable: {error}");
+                    self.send_decor_status(fd, request.xid);
                     return;
                 }
             }
@@ -1823,14 +1732,14 @@ impl X11Helper {
             Some(renderer) => match renderer.render(request) {
                 Ok(texture) => texture,
                 Err(error) => {
-                    self.decor_failed = true;
                     debugln!("[decor] GPU decoration render failed: {error}");
+                    self.send_decor_status(fd, request.xid);
                     return;
                 }
             },
             None => return,
         };
-        if !self.send_decor_texture(fd, 0, request.xid, &texture) {
+        if !self.send_decor_texture(fd, 0, request.xid, &texture, 0) {
             return;
         }
         let Some(titlebar) = request.titlebar.as_ref() else {
@@ -1841,12 +1750,14 @@ impl X11Helper {
                 Ok(texture) => texture,
                 Err(error) => {
                     debugln!("[decor] GPU titlebar render failed: {error}");
+                    self.send_decor_status(fd, request.xid);
                     return;
                 }
             },
             None => return,
         };
-        self.send_decor_texture(fd, 1, request.xid, &titlebar_texture);
+        let text_flag = u32::from(titlebar_texture.text_rendered);
+        self.send_decor_texture(fd, 1, request.xid, &titlebar_texture, text_flag);
     }
 
     fn send_decor_texture(
@@ -1855,24 +1766,47 @@ impl X11Helper {
         kind: u16,
         xid: u32,
         texture: &decor::DecorTexture,
+        flags: u32,
     ) -> bool {
-        let mut frame = Vec::with_capacity(20 + texture.pixels.len());
-        frame.extend_from_slice(RENDER_MAGIC);
-        frame.extend_from_slice(&RENDER_VERSION.to_le_bytes());
-        frame.extend_from_slice(&kind.to_le_bytes());
-        frame.extend_from_slice(&xid.to_le_bytes());
-        frame.extend_from_slice(&texture.width.to_le_bytes());
-        frame.extend_from_slice(&texture.height.to_le_bytes());
-        frame.extend_from_slice(&texture.pixels);
+        self.send_decor_frame(
+            fd,
+            kind,
+            xid,
+            (texture.width, texture.height),
+            flags,
+            &texture.pixels,
+        )
+    }
+
+    fn send_decor_status(&mut self, fd: i32, xid: u32) -> bool {
+        self.send_decor_frame(fd, 2, xid, (0, 0), 0, &[])
+    }
+
+    fn send_decor_frame(
+        &mut self,
+        fd: i32,
+        kind: u16,
+        xid: u32,
+        (width, height): (u32, u32),
+        flags: u32,
+        pixels: &[u8],
+    ) -> bool {
+        let frame = encode_decor_frame(kind, xid, (width, height), flags, pixels);
         if let Err(error) = write_all_fd(fd, &frame) {
             debugln!("[decor] render channel write failed: {error}");
             self.render_fd = None;
+            self.render_failed = true;
+            SHUTDOWN.store(true, Ordering::Relaxed);
             return false;
         }
         true
     }
 
     fn handle_control_line(&mut self, line: &str) -> Result<(), String> {
+        if line.len() > MAX_CONTROL_LINE_BYTES {
+            debugln!("[decor] x11 control: oversized line ignored");
+            return Ok(());
+        }
         let mut parts = line.split_whitespace();
         match parts.next() {
             Some("bounds") => return self.handle_bounds_line(line, parts),
@@ -2059,6 +1993,144 @@ fn connector_flush(conn: &RustConnection) -> Result<(), String> {
     conn.flush().map_err(|error| format!("X11 flush: {error}"))
 }
 
+fn parse_decor_request(window: u32, tokens: &[&str]) -> Option<decor::DecorRequest> {
+    if tokens.len() < 19 {
+        return None;
+    }
+    let parse_f32 = |value: &str| value.parse::<f32>().ok().filter(|v| v.is_finite());
+    let mut values = [0.0f32; 18];
+    for (index, slot) in values.iter_mut().enumerate() {
+        if index == 10 {
+            continue;
+        }
+        *slot = parse_f32(token_from_index(tokens, index))?;
+    }
+    let style = corner_shape::CornerStyle::parse(tokens[10])?;
+    let layer_count = match tokens[18].parse::<usize>() {
+        Ok(count) if count <= 8 => count,
+        _ => return None,
+    };
+    let base_len = 19 + layer_count * 8;
+    let len = tokens.len();
+    let length_ok = len == base_len
+        || len == base_len + 11
+        || len == base_len + 23
+        || (len == base_len + 22 && matches!(parse_control_u32(tokens[base_len + 11]), Some(0)));
+    if !length_ok
+        || values[0] <= 0.0
+        || values[1] <= 0.0
+        || values[4] <= 0.0
+        || values[5] <= 0.0
+        || values[6..10].iter().any(|radius| *radius < 0.0)
+        || values[11] <= 0.0
+    {
+        return None;
+    }
+    let mut layers = Vec::with_capacity(layer_count);
+    for index in 0..layer_count {
+        let base = 19 + index * 8;
+        let mut parsed = [0.0f32; 8];
+        for (offset, slot) in parsed.iter_mut().enumerate() {
+            *slot = parse_f32(tokens[base + offset])?;
+        }
+        layers.push(decor::DecorLayer {
+            shape: [parsed[0], parsed[1], parsed[2], parsed[3]],
+            color: [parsed[4], parsed[5], parsed[6], parsed[7]],
+        });
+    }
+    let titlebar = if len >= base_len + 11 {
+        let visible = parse_control_u32(tokens[base_len]).unwrap_or(0) != 0;
+        if visible {
+            let mut parsed = [0.0f32; 10];
+            for (offset, slot) in parsed.iter_mut().enumerate() {
+                *slot = parse_f32(tokens[base_len + 1 + offset])?;
+            }
+            (parsed[0] > 0.0 && parsed[9] >= 0.0).then_some(decor::TitlebarSpec {
+                height: parsed[0],
+                fill: [parsed[1], parsed[2], parsed[3], parsed[4]],
+                separator: [parsed[5], parsed[6], parsed[7], parsed[8]],
+                separator_height: parsed[9],
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let title_text = if len >= base_len + 22 && titlebar.is_some() {
+        let text_visible = parse_control_u32(tokens[base_len + 11])?;
+        let mut parsed = [0.0f32; 10];
+        for (offset, slot) in parsed.iter_mut().enumerate() {
+            *slot = parse_f32(tokens[base_len + 12 + offset])?;
+        }
+        if text_visible != 0 {
+            if len != base_len + 23 {
+                return None;
+            }
+            let title = parse_hex_title(tokens[base_len + 22])?;
+            let [
+                x,
+                y,
+                width,
+                height,
+                red,
+                green,
+                blue,
+                alpha,
+                font_size,
+                font_weight,
+            ] = parsed;
+            (width > 0.0 && height > 0.0 && font_size > 0.0).then_some(decor::TitleTextSpec {
+                x: x.clamp(0.0, decor::MAX_TITLE_RECT),
+                y: y.clamp(0.0, decor::MAX_TITLE_RECT),
+                width: width.min(decor::MAX_TITLE_RECT),
+                height: height.min(decor::MAX_TITLE_RECT),
+                color: [red, green, blue, alpha],
+                font_size: font_size.clamp(decor::MIN_TITLE_FONT_SIZE, decor::MAX_TITLE_FONT_SIZE),
+                font_weight: font_weight.round().clamp(0.0, 1000.0) as u16,
+                title,
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    Some(decor::DecorRequest {
+        xid: window,
+        actor_size: [values[0], values[1]],
+        window_offset: [values[2], values[3]],
+        window_size: [values[4], values[5]],
+        radii: [values[6], values[7], values[8], values[9]],
+        style,
+        texel_scale: values[11],
+        outline_color: [values[12], values[13], values[14], values[15]],
+        outline_width: values[16],
+        shadow_opacity: values[17],
+        layers,
+        titlebar,
+        title_text,
+    })
+}
+
+fn parse_hex_title(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    if bytes.len() > decor::MAX_TITLE_BYTES * 2 || !bytes.len().is_multiple_of(2) {
+        return None;
+    }
+    let (pairs, remainder) = bytes.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return None;
+    }
+    let mut decoded = Vec::with_capacity(pairs.len());
+    for pair in pairs {
+        let high = (pair[0] as char).to_digit(16)?;
+        let low = (pair[1] as char).to_digit(16)?;
+        decoded.push((high * 16 + low) as u8);
+    }
+    String::from_utf8(decoded).ok()
+}
+
 fn parse_control_u32(value: &str) -> Option<u32> {
     if let Some(hex) = value.strip_prefix("0x") {
         u32::from_str_radix(hex, 16).ok()
@@ -2071,22 +2143,79 @@ fn token_from_index<'a>(tokens: &'a [&'a str], index: usize) -> &'a str {
     tokens.get(index).copied().unwrap_or("")
 }
 
-fn write_all_fd(fd: i32, mut bytes: &[u8]) -> Result<(), String> {
+fn encode_decor_frame(
+    kind: u16,
+    xid: u32,
+    (width, height): (u32, u32),
+    flags: u32,
+    pixels: &[u8],
+) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(24 + pixels.len());
+    frame.extend_from_slice(RENDER_MAGIC);
+    frame.extend_from_slice(&RENDER_VERSION.to_le_bytes());
+    frame.extend_from_slice(&kind.to_le_bytes());
+    frame.extend_from_slice(&xid.to_le_bytes());
+    frame.extend_from_slice(&width.to_le_bytes());
+    frame.extend_from_slice(&height.to_le_bytes());
+    frame.extend_from_slice(&flags.to_le_bytes());
+    frame.extend_from_slice(pixels);
+    frame
+}
+
+fn write_all_fd(fd: i32, bytes: &[u8]) -> Result<(), String> {
+    write_all_fd_timeout(fd, bytes, RENDER_WRITE_TIMEOUT)
+}
+
+fn write_all_fd_timeout(fd: i32, mut bytes: &[u8], timeout: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + timeout;
     while !bytes.is_empty() {
+        if Instant::now() >= deadline {
+            return Err("render channel write timed out".into());
+        }
         match uapi::write(fd, bytes) {
             Ok(0) => return Err("connection closed".into()),
             Ok(written) => bytes = &bytes[written..],
             Err(error) if error == uapi::Errno(uapi::c::EINTR) => continue,
-            Err(error) if error == uapi::Errno(uapi::c::EAGAIN) => {
-                let pollfd = uapi::c::pollfd {
+            Err(error)
+                if error == uapi::Errno(uapi::c::EAGAIN)
+                    || error == uapi::Errno(uapi::c::EWOULDBLOCK) =>
+            {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err("render channel write timed out".into());
+                }
+                let remaining = deadline.saturating_duration_since(now);
+                let timeout_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+                let mut pollfd = uapi::c::pollfd {
                     fd,
                     events: uapi::c::POLLOUT,
                     revents: 0,
                 };
-                match uapi::poll(&mut [pollfd], 1000) {
-                    Ok(_) => continue,
-                    Err(error) if error == uapi::Errno(uapi::c::EINTR) => continue,
-                    Err(error) => return Err(format!("{error}")),
+                match uapi::poll(std::slice::from_mut(&mut pollfd), timeout_ms) {
+                    Ok(0) => {
+                        if Instant::now() >= deadline {
+                            return Err("render channel write timed out".into());
+                        }
+                        continue;
+                    }
+                    Ok(_) => {
+                        let revents = pollfd.revents;
+                        if revents & (uapi::c::POLLERR | uapi::c::POLLHUP | uapi::c::POLLNVAL) != 0
+                        {
+                            return Err(format!("render channel poll error: 0x{revents:x}"));
+                        }
+                        if revents & uapi::c::POLLOUT == 0 {
+                            return Err(format!("render channel poll revents: 0x{revents:x}"));
+                        }
+                        continue;
+                    }
+                    Err(error) if error == uapi::Errno(uapi::c::EINTR) => {
+                        if Instant::now() >= deadline {
+                            return Err("render channel write timed out".into());
+                        }
+                        continue;
+                    }
+                    Err(error) => return Err(format!("poll render channel: {error}")),
                 }
             }
             Err(error) => return Err(format!("{error}")),
@@ -2215,6 +2344,10 @@ pub(crate) fn run() -> Result<(), String> {
                                 debugln!("[decor] x11 control error: {error}");
                             }
                         }
+                        if control_buffer.len() > MAX_CONTROL_LINE_BYTES {
+                            debugln!("[decor] x11 control: oversized line discarded");
+                            control_buffer.clear();
+                        }
                     }
                     Err(error) if error == uapi::Errno(uapi::c::EINTR) => {}
                     Err(_) => control_open = false,
@@ -2226,6 +2359,9 @@ pub(crate) fn run() -> Result<(), String> {
     }
 
     helper.shutdown();
+    if helper.render_failed {
+        return Err("render channel closed".into());
+    }
     if channel_broken || helper.publisher.is_broken() {
         return Err("X11 tag channel closed".into());
     }
@@ -2546,5 +2682,167 @@ mod tests {
             }
             _ => panic!("expected rect opaque backup"),
         }
+    }
+
+    fn decor_base_tokens() -> Vec<&'static str> {
+        vec![
+            "100", "50", "0", "0", "100", "50", "4", "4", "4", "4", "round", "1", "0", "0", "0",
+            "1", "1", "1", "0",
+        ]
+    }
+
+    fn decor_titlebar_tokens(visible: &'static str) -> Vec<&'static str> {
+        vec![visible, "20", "1", "1", "1", "1", "0", "0", "0", "1", "1"]
+    }
+
+    #[test]
+    fn decor_request_parser_accepts_legacy_background_and_text_lengths() {
+        let base = decor_base_tokens();
+        let legacy = parse_decor_request(1, &base).expect("legacy request");
+        assert!(legacy.titlebar.is_none());
+        assert!(legacy.title_text.is_none());
+
+        let mut background = base.clone();
+        background.extend(decor_titlebar_tokens("1"));
+        let parsed = parse_decor_request(2, &background).expect("background request");
+        assert!(parsed.titlebar.is_some());
+        assert!(parsed.title_text.is_none());
+
+        let mut hidden = background.clone();
+        hidden.extend(["0", "4", "2", "80", "16", "0", "0", "0", "1", "13", "600"]);
+        assert_eq!(hidden.len(), 19 + 11 + 11);
+        let parsed = parse_decor_request(3, &hidden).expect("hidden text request");
+        assert!(parsed.title_text.is_none());
+
+        let mut visible = background;
+        visible.extend([
+            "1",
+            "4",
+            "2",
+            "80",
+            "16",
+            "0.1",
+            "0.2",
+            "0.3",
+            "1",
+            "14",
+            "700",
+            "48656c6c6f",
+        ]);
+        assert_eq!(visible.len(), 19 + 11 + 12);
+        let parsed = parse_decor_request(4, &visible).expect("visible text request");
+        let text = parsed.title_text.expect("title text spec");
+        assert_eq!(text.title, "Hello");
+        assert_eq!(text.font_weight, 700);
+        assert_eq!(
+            [text.x, text.y, text.width, text.height],
+            [4.0, 2.0, 80.0, 16.0]
+        );
+    }
+
+    #[test]
+    fn encode_decor_status_frame_has_zero_dimensions_and_no_pixels() {
+        let frame = encode_decor_frame(2, 0x1234_5678, (0, 0), 0, &[]);
+        assert_eq!(frame.len(), 24);
+        assert_eq!(&frame[..4], b"WTRD");
+        assert_eq!(u16::from_le_bytes([frame[4], frame[5]]), 2);
+        assert_eq!(u16::from_le_bytes([frame[6], frame[7]]), 2);
+        assert_eq!(
+            u32::from_le_bytes([frame[8], frame[9], frame[10], frame[11]]),
+            0x1234_5678
+        );
+        assert_eq!(
+            u32::from_le_bytes([frame[12], frame[13], frame[14], frame[15]]),
+            0
+        );
+        assert_eq!(
+            u32::from_le_bytes([frame[16], frame[17], frame[18], frame[19]]),
+            0
+        );
+        assert_eq!(
+            u32::from_le_bytes([frame[20], frame[21], frame[22], frame[23]]),
+            0
+        );
+    }
+
+    #[test]
+    fn write_all_fd_times_out_when_pipe_is_not_draining() {
+        use std::{
+            io::Read,
+            os::{fd::AsRawFd, unix::net::UnixStream},
+        };
+
+        let (writer, mut reader) = UnixStream::pair().expect("socketpair");
+        writer.set_nonblocking(true).expect("nonblocking writer");
+        write_all_fd_timeout(writer.as_raw_fd(), b"abc", Duration::from_millis(200))
+            .expect("small write succeeds");
+        let mut received = [0u8; 3];
+        reader
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        reader.read_exact(&mut received).expect("read small write");
+        assert_eq!(&received, b"abc");
+
+        let chunk = [0u8; 65536];
+        let mut filled = false;
+        for _ in 0..1024 {
+            match uapi::write(writer.as_raw_fd(), &chunk) {
+                Ok(_) => {}
+                Err(error) if error == uapi::Errno(uapi::c::EAGAIN) => {
+                    filled = true;
+                    break;
+                }
+                Err(error) => panic!("fill socket failed: {error}"),
+            }
+        }
+        assert!(filled, "socket buffer should fill");
+
+        let started = Instant::now();
+        let error = write_all_fd_timeout(writer.as_raw_fd(), b"x", Duration::from_millis(50))
+            .expect_err("full socket must time out");
+        assert!(error.contains("timed out"), "unexpected error: {error}");
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn decor_request_parser_rejects_malformed_text_tokens() {
+        let base = decor_base_tokens();
+        let mut background = base;
+        background.extend(decor_titlebar_tokens("1"));
+
+        let mut bad_visible = background.clone();
+        bad_visible.extend([
+            "not-a-number",
+            "4",
+            "2",
+            "80",
+            "16",
+            "0",
+            "0",
+            "0",
+            "1",
+            "13",
+            "600",
+        ]);
+        assert!(parse_decor_request(1, &bad_visible).is_none());
+
+        let mut bad_hex = background.clone();
+        bad_hex.extend([
+            "1", "4", "2", "80", "16", "0", "0", "0", "1", "13", "600", "4zz",
+        ]);
+        assert!(parse_decor_request(1, &bad_hex).is_none());
+
+        let mut missing_hex = background.clone();
+        missing_hex.extend(["1", "4", "2", "80", "16", "0", "0", "0", "1", "13", "600"]);
+        assert!(parse_decor_request(1, &missing_hex).is_none());
+
+        let mut bad_hidden = background;
+        bad_hidden.extend(["x", "4", "2", "80", "16", "0", "0", "0", "1", "13", "600"]);
+        assert!(parse_decor_request(1, &bad_hidden).is_none());
+
+        assert!(parse_hex_title("0").is_none());
+        assert!(parse_hex_title("zz").is_none());
+        assert!(parse_hex_title(&"41".repeat(decor::MAX_TITLE_BYTES + 1)).is_none());
+        assert_eq!(parse_hex_title("48656c6c6f").as_deref(), Some("Hello"));
     }
 }

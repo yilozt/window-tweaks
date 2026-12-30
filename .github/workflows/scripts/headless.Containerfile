@@ -10,6 +10,9 @@
 # Build with:
 #   .github/workflows/scripts/headless.sh --build
 #
+# fonts-dejavu-core provides a guaranteed system font for the proxy title-text
+# glyph assertions in the headless integration tests.
+#
 # syntax=docker/dockerfile:1
 
 ARG BASE_IMAGE=ubuntu:24.04
@@ -33,6 +36,7 @@ RUN find /etc/apt -maxdepth 2 -type f \
  && apt-get install -y --no-install-recommends \
         gnome-shell \
         gjs \
+        fonts-dejavu-core \
         gettext \
         libglib2.0-bin \
         gsettings-desktop-schemas \

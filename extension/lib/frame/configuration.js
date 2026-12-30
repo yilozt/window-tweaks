@@ -61,6 +61,7 @@ export class FrameConfiguration {
             return false;
         const frame = this._frame;
         frame.titlebar.syncBarContent();
+        frame.appearance?.applyTitlebar();
         frame.layoutPass.invalidate();
         return true;
     }

@@ -140,6 +140,7 @@ export class FrameView {
         this._titlebarBackdropClip = null;
         this.titlebarBg = null;
         this._titlebarProxyVisible = false;
+        this.proxyTitleText = false;
         this.sampleSource = null;
         this.sampledFillActive = false;
         this.capsuleLayer = null;
@@ -174,10 +175,27 @@ export class FrameView {
         });
         this.title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this.title.visible = false;
+        this._watchTitleLayout(this.title);
         this.actor.add_child(this.title);
 
         if (!dormant)
             this.build();
+    }
+
+    _watchTitleLayout(actor) {
+        if (!actor)
+            return;
+        for (const signal of ['notify::allocation', 'notify::x',
+            'notify::y', 'notify::width', 'notify::height']) {
+            try {
+                actor.connect(signal, () => {
+                    if (!this._destroyed)
+                        this.frame?.appearance?.applyTitlebar();
+                });
+            } catch (_e) {
+                // older Clutter without notify::allocation
+            }
+        }
     }
 
     /** Build the normal titlebar/control tree. Idempotent. */
@@ -200,6 +218,7 @@ export class FrameView {
             x_expand: true,
             visible: !compactMode && !sideTiled,
         }));
+        this._watchTitleLayout(this.titlebar);
         this.actor.add_child(this.titlebar);
 
         // The decoration layout splits the bar into a start side, the title
@@ -228,6 +247,7 @@ export class FrameView {
         this.titlebar.add_child(this.startBox);
         this.titlebar.add_child(this.dragBox);
         this.titlebar.add_child(this.endBox);
+        this._watchTitleLayout(this.dragBox);
 
         this.icon = makeIcon(options.win);
         this.icon.visible = Boolean(options.showIcon);

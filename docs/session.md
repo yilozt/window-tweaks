@@ -66,6 +66,52 @@ the client's original `ShapeInput` region (or its default region) and deletes
 the `_WINDOW_TWEAKS_INPUT_SHAPE` marker property recorded while an exclusion
 is active.
 
+The same control channel carries the GPU decoration requests. A `decor`
+command starts with `<xid> <actor_w> <actor_h> <offset_x> <offset_y>
+<window_w> <window_h> <tl_radius> <tr_radius> <br_radius> <bl_radius>
+<style> <texel_scale> <outline_r> <outline_g> <outline_b> <outline_a>
+<outline_width> <shadow_opacity> <layer_count>` followed by eight tokens per
+shadow layer (`<shape_x> <shape_y> <spread> <sigma> <rgba4>`). It may stop
+there (19 + 8*layer_count tokens), append the 11 titlebar-background tokens
+(`titlebar_visible height fill_rgba separator_rgba separator_height`), or
+append those 11 plus the 12 title-text tokens:
+
+`text_visible tx ty tw th color_r color_g color_b color_a font_size font_weight title_hex`
+
+`tx/ty/tw/th` are logical pixels relative to the titlebar top-left; colors are
+normalized RGBA; `title_hex` is lowercase UTF-8 hex (empty when
+`text_visible=0`, whose omitted trailing token is also accepted by the
+helper). Font size is clamped to 4–128 logical px and title rect positions,
+width and height to bounded values (≤ 8192) in both the extension and helper.
+The helper rejects malformed fields and caps titles at 1024 UTF-8 bytes and
+control lines at 8192 bytes. `bounds` commands carry the rounded
+ShapeBounding spec. The extension coalesces pending control updates per
+window, spills overflow to a deferred queue that drains after the active queue,
+and writes them asynchronously so render-channel backpressure cannot block the
+Shell main loop. Pending entries and clear markers are retired only after a
+write succeeds; control-channel failure restarts the helper and replays
+authoritative state.
+
+The helper returns GPU-rendered ARGB textures on the render channel
+(`SSD_FRAME_RENDER_FD=5`) with a 24-byte little-endian header: `WTRD`, version
+2, kind (0 shadow/outline, 1 titlebar, 2 status), XID, width, height, and
+flags. Bit 0 of the flags is set only when the requested title text was
+actually rasterized and composited into the titlebar texture; the extension
+keeps the St title label visible until that flag confirms proxy title pixels
+exist. If a later titlebar/shadow render fails, the helper sends a kind-2
+status frame (zero width/height). The extension invalidates both proxy
+textures (clearing the titlebar texture content, setting the proxy titlebar
+inactive, and restoring the Shell chrome/titlebar effects plus the St title
+label); no stale background or baked title pixels are retained. Kind-2 does
+not auto-retry in a tight loop: the next decoration input change sends a fresh
+request and reactivates the proxy on success (a helper restart also replays
+active requests). Renderer initialization and render errors are not
+permanently latched, so later requests retry. Render-channel writes are
+bounded (5 s, checking poll revents and timeout); on write failure the helper
+marks the render channel failed, runs normal X11 shutdown, and exits nonzero
+for supervisor restart. The extension invalidates proxy textures when the
+render stream closes or the helper exits.
+
 On pure X11 GNOME Shell 46-48, hovering a focused window's resize handle also
 temporarily adds that handle to the Shell stage input region through
 `Main.layoutManager.trackChrome`. The stage window then receives the pointer

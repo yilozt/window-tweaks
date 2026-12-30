@@ -20,7 +20,14 @@ const CAPSULE_GAP = 6;
 const CAPSULE_PAD_X = 12;
 const CAPSULE_PAD_Y = 6;
 const CAPSULE_CONTENT_GAP = 6;
+const DEFAULT_TITLE_FONT_SIZE = 13;
+const DEFAULT_TITLE_FONT_WEIGHT = 600;
+const MAX_TITLE_BYTES = 1024;
+const MIN_TITLE_FONT_SIZE = 4;
+const MAX_TITLE_FONT_SIZE = 128;
+const MAX_TITLE_RECT = 8192;
 const MAX_PARSE_CACHE = 16;
+const UTF8_ENCODER = new TextEncoder();
 const NO_OUTLINE = {parsed: null, shader: [0, 0, 0, 0]};
 
 /** Read a CSS padding/margin shorthand as physical top/right/bottom/left. */
@@ -98,6 +105,103 @@ function controlSpacing(themeStyle) {
     return Number.isFinite(spacing) ? Math.max(0, Math.round(spacing)) : 3;
 }
 
+function titleFontSize(value, fallback = DEFAULT_TITLE_FONT_SIZE) {
+    const clamp = size => Math.min(MAX_TITLE_FONT_SIZE,
+        Math.max(MIN_TITLE_FONT_SIZE, size));
+    if (typeof value === 'number')
+        return Number.isFinite(value) && value > 0 ? clamp(value) : clamp(fallback);
+    const match = String(value ?? '').trim().match(
+        /^(\d+(?:\.\d+)?|\.\d+)(px|pt|em|rem|%)?$/i);
+    if (!match)
+        return clamp(fallback);
+    const number = Number(match[1]);
+    if (!Number.isFinite(number) || number <= 0)
+        return clamp(fallback);
+    const unit = (match[2] ?? '').toLowerCase();
+    if (unit === 'pt')
+        return clamp(number * 96 / 72);
+    if (unit === 'em' || unit === 'rem')
+        return clamp(fallback * number);
+    if (unit === '%')
+        return clamp(fallback * number / 100);
+    return clamp(number);
+}
+
+function truncateTitleBytes(text, maxBytes = MAX_TITLE_BYTES) {
+    if (!text)
+        return '';
+    const parts = [];
+    let bytes = 0;
+    for (const ch of text) {
+        const size = UTF8_ENCODER.encode(ch).length;
+        if (bytes + size > maxBytes)
+            break;
+        parts.push(ch);
+        bytes += size;
+    }
+    return parts.join('');
+}
+
+function titleFontWeight(value, fallback = DEFAULT_TITLE_FONT_WEIGHT) {
+    if (typeof value === 'number')
+        return Number.isFinite(value) ? Math.round(value) : fallback;
+    const text = String(value ?? '').trim().toLowerCase();
+    if (text === 'bold' || text === 'bolder')
+        return 700;
+    if (text === 'normal')
+        return 400;
+    if (text === 'lighter')
+        return 300;
+    const number = Number.parseFloat(text);
+    return Number.isFinite(number) ? Math.round(number) : fallback;
+}
+
+function readableForeground(background, state) {
+    const [red = 0, green = 0, blue = 0, alpha = 0] = background ?? [];
+    if (alpha < 0.5)
+        return state?.themeMode === 'light'
+            ? [0, 0, 0, 1] : [1, 1, 1, 1];
+    const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    return luminance > 0.5 ? [0, 0, 0, 1] : [1, 1, 1, 1];
+}
+
+function titleBox(title) {
+    if (title?.padding)
+        return cssBox(title.padding);
+    return {
+        top: pxLength(title?.paddingTop ?? 0),
+        right: pxLength(title?.paddingRight ?? 4),
+        bottom: pxLength(title?.paddingBottom ?? 0),
+        left: pxLength(title?.paddingLeft ?? 4),
+    };
+}
+
+function offsetWithin(actor, ancestor) {
+    let x = 0;
+    let y = 0;
+    let current = actor;
+    while (current && current !== ancestor) {
+        x += Number(current.x) || 0;
+        y += Number(current.y) || 0;
+        current = current.get_parent?.() ?? null;
+    }
+    return current === ancestor ? [x, y] : null;
+}
+
+function boxWidth(actor) {
+    if (!actor || actor.visible === false)
+        return 0;
+    const allocated = Number(actor.width) || 0;
+    if (allocated > 0)
+        return allocated;
+    try {
+        const [, natural] = actor.get_preferred_width(-1);
+        return Math.max(0, Number(natural) || 0);
+    } catch (_e) {
+        return 0;
+    }
+}
+
 function controlsSide(view) {
     const count = box => (box?.get_children?.() ?? [])
         .filter(child => child instanceof WindowControl).length;
@@ -125,6 +229,94 @@ export class Stylist {
         this._outlineCache = new Map();
         this._controlInputs = null;
         this._controlStructure = null;
+    }
+
+    /** Title rect relative to the titlebar, preferring the allocated label. */
+    titleRect(view, state, height, themeStyle) {
+        if (!view.titlebar?.visible || !view.title?.visible)
+            return null;
+        const widthValue = Number(state.titlebarWidth) > 0
+            ? Number(state.titlebarWidth)
+            : (Number(view.titlebar?.width) || 0);
+        const barValue = Number(height) || 0;
+        const width = Number.isFinite(widthValue) &&
+            widthValue > 1 ? widthValue : 0;
+        const barHeight = Number.isFinite(barValue) ?
+            Math.min(MAX_TITLE_RECT, Math.max(1, barValue)) : 0;
+        if (width <= 1 || barHeight <= 1)
+            return null;
+        const padding = titleBox(themeStyle?.title);
+        const titlebar = view.titlebar;
+        const title = view.title;
+        const drag = view.dragBox;
+        if (title?.visible && titlebar?.visible && drag &&
+            title.width > 0 && title.height > 0 &&
+            drag.height > title.height &&
+            Math.abs((Number(titlebar.width) || 0) - width) <= 2 &&
+            Math.abs((Number(titlebar.height) || 0) - barHeight) <= 2) {
+            const offset = offsetWithin(title, titlebar);
+            if (offset) {
+                const x = offset[0] + padding.left;
+                const y = offset[1];
+                const w = title.width - padding.left - padding.right;
+                const h = title.height;
+                if (Number.isFinite(x) && Number.isFinite(y) &&
+                    Number.isFinite(w) && Number.isFinite(h) &&
+                    x >= -1 && y >= -1 && w > 1 && h > 1 &&
+                    x + w <= width + 2 && y + h <= barHeight + 2) {
+                    return [
+                        Math.max(0, Math.min(MAX_TITLE_RECT, Math.round(x))),
+                        Math.max(0, Math.min(MAX_TITLE_RECT, Math.round(y))),
+                        Math.min(MAX_TITLE_RECT, Math.round(w)),
+                        Math.min(MAX_TITLE_RECT, Math.round(h)),
+                    ];
+                }
+            }
+        }
+        const margins = cssBox(themeStyle?.metrics?.titlebarPadding ??
+            '0 6px');
+        const spacing = controlSpacing(themeStyle);
+        const rtl = view.titlebar?.get_text_direction?.() ===
+            Clutter.TextDirection.RTL;
+        let left = margins.left;
+        let right = margins.right;
+        const start = boxWidth(view.startBox);
+        const end = boxWidth(view.endBox);
+        const leftBox = rtl ? end : start;
+        const rightBox = rtl ? start : end;
+        if (leftBox > 0)
+            left += leftBox + spacing;
+        if (rightBox > 0)
+            right += rightBox + spacing;
+        const x = Math.max(0, Math.round(left + padding.left));
+        const available = Math.floor(width - left - right -
+            padding.left - padding.right);
+        if (!Number.isFinite(x) || !Number.isFinite(available) ||
+            available < 1 || x >= MAX_TITLE_RECT)
+            return null;
+        return [
+            Math.min(MAX_TITLE_RECT, x),
+            0,
+            Math.min(MAX_TITLE_RECT, available),
+            Math.min(MAX_TITLE_RECT, Math.round(barHeight)),
+        ];
+    }
+
+    syncTitleOpacity(view, themeStyle, state) {
+        if (!view?.title)
+            return;
+        if (view.proxyTitleText) {
+            view.title.opacity = 0;
+            return;
+        }
+        if (state?.capsuleMode) {
+            const focused = Boolean(state.focused);
+            const contentOpacity = themeStyle?.contentOpacity ?? 0.5;
+            view.title.opacity = focused
+                ? 255 : Math.round(255 * contentOpacity);
+            return;
+        }
+        view.title.opacity = 255;
     }
 
     /** Drop the cached titlebar style; the next pass re-applies it. */
@@ -788,14 +980,43 @@ export class Stylist {
         const proxyFill = proxyEligible
             ? (parseCssColor(bg) ? colorTuple(bg) : fallbackBackground(state))
             : empty;
+        const title = truncateTitleBytes(view.win?.get_title?.() ||
+            view.win?.get_wm_class?.() || '');
+        const titleColor = parseCssColor(fg)
+            ? colorTuple(fg) : readableForeground(proxyFill, state);
+        const titleOpacity = focused ? 1 :
+            Math.max(0, Math.min(1, themeStyle?.contentOpacity ?? 0.5));
+        titleColor[3] = Math.max(0, Math.min(1, titleColor[3] * titleOpacity));
+        const titleStyle = style?.title;
+        const titleFont = titleFontSize(titleStyle?.fontSize);
+        const titleWeight = titleFontWeight(titleStyle?.fontWeight);
+        const titleRect = proxyEligible
+            ? this.titleRect(view, state, stripHeight, themeStyle) : null;
+        const titleVisible = Boolean(proxyEligible && title && titleRect &&
+            state.showTitle !== false && !state.compactMode &&
+            view.title?.visible && view.titlebar?.visible);
         state.updateTitlebar?.(proxyEligible ? {
             visible: true,
             height: stripHeight,
             fill: proxyFill,
             separator: [...separator],
             separatorHeight,
+            text: {
+                visible: titleVisible,
+                x: titleRect?.[0] ?? 0,
+                y: titleRect?.[1] ?? 0,
+                width: titleRect?.[2] ?? 0,
+                height: titleRect?.[3] ?? 0,
+                color: [...titleColor],
+                fontSize: titleFont,
+                fontWeight: titleWeight,
+                title: titleVisible ? title : '',
+            },
         } : {visible: false});
         const useProxy = proxyEligible && Boolean(state.proxyTitlebar);
+        view.proxyTitleText = useProxy && Boolean(state.proxyTitleText) &&
+            titleVisible;
+        this.syncTitleOpacity(view, themeStyle, state);
         if (capsule) {
             view.setTitlebarBackdrop?.({visible: false});
             view.setTitlebarProxyVisible?.(false);
@@ -1247,7 +1468,7 @@ export class Stylist {
             if (view.icon)
                 view.icon.opacity = opacity;
             if (view.title)
-                view.title.opacity = opacity;
+                this.syncTitleOpacity(view, themeStyle, state);
             if (view.appLabel)
                 view.appLabel.opacity = Math.round(opacity * 0.72);
         } else {
@@ -1256,7 +1477,7 @@ export class Stylist {
             if (view.icon)
                 view.icon.opacity = opacity;
             if (view.title)
-                view.title.opacity = 255;
+                this.syncTitleOpacity(view, themeStyle, state);
             if (view.appLabel)
                 view.appLabel.opacity = 255;
         }

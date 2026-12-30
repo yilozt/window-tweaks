@@ -551,6 +551,44 @@ export class WindowChrome {
     }
 
     /**
+     * Drop a proxy-rendered texture and restore the analytic Shell effect.
+     */
+    clearProxyTexture() {
+        if (!this.actor) {
+            this._proxyActive = false;
+            return false;
+        }
+        let changed = false;
+        try {
+            if (this.actor.get_content?.()) {
+                this.actor.set_content(null);
+                changed = true;
+            }
+        } catch (_e) {
+            // actor is being disposed
+        }
+        if (this._proxyActive) {
+            changed = true;
+            this._proxyActive = false;
+            try {
+                const effects = this.actor.get_effects?.() ?? [];
+                if (this.effect && !effects.includes(this.effect))
+                    this.actor.add_effect(this.effect);
+            } catch (_e) {
+                // keep the effect if the actor is being disposed
+            }
+        }
+        if (!changed)
+            return false;
+        try {
+            this.effect?.queueRepaint?.();
+        } catch (_e) {
+            // already disposed
+        }
+        return true;
+    }
+
+    /**
      * @param {{active?: boolean, radii?: number[],
      *   outlineColor?: number[], outlineCss?: string, outlineWidth?: number,
      *   layers?: Array<{shape: number[], color: number[]}>}} state

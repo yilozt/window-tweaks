@@ -40,12 +40,31 @@ probe_value() {
     }'
 }
 
+helper_pid_changed() {
+    local old=$1 current
+    current=$(x11_helper_pids | head -n 1)
+    [ -n "$current" ] && [ "$current" != "$old" ]
+}
+
 probe_value_is() {
     local log=$1 pid=$2 key=$3 expected=$4 state value
     state=$(probe_state "$log" "$pid")
     value=$(probe_value "$state" "$key" || true)
     printf '%s=%s\n' "$key" "${value:-none}"
     [ "$value" = "$expected" ]
+}
+
+frame_text_alpha() {
+    local title=$1
+    field "next(round(f['titlebar_text']['color'][3], 3) for f in d.get('frames', []) if f.get('title') == '$title' and f.get('titlebar_text'))"
+}
+
+frame_text_is_dimmed() {
+    local alpha
+    alpha=$(frame_text_alpha "$1")
+    printf 'alpha=%s focused=%s\n' "${alpha:-none}" "$2"
+    [ -n "$alpha" ] && awk -v a="$alpha" -v b="$2" \
+        'BEGIN { exit !(a < b - 0.01) }'
 }
 
 # Xwayland is opened lazily by Mutter; spend its first connection on a
@@ -135,6 +154,227 @@ check 'the proxy GPU titlebar texture replaces the Shell titlebar surface' \
     "$([ "${PROXY_TITLEBAR:-False}" = True ] &&
         [ "$TITLEBAR_EFFECTS" = 0 ] && echo 1 || echo 0)" \
     "proxy=${PROXY_TITLEBAR:-False} effects=${TITLEBAR_EFFECTS:-none}"
+
+wait_field TITLE_TEXT_PROXY 10 \
+    "next((f.get(\"title_text_proxy\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$TITLE\"), False)" \
+    True || true
+wait_field TITLE_TEXT_OPACITY 10 \
+    "next((f.get(\"title_opacity\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$TITLE\"), -1)" \
+    0 || true
+TITLE_TEXT_VISIBLE=$(field "next((f.get(\"title_visible\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$TITLE\"), False)")
+check 'the proxy GPU title text replaces the Shell title label' \
+    "$([ "${TITLE_TEXT_PROXY:-False}" = True ] &&
+        [ "$TITLE_TEXT_OPACITY" = 0 ] &&
+        [ "$TITLE_TEXT_VISIBLE" = True ] &&
+        [ "$TITLEBAR_EFFECTS" = 0 ] && echo 1 || echo 0)" \
+    "proxy=${TITLE_TEXT_PROXY:-False} opacity=${TITLE_TEXT_OPACITY:-none} visible=${TITLE_TEXT_VISIBLE:-none} effects=${TITLEBAR_EFFECTS:-none}"
+
+wait_field TITLE_TEXT_RENDERED 10 \
+    "next((f.get(\"titlebar_text_rendered\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$TITLE\"), False)" \
+    True || true
+check 'the helper reports the title glyphs as rendered' \
+    "$([ "${TITLE_TEXT_RENDERED:-False}" = True ] && echo 1 || echo 0)" \
+    "rendered=${TITLE_TEXT_RENDERED:-False}"
+
+call "$HOOK.Focus" "$TITLE" || true
+wait_field FOCUSED_TITLE 5 'd.get("focus", {}).get("title", "")' "$TITLE" || true
+sleep 0.2
+TITLE_GEOM=$(field "next('%d %d %d %d %d %d %d %d %d %d' % (int(round(f['titlebar_x'])), int(round(f['titlebar_stage_y'])), int(round(f['titlebar_width'])), int(round(f['titlebar_actor_height'])), int(round(f['titlebar_x'] + f['titlebar_text']['x'])), int(round(f['titlebar_stage_y'] + f['titlebar_text']['y'])), int(round(f['titlebar_text']['width'])), int(round(f['titlebar_text']['height'])), int(round(f.get('drag_x', 0))), int(round(f.get('drag_width', 0)))) for f in d.get('frames', []) if f.get('title') == '$TITLE' and f.get('titlebar_text') and f.get('titlebar_text', {}).get('width', 0) > 0)")
+read -r BAR_X BAR_Y BAR_W BAR_H TX TY TW TH DRAG_X DRAG_W <<<"$TITLE_GEOM"
+TITLE_CLEAR=$(field "next(('ok' if all(not b.get('visible', True) or ((f['titlebar_x'] + f['titlebar_text']['x'] + f['titlebar_text']['width']) <= b.get('x', 0) or (b.get('x', 0) + b.get('width', 0)) <= (f['titlebar_x'] + f['titlebar_text']['x'])) for b in f.get('button_rects', [])) and (not f.get('icon_visible') or (f.get('icon_x', 0) + f.get('icon_width', 0) <= f['titlebar_x'] + f['titlebar_text']['x']) or (f['titlebar_x'] + f['titlebar_text']['x'] + f['titlebar_text']['width'] <= f.get('icon_x', 0))) else 'overlap') for f in d.get('frames', []) if f.get('title') == '$TITLE' and f.get('titlebar_text'))")
+check 'the title text rect sits inside the titlebar drag box and clear of controls' \
+    "$([ -n "${TW:-}" ] && [ "$TW" -gt 10 ] && [ "$TH" -gt 5 ] &&
+        [ "$TX" -ge "$BAR_X" ] && [ $((TX + TW)) -le $((BAR_X + BAR_W)) ] &&
+        [ "$TY" -ge "$BAR_Y" ] && [ $((TY + TH)) -le $((BAR_Y + BAR_H)) ] &&
+        [ "$DRAG_W" -gt 0 ] && [ "$DRAG_X" -ge "$BAR_X" ] &&
+        [ $((DRAG_X + DRAG_W)) -le $((BAR_X + BAR_W)) ] &&
+        [ "$TX" -ge "$DRAG_X" ] && [ $((TX + TW)) -le $((DRAG_X + DRAG_W)) ] &&
+        [ "$TITLE_CLEAR" = ok ] && echo 1 || echo 0)" \
+    "bar=${BAR_X},${BAR_Y} ${BAR_W}x${BAR_H} drag=${DRAG_X},${DRAG_W} text=${TX},${TY} ${TW}x${TH} clear=${TITLE_CLEAR:-none}"
+sleep 0.2
+call "$HOOK.CaptureStage" "$STATE/x11-shape-title.png" || true
+TEXT_BG_X=$((BAR_X + 3))
+TEXT_BG_Y=$((BAR_Y + BAR_H / 2))
+TITLE_TEXT_PIXELS=$(shot_check text "$STATE/x11-shape-title.png" \
+    "$TX" "$TY" "$TW" "$TH" "$TEXT_BG_X" "$TEXT_BG_Y" 60 20 && echo yes || echo no)
+check 'the proxy renders visible title pixels inside the title rect' \
+    "$([ "$TITLE_TEXT_PIXELS" = yes ] && echo 1 || echo 0)" \
+    "pixels=${TITLE_TEXT_PIXELS:-no} rect=${TX},${TY} ${TW}x${TH}"
+
+TITLE_ALPHA_FOCUSED=$(frame_text_alpha "$TITLE")
+RENAME_TITLE=x11-shape-rename-probe
+RENAMED_TITLE=x11-shape-renamed
+RENAME_LOG=$STATE/x11-shape-rename.log
+spawn_group "$X11_PROBE" --title "$RENAME_TITLE" \
+    --class org.example.X11ShapeRename --instance x11-shape-rename \
+    --geometry 240x160+760+120 --decorated \
+    --retitle "$RENAMED_TITLE" --reclass org.example.X11ShapeRenamed \
+    >"$RENAME_LOG" 2>&1
+RENAME_PID=$SPAWNED_PID
+wait_log_contains "$RENAME_LOG" '^x11-probe ready xid=' 5 || true
+wait_field RENAME_FRAME 10 \
+    "sum(1 for f in d.get(\"frames\", []) if f.get(\"title\") == \"$RENAME_TITLE\")" 1 || true
+wait_field RENAME_TEXT 10 \
+    "next((f.get(\"titlebar_text\", {}).get(\"title\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$RENAME_TITLE\" and f.get(\"title_text_proxy\") and f.get(\"titlebar_text_rendered\")), '')" \
+    "$RENAME_TITLE" || true
+check 'the retitle probe renders its proxy title text' \
+    "$([ "${RENAME_FRAME:-0}" = 1 ] && [ "${RENAME_TEXT:-}" = "$RENAME_TITLE" ] &&
+        echo 1 || echo 0)" \
+    "frame=${RENAME_FRAME:-0} text=${RENAME_TEXT:-none}"
+call "$HOOK.Focus" "$RENAME_TITLE" || true
+wait_field BACKDROP_TITLE 5 'd.get("focus", {}).get("title", "")' "$RENAME_TITLE" || true
+wait_until 10 'the unfocused title text alpha dims' \
+    frame_text_is_dimmed "$TITLE" "$TITLE_ALPHA_FOCUSED" || true
+TITLE_ALPHA_BACKDROP=$(frame_text_alpha "$TITLE")
+check 'the unfocused proxy title text is dimmed like the St label' \
+    "$([ -n "$TITLE_ALPHA_BACKDROP" ] && [ -n "$TITLE_ALPHA_FOCUSED" ] &&
+        awk -v a="$TITLE_ALPHA_BACKDROP" -v b="$TITLE_ALPHA_FOCUSED" \
+            'BEGIN { exit !(a < b - 0.01 && a > 0) }' && echo 1 || echo 0)" \
+    "focused=${TITLE_ALPHA_FOCUSED:-none} backdrop=${TITLE_ALPHA_BACKDROP:-none}"
+RENAME_LOG_MARK=$(wc -l < "$RENAME_LOG")
+kill -URG "$RENAME_PID"
+wait_log_since "$RENAME_LOG" "$RENAME_LOG_MARK" \
+    "^x11-probe renamed title=$RENAMED_TITLE " 3 || true
+wait_field RENAMED_FRAME 10 \
+    "sum(1 for f in d.get(\"frames\", []) if f.get(\"title\") == \"$RENAMED_TITLE\")" 1 || true
+wait_field RENAMED_TEXT 10 \
+    "next((f.get(\"titlebar_text\", {}).get(\"title\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$RENAMED_TITLE\" and f.get(\"title_text_proxy\") and f.get(\"titlebar_text_rendered\")), '')" \
+    "$RENAMED_TITLE" || true
+check 'a runtime title rename updates the proxy title text' \
+    "$([ "${RENAMED_FRAME:-0}" = 1 ] && [ "${RENAMED_TEXT:-}" = "$RENAMED_TITLE" ] &&
+        echo 1 || echo 0)" \
+    "frame=${RENAMED_FRAME:-0} text=${RENAMED_TEXT:-none}"
+call "$HOOK.Focus" "$TITLE" || true
+wait_field TITLE_ALPHA_RESTORED 10 \
+    "next(round(f['titlebar_text']['color'][3], 3) for f in d.get('frames', []) if f.get('title') == '$TITLE' and f.get('titlebar_text'))" \
+    "$TITLE_ALPHA_FOCUSED" || true
+check 'refocusing restores the focused proxy title alpha' \
+    "$([ "${TITLE_ALPHA_RESTORED:-}" = "$TITLE_ALPHA_FOCUSED" ] && echo 1 || echo 0)" \
+    "restored=${TITLE_ALPHA_RESTORED:-none} focused=${TITLE_ALPHA_FOCUSED:-none}"
+
+# A render-failure status (kind 2) must drop both the stale proxy titlebar
+# texture and its baked title glyphs, restoring the Shell titlebar effect and
+# the St title label until a later successful render.
+call "$HOOK.FailDecoration" "$TITLE" || true
+wait_field FAIL_TITLEBAR_PROXY 5 \
+    "next((f.get(\"titlebar_proxy\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$TITLE\"), True)" \
+    False || true
+wait_field FAIL_TITLE_TEXT_PROXY 5 \
+    "next((f.get(\"title_text_proxy\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$TITLE\"), True)" \
+    False || true
+wait_field FAIL_TEXT_RENDERED 5 \
+    "next((f.get(\"titlebar_text_rendered\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$TITLE\"), True)" \
+    False || true
+wait_field FAIL_TITLE_OPACITY 5 \
+    "next((f.get(\"title_opacity\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$TITLE\"), -1)" \
+    255 || true
+FAIL_TITLEBAR_EFFECTS=$(field "next((f.get(\"titlebar_effects\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$TITLE\"), -1)")
+FAIL_CHROME_PROXY=$(field "next((f.get(\"chrome\", {}).get(\"proxy\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$TITLE\"), True)")
+FAIL_TITLE_VISIBLE=$(field "next((f.get(\"title_visible\") for f in d.get(\"frames\", []) if f.get(\"title\") == \"$TITLE\"), False)")
+check 'a render failure drops stale proxy textures and restores the St fallback' \
+    "$([ "${FAIL_TITLEBAR_PROXY:-True}" = False ] &&
+        [ "${FAIL_TITLE_TEXT_PROXY:-True}" = False ] &&
+        [ "${FAIL_TEXT_RENDERED:-True}" = False ] &&
+        [ "${FAIL_TITLE_OPACITY:-0}" = 255 ] &&
+        [ "${FAIL_CHROME_PROXY:-True}" = False ] &&
+        [ "${FAIL_TITLE_VISIBLE:-False}" = True ] &&
+        [ "${FAIL_TITLEBAR_EFFECTS:-0}" != 0 ] && echo 1 || echo 0)" \
+    "titlebar=${FAIL_TITLEBAR_PROXY:-none} text=${FAIL_TITLE_TEXT_PROXY:-none} rendered=${FAIL_TEXT_RENDERED:-none} opacity=${FAIL_TITLE_OPACITY:-none} chrome=${FAIL_CHROME_PROXY:-none} effects=${FAIL_TITLEBAR_EFFECTS:-none}"
+
+call "$HOOK.Focus" "$RENAMED_TITLE" || true
+wait_field FAIL_REACT_TITLEBAR 10 \
+    "next(('on' if f.get('titlebar_proxy') and f.get('title_text_proxy') and f.get('titlebar_text_rendered') and f.get('title_opacity') == 0 else 'off') for f in d.get('frames', []) if f.get('title') == '$TITLE')" \
+    on || true
+check 'a later successful render reactivates the proxy titlebar and title text' \
+    "$([ "${FAIL_REACT_TITLEBAR:-off}" = on ] && echo 1 || echo 0)" \
+    "state=${FAIL_REACT_TITLEBAR:-off}"
+call "$HOOK.Focus" "$TITLE" || true
+wait_field FAIL_REFOCUS 5 'd.get("focus", {}).get("title", "")' "$TITLE" || true
+wait_field FAIL_REFOCUS_PROXY 5 \
+    "next(('on' if f.get('titlebar_proxy') and f.get('title_text_proxy') and f.get('titlebar_text_rendered') and f.get('title_opacity') == 0 else 'off') for f in d.get('frames', []) if f.get('title') == '$TITLE')" \
+    on || true
+check 'refocusing after failure recovery keeps the proxy title active' \
+    "$([ "${FAIL_REFOCUS_PROXY:-off}" = on ] && echo 1 || echo 0)" \
+    "state=${FAIL_REFOCUS_PROXY:-off}"
+
+stop_spawned "$RENAME_PID"
+wait "$RENAME_PID" 2>/dev/null || true
+
+# Killing the helper closes the render channel; the supervisor must invalidate
+# proxy textures immediately, then recover once the restarted helper renders.
+HELPER_PID=$(x11_helper_pids | head -n 1)
+SHELL_LOG_MARK=$(wc -l < "$STATE/shell.log")
+HELPER_LOG_OK=0
+HELPER_RESTARTED_PID=
+if [ -n "$HELPER_PID" ]; then
+    kill -KILL "$HELPER_PID" || true
+    wait_log_since "$STATE/shell.log" "$SHELL_LOG_MARK" \
+        '\[window-tweaks\] x11 decorations exited; restarting' 10 ||
+        HELPER_LOG_OK=$?
+    wait_until 20 'the restarted helper gets a new PID' \
+        helper_pid_changed "$HELPER_PID" || true
+    HELPER_RESTARTED_PID=$(x11_helper_pids | head -n 1)
+else
+    HELPER_LOG_OK=1
+fi
+wait_field HELPER_RECOVERED 20 \
+    "next(('on' if f.get('titlebar_proxy') and f.get('title_text_proxy') and f.get('titlebar_text_rendered') and f.get('title_opacity') == 0 else 'off') for f in d.get('frames', []) if f.get('title') == '$TITLE')" \
+    on || true
+check 'proxy textures recover after the helper exits and restarts' \
+    "$([ -n "$HELPER_PID" ] && [ "$HELPER_LOG_OK" = 0 ] &&
+        [ -n "$HELPER_RESTARTED_PID" ] &&
+        [ "$HELPER_RESTARTED_PID" != "$HELPER_PID" ] &&
+        [ "${HELPER_RECOVERED:-off}" = on ] && echo 1 || echo 0)" \
+    "pid=${HELPER_PID:-none} new_pid=${HELPER_RESTARTED_PID:-none} log=${HELPER_LOG_OK} state=${HELPER_RECOVERED:-off}"
+
+SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
+GSETTINGS=(gsettings --schemadir "$SCHEMA_DIR")
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks show-title false
+wait_field SHOW_TITLE_OFF 10 \
+    "next(('off' if not f.get('titlebar_text', {}).get('visible', True) and not f.get('title_text_proxy', True) and not f.get('title_visible', True) and not f.get('titlebar_text_rendered', True) else 'on') for f in d.get('frames', []) if f.get('title') == '$TITLE')" \
+    off || true
+check 'disabling show-title removes the proxy title text' \
+    "$([ "${SHOW_TITLE_OFF:-}" = off ] && echo 1 || echo 0)" \
+    "state=${SHOW_TITLE_OFF:-none}"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks show-title true
+wait_field SHOW_TITLE_ON 10 \
+    "next(('on' if f.get('titlebar_text', {}).get('visible') and f.get('title_text_proxy') and f.get('titlebar_text_rendered') and f.get('title_opacity') == 0 else 'off') for f in d.get('frames', []) if f.get('title') == '$TITLE')" \
+    on || true
+check 're-enabling show-title restores the proxy title text' \
+    "$([ "${SHOW_TITLE_ON:-}" = on ] && echo 1 || echo 0)" \
+    "state=${SHOW_TITLE_ON:-none}"
+
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode border
+wait_field BORDER_MODE 10 \
+    "next(('ok' if f.get('titlebar_height') == 16 and not f.get('titlebar_text', {}).get('visible', True) and not f.get('title_text_proxy', True) and not f.get('title_visible', True) and not f.get('titlebar_text_rendered', True) else 'no') for f in d.get('frames', []) if f.get('title') == '$TITLE')" \
+    ok || true
+check 'the compact border mode hides the proxy title text' \
+    "$([ "${BORDER_MODE:-}" = ok ] && echo 1 || echo 0)" \
+    "state=${BORDER_MODE:-none}"
+sleep 0.2
+call "$HOOK.CaptureStage" "$STATE/x11-shape-border.png" || true
+BORDER_GEOM=$(field "next('%d %d %d %d' % (int(round(f['titlebar_x'])), int(round(f['titlebar_stage_y'])), int(round(f['titlebar_width'])), int(round(f['titlebar_actor_height']))) for f in d.get('frames', []) if f.get('title') == '$TITLE')")
+read -r BX BY BW BH <<<"$BORDER_GEOM"
+BORDER_LEFT=$((BX + 20))
+BORDER_W=$((BW / 2 - 45))
+BORDER_BG_X=$((BX + 8))
+BORDER_BG_Y=$((BY + BH / 2))
+BORDER_FLAT=none
+if [ "$BORDER_W" -gt 10 ]; then
+    BORDER_FLAT=$(shot_check flat "$STATE/x11-shape-border.png" \
+        "$BORDER_LEFT" "$((BY + 3))" "$BORDER_W" "$((BH - 6))" \
+        "$BORDER_BG_X" "$BORDER_BG_Y" 30 0 && echo yes || echo no)
+fi
+check 'the compact border strip has no proxy title pixels' \
+    "$([ "$BORDER_FLAT" = yes ] && echo 1 || echo 0)" \
+    "flat=${BORDER_FLAT:-no} region=${BORDER_LEFT}+${BORDER_W}x$((BH - 6))"
+"${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks chrome-mode always
+wait_field ALWAYS_MODE 10 \
+    "next(('ok' if f.get('titlebar_height') > 16 and f.get('titlebar_text', {}).get('visible') and f.get('title_text_proxy') and f.get('titlebar_text_rendered') and f.get('title_visible') else 'no') for f in d.get('frames', []) if f.get('title') == '$TITLE')" \
+    ok || true
+check 'leaving compact border restores the proxy title text' \
+    "$([ "${ALWAYS_MODE:-}" = ok ] && echo 1 || echo 0)" \
+    "state=${ALWAYS_MODE:-none}"
 
 # A CSD X11 window goes through the rounder's ShapeBounding path instead of
 # the RoundedContentEffect, while its original shape remains reversible.

@@ -1,12 +1,16 @@
 // Read a screenshot pixel for the smoke test.
 //
-//   gjs -m tests/lib/check-shot.gjs pixel <png> <x> <y> <r> <g> <b> <tolerance>
-//   gjs -m tests/lib/check-shot.gjs avoid <png> <x> <y> <r> <g> <b> <tolerance>
-//   gjs -m tests/lib/check-shot.gjs same  <png> <x1> <y1> <x2> <y2> <tolerance>
+//   gjs -m tests/lib/check-shot.gjs pixel <png> <x> <y> <r> <g> <b> <tol>
+//   gjs -m tests/lib/check-shot.gjs avoid <png> <x> <y> <r> <g> <b> <tol>
+//   gjs -m tests/lib/check-shot.gjs same  <png> <x1> <y1> <x2> <y2> <tol>
+//   gjs -m tests/lib/check-shot.gjs text  <png> <x> <y> <w> <h> <bx> <by> <tol> <min>
+//   gjs -m tests/lib/check-shot.gjs flat  <png> <x> <y> <w> <h> <bx> <by> <tol> <max>
 //
 // `pixel` requires the colour to be within the tolerance, `avoid` requires it
 // to be outside, and `same` requires two pixels to match within the tolerance
-// (a transparent bar over the content shows the same colour). Prints
+// (a transparent bar over the content shows the same colour). `text` counts
+// pixels in a region differing from the sampled background (bx, by) by more
+// than tol and requires at least min; `flat` requires at most max. Prints
 // `ok`/`fail` and exits non-zero on a failure, so a shell test can use it like
 // any other check.
 
@@ -15,9 +19,10 @@ import GdkPixbuf from 'gi://GdkPixbuf';
 const [mode, path, ...rest] = ARGV;
 const numbers = rest.map(Number);
 const usage = 'usage: tests/lib/check-shot.gjs pixel|avoid <png> <x> <y> ' +
-    '<r> <g> <b> <tolerance> | same <png> <x1> <y1> <x2> <y2> <tolerance>';
-const modes = ['pixel', 'avoid', 'same'];
-const expected = mode === 'same' ? 5 : 6;
+    '<r> <g> <b> <tolerance> | same <png> <x1> <y1> <x2> <y2> <tolerance> | ' +
+    'text|flat <png> <x> <y> <w> <h> <bx> <by> <tol> <count>';
+const modes = ['pixel', 'avoid', 'same', 'text', 'flat'];
+const expected = mode === 'same' ? 5 : ['text', 'flat'].includes(mode) ? 8 : 6;
 if (!modes.includes(mode) || !path || numbers.length !== expected ||
     numbers.some(value => !Number.isFinite(value))) {
     printerr(usage);
@@ -45,6 +50,30 @@ const readPixel = (x, y) => {
     const offset = y * rowstride + x * channels;
     return [data[offset], data[offset + 1], data[offset + 2]];
 };
+
+if (mode === 'text' || mode === 'flat') {
+    const [x, y, width, height, bx, by, tol, countLimit] = numbers;
+    const background = readPixel(bx, by);
+    const left = Math.max(0, Math.floor(x));
+    const top = Math.max(0, Math.floor(y));
+    const right = Math.min(pixbuf.get_width(), Math.ceil(x + width));
+    const bottom = Math.min(pixbuf.get_height(), Math.ceil(y + height));
+    let count = 0;
+    for (let py = top; py < bottom; py++) {
+        for (let px = left; px < right; px++) {
+            const pixel = readPixel(px, py);
+            const distance = Math.max(...pixel.map((value, index) =>
+                Math.abs(value - background[index])));
+            if (distance > tol)
+                count++;
+        }
+    }
+    const ok = mode === 'text' ? count >= countLimit : count <= countLimit;
+    print(`${ok ? 'ok' : 'fail'} ${mode} ${left},${top} ${right - left}x` +
+        `${bottom - top} background=${background.join(',')} count=${count} ` +
+        `limit=${countLimit}`);
+    imports.system.exit(ok ? 0 : 1);
+}
 
 if (mode === 'same') {
     const [x1, y1, x2, y2, tol] = numbers;

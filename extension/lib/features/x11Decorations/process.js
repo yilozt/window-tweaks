@@ -53,8 +53,41 @@ const CONTROL_FD_TARGET = 4;
 const CONTROL_FD_ENV = 'SSD_FRAME_CONTROL_FD';
 const RENDER_FD_TARGET = 5;
 const RENDER_FD_ENV = 'SSD_FRAME_RENDER_FD';
-const RENDER_HEADER_SIZE = 20;
+const RENDER_HEADER_SIZE = 24;
+const RENDER_VERSION = 2;
 const MAX_RENDER_PIXELS = 128 * 1024 * 1024;
+const MAX_TITLE_BYTES = 1024;
+const MIN_TITLE_FONT_SIZE = 4;
+const MAX_TITLE_FONT_SIZE = 128;
+const MAX_TITLE_RECT = 8192;
+const MAX_CONTROL_PENDING = 256;
+const MAX_INPUT_RECTS = 32;
+const UTF8_ENCODER = new TextEncoder();
+
+function truncateTitleBytes(text, maxBytes = MAX_TITLE_BYTES) {
+    if (!text)
+        return '';
+    const parts = [];
+    let bytes = 0;
+    for (const ch of text) {
+        const size = UTF8_ENCODER.encode(ch).length;
+        if (bytes + size > maxBytes)
+            break;
+        parts.push(ch);
+        bytes += size;
+    }
+    return parts.join('');
+}
+
+function titleHex(text) {
+    if (!text)
+        return '';
+    const bytes = UTF8_ENCODER.encode(text);
+    const parts = new Array(bytes.length);
+    for (let index = 0; index < bytes.length; index++)
+        parts[index] = bytes[index].toString(16).padStart(2, '0');
+    return parts.join('');
+}
 
 const stateListeners = new Set();
 const decorTextureListeners = new Map();
@@ -103,13 +136,13 @@ export function subscribeX11DecorationTexture(xid, listener) {
     };
 }
 
-function dispatchDecorTexture(xid, pixels, width, height, kind) {
+function dispatchDecorTexture(xid, pixels, width, height, kind, flags) {
     const listeners = decorTextureListeners.get(xid);
     if (!listeners)
         return;
     for (const listener of [...listeners]) {
         try {
-            listener(pixels, width, height, kind);
+            listener(pixels, width, height, kind, flags);
         } catch (e) {
             debugLog(`[window-tweaks] decoration texture listener failed: ${e}`);
         }
@@ -129,6 +162,10 @@ class X11DecorationSupervisor {
         this._proc = null;
         this._tagChannel = null;
         this._controlStream = null;
+        this._controlPending = new Map();
+        this._controlDeferred = new Map();
+        this._controlInFlightKey = null;
+        this._controlWriting = false;
         this._renderStream = null;
         this._renderInput = null;
         this._renderClosed = true;
@@ -186,6 +223,8 @@ class X11DecorationSupervisor {
         this._decorClears.clear();
         this._boundingShapes.clear();
         this._boundingShapeClears.clear();
+        this._controlPending.clear();
+        this._controlDeferred.clear();
         syncX11HelperAlive();
         if (this._restartId) {
             GLib.source_remove(this._restartId);
@@ -254,6 +293,10 @@ class X11DecorationSupervisor {
     _closeControlStream() {
         const stream = this._controlStream;
         this._controlStream = null;
+        this._controlPending.clear();
+        this._controlDeferred.clear();
+        this._controlInFlightKey = null;
+        this._controlWriting = false;
         try {
             stream?.close(null);
         } catch (_e) {
@@ -262,6 +305,8 @@ class X11DecorationSupervisor {
     }
 
     _closeRenderStream() {
+        const wasOpen = !this._renderClosed ||
+            Boolean(this._renderInput) || Boolean(this._renderStream);
         this._renderClosed = true;
         const input = this._renderInput;
         const stream = this._renderStream;
@@ -277,19 +322,184 @@ class X11DecorationSupervisor {
         } catch (_e) {
             // already closed
         }
+        if (wasOpen) {
+            for (const xid of [...decorTextureListeners.keys()])
+                dispatchDecorTexture(xid, new Uint8Array(0), 0, 0, 3, 0);
+        }
     }
 
-    _writeControl(line) {
-        if (!this._controlStream)
-            return false;
+    _handleRenderFailure(proc) {
+        this._closeRenderStream();
+        if (this._proc !== proc)
+            return;
         try {
-            this._controlStream.write_all(line, null);
-            this._controlStream.flush(null);
-            return true;
+            proc.force_exit();
+        } catch (_e) {
+            // already gone
+        }
+    }
+
+    _queueControl(kind, window) {
+        const key = `${kind}:${window}`;
+        this._controlPending.delete(key);
+        this._controlDeferred.delete(key);
+        this._controlPending.set(key, {kind, window});
+        this._spillControlPending();
+        this._pumpControl();
+    }
+
+    _spillControlPending() {
+        if (this._controlPending.size <= MAX_CONTROL_PENDING)
+            return;
+        for (const [key, entry] of [...this._controlPending]) {
+            if (this._controlPending.size <= MAX_CONTROL_PENDING)
+                break;
+            if (key === this._controlInFlightKey)
+                continue;
+            this._controlPending.delete(key);
+            this._controlDeferred.set(key, entry);
+        }
+    }
+
+    _restoreControlPending() {
+        if (this._controlPending.size >= MAX_CONTROL_PENDING ||
+            this._controlDeferred.size === 0)
+            return;
+        for (const [key, entry] of [...this._controlDeferred]) {
+            if (this._controlPending.size >= MAX_CONTROL_PENDING)
+                break;
+            this._controlDeferred.delete(key);
+            if (!this._controlPending.has(key))
+                this._controlPending.set(key, entry);
+        }
+    }
+
+    _clearControlMarker(kind, window) {
+        if (kind === 'shape') {
+            if (!(this._inputShapes.get(window)?.length))
+                this._inputShapeClears.delete(window);
+            return;
+        }
+        if (kind === 'bounds') {
+            if (!this._boundingShapes.has(window))
+                this._boundingShapeClears.delete(window);
+            return;
+        }
+        if (!this._decorRequests.has(window))
+            this._decorClears.delete(window);
+    }
+
+    _failControlStream(stream) {
+        if (stream !== this._controlStream)
+            return;
+        this._closeControlStream();
+        const proc = this._proc;
+        if (proc && this._enabled && !this._stopping) {
+            try {
+                proc.force_exit();
+            } catch (_e) {
+                // already gone
+            }
+        }
+    }
+
+    _controlLine(kind, window) {
+        if (kind === 'shape') {
+            const rects = this._inputShapes.get(window) ?? [];
+            let line = `shape ${window} ${rects.length}`;
+            for (const [x, y, width, height] of rects)
+                line += ` ${x} ${y} ${width} ${height}`;
+            return {line: `${line}\n`, clear: rects.length === 0};
+        }
+        if (kind === 'bounds') {
+            const spec = this._boundingShapes.get(window);
+            if (!spec)
+                return {line: `bounds ${window} clear\n`, clear: true};
+            const {x, y, width, height, radii, style} = spec;
+            return {
+                line: `bounds ${window} ${x} ${y} ${width} ${height} ` +
+                    `${radii.join(' ')} ${style}\n`,
+                clear: false,
+            };
+        }
+        const spec = this._decorRequests.get(window);
+        if (!spec)
+            return {line: `decor ${window} clear\n`, clear: true};
+        const f = value => Number(value).toFixed(4);
+        const parts = [
+            `decor ${window}`,
+            f(spec.actorWidth), f(spec.actorHeight),
+            f(spec.offsetX), f(spec.offsetY),
+            f(spec.windowWidth), f(spec.windowHeight),
+            ...spec.radii.map(f), spec.style, f(spec.texelScale),
+            ...spec.outlineColor.map(f), f(spec.outlineWidth),
+            f(spec.shadowOpacity), String(spec.layers.length),
+        ];
+        for (const layer of spec.layers)
+            parts.push(...layer.shape.map(f), ...layer.color.map(f));
+        const text = spec.titlebar.text;
+        parts.push(
+            spec.titlebar.visible ? '1' : '0',
+            f(spec.titlebar.height),
+            ...spec.titlebar.fillColor.map(f),
+            ...spec.titlebar.separatorColor.map(f),
+            f(spec.titlebar.separatorHeight),
+            text.visible ? '1' : '0',
+            f(text.x),
+            f(text.y),
+            f(text.width),
+            f(text.height),
+            ...text.color.map(f),
+            f(text.fontSize),
+            String(text.fontWeight),
+            titleHex(text.title));
+        return {line: `${parts.join(' ')}\n`, clear: false};
+    }
+
+    _pumpControl() {
+        if (this._controlWriting)
+            return;
+        if (this._controlPending.size === 0)
+            this._restoreControlPending();
+        if (this._controlPending.size === 0)
+            return;
+        const stream = this._controlStream;
+        if (!stream)
+            return;
+        const next = this._controlPending.entries().next();
+        if (next.done)
+            return;
+        const [key, entry] = next.value;
+        this._controlInFlightKey = key;
+        const {line, clear} = this._controlLine(entry.kind, entry.window);
+        this._controlWriting = true;
+        try {
+            stream.write_all_async(UTF8_ENCODER.encode(line),
+                GLib.PRIORITY_DEFAULT, null, (source, result) => {
+                    if (stream !== this._controlStream)
+                        return;
+                    this._controlWriting = false;
+                    this._controlInFlightKey = null;
+                    try {
+                        source.write_all_finish(result);
+                    } catch (e) {
+                        debugLog(
+                            `[window-tweaks] x11 control write failed: ${e}`);
+                        this._failControlStream(stream);
+                        return;
+                    }
+                    if (this._controlPending.get(key) === entry)
+                        this._controlPending.delete(key);
+                    if (clear)
+                        this._clearControlMarker(entry.kind, entry.window);
+                    this._restoreControlPending();
+                    this._pumpControl();
+                });
         } catch (e) {
+            this._controlWriting = false;
+            this._controlInFlightKey = null;
             debugLog(`[window-tweaks] x11 control write failed: ${e}`);
-            this._closeControlStream();
-            return false;
+            this._failControlStream(stream);
         }
     }
 
@@ -314,6 +524,8 @@ class X11DecorationSupervisor {
                 width <= 0 || height <= 0)
                 continue;
             normalized.push([x, y, width, height]);
+            if (normalized.length >= MAX_INPUT_RECTS)
+                break;
         }
         if (normalized.length > 0) {
             this._inputShapes.set(window, normalized);
@@ -322,24 +534,16 @@ class X11DecorationSupervisor {
             this._inputShapes.delete(window);
             this._inputShapeClears.add(window);
         }
-        this._flushInputShape(window);
-    }
-
-    _flushInputShape(window) {
-        const rects = this._inputShapes.get(window) ?? [];
-        let line = `shape ${window} ${rects.length}`;
-        for (const [x, y, width, height] of rects)
-            line += ` ${x} ${y} ${width} ${height}`;
-        if (!this._writeControl(`${line}\n`))
-            return;
-        this._inputShapeClears.delete(window);
+        this._queueControl('shape', window);
     }
 
     _flushInputShapes() {
-        for (const window of [...this._inputShapeClears])
-            this._flushInputShape(window);
-        for (const window of this._inputShapes.keys())
-            this._flushInputShape(window);
+        const windows = new Set([
+            ...this._inputShapeClears,
+            ...this._inputShapes.keys(),
+        ]);
+        for (const window of windows)
+            this._queueControl('shape', window);
     }
 
     /**
@@ -355,7 +559,7 @@ class X11DecorationSupervisor {
         if (!spec) {
             this._boundingShapes.delete(window);
             this._boundingShapeClears.add(window);
-            this._flushBoundingShape(window);
+            this._queueControl('bounds', window);
             return;
         }
         const x = Math.round(Number(spec.x) || 0);
@@ -377,29 +581,16 @@ class X11DecorationSupervisor {
         this._boundingShapes.set(window,
             {x, y, width, height, radii, style});
         this._boundingShapeClears.delete(window);
-        this._flushBoundingShape(window);
-    }
-
-    _flushBoundingShape(window) {
-        const spec = this._boundingShapes.get(window);
-        let line;
-        if (spec) {
-            const {x, y, width, height, radii, style} = spec;
-            line = `bounds ${window} ${x} ${y} ${width} ${height} ` +
-                `${radii.join(' ')} ${style}`;
-        } else {
-            line = `bounds ${window} clear`;
-        }
-        if (!this._writeControl(`${line}\n`))
-            return;
-        this._boundingShapeClears.delete(window);
+        this._queueControl('bounds', window);
     }
 
     _flushBoundingShapes() {
-        for (const window of [...this._boundingShapeClears])
-            this._flushBoundingShape(window);
-        for (const window of this._boundingShapes.keys())
-            this._flushBoundingShape(window);
+        const windows = new Set([
+            ...this._boundingShapeClears,
+            ...this._boundingShapes.keys(),
+        ]);
+        for (const window of windows)
+            this._queueControl('bounds', window);
     }
 
     setDecoration(xid, spec) {
@@ -411,10 +602,17 @@ class X11DecorationSupervisor {
         if (!spec) {
             this._decorRequests.delete(window);
             this._decorClears.add(window);
-            this._flushDecorRequest(window);
+            this._queueControl('decor', window);
             return;
         }
-        const f = value => Math.round(Number(value) * 1000) / 1000;
+        const f = value => {
+            const number = Number(value);
+            if (!Number.isFinite(number))
+                return 0;
+            return Math.round(number * 1000) / 1000;
+        };
+        const clamp = (value, minimum, maximum) =>
+            Math.min(maximum, Math.max(minimum, value));
         const radii = Array.isArray(spec.radii)
             ? spec.radii.slice(0, 4).map(value => Math.max(0, f(value)))
             : [];
@@ -429,6 +627,15 @@ class X11DecorationSupervisor {
             return value.slice(0, 4).map(entry =>
                 Math.max(0, Math.min(1, f(entry))));
         };
+        const titlebarTextInput = titlebarInput?.text;
+        const titleTextColor = titlebarColor(titlebarTextInput?.color,
+            [1, 1, 1, 1]);
+        if (titleTextColor.length !== 4)
+            titleTextColor.splice(0, titleTextColor.length, 1, 1, 1, 1);
+        const titlebarTitle = Boolean(titlebarInput?.visible) &&
+            Boolean(titlebarTextInput?.visible) &&
+            typeof titlebarTextInput?.title === 'string'
+            ? truncateTitleBytes(titlebarTextInput.title) : '';
         const titlebar = {
             visible: Boolean(titlebarInput?.visible) &&
                 Number(titlebarInput?.height) > 0,
@@ -437,6 +644,21 @@ class X11DecorationSupervisor {
             separatorColor: titlebarColor(titlebarInput?.separator),
             separatorHeight: Math.max(0,
                 f(titlebarInput?.separatorHeight ?? 0)),
+            text: {
+                visible: titlebarTitle.length > 0,
+                x: clamp(f(titlebarTextInput?.x ?? 0), 0, MAX_TITLE_RECT),
+                y: clamp(f(titlebarTextInput?.y ?? 0), 0, MAX_TITLE_RECT),
+                width: clamp(f(titlebarTextInput?.width ?? 0), 0,
+                    MAX_TITLE_RECT),
+                height: clamp(f(titlebarTextInput?.height ?? 0), 0,
+                    MAX_TITLE_RECT),
+                color: titleTextColor,
+                fontSize: clamp(f(titlebarTextInput?.fontSize ?? 0),
+                    MIN_TITLE_FONT_SIZE, MAX_TITLE_FONT_SIZE),
+                fontWeight: clamp(Math.round(
+                    Number(titlebarTextInput?.fontWeight) || 600), 0, 1000),
+                title: titlebarTitle,
+            },
         };
         if (titlebar.fillColor.length !== 4)
             titlebar.fillColor = [0, 0, 0, 0];
@@ -470,46 +692,16 @@ class X11DecorationSupervisor {
             return;
         this._decorRequests.set(window, normalized);
         this._decorClears.delete(window);
-        this._flushDecorRequest(window);
-    }
-
-    _flushDecorRequest(window) {
-        const spec = this._decorRequests.get(window);
-        let line;
-        if (!spec) {
-            line = `decor ${window} clear\n`;
-        } else {
-            const f = value => Number(value).toFixed(4);
-            const parts = [
-                `decor ${window}`,
-                f(spec.actorWidth), f(spec.actorHeight),
-                f(spec.offsetX), f(spec.offsetY),
-                f(spec.windowWidth), f(spec.windowHeight),
-                ...spec.radii.map(f), spec.style, f(spec.texelScale),
-                ...spec.outlineColor.map(f), f(spec.outlineWidth),
-                f(spec.shadowOpacity), String(spec.layers.length),
-            ];
-            for (const layer of spec.layers) {
-                parts.push(...layer.shape.map(f), ...layer.color.map(f));
-            }
-            parts.push(
-                spec.titlebar.visible ? '1' : '0',
-                f(spec.titlebar.height),
-                ...spec.titlebar.fillColor.map(f),
-                ...spec.titlebar.separatorColor.map(f),
-                f(spec.titlebar.separatorHeight));
-            line = `${parts.join(' ')}\n`;
-        }
-        if (!this._writeControl(line))
-            return;
-        this._decorClears.delete(window);
+        this._queueControl('decor', window);
     }
 
     _flushDecorRequests() {
-        for (const window of [...this._decorClears])
-            this._flushDecorRequest(window);
-        for (const window of this._decorRequests.keys())
-            this._flushDecorRequest(window);
+        const windows = new Set([
+            ...this._decorClears,
+            ...this._decorRequests.keys(),
+        ]);
+        for (const window of windows)
+            this._queueControl('decor', window);
     }
 
     _readExact(input, count, callback) {
@@ -562,37 +754,44 @@ class X11DecorationSupervisor {
                 if (this._renderClosed || this._proc !== proc)
                     return;
                 if (!header) {
-                    this._closeRenderStream();
+                    this._handleRenderFailure(proc);
                     return;
                 }
                 const view = new DataView(header.buffer, header.byteOffset,
                     header.byteLength);
                 if (header[0] !== 0x57 || header[1] !== 0x54 ||
                     header[2] !== 0x52 || header[3] !== 0x44 ||
-                    view.getUint16(4, true) !== 1) {
+                    view.getUint16(4, true) !== RENDER_VERSION) {
                     debugLog('[window-tweaks] invalid decoration texture header');
-                    this._closeRenderStream();
+                    this._handleRenderFailure(proc);
                     return;
                 }
                 const kind = view.getUint16(6, true);
                 const xid = view.getUint32(8, true);
                 const width = view.getUint32(12, true);
                 const height = view.getUint32(16, true);
+                const flags = view.getUint32(20, true);
+                if (kind === 2) {
+                    dispatchDecorTexture(xid, new Uint8Array(0), 0, 0, kind,
+                        flags);
+                    readHeader();
+                    return;
+                }
                 const length = width * height * 4;
                 if (width <= 0 || height <= 0 ||
                     length <= 0 || length > MAX_RENDER_PIXELS) {
                     debugLog('[window-tweaks] invalid decoration texture size');
-                    this._closeRenderStream();
+                    this._handleRenderFailure(proc);
                     return;
                 }
                 this._readExact(input, length, data => {
                     if (this._renderClosed || this._proc !== proc)
                         return;
                     if (!data) {
-                        this._closeRenderStream();
+                        this._handleRenderFailure(proc);
                         return;
                     }
-                    dispatchDecorTexture(xid, data, width, height, kind);
+                    dispatchDecorTexture(xid, data, width, height, kind, flags);
                     readHeader();
                 });
             });

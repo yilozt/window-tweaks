@@ -47,6 +47,7 @@ export class DecorationSurface {
         this._decorKey = '';
         this._titlebar = null;
         this._titlebarProxyActive = false;
+        this._titlebarTextRendered = false;
         this._topSampler = null;
         this._topSamplerActive = false;
         this._topSamplerAttached = false;
@@ -78,6 +79,14 @@ export class DecorationSurface {
 
     get titlebarProxyActive() {
         return this._titlebarProxyActive;
+    }
+
+    get titlebarTextRendered() {
+        return this._titlebarTextRendered;
+    }
+
+    get titlebarText() {
+        return this._titlebar?.text ?? null;
     }
 
     setTitlebarState(spec) {
@@ -158,23 +167,55 @@ export class DecorationSurface {
         this._decorXid = next;
         this._decorKey = '';
         this._titlebarProxyActive = false;
+        this._titlebarTextRendered = false;
         this._setTitlebarTexture?.(null);
         if (next > 0) {
             this._decorUnsubscribe = this._subscribeDecoration?.(next,
-                (bytes, width, height, kind) =>
-                    this._onDecorationTexture(bytes, width, height, kind));
+                (bytes, width, height, kind, flags) =>
+                    this._onDecorationTexture(bytes, width, height, kind,
+                        flags));
             this.syncDecoration();
         }
     }
 
-    _onDecorationTexture(bytes, width, height, kind = 0) {
+    /**
+     * Drop every proxy texture and return to the Shell effect/title fallback.
+     * Used for helper render failures and render-channel closure.
+     */
+    invalidateProxy() {
+        const hadTitlebar = this._titlebarProxyActive ||
+            this._titlebarTextRendered;
+        this._titlebarProxyActive = false;
+        this._titlebarTextRendered = false;
+        this._setTitlebarTexture?.(null);
+        try {
+            this._chrome?.clearProxyTexture?.();
+        } catch (e) {
+            debugLog(`[window-tweaks] proxy texture clear failed: ${e}`);
+        }
+        if (hadTitlebar)
+            this._onTitlebarProxyActive?.();
+        return hadTitlebar;
+    }
+
+    _onDecorationTexture(bytes, width, height, kind = 0, flags = 0) {
         if (!this._chrome || !this._actor)
             return;
+        // kind 2 is a helper render-failure status; kind 3 is emitted by the
+        // supervisor when the render channel closes or the helper exits.
+        if (kind === 2 || kind === 3) {
+            this.invalidateProxy();
+            return;
+        }
         if (kind === 1) {
             const applied = Boolean(
                 this._setTitlebarTexture?.(bytes, width, height));
-            if (applied && !this._titlebarProxyActive) {
-                this._titlebarProxyActive = true;
+            const active = applied;
+            const textRendered = applied && Boolean(flags & 1);
+            if (active !== this._titlebarProxyActive ||
+                textRendered !== this._titlebarTextRendered) {
+                this._titlebarProxyActive = active;
+                this._titlebarTextRendered = textRendered;
                 this._onTitlebarProxyActive?.();
             }
             return;
@@ -237,6 +278,24 @@ export class DecorationSurface {
                         ? [...this._titlebar.separator] : [0, 0, 0, 0],
                     separatorHeight:
                         Number(this._titlebar.separatorHeight) || 0,
+                    text: this._titlebar.text
+                        ? {
+                            visible: Boolean(this._titlebar.text.visible),
+                            x: Number(this._titlebar.text.x) || 0,
+                            y: Number(this._titlebar.text.y) || 0,
+                            width: Number(this._titlebar.text.width) || 0,
+                            height: Number(this._titlebar.text.height) || 0,
+                            color: Array.isArray(this._titlebar.text.color)
+                                ? [...this._titlebar.text.color]
+                                : [1, 1, 1, 1],
+                            fontSize:
+                                Number(this._titlebar.text.fontSize) || 0,
+                            fontWeight:
+                                Number(this._titlebar.text.fontWeight) || 600,
+                            title: typeof this._titlebar.text.title === 'string'
+                                ? this._titlebar.text.title : '',
+                        }
+                        : {visible: false},
                 }
                 : {visible: false},
         };

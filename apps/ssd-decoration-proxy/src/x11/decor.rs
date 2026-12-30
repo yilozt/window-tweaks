@@ -13,7 +13,17 @@ use std::{
     ptr,
 };
 
+use cosmic_text::{
+    Align, Attrs, Buffer, Color as TextColor, Ellipsize, EllipsizeHeightLimit, Family, FontSystem,
+    Metrics, Shaping, SwashCache, Weight, Wrap,
+};
+
 use crate::{debugln, x11::corner_shape::CornerStyle};
+
+pub(crate) const MAX_TITLE_BYTES: usize = 1024;
+pub(crate) const MIN_TITLE_FONT_SIZE: f32 = 4.0;
+pub(crate) const MAX_TITLE_FONT_SIZE: f32 = 128.0;
+pub(crate) const MAX_TITLE_RECT: f32 = 8192.0;
 
 type EGLDisplay = *mut c_void;
 type EGLConfig = *mut c_void;
@@ -96,7 +106,10 @@ const GL_RGBA: GLenum = 0x1908;
 const GL_UNSIGNED_BYTE: GLenum = 0x1401;
 const GL_TEXTURE_MIN_FILTER: GLenum = 0x2801;
 const GL_TEXTURE_MAG_FILTER: GLenum = 0x2800;
+const GL_TEXTURE_WRAP_S: GLenum = 0x2802;
+const GL_TEXTURE_WRAP_T: GLenum = 0x2803;
 const GL_NEAREST: GLenum = 0x2600;
+const GL_CLAMP_TO_EDGE: GLenum = 0x812F;
 const GL_FRAMEBUFFER: GLenum = 0x8D40;
 const GL_COLOR_ATTACHMENT0: GLenum = 0x8CE0;
 const GL_FRAMEBUFFER_COMPLETE: GLenum = 0x8CD5;
@@ -109,6 +122,8 @@ const GL_MAX_TEXTURE_SIZE: GLenum = 0x0D33;
 const GL_COLOR_BUFFER_BIT: GLenum = 0x00004000;
 const GL_DEPTH_TEST: GLenum = 0x0B71;
 const GL_BLEND: GLenum = 0x0BE2;
+const GL_ONE: GLenum = 1;
+const GL_ONE_MINUS_SRC_ALPHA: GLenum = 0x0303;
 const GL_NO_ERROR: GLenum = 0;
 
 #[link(name = "GLESv2")]
@@ -181,6 +196,8 @@ unsafe extern "C" {
     fn glClearColor(red: f32, green: f32, blue: f32, alpha: f32);
     fn glClear(mask: GLuint);
     fn glDisable(cap: GLenum);
+    fn glEnable(cap: GLenum);
+    fn glBlendFunc(sfactor: GLenum, dfactor: GLenum);
     fn glPixelStorei(pname: GLenum, param: GLint);
     fn glGenBuffers(n: GLsizei, buffers: *mut GLuint);
     fn glDeleteBuffers(n: GLsizei, buffers: *const GLuint);
@@ -223,6 +240,18 @@ pub(crate) struct TitlebarSpec {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct TitleTextSpec {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    pub(crate) color: [f32; 4],
+    pub(crate) font_size: f32,
+    pub(crate) font_weight: u16,
+    pub(crate) title: String,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct DecorRequest {
     pub(crate) xid: u32,
     pub(crate) actor_size: [f32; 2],
@@ -236,12 +265,14 @@ pub(crate) struct DecorRequest {
     pub(crate) shadow_opacity: f32,
     pub(crate) layers: Vec<DecorLayer>,
     pub(crate) titlebar: Option<TitlebarSpec>,
+    pub(crate) title_text: Option<TitleTextSpec>,
 }
 
 pub(crate) struct DecorTexture {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pixels: Vec<u8>,
+    pub(crate) text_rendered: bool,
 }
 
 struct EglState {
@@ -349,6 +380,7 @@ impl RenderTarget {
                 width,
                 height,
                 pixels: flipped,
+                text_rendered: false,
             })
         }
     }
@@ -375,6 +407,12 @@ pub(crate) struct DecorRenderer {
     titlebar_target: RenderTarget,
     quad: GLuint,
     max_texture_size: i32,
+    font_system: Option<FontSystem>,
+    swash_cache: SwashCache,
+    text_program: Option<GLuint>,
+    text_program_failed: bool,
+    text_failure_logged: bool,
+    text_texture: GLuint,
 }
 
 impl DecorRenderer {
@@ -479,6 +517,12 @@ impl DecorRenderer {
                 },
                 quad,
                 max_texture_size: max_texture_size.max(256),
+                font_system: None,
+                swash_cache: SwashCache::new(),
+                text_program: None,
+                text_program_failed: false,
+                text_failure_logged: false,
+                text_texture: 0,
             })
         }
     }
@@ -665,8 +709,241 @@ impl DecorRenderer {
             glUniform1f(uniform("separatorHeight"), titlebar.separator_height);
             self.bind_quad();
         }
-        self.titlebar_target.read_flipped(width, height)
+        let mut text_rendered = false;
+        if let Some(text) = request.title_text.as_ref() {
+            text_rendered = self.composite_title_text(request, text, width, height);
+        }
+        let mut texture = self.titlebar_target.read_flipped(width, height)?;
+        texture.text_rendered = text_rendered;
+        Ok(texture)
     }
+
+    fn note_text_failure(&mut self, reason: &str) {
+        if !self.text_failure_logged {
+            self.text_failure_logged = true;
+            debugln!("[decor] title text unavailable: {reason}");
+        }
+    }
+
+    fn ensure_text_program(&mut self) -> Option<GLuint> {
+        if let Some(program) = self.text_program {
+            return Some(program);
+        }
+        if self.text_program_failed {
+            return None;
+        }
+        unsafe {
+            let vertex = match compile_shader(GL_VERTEX_SHADER, VERTEX_SHADER) {
+                Ok(shader) => shader,
+                Err(error) => {
+                    self.text_program_failed = true;
+                    debugln!("[decor] text vertex shader failed: {error}");
+                    return None;
+                }
+            };
+            let fragment = match compile_shader(GL_FRAGMENT_SHADER, TEXT_FRAGMENT_SHADER) {
+                Ok(shader) => shader,
+                Err(error) => {
+                    glDeleteShader(vertex);
+                    self.text_program_failed = true;
+                    debugln!("[decor] text fragment shader failed: {error}");
+                    return None;
+                }
+            };
+            let program = glCreateProgram();
+            glAttachShader(program, vertex);
+            glAttachShader(program, fragment);
+            let position = CString::new("position").unwrap();
+            glBindAttribLocation(program, 0, position.as_ptr().cast());
+            glLinkProgram(program);
+            glDeleteShader(vertex);
+            glDeleteShader(fragment);
+            let mut status = 0;
+            glGetProgramiv(program, GL_LINK_STATUS, &mut status);
+            if status == 0 {
+                let log = program_log(program);
+                glDeleteProgram(program);
+                self.text_program_failed = true;
+                debugln!("[decor] text shader link failed: {log}");
+                return None;
+            }
+            self.text_program = Some(program);
+            Some(program)
+        }
+    }
+
+    fn composite_title_text(
+        &mut self,
+        request: &DecorRequest,
+        spec: &TitleTextSpec,
+        width: u32,
+        height: u32,
+    ) -> bool {
+        if self.text_texture == 0 {
+            unsafe {
+                glGenTextures(1, &mut self.text_texture);
+            }
+            if self.text_texture == 0 {
+                self.note_text_failure("no text texture");
+                return false;
+            }
+        }
+        let font_system = self.font_system.get_or_insert_with(FontSystem::new);
+        let scale = request.texel_scale.max(0.5);
+        let Some(layer) = rasterize_title(
+            font_system,
+            &mut self.swash_cache,
+            spec,
+            scale,
+            width,
+            height,
+        ) else {
+            self.note_text_failure("no glyphs rendered");
+            return false;
+        };
+        let Some(program) = self.ensure_text_program() else {
+            return false;
+        };
+        unsafe {
+            glBindTexture(GL_TEXTURE_2D, self.text_texture);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST as i32);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST as i32);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE as i32);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE as i32);
+            glTexImage2D(
+                GL_TEXTURE_2D,
+                0,
+                GL_RGBA as i32,
+                width as i32,
+                height as i32,
+                0,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                layer.as_ptr().cast(),
+            );
+            glUseProgram(program);
+            let uniform = |name: &str| {
+                let c_name = CString::new(name).unwrap();
+                glGetUniformLocation(program, c_name.as_ptr().cast())
+            };
+            glUniform1i(uniform("textTexture"), 0);
+            glUniform2f(uniform("textSize"), width as f32, height as f32);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            self.bind_quad();
+            glDisable(GL_BLEND);
+        }
+        true
+    }
+}
+
+fn cosmic_weight(weight: u16) -> Weight {
+    match weight {
+        100 => Weight::THIN,
+        200 => Weight::EXTRA_LIGHT,
+        300 => Weight::LIGHT,
+        400 => Weight::NORMAL,
+        500 => Weight::MEDIUM,
+        600 => Weight::SEMIBOLD,
+        700 => Weight::BOLD,
+        800 => Weight::EXTRA_BOLD,
+        900 => Weight::BLACK,
+        other => Weight(other.clamp(100, 900)),
+    }
+}
+
+fn rasterize_title(
+    font_system: &mut FontSystem,
+    swash: &mut SwashCache,
+    spec: &TitleTextSpec,
+    scale: f32,
+    width: u32,
+    height: u32,
+) -> Option<Vec<u8>> {
+    let alpha = spec.color[3].clamp(0.0, 1.0);
+    if spec.title.is_empty()
+        || spec.title.len() > MAX_TITLE_BYTES
+        || spec.width <= 0.0
+        || spec.height <= 0.0
+        || spec.font_size <= 0.0
+    {
+        return None;
+    }
+    if alpha <= 0.0 || width == 0 || height == 0 {
+        return None;
+    }
+    let rect_x = (spec.x * scale).clamp(0.0, width as f32);
+    let rect_y = (spec.y * scale).clamp(0.0, height as f32);
+    let rect_w = (spec.width * scale).min(width as f32);
+    let rect_h = (spec.height * scale).min(height as f32);
+    if rect_w < 1.0 || rect_h < 1.0 {
+        return None;
+    }
+    let font_px = (spec
+        .font_size
+        .clamp(MIN_TITLE_FONT_SIZE, MAX_TITLE_FONT_SIZE)
+        * scale)
+        .max(1.0);
+    let line_height = font_px * 1.2;
+    let mut buffer = Buffer::new(font_system, Metrics::new(font_px, line_height));
+    buffer.set_wrap(Wrap::None);
+    buffer.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
+    buffer.set_size(Some(rect_w), None);
+    let attrs = Attrs::new()
+        .family(Family::SansSerif)
+        .weight(cosmic_weight(spec.font_weight));
+    buffer.set_text(&spec.title, &attrs, Shaping::Advanced, Some(Align::Center));
+    buffer.shape_until_scroll(font_system, false);
+    let shift_x = rect_x.round() as i32;
+    let shift_y = (rect_y + (rect_h - line_height) * 0.5).round() as i32;
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let base = TextColor::rgb(
+        channel(spec.color[0]),
+        channel(spec.color[1]),
+        channel(spec.color[2]),
+    );
+    let clip_left = rect_x.floor().max(0.0) as i32;
+    let clip_top = rect_y.floor().max(0.0) as i32;
+    let clip_right = (rect_x + rect_w).ceil().min(width as f32) as i32;
+    let clip_bottom = (rect_y + rect_h).ceil().min(height as f32) as i32;
+    if clip_left >= clip_right || clip_top >= clip_bottom {
+        return None;
+    }
+    let mut layer = vec![0u8; (width as usize) * (height as usize) * 4];
+    let mut drew = false;
+    buffer.draw(font_system, swash, base, |px, py, pw, ph, color| {
+        let (red, green, blue, coverage) = color.as_rgba_tuple();
+        let coverage = (coverage as f32 / 255.0) * alpha;
+        if coverage <= 0.0 {
+            return;
+        }
+        for y in py + shift_y..py + shift_y + ph as i32 {
+            if y < clip_top || y >= clip_bottom {
+                continue;
+            }
+            for x in px + shift_x..px + shift_x + pw as i32 {
+                if x < clip_left || x >= clip_right {
+                    continue;
+                }
+                let index = ((y as u32) * width + x as u32) as usize * 4;
+                let dst_a = layer[index + 3] as f32 / 255.0;
+                let inverse = 1.0 - coverage;
+                let out_a = coverage + dst_a * inverse;
+                let out_r =
+                    (red as f32 / 255.0) * coverage + (layer[index] as f32 / 255.0) * inverse;
+                let out_g =
+                    (green as f32 / 255.0) * coverage + (layer[index + 1] as f32 / 255.0) * inverse;
+                let out_b =
+                    (blue as f32 / 255.0) * coverage + (layer[index + 2] as f32 / 255.0) * inverse;
+                layer[index] = (out_r * 255.0).round().clamp(0.0, 255.0) as u8;
+                layer[index + 1] = (out_g * 255.0).round().clamp(0.0, 255.0) as u8;
+                layer[index + 2] = (out_b * 255.0).round().clamp(0.0, 255.0) as u8;
+                layer[index + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+                drew = true;
+            }
+        }
+    });
+    drew.then_some(layer)
 }
 
 impl Drop for DecorRenderer {
@@ -682,6 +959,12 @@ impl Drop for DecorRenderer {
             self.titlebar_target.destroy();
             if self.quad != 0 {
                 glDeleteBuffers(1, &self.quad);
+            }
+            if self.text_texture != 0 {
+                glDeleteTextures(1, &self.text_texture);
+            }
+            if let Some(program) = self.text_program.take() {
+                glDeleteProgram(program);
             }
         }
     }
@@ -738,6 +1021,17 @@ const VERTEX_SHADER: &str = r#"
 attribute vec2 position;
 void main() {
     gl_Position = vec4(position, 0.0, 1.0);
+}
+"#;
+
+const TEXT_FRAGMENT_SHADER: &str = r#"
+precision highp float;
+uniform sampler2D textTexture;
+uniform vec2 textSize;
+void main() {
+    vec2 uv = vec2(gl_FragCoord.x / textSize.x,
+                   (textSize.y - gl_FragCoord.y) / textSize.y);
+    gl_FragColor = texture2D(textTexture, uv);
 }
 "#;
 
@@ -993,6 +1287,7 @@ mod tests {
                 separator: [0.0, 0.0, 0.0, 0.5],
                 separator_height: 1.0,
             }),
+            title_text: None,
         };
         let texture = renderer.render(&request).expect("render decoration");
         assert_eq!((texture.width, texture.height), (64, 64));
@@ -1007,6 +1302,7 @@ mod tests {
             .render_titlebar(&request, request.titlebar.as_ref().unwrap())
             .expect("render titlebar");
         assert_eq!((titlebar.width, titlebar.height), (40, 20));
+        assert!(!titlebar.text_rendered);
         let pixel = |x: usize, y: usize| {
             let index = (y * 40 + x) * 4;
             [
@@ -1019,5 +1315,167 @@ mod tests {
         assert!(pixel(20, 5)[3] > 200);
         assert!(pixel(0, 0)[3] < 16);
         assert_eq!(pixel(20, 19), [128, 128, 128, 255]);
+    }
+
+    #[test]
+    fn renders_title_text_inside_title_rect() {
+        let Ok(mut renderer) = DecorRenderer::new() else {
+            return;
+        };
+        let request = DecorRequest {
+            xid: 2,
+            actor_size: [200.0, 30.0],
+            window_offset: [0.0, 0.0],
+            window_size: [200.0, 30.0],
+            radii: [8.0, 8.0, 0.0, 0.0],
+            style: CornerStyle::Round,
+            texel_scale: 1.0,
+            outline_color: [0.0, 0.0, 0.0, 1.0],
+            outline_width: 0.0,
+            shadow_opacity: 0.0,
+            layers: vec![],
+            titlebar: Some(TitlebarSpec {
+                height: 30.0,
+                fill: [1.0, 1.0, 1.0, 1.0],
+                separator: [0.0, 0.0, 0.0, 0.0],
+                separator_height: 0.0,
+            }),
+            title_text: Some(TitleTextSpec {
+                x: 30.0,
+                y: 4.0,
+                width: 140.0,
+                height: 22.0,
+                color: [0.0, 0.0, 0.0, 1.0],
+                font_size: 16.0,
+                font_weight: 700,
+                title: "Window Tweaks".to_string(),
+            }),
+        };
+        let texture = renderer
+            .render_titlebar(&request, request.titlebar.as_ref().unwrap())
+            .expect("render titlebar with title");
+        assert_eq!((texture.width, texture.height), (200, 30));
+        let pixel = |x: usize, y: usize| {
+            let index = (y * 200 + x) * 4;
+            [
+                texture.pixels[index],
+                texture.pixels[index + 1],
+                texture.pixels[index + 2],
+                texture.pixels[index + 3],
+            ]
+        };
+        if !texture.text_rendered {
+            eprintln!("skipping title glyph pixel assertion: no matching system font");
+        } else {
+            let mut text_pixels = 0;
+            for y in 4..26 {
+                for x in 30..170 {
+                    let p = pixel(x, y);
+                    if p[3] == 255 && p[0] < 160 {
+                        text_pixels += 1;
+                    }
+                }
+            }
+            assert!(text_pixels > 0, "expected rasterized title glyphs");
+        }
+        assert_eq!(pixel(195, 15), [255, 255, 255, 255]);
+        assert!(pixel(0, 0)[3] < 16);
+    }
+
+    #[test]
+    fn reports_when_title_text_was_not_rendered() {
+        let Ok(mut renderer) = DecorRenderer::new() else {
+            return;
+        };
+        let request = DecorRequest {
+            xid: 3,
+            actor_size: [100.0, 20.0],
+            window_offset: [0.0, 0.0],
+            window_size: [100.0, 20.0],
+            radii: [0.0, 0.0, 0.0, 0.0],
+            style: CornerStyle::Round,
+            texel_scale: 1.0,
+            outline_color: [0.0, 0.0, 0.0, 0.0],
+            outline_width: 0.0,
+            shadow_opacity: 0.0,
+            layers: vec![],
+            titlebar: Some(TitlebarSpec {
+                height: 20.0,
+                fill: [1.0, 1.0, 1.0, 1.0],
+                separator: [0.0, 0.0, 0.0, 0.0],
+                separator_height: 0.0,
+            }),
+            title_text: Some(TitleTextSpec {
+                x: 10.0,
+                y: 2.0,
+                width: 80.0,
+                height: 16.0,
+                color: [0.0, 0.0, 0.0, 1.0],
+                font_size: 14.0,
+                font_weight: 600,
+                title: String::new(),
+            }),
+        };
+        let texture = renderer
+            .render_titlebar(&request, request.titlebar.as_ref().unwrap())
+            .expect("render titlebar without glyphs");
+        assert!(!texture.text_rendered);
+        assert_eq!(&texture.pixels[0..4], &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn scales_title_text_and_clips_it_to_the_title_rect() {
+        let Ok(mut renderer) = DecorRenderer::new() else {
+            return;
+        };
+        let request = DecorRequest {
+            xid: 4,
+            actor_size: [100.0, 20.0],
+            window_offset: [0.0, 0.0],
+            window_size: [100.0, 20.0],
+            radii: [0.0, 0.0, 0.0, 0.0],
+            style: CornerStyle::Round,
+            texel_scale: 2.0,
+            outline_color: [0.0, 0.0, 0.0, 0.0],
+            outline_width: 0.0,
+            shadow_opacity: 0.0,
+            layers: vec![],
+            titlebar: Some(TitlebarSpec {
+                height: 20.0,
+                fill: [1.0, 1.0, 1.0, 1.0],
+                separator: [0.0, 0.0, 0.0, 0.0],
+                separator_height: 0.0,
+            }),
+            title_text: Some(TitleTextSpec {
+                x: 20.0,
+                y: 4.0,
+                width: 40.0,
+                height: 12.0,
+                color: [0.0, 0.0, 0.0, 1.0],
+                font_size: 16.0,
+                font_weight: 700,
+                title: "WWWWWWWW".to_string(),
+            }),
+        };
+        let texture = renderer
+            .render_titlebar(&request, request.titlebar.as_ref().unwrap())
+            .expect("render scaled titlebar");
+        assert_eq!((texture.width, texture.height), (200, 40));
+        let mut text_pixels = 0;
+        for y in 0..40usize {
+            for x in 0..200usize {
+                let index = (y * 200 + x) * 4;
+                let dark = texture.pixels[index] < 160;
+                if dark {
+                    assert!((40..120).contains(&x) && (8..32).contains(&y));
+                    text_pixels += 1;
+                }
+            }
+        }
+        if !texture.text_rendered {
+            eprintln!("skipping scaled title glyph assertion: no matching system font");
+        } else {
+            assert!(text_pixels > 0);
+        }
     }
 }

@@ -32,6 +32,7 @@ export class FrameLayoutPass {
         this._transitionMode = null;
         this._transitionKeys = null;
         this._flushBottomState = null;
+        this._titleKey = null;
         this._inLayout = false;
         this._layoutPending = false;
     }
@@ -304,6 +305,26 @@ export class FrameLayoutPass {
         view.layoutTitlebarProxy?.(width, titlebarHeight);
         frame.mode.apply(frame.modeContext);
         appearance.layoutPartition();
+        const titleKey = [
+            frame.titleText,
+            width,
+            titlebarHeight,
+            frame.showTitle ? 1 : 0,
+            frame.showIcon ? 1 : 0,
+            frame.decorationLayout,
+            frame.mode?.id ?? '',
+            view.titlebar?.visible ? 1 : 0,
+            view.title?.visible ? 1 : 0,
+            view.titlebar?.get_text_direction?.() ?? '',
+            view.startBox?.width ?? 0,
+            view.endBox?.width ?? 0,
+            view.dragBox?.x ?? 0,
+            view.dragBox?.width ?? 0,
+        ].join('\u0000');
+        if (this._titleKey !== titleKey) {
+            this._titleKey = titleKey;
+            appearance.applyTitlebar();
+        }
 
         if (!view.resizeLayer)
             view.ensureResizeLayer?.();

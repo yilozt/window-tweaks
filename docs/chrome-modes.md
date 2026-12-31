@@ -5,13 +5,43 @@ setting or a matching per-app rule. Every mode uses the same theme styles,
 controls and shadow rendering; they differ in how much space they reserve and
 how the titlebar is revealed.
 
+Tiling is extension-owned and applies only to decorated SSD windows (a tagged
+frame). CSD and untagged windows keep Mutter's native maximize and tiling. A
+window is `none` (floating), `maximized`, `left` or `right`; the target outer
+rectangle is the current monitor work area or its exact left/right half
+(floor/remainder split, with no gaps). Extension-managed tiles have no quarter
+states, no gaps and no resize handles. Dragging a tiled titlebar breaks back to
+floating. Tiled windows keep square corners and drop the rounded-content
+effect.
+
+Every chrome mode has a normal (floating) behavior and a maximized/tiled
+behavior; by default the maximized/tiled behavior is the same as its normal
+behavior. The `maximized-titlebar-mode` setting overrides only the `always` and
+compact `border` modes:
+
+- `inherit` (the default) keeps their normal behavior: the reserved titlebar
+  strip stays inside the tile target, offsetting the client down by the bar
+  height so the titlebar is fully visible and interactive within the work area.
+- `sliding` gives them a hover-sliding overlay titlebar inside the full tile
+  target: the client fills the target, the titlebar stays hidden until the
+  pointer reaches the top edge, and the tiled window stays square with no
+  rounded-content effect. When the window floats again, the normal reserved
+  strip returns.
+
+Other modes (`sliding`, `capsule`, `hover-transparent` and the internal
+`compact-overlay` mode) ignore `maximized-titlebar-mode` and keep their normal
+overlay/hover behavior in every state. Without an override, reserved modes use
+their strip inside the tile target and overlay/hover modes use the full target
+as the client. See [`window-model.md`](window-model.md) for the geometry and
+restore rules.
+
 ## Mode contract
 
 Each mode is a small strategy registered under `lib/modes/`:
 
 - whether it reserves a titlebar strip above the client;
 - the titlebar height;
-- the geometry for normal, overlay and fullscreen-to-window states;
+- the geometry for floating, tiled, overlay and fullscreen-to-window states;
 - actor state for transitions and compact shapes.
 
 Unknown mode names fall back to `always`. A new mode is a new file plus one
@@ -23,9 +53,10 @@ entry in the mode registry; the frame actor code does not branch on mode names.
 
 Reserves a titlebar strip above the client and moves the client down by its
 height. The titlebar is always visible and carries the application icon, title
-and window controls. Maximized and edge-aligned windows draw the bar over the
-content or hide it according to the window state rules in
-[`window-model.md`](window-model.md).
+and window controls. When tiled, the strip is reserved inside the tile target
+so the titlebar stays visible and interactive within the work area by default;
+`maximized-titlebar-mode: 'sliding'` replaces it with a hover-sliding overlay
+on the full tile target.
 
 ### `border`
 
@@ -36,11 +67,12 @@ maximizes on double click, so the compact bar remains usable with a mouse.
 
 Clicking the dots without dragging opens a compact window-actions popup
 anchored under the strip. It offers icon buttons for left and right split,
-minimize, maximize/restore, fullscreen and close. Split replays the current
-Mutter tile shortcuts through the shared virtual keyboard; the popup follows
-the light, dark and high-contrast theme classes, closes on an outside click or
-Escape, and navigates its buttons with the arrow keys and Return. Maximized and
-tiled windows keep their strip hidden as before. A native fullscreen window
+minimize, maximize/restore, fullscreen and close. Split tiles the window to the
+corresponding half; the popup follows the light, dark and high-contrast theme
+classes, closes on an outside click or Escape, and navigates its buttons with
+the arrow keys and Return. When tiled, the slim strip is reserved inside the
+tile target like `always` by default; `maximized-titlebar-mode: 'sliding'`
+replaces it with the same hover-sliding overlay. A native fullscreen window
 that uses the compact mode hides the frame as well, but a small floating
 three-dot pill peeks briefly at the top centre and reappears when the pointer
 reaches the top edge or the pill's corridor. Its popup offers exit fullscreen
@@ -78,10 +110,9 @@ bottom of the pills or hovers either pill, so a diagonal approach from the top
 edge to a window control does not close them midway; they fade out once the
 pointer leaves both. They fade at once when Shell animations are disabled.
 The revealed top strip is itself a drag surface: dragging it moves the window,
-double-clicking maximizes, and right-clicking opens the window menu. Maximized
-and half-tiled windows keep the compact outline but draw no pills. A window
-snapped to a quarter rectangle carries no Mutter half-tile flag, so it keeps
-the normal hover-revealed pills and can be dragged away like a normal window.
+double-clicking maximizes, and right-clicking opens the window menu. When
+tiled, the frame uses the full tile target as the client and keeps the normal
+hover-revealed pills.
 
 ### `hover-transparent`
 

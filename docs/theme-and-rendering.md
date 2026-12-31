@@ -211,11 +211,12 @@ rounded content when the bar is retracted. Floating capsule pills and
 transparent overlay bars keep their own styling. Switching the shape drops
 strip buffers baked with the previous mask before repainting.
 
-Fullscreen, maximized and natively tiled windows drop the content effect and
-stay square. Maximized, natively tiled and fullscreen states use the theme's
-square state rules. SSD frames and the CSD rounder drive the rounded content
-effect, paint-volume mask, chrome actor and overview buffer retention through
-the shared `chrome/decorationSurface.js` surface; geometry, chrome mode,
+Fullscreen and extension-managed tiled windows (maximized, left or right) drop
+the content effect and stay square. Those tiled states and fullscreen use the
+theme's square state rules; CSD and untagged windows keep Mutter's native
+maximize and tiling states. SSD frames and the CSD rounder drive the rounded
+content effect, paint-volume mask, chrome actor and overview buffer retention
+through the shared `chrome/decorationSurface.js` surface; geometry, chrome mode,
 toolkit and theme-look policy stay at the callers. CSD windows have no frame
 child, so their effect masks only the client actor as before.
 
@@ -243,9 +244,11 @@ extension is enabled, that extension owns CSD rounding and this feature pauses;
 the `round-csd-windows` setting controls the feature. `csd-corner-radius`
 overrides the radius for these windows and follows `corner-radius` when reset,
 and `csd-theme-shadow` controls whether the theme shadow and outline replace
-the window's own shadow. Maximized, tiled, quarter-tiled and fullscreen windows
-remain square. On GNOME Shell 46–51, a window that leaves SSD framing for CSD
-at runtime is picked up by the CSD rounder again. An app rule with
+the window's own shadow. Extension-managed tiled windows (maximized, left or
+right) and fullscreen windows remain square, with no quarter tiles; CSD and
+untagged windows follow Mutter's native maximize and tiling states. On GNOME
+Shell 46–51, a window that leaves SSD framing for CSD at runtime is picked up
+by the CSD rounder again. An app rule with
 `chrome: none` suppresses CSD rounding and the theme shadow for that
 application.
 

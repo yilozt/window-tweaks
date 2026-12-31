@@ -11,6 +11,7 @@ The schema is `org.gnome.shell.extensions.window-tweaks`:
 | Key | Default | Purpose |
 | --- | --- | --- |
 | `chrome-mode` | `always` | `always`, `border`, `sliding`, `capsule` or `hover-transparent` |
+| `maximized-titlebar-mode` | `inherit` | Maximized/tiled behavior for `always` and compact `border`: `inherit` follows normal behavior, `sliding` slides in on hover; other modes ignore it |
 | `titlebar-height` | `37` | Titlebar height in logical pixels; follows the theme until changed |
 | `corner-radius` | `15` | Explicit window corner radius override; follows the theme radius when unset |
 | `show-icon` | `true` | Show the window icon |

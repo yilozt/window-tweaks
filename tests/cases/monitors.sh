@@ -1,8 +1,8 @@
 #!/bin/bash
 # Monitors case: two virtual monitors, primary first. A tagged window moved to
 # the second monitor must keep its reserved frame there; maximizing it there
-# must switch to the overlay state with no titlebar (no top panel on that
-# monitor) instead of drawing the bar over the content.
+# owns the maximized tile state inside that monitor's work area, insetting the
+# client below the reserved titlebar strip.
 #
 # Preconditions: GTK4/GJS test client runtime, ssd-decoration-proxy build,
 # gnome-shell with the extension under test.
@@ -73,20 +73,52 @@ check 'the frame follows with a reserved strip' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'layout .* always 1400,163 ' && echo 1 || echo 0)"
 
 echo "== maximizing on the second monitor =="
-MARK=$(wc -l < "$LOG")
 call "$HOOK.SetMaximized" probe-default true
-wait_log_since "$LOG" "$MARK" 'mode .* overlay' 5 || true
-MAX=$(field 'd["windows"][0]["maximized"]')
+wait_field TILE_STATE 4 \
+    'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-default"), "none")' \
+    maximized || true
+call "$HOOK.Warmup"
+sleep 0.4
 check 'the window maximizes on the second monitor' \
-    "$([ "$MAX" = True ] && echo 1 || echo 0)"
-check 'the frame switches to the overlay state' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
+    "$([ "$TILE_STATE" = maximized ] && echo 1 || echo 0)" \
+    "tile_state=${TILE_STATE:-none}"
+MON_MANAGED=$(field 'next(bool(f.get("tile_managed")) for f in d.get("frames", []) if f.get("title") == "probe-default")')
+check 'the maximized window is extension-managed' \
+    "$([ "$MON_MANAGED" = True ] && echo 1 || echo 0)"
+MON_FLAGS=$(field 'next("%s %s" % (w["maximized_horizontally"], w["maximized_vertically"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'the owned maximize clears Mutter maximize flags' \
+    "$([ "$MON_FLAGS" = 'False False' ] && echo 1 || echo 0)" \
+    "flags=${MON_FLAGS:-unknown}"
+MON_RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+MON_AREA=$(field 'next("%d %d %d %d" % (f["work_area"]["x"], f["work_area"]["y"], f["work_area"]["width"], f["work_area"]["height"]) for f in d.get("frames", []) if f.get("title") == "probe-default")')
+MON_TARGET=$(field 'next("%d %d %d %d" % (f["tile_target"]["x"], f["tile_target"]["y"], f["tile_target"]["width"], f["tile_target"]["height"]) for f in d.get("frames", []) if f.get("title") == "probe-default" and f.get("tile_target"))')
+read -r MON_AX MON_AY MON_AW MON_AH <<<"$MON_AREA"
+MON_BAR_H=$(field 'next((f.get("titlebar_height") for f in d.get("frames", []) if f.get("title") == "probe-default"), 37)')
+check 'the tile target is the second monitor work area' \
+    "$([ "$MON_TARGET" = "$MON_AREA" ] && echo 1 || echo 0)" \
+    "target=$MON_TARGET area=$MON_AREA"
+check 'the reserved mode insets the maximized client below the bar' \
+    "$([ "$MON_RECT" = "$MON_AX $((MON_AY + MON_BAR_H)) $MON_AW $((MON_AH - MON_BAR_H))" ] &&
+        echo 1 || echo 0)" \
+    "rect=$MON_RECT expected=$MON_AX,$((MON_AY + MON_BAR_H)) $MON_AW x $((MON_AH - MON_BAR_H))"
+MON_FRAME=$(field 'next("%d %d %d %d" % (f["x"], f["y"], f["width"], f["height"]) for f in d.get("frames", []) if f.get("title") == "probe-default")')
+check 'the maximized frame fills the second monitor work area' \
+    "$([ "$MON_FRAME" = "$MON_AREA" ] && echo 1 || echo 0)" \
+    "frame=$MON_FRAME area=$MON_AREA"
 MON_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
-check 'a maximized window hides its titlebar' \
-    "$([ "$MON_BAR" = False ] && echo 1 || echo 0)" \
+check 'a reserved-mode maximized window keeps its titlebar' \
+    "$([ "$MON_BAR" = True ] && echo 1 || echo 0)" \
     "titlebar_visible=${MON_BAR:-unknown}"
+MON_BAR_Y=$(field 'next((f.get("titlebar_stage_y") for f in d.get("frames", []) if f.get("title") == "probe-default"), -1)')
+check 'the maximized titlebar stays inside the work area' \
+    "$([ "$MON_BAR_Y" = "$MON_AY" ] && echo 1 || echo 0)" \
+    "titlebar_y=$MON_BAR_Y work_area_y=$MON_AY"
+MON_VISIBLE=$(field 'next((f.get("visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
 check 'the frame does not hide without a panel' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 0 || echo 1)"
+    "$([ "$MON_VISIBLE" = True ] &&
+        { tail -n +$((MARK + 1)) "$LOG" |
+            grep -q 'visible=false.*max=true' && echo 0 || echo 1; })" \
+    "visible=${MON_VISIBLE:-unknown}"
 call "$HOOK.CaptureStage" "$STATE/monitors.png"
 
 finish_checks "$STATE"

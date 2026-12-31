@@ -3,8 +3,20 @@
 // Run with: gjs -m tests/test-modes.gjs
 // No GNOME Shell, GI module or display is touched.
 
-import {ChromeMode} from '../extension/lib/core/mode.js';
-import {getMode, registerMode} from '../extension/lib/modes/registry.js';
+import {
+    ChromeMode,
+    MAXIMIZED_TITLEBAR_MODES,
+    TITLEBAR_BEHAVIOR,
+    normalizeMaximizedTitlebarMode,
+    resolveTitlebarBehaviors,
+} from '../extension/lib/core/mode.js';
+import {
+    CHROME_MODES,
+    getMode,
+    modePolicyFor,
+    modeTitlebarBehaviorsFor,
+    registerMode,
+} from '../extension/lib/modes/registry.js';
 import {AlwaysMode} from '../extension/lib/modes/always.js';
 import {BorderMode} from '../extension/lib/modes/border.js';
 import {SlidingMode} from '../extension/lib/modes/sliding.js';
@@ -30,18 +42,95 @@ function check(value, expected, label) {
     check(ChromeMode.id, '', 'base id');
     check(ChromeMode.reserveStrip, false, 'base reserveStrip');
     check(ChromeMode.barHeight({height: 40}), 40, 'base barHeight');
+    check(ChromeMode.policy.reserveStrip, false, 'base policy reserveStrip');
+    check(ChromeMode.policy.normalTitlebarBehavior,
+        TITLEBAR_BEHAVIOR.RESERVED, 'base normal titlebar behavior');
+    check(ChromeMode.policy.tiledTitlebarBehavior, 'inherit',
+        'base tiled titlebar behavior inherits');
     const ctx = {marker: true};
     const mode = ChromeMode.create(ctx);
     check(mode.id, '', 'instance id');
     check(mode.reserveStrip, false, 'instance reserveStrip');
     check(Object.keys(mode.geometry({})).length, 0, 'geometry default empty');
     check(mode.onPointer(ctx, 0, 0), false, 'onPointer default');
+    const baseBehaviors = mode.titlebarBehaviors('sliding');
+    check(baseBehaviors.mode, 'sliding', 'base behaviors setting mode');
+    check(baseBehaviors.normal, TITLEBAR_BEHAVIOR.RESERVED,
+        'base behaviors normal');
+    check(baseBehaviors.tiled, TITLEBAR_BEHAVIOR.RESERVED,
+        'base behaviors tiled inherits normal');
+    check(baseBehaviors.configurable, false,
+        'base behaviors not configurable');
+    check(baseBehaviors.override, false, 'base behaviors no override');
     mode.build(ctx);
     mode.apply(ctx);
     mode.open(ctx, false);
     mode.close(ctx, false);
     mode.destroy(ctx);
     checks++;
+}
+
+// Titlebar behavior resolution: every mode has a normal behavior and by
+// default the same tiled behavior; only configurable modes switch to sliding.
+{
+    check(MAXIMIZED_TITLEBAR_MODES[0], 'inherit',
+        'maximized titlebar mode inherit order');
+    check(MAXIMIZED_TITLEBAR_MODES[1], 'sliding',
+        'maximized titlebar mode sliding order');
+    check(MAXIMIZED_TITLEBAR_MODES.length, 2,
+        'maximized titlebar mode choice count');
+    check(normalizeMaximizedTitlebarMode('inherit'), 'inherit',
+        'normalize inherit');
+    check(normalizeMaximizedTitlebarMode('sliding'), 'sliding',
+        'normalize sliding');
+    check(normalizeMaximizedTitlebarMode('bogus'), 'inherit',
+        'normalize unknown');
+    check(normalizeMaximizedTitlebarMode(undefined), 'inherit',
+        'normalize missing');
+
+    const empty = resolveTitlebarBehaviors(null, 'sliding');
+    check(empty.mode, 'sliding', 'empty policy mode');
+    check(empty.normal, TITLEBAR_BEHAVIOR.RESERVED, 'empty policy normal');
+    check(empty.tiled, TITLEBAR_BEHAVIOR.RESERVED,
+        'empty policy tiled inherits normal');
+    check(empty.configurable, false, 'empty policy not configurable');
+    check(empty.override, false, 'empty policy no override');
+
+    const configurable = {
+        normalTitlebarBehavior: TITLEBAR_BEHAVIOR.RESERVED,
+        tiledTitlebarBehavior: 'configurable',
+    };
+    const inherited = resolveTitlebarBehaviors(configurable, 'inherit');
+    check(inherited.mode, 'inherit', 'configurable inherit mode');
+    check(inherited.normal, TITLEBAR_BEHAVIOR.RESERVED,
+        'configurable inherit normal');
+    check(inherited.tiled, TITLEBAR_BEHAVIOR.RESERVED,
+        'configurable inherit tiled stays normal');
+    check(inherited.configurable, true, 'configurable flag');
+    check(inherited.override, false, 'configurable inherit no override');
+
+    const overridden = resolveTitlebarBehaviors(configurable, 'sliding');
+    check(overridden.mode, 'sliding', 'configurable sliding mode');
+    check(overridden.normal, TITLEBAR_BEHAVIOR.RESERVED,
+        'configurable sliding normal');
+    check(overridden.tiled, TITLEBAR_BEHAVIOR.SLIDING,
+        'configurable sliding tiled behavior');
+    check(overridden.configurable, true, 'configurable sliding flag');
+    check(overridden.override, true, 'configurable sliding override');
+
+    for (const normal of [TITLEBAR_BEHAVIOR.SLIDING,
+        TITLEBAR_BEHAVIOR.CAPSULE, TITLEBAR_BEHAVIOR.OVERLAY,
+        TITLEBAR_BEHAVIOR.COMPACT_OVERLAY]) {
+        const fixed = resolveTitlebarBehaviors({
+            normalTitlebarBehavior: normal,
+            tiledTitlebarBehavior: 'inherit',
+        }, 'sliding');
+        check(fixed.mode, 'sliding', `${normal} fixed mode`);
+        check(fixed.normal, normal, `${normal} fixed normal`);
+        check(fixed.tiled, normal, `${normal} fixed tiled equals normal`);
+        check(fixed.configurable, false, `${normal} fixed not configurable`);
+        check(fixed.override, false, `${normal} fixed no override`);
+    }
 }
 
 // Always mode defaults and reserved-strip geometry.
@@ -53,6 +142,14 @@ function check(value, expected, label) {
     check(mode.id, 'always', 'always instance id');
     check(mode.reserveStrip, true, 'always instance reserveStrip');
     check(mode.barHeight({height: 31}), 31, 'always instance barHeight');
+    check(mode.titlebarBehaviors('inherit').normal,
+        TITLEBAR_BEHAVIOR.RESERVED, 'always normal titlebar behavior');
+    check(mode.titlebarBehaviors('inherit').tiled,
+        TITLEBAR_BEHAVIOR.RESERVED, 'always inherit tiled behavior');
+    check(mode.titlebarBehaviors('sliding').tiled,
+        TITLEBAR_BEHAVIOR.SLIDING, 'always sliding tiled behavior');
+    check(mode.titlebarBehaviors('sliding').override, true,
+        'always sliding override');
 
     const reserved = mode.geometry({
         rect: {x: 100, y: 100, width: 800, height: 600},
@@ -64,6 +161,50 @@ function check(value, expected, label) {
     check(reserved.height, 637, 'reserved height');
     check(reserved.reserveStrip, true, 'reserved reserveStrip');
     check(reserved.overlay, false, 'reserved overlay');
+
+    const squareReserved = mode.geometry({
+        rect: {x: 100, y: 24, width: 800, height: 600},
+        height: 37,
+        square: true,
+    });
+    check(squareReserved.y, -13, 'square client keeps the reserved strip');
+    check(squareReserved.height, 637,
+        'square frame includes the reserved titlebar strip');
+    check(squareReserved.reserveStrip, true,
+        'always mode reserves the titlebar strip on a square client');
+
+    // A tiled client already sits below the reserved strip inside T, so the
+    // frame geometry returns the unexpanded target rectangle.
+    const tiledTarget = mode.geometry({
+        rect: {x: 0, y: 32 + 37, width: 640, height: 768 - 37},
+        height: 37,
+        square: true,
+        tileState: 'left',
+    });
+    check(tiledTarget.x, 0, 'tiled always frame x stays in target');
+    check(tiledTarget.y, 32, 'tiled always frame y stays in target');
+    check(tiledTarget.width, 640, 'tiled always frame width stays in target');
+    check(tiledTarget.height, 768,
+        'tiled always frame height stays in target');
+
+    const tiledSliding = mode.geometry({
+        rect: {x: 0, y: 32, width: 640, height: 768},
+        height: 37,
+        square: true,
+        tileState: 'left',
+        tiledTitlebarOverride: true,
+        reserveStripForTiled: false,
+    });
+    check(tiledSliding.x, 0, 'tiled sliding always frame x stays in T');
+    check(tiledSliding.y, 32, 'tiled sliding always frame y stays in T');
+    check(tiledSliding.width, 640,
+        'tiled sliding always frame width stays in T');
+    check(tiledSliding.height, 768,
+        'tiled sliding always frame height stays in T');
+    check(tiledSliding.reserveStrip, false,
+        'tiled sliding always does not reserve a strip');
+    check(tiledSliding.overlay, false,
+        'tiled sliding always stays inside the target');
 
     const overlay = mode.geometry({
         rect: {x: 100, y: 100, width: 800, height: 600},
@@ -83,6 +224,30 @@ function check(value, expected, label) {
     check(overlayBar.y, 100, 'full overlay y');
     check(overlayBar.height, 600, 'full overlay height');
     check(overlayBar.titlebarOverlayActive, true, 'full overlay flag');
+
+    const hoverView = {
+        actor: {clip_to_allocation: false},
+        titlebar: {translation_y: -18, opacity: 120},
+        partitionBg: {translation_y: -18},
+    };
+    mode.apply({view: hoverView,
+        decision: {tiledTitlebarOverride: true}});
+    check(hoverView.actor.clip_to_allocation, true,
+        'always sliding override clips the frame');
+    check(hoverView.titlebar.translation_y, -18,
+        'always sliding override keeps titlebar animation offset');
+    check(hoverView.titlebar.opacity, 255,
+        'always sliding override keeps titlebar opacity');
+    check(hoverView.partitionBg.translation_y, -18,
+        'always sliding override keeps partition animation offset');
+    mode.apply({view: hoverView,
+        decision: {tiledTitlebarOverride: false}});
+    check(hoverView.actor.clip_to_allocation, false,
+        'always reserved clears frame clip');
+    check(hoverView.titlebar.translation_y, 0,
+        'always reserved resets titlebar offset');
+    check(hoverView.partitionBg.translation_y, 0,
+        'always reserved resets partition offset');
 }
 
 // Border mode: fixed 16 px reserved strip, only the drag dots visible.
@@ -95,6 +260,14 @@ function check(value, expected, label) {
     check(mode.reserveStrip, true, 'border instance reserveStrip');
     check(mode.barHeight({height: 37}), 16, 'border instance barHeight');
     check(mode.pillName(), 'cluster', 'border pill name');
+    check(mode.titlebarBehaviors('inherit').normal,
+        TITLEBAR_BEHAVIOR.RESERVED, 'border normal titlebar behavior');
+    check(mode.titlebarBehaviors('inherit').tiled,
+        TITLEBAR_BEHAVIOR.RESERVED, 'border inherit tiled behavior');
+    check(mode.titlebarBehaviors('sliding').tiled,
+        TITLEBAR_BEHAVIOR.SLIDING, 'border sliding tiled behavior');
+    check(mode.titlebarBehaviors('sliding').override, true,
+        'border sliding override');
 
     const reserved = mode.geometry({
         rect: {x: 100, y: 100, width: 800, height: 600},
@@ -104,6 +277,45 @@ function check(value, expected, label) {
     check(reserved.height, 616, 'border reserved height');
     check(reserved.reserveStrip, true, 'border reserved reserveStrip');
     check(reserved.overlay, false, 'border reserved overlay');
+
+    const squareReserved = mode.geometry({
+        rect: {x: 100, y: 24, width: 800, height: 600},
+        height: 16,
+        square: true,
+    });
+    check(squareReserved.y, 8, 'square client keeps the slim border strip');
+    check(squareReserved.height, 616,
+        'square border frame includes the reserved strip');
+
+    const tiledTarget = mode.geometry({
+        rect: {x: 0, y: 32 + 16, width: 640, height: 768 - 16},
+        height: 16,
+        square: true,
+        tileState: 'left',
+    });
+    check(tiledTarget.x, 0, 'tiled border frame x stays in target');
+    check(tiledTarget.y, 32, 'tiled border frame y stays in target');
+    check(tiledTarget.width, 640, 'tiled border frame width stays in target');
+    check(tiledTarget.height, 768, 'tiled border frame height stays in target');
+
+    const tiledSliding = mode.geometry({
+        rect: {x: 0, y: 32, width: 640, height: 768},
+        height: 16,
+        square: true,
+        tileState: 'left',
+        tiledTitlebarOverride: true,
+        reserveStripForTiled: false,
+    });
+    check(tiledSliding.x, 0, 'tiled sliding border frame x stays in T');
+    check(tiledSliding.y, 32, 'tiled sliding border frame y stays in T');
+    check(tiledSliding.width, 640,
+        'tiled sliding border frame width stays in T');
+    check(tiledSliding.height, 768,
+        'tiled sliding border frame height stays in T');
+    check(tiledSliding.reserveStrip, false,
+        'tiled sliding border does not reserve a strip');
+    check(tiledSliding.overlay, false,
+        'tiled sliding border stays inside the target');
 
     const overlay = mode.geometry({
         rect: {x: 100, y: 100, width: 800, height: 600},
@@ -144,6 +356,18 @@ function check(value, expected, label) {
     check(buttons.get('close').visible, false, 'border hides controls');
     check(view.dragDots.visible, true, 'border shows dots');
     check(view.scaled, 2, 'border sizes dots at scale');
+    view.actor.clip_to_allocation = false;
+    view.titlebar.translation_y = -12;
+    view.partitionBg.translation_y = -12;
+    mode.apply({view, scale: 2, decision: {tiledTitlebarOverride: true}});
+    check(view.actor.clip_to_allocation, true,
+        'border sliding override clips the frame');
+    check(view.titlebar.translation_y, -12,
+        'border sliding override keeps titlebar animation offset');
+    check(view.partitionBg.translation_y, -12,
+        'border sliding override keeps partition animation offset');
+    check(view.dragDots.visible, true,
+        'border sliding override keeps the drag dots');
     mode.build({view, scale: 2});
     mode.open({view, scale: 2}, false);
     mode.close({view, scale: 2}, true);
@@ -151,7 +375,8 @@ function check(value, expected, label) {
     checks++;
 }
 
-// Sliding mode: no reserved strip, top-edge trigger, slide clip and motion.
+// Sliding mode: no reserved strip, top-edge trigger, slide clip and motion,
+// and a tiled frame that must not expand its outline outside the target.
 {
     check(SlidingMode.id, 'sliding', 'sliding id');
     check(SlidingMode.reserveStrip, false, 'sliding reserveStrip');
@@ -160,12 +385,30 @@ function check(value, expected, label) {
     check(mode.id, 'sliding', 'sliding instance id');
     check(mode.reserveStrip, false, 'sliding instance reserveStrip');
     check(mode.transitionState().slidingOpen, false, 'sliding starts closed');
+    check(mode.titlebarBehaviors('inherit').normal,
+        TITLEBAR_BEHAVIOR.SLIDING, 'sliding normal titlebar behavior');
+    check(mode.titlebarBehaviors('sliding').tiled,
+        TITLEBAR_BEHAVIOR.SLIDING, 'sliding tiled behavior ignores override');
+    check(mode.titlebarBehaviors('sliding').override, false,
+        'sliding ignores the maximized titlebar setting');
 
     const closed = mode.geometry({
         rect: {x: 100, y: 100, width: 800, height: 600},
         height: 37,
         borderWidth: 3,
     });
+    const tiled = mode.geometry({
+        rect: {x: 0, y: 32, width: 640, height: 768},
+        height: 37,
+        borderWidth: 1,
+        tileState: 'left',
+        square: true,
+    });
+    check(tiled.x, 0, 'tiled sliding frame x is not expanded');
+    check(tiled.y, 32, 'tiled sliding frame y is not expanded');
+    check(tiled.width, 640, 'tiled sliding frame width is not expanded');
+    check(tiled.height, 768, 'tiled sliding frame height is not expanded');
+    check(tiled.reserveStrip, false, 'tiled sliding keeps no reserved strip');
     check(closed.x, 97, 'sliding closed x');
     check(closed.y, 97, 'sliding closed y');
     check(closed.width, 806, 'sliding closed width');
@@ -302,12 +545,31 @@ function check(value, expected, label) {
     check(mode.reserveStrip, false, 'capsule instance reserveStrip');
     check(mode.pillName(), 'capsule', 'capsule pill name');
     check(mode.transitionState().capsuleOpen, false, 'capsule starts closed');
+    check(mode.titlebarBehaviors('sliding').normal,
+        TITLEBAR_BEHAVIOR.CAPSULE, 'capsule normal titlebar behavior');
+    check(mode.titlebarBehaviors('sliding').tiled,
+        TITLEBAR_BEHAVIOR.CAPSULE,
+        'capsule tiled behavior ignores the setting');
+    check(mode.titlebarBehaviors('sliding').override, false,
+        'capsule ignores the maximized titlebar setting');
 
     const closed = mode.geometry({
         rect: {x: 100, y: 100, width: 800, height: 600},
         height: 37,
         borderWidth: 3,
     });
+    const tiled = mode.geometry({
+        rect: {x: 0, y: 32, width: 640, height: 768},
+        height: 37,
+        borderWidth: 1,
+        tileState: 'left',
+        square: true,
+    });
+    check(tiled.x, 0, 'tiled capsule frame x is not expanded');
+    check(tiled.y, 32, 'tiled capsule frame y is not expanded');
+    check(tiled.width, 640, 'tiled capsule frame width is not expanded');
+    check(tiled.height, 768, 'tiled capsule frame height is not expanded');
+    check(tiled.reserveStrip, false, 'tiled capsule keeps no reserved strip');
     check(closed.x, 97, 'capsule compact x');
     check(closed.y, 97, 'capsule compact y');
     check(closed.width, 806, 'capsule compact width');
@@ -482,6 +744,14 @@ function check(value, expected, label) {
         'hover-transparent instance id');
     check(mode.reserveStrip, false,
         'hover-transparent instance reserveStrip');
+    check(mode.titlebarBehaviors('sliding').normal,
+        TITLEBAR_BEHAVIOR.OVERLAY,
+        'hover-transparent normal titlebar behavior');
+    check(mode.titlebarBehaviors('sliding').tiled,
+        TITLEBAR_BEHAVIOR.OVERLAY,
+        'hover-transparent tiled behavior ignores the setting');
+    check(mode.titlebarBehaviors('sliding').override, false,
+        'hover-transparent ignores the maximized titlebar setting');
 
     const geometry = mode.geometry({
         rect: {x: 100, y: 100, width: 800, height: 600},
@@ -693,7 +963,7 @@ function check(value, expected, label) {
     ctx.titlebarHidden = true;
     mode.apply(ctx);
     check(titlebar.visible, false,
-        'non-auto-hide still hides on maximized or tiled windows');
+        'non-auto-hide still hides when the frame reports the titlebar hidden');
     ctx.titlebarHidden = false;
     mode.layoutTitlebar(ctx, {width: 800, height: 600, titlebarHidden: false});
     check(titlebar.visible, true,
@@ -715,26 +985,97 @@ function check(value, expected, label) {
         'registered compact-overlay');
     check(getMode('missing-mode').id, 'always', 'unknown fallback');
     check(getMode(undefined).id, 'always', 'undefined fallback');
-    check(AlwaysMode.policy === ChromeMode.policy, true,
-        'always uses base policy');
-    check(BorderMode.policy.border, true, 'border policy flag');
+    for (const name of ['border', 'sliding', 'capsule', 'hoverTransparent',
+        'floating', 'compact', 'hoverPoll', 'overlayFromTransition']) {
+        check(AlwaysMode.policy[name], false, `always policy ${name}`);
+    }
+    check(AlwaysMode.policy.reserveStrip, true,
+        'always policy reserveStrip');
+    check(AlwaysMode.policy.normalTitlebarBehavior,
+        TITLEBAR_BEHAVIOR.RESERVED, 'always policy normal behavior');
+    check(AlwaysMode.policy.tiledTitlebarBehavior, 'configurable',
+        'always policy tiled behavior');
+    check(BorderMode.policy.border && !BorderMode.policy.sliding &&
+        !BorderMode.policy.compact && BorderMode.policy.reserveStrip,
+        true, 'border policy flags');
+    check(BorderMode.policy.normalTitlebarBehavior,
+        TITLEBAR_BEHAVIOR.RESERVED, 'border policy normal behavior');
+    check(BorderMode.policy.tiledTitlebarBehavior, 'configurable',
+        'border policy tiled behavior');
     check(SlidingMode.policy.sliding && SlidingMode.policy.compact &&
-        SlidingMode.policy.overlayFromTransition, true,
+        SlidingMode.policy.hoverPoll &&
+        SlidingMode.policy.overlayFromTransition &&
+        !SlidingMode.policy.reserveStrip, true,
         'sliding policy flags');
+    check(SlidingMode.policy.normalTitlebarBehavior,
+        TITLEBAR_BEHAVIOR.SLIDING, 'sliding policy normal behavior');
+    check(SlidingMode.policy.tiledTitlebarBehavior, 'inherit',
+        'sliding policy tiled behavior');
     check(CapsuleMode.policy.capsule && CapsuleMode.policy.floating &&
-        CapsuleMode.policy.overlayFromTiled === false, true,
+        CapsuleMode.policy.compact && CapsuleMode.policy.hoverPoll &&
+        !CapsuleMode.policy.overlayFromTransition &&
+        !CapsuleMode.policy.reserveStrip, true,
         'capsule policy flags');
+    check(CapsuleMode.policy.normalTitlebarBehavior,
+        TITLEBAR_BEHAVIOR.CAPSULE, 'capsule policy normal behavior');
+    check(CapsuleMode.policy.tiledTitlebarBehavior, 'inherit',
+        'capsule policy tiled behavior');
     check(HoverTransparentMode.policy.hoverTransparent &&
-        HoverTransparentMode.policy.hoverPoll, true,
+        HoverTransparentMode.policy.hoverPoll &&
+        !HoverTransparentMode.policy.reserveStrip, true,
         'hover-transparent policy flags');
+    check(HoverTransparentMode.policy.normalTitlebarBehavior,
+        TITLEBAR_BEHAVIOR.OVERLAY,
+        'hover-transparent policy normal behavior');
+    check(HoverTransparentMode.policy.tiledTitlebarBehavior, 'inherit',
+        'hover-transparent policy tiled behavior');
     check(CompactOverlayMode.id, 'compact-overlay', 'compact-overlay id');
     check(CompactOverlayMode.reserveStrip, false,
         'compact-overlay reserveStrip');
     check(CompactOverlayMode.barHeight({height: 37}), 16,
         'compact-overlay fixed barHeight');
     check(CompactOverlayMode.policy.hoverTransparent &&
-        CompactOverlayMode.policy.border, true,
+        CompactOverlayMode.policy.border &&
+        !CompactOverlayMode.policy.reserveStrip, true,
         'compact-overlay policy flags');
+    check(CompactOverlayMode.policy.normalTitlebarBehavior,
+        TITLEBAR_BEHAVIOR.COMPACT_OVERLAY,
+        'compact-overlay policy normal behavior');
+    check(CompactOverlayMode.policy.tiledTitlebarBehavior, 'inherit',
+        'compact-overlay policy tiled behavior');
+
+    for (const modeName of CHROME_MODES) {
+        const policy = modePolicyFor(modeName);
+        const inherited = modeTitlebarBehaviorsFor(modeName, 'inherit');
+        check(inherited.normal, policy.normalTitlebarBehavior,
+            `${modeName} registry normal behavior`);
+        check(inherited.tiled, policy.normalTitlebarBehavior,
+            `${modeName} registry inherit tiled equals normal`);
+        check(inherited.override, false,
+            `${modeName} registry inherit has no override`);
+        const sliding = modeTitlebarBehaviorsFor(modeName, 'sliding');
+        const configurable =
+            policy.tiledTitlebarBehavior === 'configurable';
+        check(sliding.normal, policy.normalTitlebarBehavior,
+            `${modeName} registry sliding normal behavior`);
+        check(sliding.tiled, configurable
+            ? TITLEBAR_BEHAVIOR.SLIDING : policy.normalTitlebarBehavior,
+        `${modeName} registry sliding tiled behavior`);
+        check(sliding.override, configurable,
+            `${modeName} registry sliding override flag`);
+        check(sliding.configurable, configurable,
+            `${modeName} registry configurable flag`);
+    }
+    check(modeTitlebarBehaviorsFor('missing-mode', 'sliding').override, true,
+        'missing mode falls back to configurable always');
+    {
+        const compactMode = CompactOverlayMode.create({});
+        check(compactMode.titlebarBehaviors('sliding').tiled,
+            TITLEBAR_BEHAVIOR.COMPACT_OVERLAY,
+            'compact-overlay ignores the maximized titlebar setting');
+        check(compactMode.titlebarBehaviors('sliding').override, false,
+            'compact-overlay has no sliding override');
+    }
     {
         const mode = CompactOverlayMode.create({});
         const geometry = mode.geometry({
@@ -793,7 +1134,7 @@ function check(value, expected, label) {
             'compact-overlay resets titlebar opacity');
         mode.destroy(ctx);
     }
-    check(AlwaysMode.create({}).policy, ChromeMode.policy,
+    check(AlwaysMode.create({}).policy, AlwaysMode.policy,
         'instance exposes static policy');
 
     class TestMode extends ChromeMode {

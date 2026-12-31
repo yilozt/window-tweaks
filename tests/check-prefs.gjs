@@ -53,6 +53,7 @@ const backend = Gio.keyfile_settings_backend_new(keyfile, '/', null);
 const settings = Gio.Settings.new_with_backend_and_path(
     SCHEMA_ID, backend, '/org/gnome/shell/extensions/window-tweaks/');
 const RESET_KEYS = ['chrome-mode', 'titlebar-height', 'corner-radius',
+    'maximized-titlebar-mode',
     'corner-shape', 'show-icon', 'show-title', 'hover-transparent-auto-hide',
     'steam-games', 'auto-colors', 'resample-colors', 'round-csd-windows',
     'csd-theme-shadow', 'csd-corner-radius', 'route-launches',
@@ -103,6 +104,54 @@ check('the chrome mode shows the default',
     modeButton('border')?.active === false);
 const chromeGroup = find(window, 'ssd-prefs-chrome-group');
 check('the window has the chrome settings group', chromeGroup !== null);
+const maximizedSchemaKey = settings.settings_schema
+    .get_key('maximized-titlebar-mode');
+const maximizedRange = maximizedSchemaKey.get_range();
+const maximizedChoices = maximizedRange.get_child_value(1).get_variant()
+    .recursiveUnpack();
+check('the schema keeps the maximized titlebar setting',
+    settings.settings_schema.has_key('maximized-titlebar-mode') &&
+    maximizedSchemaKey.get_value_type().dup_string() === 's');
+check('the schema defaults maximized titlebar to inherit',
+    maximizedSchemaKey.get_default_value().unpack() === 'inherit');
+check('the schema validates the inherit and sliding choices',
+    maximizedRange.get_child_value(0).unpack() === 'enum' &&
+    Array.isArray(maximizedChoices) && maximizedChoices.length === 2 &&
+    maximizedChoices.includes('inherit') &&
+    maximizedChoices.includes('sliding'));
+const maximizedTitlebarMode = find(window,
+    'ssd-prefs-maximized-titlebar-mode');
+check('the window has a maximized titlebar selector',
+    maximizedTitlebarMode !== null);
+check('the maximized titlebar selector offers two choices',
+    maximizedTitlebarMode?.model?.get_n_items?.() === 2 &&
+    maximizedTitlebarMode.model.get_string(0) ===
+        'Follow normal behavior' &&
+    maximizedTitlebarMode.model.get_string(1) === 'Slide in on hover');
+check('maximized titlebar mode defaults to inherit',
+    maximizedTitlebarMode?.selected === 0 &&
+    settings.get_string('maximized-titlebar-mode') === 'inherit' &&
+    maximizedTitlebarMode?.subtitle ===
+        'Keep the normal titlebar behavior when maximized or tiled');
+maximizedTitlebarMode.selected = 1;
+check('maximized titlebar mode can slide on hover',
+    settings.get_string('maximized-titlebar-mode') === 'sliding' &&
+    maximizedTitlebarMode?.subtitle ===
+        'Overlay a hidden titlebar that slides in at the top edge on hover');
+maximizedTitlebarMode.selected = 0;
+check('maximized titlebar mode writes back inherit',
+    settings.get_string('maximized-titlebar-mode') === 'inherit' &&
+    maximizedTitlebarMode?.subtitle ===
+        'Keep the normal titlebar behavior when maximized or tiled');
+settings.set_string('maximized-titlebar-mode', 'sliding');
+check('maximized titlebar mode follows the setting',
+    maximizedTitlebarMode?.selected === 1 &&
+    maximizedTitlebarMode?.subtitle ===
+        'Overlay a hidden titlebar that slides in at the top edge on hover');
+settings.set_string('maximized-titlebar-mode', 'inherit');
+check('maximized titlebar mode follows the reset setting',
+    maximizedTitlebarMode?.selected === 0 &&
+    settings.get_string('maximized-titlebar-mode') === 'inherit');
 const preview = find(window, 'ssd-prefs-preview');
 check('the window has a chrome mode preview', preview !== null);
 check('the preview starts with the current metrics',

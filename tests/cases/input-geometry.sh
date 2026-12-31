@@ -1,9 +1,10 @@
 #!/bin/bash
-# Input/geometry case: titlebar drag and alignment probe, window menu,
-# maximize/restore, horizontally/vertically maximized windows, the work-area
-# top reservation, overview, minimize, workspaces, edge resizing, app-rule
-# chrome release, close button, client variants, dialogs, multi-window CSD
-# effects and CSD rounding/shadow behavior.
+# Input/geometry case: titlebar drag and alignment probe, window menu with
+# owned maximize/half-tile entries, double-click owned maximize and menu
+# restore, one-axis native requests normalizing back to floating, the
+# work-area top reservation, titlebar-drag snap tiles, overview, minimize,
+# workspaces, edge resizing, tile release on chrome drop, close button, client
+# variants, dialogs, multi-window CSD effects and CSD native maximize/rounding.
 #
 # Preconditions: same private-shell theme fixture as the theme case; this case
 # owns its shell and starts probe-default in the work area. Input and geometry
@@ -165,6 +166,10 @@ MENU_SETTINGS=$(field 'next(("yes" if "Window Settings" in m.get("items", []) el
 check 'the window menu offers window settings' \
     "$([ "$MENU_SETTINGS" = yes ] && echo 1 || echo 0)" \
     "item=${MENU_SETTINGS:-missing}"
+MENU_OWNED=$(field 'next(("yes" if "Maximize" in m.get("items", []) and "Tile Left" in m.get("items", []) and "Tile Right" in m.get("items", []) else "no") for m in d.get("window_menus", []))')
+check 'the managed window menu offers owned maximize and half-tile entries' \
+    "$([ "$MENU_OWNED" = yes ] && echo 1 || echo 0)" \
+    "entries=$(field 'str(d.get("window_menus", []))')"
 MENU_AT=$(field 'next("%d %d" % (m["x"], m["y"]) for m in d.get("window_menus", []))')
 read -r MENU_X MENU_Y <<<"$MENU_AT"
 check 'the window menu opens at the click' \
@@ -188,16 +193,34 @@ check 'the right click leaves the window in place' \
     "before=$X $Y $W after=$AFTER_MENU"
 
 echo "== maximizing and restoring =="
+PRE_MAX_RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
 MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((X + W / 2))" "$((Y - 19))"
 call "$HOOK.PointerClick" "$((X + W / 2))" "$((Y - 19))" 1
 call "$HOOK.PointerClick" "$((X + W / 2))" "$((Y - 19))" 1
 sleep 0.8
-MAX=$(field 'd["windows"][0]["maximized"]')
-check 'double-click maximizes the window' \
-    "$([ "$MAX" = True ] && echo 1 || echo 0)"
-check 'a maximized window switches to the overlay state' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* overlay' && echo 1 || echo 0)"
+wait_field MAX_TILE 4 \
+    'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-default"), "none")' \
+    maximized || true
+check 'double-click maximizes the window into the owned max state' \
+    "$([ "$MAX_TILE" = maximized ] && echo 1 || echo 0)" \
+    "tile_state=${MAX_TILE:-unknown}"
+MAX_FLAGS=$(field 'next("%s %s" % (w["maximized_horizontally"], w["maximized_vertically"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'the double-click maximize clears Mutter flags' \
+    "$([ "$MAX_FLAGS" = 'False False' ] && echo 1 || echo 0)" \
+    "flags=${MAX_FLAGS:-unknown}"
+MAX_AREA=$(field 'next("%d %d %d %d" % (f["work_area"]["x"], f["work_area"]["y"], f["work_area"]["width"], f["work_area"]["height"]) for f in d.get("frames", []) if f.get("title") == "probe-default")')
+read -r MAX_AX MAX_AY MAX_AW MAX_AH <<<"$MAX_AREA"
+MAX_RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+MAX_BAR_H=$(field 'next((f.get("titlebar_height") for f in d["frames"] if f.get("title") == "probe-default"), 37)')
+check 'a maximized client is inset below the reserved strip' \
+    "$([ "$MAX_RECT" = "$MAX_AX $((MAX_AY + MAX_BAR_H)) $MAX_AW $((MAX_AH - MAX_BAR_H))" ] &&
+        echo 1 || echo 0)" \
+    "rect=$MAX_RECT expected=$MAX_AX,$((MAX_AY + MAX_BAR_H)) $MAX_AW x $((MAX_AH - MAX_BAR_H))"
+MAX_FRAME=$(field 'next("%d %d %d %d" % (f["x"], f["y"], f["width"], f["height"]) for f in d["frames"] if f.get("title") == "probe-default")')
+check 'a maximized frame fills the work area' \
+    "$([ "$MAX_FRAME" = "$MAX_AREA" ] && echo 1 || echo 0)" \
+    "frame=$MAX_FRAME area=$MAX_AREA"
 check 'a maximized window keeps the frame visible' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'visible=false.*max=true' && echo 0 || echo 1)"
 FRAME_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
@@ -206,9 +229,17 @@ check 'a maximized frame is square' \
         grep -qF 'border-radius: 0px 0px 0px 0px' && echo 1 || echo 0)" \
     "$FRAME_STYLE"
 MAX_BAR=$(field 'next((f.get("titlebar_visible") for f in d["frames"] if f.get("title") == "probe-default"), None)')
-check 'a maximized window hides its titlebar' \
-    "$([ "$MAX_BAR" = False ] && echo 1 || echo 0)" \
+check 'a reserved maximized window keeps its titlebar' \
+    "$([ "$MAX_BAR" = True ] && echo 1 || echo 0)" \
     "titlebar_visible=${MAX_BAR:-unknown}"
+MAX_BAR_Y=$(field 'next((f.get("titlebar_stage_y") for f in d["frames"] if f.get("title") == "probe-default"), -1)')
+check 'the maximized titlebar stays in the work area' \
+    "$([ "$MAX_BAR_Y" = "$MAX_AY" ] && echo 1 || echo 0)" \
+    "titlebar_y=$MAX_BAR_Y work_area_y=$MAX_AY"
+MAX_HANDLES=$(field 'str([h["cursor"] for h in next((f.get("resize_handles", []) for f in d["frames"] if f.get("title") == "probe-default"), []) if h["visible"]])')
+check 'a maximized window hides every resize handle' \
+    "$([ "$MAX_HANDLES" = "[]" ] && echo 1 || echo 0)" \
+    "handles=${MAX_HANDLES:-unknown}"
 MAX_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
 check 'a maximized window leaves the actor effect-free' \
     "$([ "$MAX_EFFECTS" = 0 ] && echo 1 || echo 0)" \
@@ -216,17 +247,37 @@ check 'a maximized window leaves the actor effect-free' \
 call "$HOOK.CaptureStage" "$STATE/p0-maximized.png"
 
 MARK=$(wc -l < "$LOG")
-call "$HOOK.SetMaximized" probe-default false
+call "$HOOK.ShowWindowMenu" probe-default
+sleep 0.5
+RESTORE_ITEM=$(field 'next(("yes" if "Restore" in m.get("items", []) else "no") for m in d.get("window_menus", []))')
+check 'the maximized window menu offers Restore' \
+    "$([ "$RESTORE_ITEM" = yes ] && echo 1 || echo 0)" \
+    "restore=${RESTORE_ITEM:-missing}"
+call "$HOOK.ActivateWindowMenuItem" 'Restore'
+call "$HOOK.Key" 65307
 sleep 0.8
-MAX=$(field 'd["windows"][0]["maximized"]')
-check 'the window restores' "$([ "$MAX" = False ] && echo 1 || echo 0)"
-check 'the frame returns to a reserved strip after restore' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'mode .* reserved' &&
-        echo 1 || echo 0)"
+wait_field RESTORE_TILE 4 \
+    'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-default"), "none")' \
+    none || true
+check 'the Restore menu item returns the window to floating' \
+    "$([ "$RESTORE_TILE" = none ] && echo 1 || echo 0)" \
+    "tile_state=${RESTORE_TILE:-unknown}"
 FRAME_VISIBLE=$(field 'next((f.get("visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
 check 'the frame stays visible after restore' \
     "$([ "$FRAME_VISIBLE" = True ] && echo 1 || echo 0)" \
     "visible=${FRAME_VISIBLE:-unknown}"
+RESTORED_RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'restoring returns the saved floating client rect' \
+    "$([ "$RESTORED_RECT" = "$PRE_MAX_RECT" ] && echo 1 || echo 0)" \
+    "restored=$RESTORED_RECT before=$PRE_MAX_RECT"
+RESTORED_BAR=$(field 'next((f.get("titlebar_visible") for f in d["frames"] if f.get("title") == "probe-default"), None)')
+check 'restoring shows the reserved titlebar again' \
+    "$([ "$RESTORED_BAR" = True ] && echo 1 || echo 0)" \
+    "titlebar_visible=${RESTORED_BAR:-unknown}"
+RESTORED_HANDLES=$(field 'str([h["cursor"] for h in next((f.get("resize_handles", []) for f in d["frames"] if f.get("title") == "probe-default"), []) if h["visible"]])')
+check 'restoring brings back every resize handle' \
+    "$([ "$RESTORED_HANDLES" = "['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se']" ] && echo 1 || echo 0)" \
+    "handles=${RESTORED_HANDLES:-unknown}"
 
 X=$(field 'd["windows"][0]["frame_rect"]["x"]')
 Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
@@ -310,34 +361,61 @@ check 'partial bottom damage keeps the corner masked' \
     "pixel=$((X + RESTORED_W - 1)),$((Y + RESTORED_H - 1))"
 unset SSD_DECORATION_TEST_PARTIAL SSD_DECORATION_TEST_PARTIAL_FILE
 
-echo "== half-maximized (one axis) window =="
+echo "== one-axis maximize requests normalize to floating =="
+BEFORE_HALF=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SetMaximizeFlags" probe-default true false
 sleep 0.8
 HALF=$(field 'd["windows"][0]["maximized"]')
-check 'a horizontally maximized window stays unmaximized' \
-    "$([ "$HALF" = False ] && echo 1 || echo 0)"
-HALF_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
-check 'a horizontally maximized window draws a square frame' \
-    "$(printf '%s\n' "$HALF_STYLE" |
-        grep -qF 'border-radius: 0px 0px 0px 0px' && echo 1 || echo 0)" \
-    "$HALF_STYLE"
-check 'a horizontally maximized window drops the content effect' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'effect .* off' &&
+check 'a horizontal-only maximize leaves the window floating' \
+    "$([ "$HALF" = False ] &&
+        [ "$(field 'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-default"), "none")')" = none ] &&
         echo 1 || echo 0)"
+HALF_FLAGS=$(field 'next("%s %s" % (w["maximized_horizontally"], w["maximized_vertically"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'a horizontal-only maximize clears the requested flags' \
+    "$([ "$HALF_FLAGS" = 'False False' ] && echo 1 || echo 0)" \
+    "flags=${HALF_FLAGS:-unknown}"
+check 'a horizontal-only maximize logs the normalization to none' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE '\[window-tweaks\] native-tile [0-9]+ .* -> none' &&
+        echo 1 || echo 0)"
+HALF_RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'a horizontal-only maximize restores the floating rect' \
+    "$([ "$HALF_RECT" = "$BEFORE_HALF" ] && echo 1 || echo 0)" \
+    "rect=$HALF_RECT before=$BEFORE_HALF"
+HALF_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("title") == "probe-default"), "")')
+check 'a horizontal-only maximize keeps the rounded frame' \
+    "$(printf '%s\n' "$HALF_STYLE" |
+        grep -qE 'border-radius: (0|1|2)px (0|1|2)px (0|1|2)px (0|1|2)px;' &&
+        echo 0 || echo 1)" \
+    "$HALF_STYLE"
 HALF_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
-check 'a horizontally maximized window leaves the actor effect-free' \
-    "$([ "$HALF_EFFECTS" = 0 ] && echo 1 || echo 0)" \
+check 'a horizontal-only maximize keeps the content effect' \
+    "$([ "${HALF_EFFECTS:-0}" -ge 1 ] && echo 1 || echo 0)" \
     "effects=${HALF_EFFECTS:-unknown}"
 HALF_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
-check 'a horizontally maximized window hides its titlebar' \
-    "$([ "$HALF_BAR" = False ] && echo 1 || echo 0)" \
+check 'a horizontal-only maximize keeps the reserved titlebar' \
+    "$([ "$HALF_BAR" = True ] && echo 1 || echo 0)" \
     "titlebar_visible=${HALF_BAR:-unknown}"
+
 call "$HOOK.SetMaximizeFlags" probe-default false true
 sleep 0.8
+VERT=$(field 'd["windows"][0]["maximized"]')
+check 'a vertical-only maximize on a floating rect stays floating' \
+    "$([ "$VERT" = False ] &&
+        [ "$(field 'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-default"), "none")')" = none ] &&
+        echo 1 || echo 0)"
+VERT_FLAGS=$(field 'next("%s %s" % (w["maximized_horizontally"], w["maximized_vertically"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'a vertical-only maximize clears the requested flags' \
+    "$([ "$VERT_FLAGS" = 'False False' ] && echo 1 || echo 0)" \
+    "flags=${VERT_FLAGS:-unknown}"
+VERT_RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'a vertical-only maximize restores the floating rect' \
+    "$([ "$VERT_RECT" = "$BEFORE_HALF" ] && echo 1 || echo 0)" \
+    "rect=$VERT_RECT before=$BEFORE_HALF"
 VERT_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
-check 'a vertically maximized window hides its titlebar' \
-    "$([ "$VERT_BAR" = False ] && echo 1 || echo 0)" \
+check 'a vertical-only maximize keeps the reserved titlebar' \
+    "$([ "$VERT_BAR" = True ] && echo 1 || echo 0)" \
     "titlebar_visible=${VERT_BAR:-unknown}"
 MARK=$(wc -l < "$LOG")
 call "$HOOK.SetMaximizeFlags" probe-default false false
@@ -346,11 +424,12 @@ RESTORED_STYLE=$(field 'next((f.get("style", "") for f in d["frames"] if f.get("
 check 'leaving the one-axis maximize restores the frame radius' \
     "$(printf '%s\n' "$RESTORED_STYLE" |
         grep -qF '16px 20px' && echo 1 || echo 0)" "$RESTORED_STYLE"
-check 'leaving the one-axis maximize restores the content effect' \
-    "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'effect .* on' &&
-        echo 1 || echo 0)"
+REST_HALF_RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'leaving the one-axis maximize keeps the floating rect' \
+    "$([ "$REST_HALF_RECT" = "$BEFORE_HALF" ] && echo 1 || echo 0)" \
+    "rect=$REST_HALF_RECT before=$BEFORE_HALF"
 REST_HALF_EFFECTS=$(field 'd["windows"][0].get("effect_count", -1)')
-check 'leaving the one-axis maximize reattaches the effect' \
+check 'leaving the one-axis maximize keeps the effect attached' \
     "$([ "${REST_HALF_EFFECTS:-0}" -ge 1 ] && echo 1 || echo 0)" \
     "effects=${REST_HALF_EFFECTS:-unknown}"
 
@@ -521,13 +600,14 @@ check 'a top-edge normal window does not switch to the overlay' \
     "$(! tail -n +$((MARK + 1)) "$LOG" |
         grep -q 'mode .* overlay' && echo 1 || echo 0)"
 
-# Dragging the titlebar to the top edge hands the window to Mutter's move
-# grab, so the top hot zone maximizes it exactly like a stock GNOME window.
+# Dragging the titlebar to the top edge snaps the managed frame into the
+# owned max state; no Mutter move grab or native flag is involved.
 read -r DRAG_X DRAG_Y DRAG_W _ <<<"$(info | python3 -c '
 import json, sys
 r = json.load(sys.stdin)["windows"][0]["frame_rect"]
 print(r["x"], r["y"], r["width"], r["height"])
 ')"
+MARK=$(wc -l < "$LOG")
 call "$HOOK.PointerMove" "$((DRAG_X + DRAG_W / 2))" \
     "$((DRAG_Y - THEME_BAR + 19))"
 call "$HOOK.PointerButton" 1 true
@@ -539,23 +619,40 @@ done
 sleep 0.3
 call "$HOOK.PointerButton" 1 false
 sleep 0.8
-DRAG_MAX=$(field 'd["windows"][0]["maximized"]')
-check 'dragging the titlebar to the top maximizes through Mutter' \
-    "$([ "$DRAG_MAX" = True ] && echo 1 || echo 0)" \
-    "maximized=${DRAG_MAX:-unknown}"
+wait_field DRAG_MAX_TILE 4 \
+    'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-default"), "none")' \
+    maximized || true
+check 'dragging the titlebar to the top owns the max state' \
+    "$([ "$DRAG_MAX_TILE" = maximized ] && echo 1 || echo 0)" \
+    "tile_state=${DRAG_MAX_TILE:-unknown}"
+check 'the titlebar-drag maximize logs its owned snap' \
+    "$(tail -n +$((MARK + 1)) "$LOG" |
+        grep -qE '\[window-tweaks\] snap maximize [0-9]+,[0-9]+ [0-9]+x[0-9]+' &&
+        echo 1 || echo 0)"
+DRAG_MAX_FLAGS=$(field 'next("%s %s" % (w["maximized_horizontally"], w["maximized_vertically"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'the titlebar-drag maximize clears Mutter flags' \
+    "$([ "$DRAG_MAX_FLAGS" = 'False False' ] && echo 1 || echo 0)" \
+    "flags=${DRAG_MAX_FLAGS:-unknown}"
 DRAG_MAX_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
-check 'a titlebar-drag maximize hides the titlebar' \
-    "$([ "$DRAG_MAX_BAR" = False ] && echo 1 || echo 0)" \
+check 'a titlebar-drag maximize keeps the reserved titlebar' \
+    "$([ "$DRAG_MAX_BAR" = True ] && echo 1 || echo 0)" \
     "titlebar_visible=${DRAG_MAX_BAR:-unknown}"
-call "$HOOK.SetMaximized" probe-default false
+call "$HOOK.ShowWindowMenu" probe-default
+sleep 0.5
+call "$HOOK.ActivateWindowMenuItem" 'Restore'
+call "$HOOK.Key" 65307
 sleep 0.8
-DRAG_MAX_BACK=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+DRAG_MAX_BACK=$(field 'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-default"), "none")')
+check 'restoring after the titlebar maximize clears the owned tile' \
+    "$([ "$DRAG_MAX_BACK" = none ] && echo 1 || echo 0)" \
+    "tile_state=${DRAG_MAX_BACK:-unknown}"
+DRAG_MAX_BACK_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
 check 'restoring after the titlebar maximize shows the titlebar' \
-    "$([ "$DRAG_MAX_BACK" = True ] && echo 1 || echo 0)" \
-    "titlebar_visible=${DRAG_MAX_BACK:-unknown}"
+    "$([ "$DRAG_MAX_BACK_BAR" = True ] && echo 1 || echo 0)" \
+    "titlebar_visible=${DRAG_MAX_BACK_BAR:-unknown}"
 
-# A side edge drop becomes a real Mutter half tile: vertical flag, hidden
-# titlebar, and only the free edge keeps a resize handle.
+# A side edge drop snaps the managed frame into the owned left half. Reserved
+# modes inset the client below the titlebar inside the exact floor half.
 call "$HOOK.WindowMove" probe-default 100 200
 sleep 0.6
 read -r DRAG_X DRAG_Y DRAG_W _ <<<"$(info | python3 -c '
@@ -575,36 +672,63 @@ sleep 0.4
 call "$HOOK.PointerButton" 1 false
 sleep 1.0
 read -r AREA_X AREA_Y AREA_W AREA_H <<<"$(field 'next("%d %d %d %d" % (f["work_area"]["x"], f["work_area"]["y"], f["work_area"]["width"], f["work_area"]["height"]) for f in d.get("frames", []) if f.get("title") == "probe-default")')"
+LEFT_HALF=$((AREA_W / 2))
+DRAG_TILE_TILE=$(field 'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-default"), "none")')
+check 'dragging the titlebar to the left edge owns the left state' \
+    "$([ "$DRAG_TILE_TILE" = left ] && echo 1 || echo 0)" \
+    "tile_state=${DRAG_TILE_TILE:-unknown}"
 DRAG_TILE=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
-check 'dragging the titlebar to the left edge tiles through Mutter' \
-    "$([ "$DRAG_TILE" = "$AREA_X $AREA_Y $((AREA_W / 2)) $AREA_H" ] &&
+check 'the left tile client is the exact inset half' \
+    "$([ "$DRAG_TILE" = "$AREA_X $((AREA_Y + THEME_BAR)) $LEFT_HALF $((AREA_H - THEME_BAR))" ] &&
         echo 1 || echo 0)" \
-    "rect=$DRAG_TILE expected=$AREA_X,$AREA_Y $((AREA_W / 2))x$AREA_H"
-DRAG_TILE_MV=$(field 'd["windows"][0]["maximized_vertically"]')
-check 'the titlebar left tile carries Mutter vertical flag' \
-    "$([ "$DRAG_TILE_MV" = True ] && echo 1 || echo 0)" \
-    "maximized_vertically=${DRAG_TILE_MV:-unknown}"
+    "rect=$DRAG_TILE expected=$AREA_X,$((AREA_Y + THEME_BAR)) ${LEFT_HALF}x$((AREA_H - THEME_BAR))"
+DRAG_TILE_FRAME=$(field 'next("%d %d %d %d" % (f["x"], f["y"], f["width"], f["height"]) for f in d.get("frames", []) if f.get("title") == "probe-default")')
+check 'the left tile frame fits the exact half' \
+    "$([ "$DRAG_TILE_FRAME" = "$AREA_X $AREA_Y $LEFT_HALF $AREA_H" ] &&
+        echo 1 || echo 0)" \
+    "frame=$DRAG_TILE_FRAME expected=$AREA_X,$AREA_Y ${LEFT_HALF}x$AREA_H"
+DRAG_TILE_FLAGS=$(field 'next("%s %s" % (w["maximized_horizontally"], w["maximized_vertically"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'the titlebar left tile clears Mutter flags' \
+    "$([ "$DRAG_TILE_FLAGS" = 'False False' ] && echo 1 || echo 0)" \
+    "flags=${DRAG_TILE_FLAGS:-unknown}"
 DRAG_TILE_ANCHOR=$(field 'next((f.get("half_anchor") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
 check 'the titlebar left tile reports a left anchor' \
     "$([ "$DRAG_TILE_ANCHOR" = left ] && echo 1 || echo 0)" \
     "anchor=${DRAG_TILE_ANCHOR:-unknown}"
 DRAG_TILE_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
-check 'the titlebar left tile hides its titlebar' \
-    "$([ "$DRAG_TILE_BAR" = False ] && echo 1 || echo 0)" \
+check 'the titlebar left tile keeps its titlebar inside the half' \
+    "$([ "$DRAG_TILE_BAR" = True ] && echo 1 || echo 0)" \
     "titlebar_visible=${DRAG_TILE_BAR:-unknown}"
 DRAG_TILE_HANDLES=$(field 'str([h["cursor"] for h in next((f.get("resize_handles", []) for f in d.get("frames", []) if f.get("title") == "probe-default"), []) if h["visible"]])')
-check 'the titlebar left tile keeps only the free right handle' \
-    "$([ "$DRAG_TILE_HANDLES" = "['e']" ] && echo 1 || echo 0)" \
+check 'the titlebar left tile hides every resize handle' \
+    "$([ "$DRAG_TILE_HANDLES" = "[]" ] && echo 1 || echo 0)" \
     "handles=${DRAG_TILE_HANDLES:-unknown}"
-call "$HOOK.SetMaximized" probe-default false
+DRAG_TILE_STYLE=$(field 'next((f.get("style", "") for f in d.get("frames", []) if f.get("title") == "probe-default"), "")')
+check 'the titlebar left tile draws a square frame' \
+    "$(printf '%s\n' "$DRAG_TILE_STYLE" |
+        grep -qE 'border-radius: (0|1|2)px (0|1|2)px (0|1|2)px (0|1|2)px;' &&
+        echo 1 || echo 0)" \
+    "$DRAG_TILE_STYLE"
+DRAG_TILE_EFFECTS=$(field 'next((w.get("effect_count", -1) for w in d["windows"] if w["title"] == "probe-default"), -1)')
+check 'the titlebar left tile drops the content effect' \
+    "$([ "$DRAG_TILE_EFFECTS" = 0 ] && echo 1 || echo 0)" \
+    "effects=${DRAG_TILE_EFFECTS:-unknown}"
+call "$HOOK.ShowWindowMenu" probe-default
+sleep 0.5
+call "$HOOK.ActivateWindowMenuItem" 'Tile Left'
+call "$HOOK.Key" 65307
 sleep 0.8
-DRAG_TILE_BACK=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+DRAG_TILE_BACK=$(field 'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-default"), "none")')
+check 'restoring the titlebar left tile clears the owned state' \
+    "$([ "$DRAG_TILE_BACK" = none ] && echo 1 || echo 0)" \
+    "tile_state=${DRAG_TILE_BACK:-unknown}"
+DRAG_TILE_BACK_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
 check 'restoring the titlebar tile shows the titlebar again' \
-    "$([ "$DRAG_TILE_BACK" = True ] && echo 1 || echo 0)" \
-    "titlebar_visible=${DRAG_TILE_BACK:-unknown}"
+    "$([ "$DRAG_TILE_BACK_BAR" = True ] && echo 1 || echo 0)" \
+    "titlebar_visible=${DRAG_TILE_BACK_BAR:-unknown}"
 
-# The mirrored side edge: a right-edge drop tiles the other half and keeps
-# only the free left resize handle.
+# The mirrored side edge: a right-edge drop owns the right half with the
+# remainder width and no resize handles.
 call "$HOOK.WindowMove" probe-default 100 200
 sleep 0.6
 read -r DRAG_X DRAG_Y DRAG_W _ <<<"$(info | python3 -c '
@@ -625,66 +749,104 @@ done
 sleep 0.4
 call "$HOOK.PointerButton" 1 false
 sleep 1.0
+RIGHT_X=$((AREA_X + LEFT_HALF))
+RIGHT_W=$((AREA_W - LEFT_HALF))
+DRAG_RTILE_TILE=$(field 'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-default"), "none")')
+check 'dragging the titlebar to the right edge owns the right state' \
+    "$([ "$DRAG_RTILE_TILE" = right ] && echo 1 || echo 0)" \
+    "tile_state=${DRAG_RTILE_TILE:-unknown}"
 DRAG_RTILE=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
-check 'dragging the titlebar to the right edge tiles through Mutter' \
-    "$([ "$DRAG_RTILE" = "$((AREA_X + AREA_W / 2)) $AREA_Y $((AREA_W / 2)) $AREA_H" ] &&
+check 'the right tile client is the exact remainder half' \
+    "$([ "$DRAG_RTILE" = "$RIGHT_X $((AREA_Y + THEME_BAR)) $RIGHT_W $((AREA_H - THEME_BAR))" ] &&
         echo 1 || echo 0)" \
-    "rect=$DRAG_RTILE expected=$((AREA_X + AREA_W / 2)),$AREA_Y $((AREA_W / 2))x$AREA_H"
+    "rect=$DRAG_RTILE expected=$RIGHT_X,$((AREA_Y + THEME_BAR)) ${RIGHT_W}x$((AREA_H - THEME_BAR))"
+DRAG_RTILE_FRAME=$(field 'next("%d %d %d %d" % (f["x"], f["y"], f["width"], f["height"]) for f in d.get("frames", []) if f.get("title") == "probe-default")')
+check 'the right tile frame fits the exact half' \
+    "$([ "$DRAG_RTILE_FRAME" = "$RIGHT_X $AREA_Y $RIGHT_W $AREA_H" ] &&
+        echo 1 || echo 0)" \
+    "frame=$DRAG_RTILE_FRAME expected=$RIGHT_X,$AREA_Y ${RIGHT_W}x$AREA_H"
+DRAG_RTILE_FLAGS=$(field 'next("%s %s" % (w["maximized_horizontally"], w["maximized_vertically"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'the titlebar right tile clears Mutter flags' \
+    "$([ "$DRAG_RTILE_FLAGS" = 'False False' ] && echo 1 || echo 0)" \
+    "flags=${DRAG_RTILE_FLAGS:-unknown}"
 DRAG_RTILE_ANCHOR=$(field 'next((f.get("half_anchor") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
 check 'the titlebar right tile reports a right anchor' \
     "$([ "$DRAG_RTILE_ANCHOR" = right ] && echo 1 || echo 0)" \
     "anchor=${DRAG_RTILE_ANCHOR:-unknown}"
 DRAG_RTILE_HANDLES=$(field 'str([h["cursor"] for h in next((f.get("resize_handles", []) for f in d.get("frames", []) if f.get("title") == "probe-default"), []) if h["visible"]])')
-check 'the titlebar right tile keeps only the free left handle' \
-    "$([ "$DRAG_RTILE_HANDLES" = "['w']" ] && echo 1 || echo 0)" \
+check 'the titlebar right tile hides every resize handle' \
+    "$([ "$DRAG_RTILE_HANDLES" = "[]" ] && echo 1 || echo 0)" \
     "handles=${DRAG_RTILE_HANDLES:-unknown}"
 DRAG_RTILE_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
-check 'the titlebar right tile hides its titlebar' \
-    "$([ "$DRAG_RTILE_BAR" = False ] && echo 1 || echo 0)" \
+check 'the titlebar right tile keeps its titlebar inside the half' \
+    "$([ "$DRAG_RTILE_BAR" = True ] && echo 1 || echo 0)" \
     "titlebar_visible=${DRAG_RTILE_BAR:-unknown}"
-call "$HOOK.SetMaximized" probe-default false
+call "$HOOK.ShowWindowMenu" probe-default
+sleep 0.5
+call "$HOOK.ActivateWindowMenuItem" 'Tile Right'
+call "$HOOK.Key" 65307
 sleep 0.8
-DRAG_RTILE_BACK=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
+DRAG_RTILE_BACK=$(field 'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-default"), "none")')
+check 'restoring the right titlebar tile clears the owned state' \
+    "$([ "$DRAG_RTILE_BACK" = none ] && echo 1 || echo 0)" \
+    "tile_state=${DRAG_RTILE_BACK:-unknown}"
+DRAG_RTILE_BACK_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
 check 'restoring the right titlebar tile shows the titlebar again' \
-    "$([ "$DRAG_RTILE_BACK" = True ] && echo 1 || echo 0)" \
-    "titlebar_visible=${DRAG_RTILE_BACK:-unknown}"
+    "$([ "$DRAG_RTILE_BACK_BAR" = True ] && echo 1 || echo 0)" \
+    "titlebar_visible=${DRAG_RTILE_BACK_BAR:-unknown}"
 
-# A tiled window keeps Mutter's rect even when a rule drops the chrome;
-# the frame must not shift it up by the titlebar height.
+# Dropping the decorated frame releases the owned tile state and restores the
+# saved floating client rect before the chrome disappears.
 echo "== releasing a tiled window =="
-call "$HOOK.SetMaximizeFlags" probe-default true false
+call "$HOOK.WindowMove" probe-default 100 200
 sleep 0.7
-OVERLAY_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
+call "$HOOK.Focus" probe-default
+sleep 0.3
+PRE_RELEASE=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+read -r PRE_RX PRE_RY PRE_RW PRE_RH <<<"$PRE_RELEASE"
+call "$HOOK.SetMaximized" probe-default true
+sleep 0.8
+wait_field RELEASE_TILE 4 \
+    'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-default"), "none")' \
+    maximized || true
+check 'the window is tiled before its chrome is dropped' \
+    "$([ "$RELEASE_TILE" = maximized ] && echo 1 || echo 0)" \
+    "tile_state=${RELEASE_TILE:-unknown}"
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules \
     '[{"glob":"*SsdProbeTest*","chrome":"none"}]'
-sleep 0.7
-NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 'dropping the chrome keeps an overlay window in place' \
-    "$([ "$NEW_Y" = "$OVERLAY_Y" ] && echo 1 || echo 0)" \
-    "y=$NEW_Y expected=$OVERLAY_Y"
-check 'the overlay window drops its chrome' \
+sleep 0.8
+check 'the tiled window drops its chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'drop .* rule' && echo 1 || echo 0)"
+FRAME_COUNT=$(field 'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-default")')
+check 'dropping the chrome removes the managed frame' \
+    "$([ "$FRAME_COUNT" = 0 ] && echo 1 || echo 0)" \
+    "frames=${FRAME_COUNT:-unknown}"
+RELEASED_RECT=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 'releasing the tile restores the floating client rect' \
+    "$([ "$RELEASED_RECT" = "$PRE_RELEASE" ] && echo 1 || echo 0)" \
+    "rect=$RELEASED_RECT before=$PRE_RELEASE"
 
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks app-rules '[]'
-sleep 0.7
-NEW_Y=$(field 'd["windows"][0]["frame_rect"]["y"]')
-check 're-decorating the overlay window leaves it in place' \
-    "$([ "$NEW_Y" = "$OVERLAY_Y" ] && echo 1 || echo 0)" \
-    "y=$NEW_Y expected=$OVERLAY_Y"
-check 'the overlay window regains its chrome' \
+sleep 0.8
+check 'the window regains its chrome' \
     "$(tail -n +$((MARK + 1)) "$LOG" |
         grep -q '\[window-tweaks\] decorate' && echo 1 || echo 0)"
-
-call "$HOOK.SetMaximized" probe-default false
-sleep 0.7
+REDECORATED=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-default")')
+check 're-decorating reserves the floating strip again' \
+    "$([ "$REDECORATED" = "$PRE_RX $((PRE_RY + THEME_BAR)) $PRE_RW $PRE_RH" ] && echo 1 || echo 0)" \
+    "rect=$REDECORATED expected=$PRE_RX,$((PRE_RY + THEME_BAR)) ${PRE_RW}x${PRE_RH}"
+REDECORATED_TILE=$(field 'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-default"), "none")')
+check 're-decorating starts untiled' \
+    "$([ "$REDECORATED_TILE" = none ] && echo 1 || echo 0)" \
+    "tile_state=${REDECORATED_TILE:-unknown}"
 
 echo "== closing from the reserved titlebar =="
 call "$HOOK.WindowMove" probe-default 100 300
 sleep 0.7
 RESERVED_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-default"), None)')
-check 'moving an overlay window away restores its titlebar' \
+check 'moving the redecorated window keeps its titlebar visible' \
     "$([ "$RESERVED_BAR" = True ] && echo 1 || echo 0)" \
     "titlebar_visible=${RESERVED_BAR:-unknown}"
 
@@ -888,6 +1050,34 @@ check 'the CSD chrome draws the theme window shadow' \
 check 'the CSD shader maps the offscreen framebuffer' \
     "$(printf '%s' "${CSD_FBO:-}" | awk -F'|' 'NF == 4 && $3 > 0 && $4 > 0 {ok = 1} END {exit ok ? 0 : 1}' &&
         echo 1 || echo 0)" "fbo=${CSD_FBO:-none}"
+
+echo "== CSD native maximize =="
+CSD_PRE=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-custom")')
+call "$HOOK.Focus" probe-custom
+sleep 0.3
+call "$HOOK.SetMaximized" probe-custom true
+wait_field CSD_MAX 4 \
+    'next((w.get("maximized") for w in d["windows"] if w.get("title") == "probe-custom"), False)' \
+    True >/dev/null 2>&1 || true
+check 'a CSD window keeps Mutter native maximize' \
+    "$([ "$CSD_MAX" = True ] && echo 1 || echo 0)" \
+    "maximized=${CSD_MAX:-unknown}"
+CSD_FLAGS=$(field 'next("%s %s" % (w["maximized_horizontally"], w["maximized_vertically"]) for w in d["windows"] if w["title"] == "probe-custom")')
+check 'a CSD maximize retains Mutter flags' \
+    "$([ "$CSD_FLAGS" = 'True True' ] && echo 1 || echo 0)" \
+    "flags=${CSD_FLAGS:-unknown}"
+CSD_MANAGED=$(field 'sum(1 for f in d.get("frames", []) if f.get("title") == "probe-custom" and f.get("tile_managed"))')
+check 'a CSD window gets no managed tile frame' \
+    "$([ "$CSD_MANAGED" = 0 ] && echo 1 || echo 0)" \
+    "managed=${CSD_MANAGED:-unknown}"
+call "$HOOK.SetMaximized" probe-custom false
+wait_field CSD_MAX 4 \
+    'next((w.get("maximized") for w in d["windows"] if w.get("title") == "probe-custom"), False)' \
+    False >/dev/null 2>&1 || true
+CSD_RESTORED=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-custom")')
+check 'a CSD native restore returns to its floating rect' \
+    "$([ "$CSD_RESTORED" = "$CSD_PRE" ] && echo 1 || echo 0)" \
+    "restored=$CSD_RESTORED before=$CSD_PRE"
 
 call "$HOOK.Focus" probe-custom
 sleep 0.5

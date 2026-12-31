@@ -34,6 +34,7 @@
 //   SSD_DECORATION_TEST_NAME=<title>    rename window A (sampling tests)
 //   SSD_DECORATION_TEST_WIDTH=<px>      window A width (default 540)
 //   SSD_DECORATION_TEST_HEIGHT=<px>     window A height (default 340)
+//   SSD_DECORATION_TEST_MIN_WIDTH=<px>  window A minimum width (size hint)
 //   SSD_DECORATION_TEST_MAXIMIZE=1      maximize window A after 300 ms
 //   SSD_DECORATION_TEST_RESTORE=1       unmaximize A after 3 s (with MAXIMIZE)
 //   SSD_DECORATION_TEST_RENAME=1        rename window A after 2 s
@@ -348,12 +349,15 @@ function newWindow(app, title, cssClass, body, hint) {
 
     const width = Number.parseInt(env('WIDTH') ?? '', 10);
     const height = Number.parseInt(env('HEIGHT') ?? '', 10);
+    const minWidth = Number.parseInt(env('MIN_WIDTH') ?? '', 10);
     const win = new Gtk.ApplicationWindow({
         application: app,
         title: windowTitle,
         default_width: Number.isFinite(width) && width > 0 ? width : 540,
         default_height: Number.isFinite(height) && height > 0 ? height : 340,
     });
+    if (cssClass === 'a' && Number.isFinite(minWidth) && minWidth > 0)
+        win.set_size_request(minWidth, -1);
     win.add_css_class(cssClass);
     if (env('PHOTO') && cssClass === 'a')
         win.add_css_class('photo');

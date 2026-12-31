@@ -37,18 +37,20 @@ usage() {
         sed '$d; s/^# \{0,1\}//'
 }
 
-CASES=(theme chrome-modes tile-modes input-geometry fullscreen lock-screen proxy-systemd topstrip-input monitors scale hotplug rtl xwayland x11-cursor)
+CASES=(theme chrome-modes tile-modes tile-min-width tile-titlebar-modes input-geometry fullscreen lock-screen proxy-systemd topstrip-input monitors scale hotplug rtl xwayland x11-cursor)
 case_description() {
     case "$1" in
         theme) echo 'private shell, tagging, published list, colour/theme reload, contrast, metrics' ;;
         chrome-modes) echo 'settings, layouts, chrome modes, colour/sidebar sampling' ;;
-        tile-modes) echo 'Mutter maximize and native left/right tile chrome in every mode' ;;
+        tile-modes) echo 'owned maximize and left/right tile chrome in every mode' ;;
+        tile-min-width) echo 'owned tile geometry when a client minimum width exceeds a half target' ;;
+        tile-titlebar-modes) echo 'maximized/tiled titlebar inherit vs hover-sliding setting behavior' ;;
         input-geometry) echo 'drag, menu, maximize/tile, overview/workspace, resize, clients, CSD' ;;
         fullscreen) echo 'fullscreen, fullscreen-to-window, CSD and untagged CSD' ;;
         lock-screen) echo 'lock screen session mode, effect repaint, fullscreen-to-window' ;;
         proxy-systemd) echo 'proxy upstream/socket activation, installer, disable flow, JS checks' ;;
-        topstrip-input) echo 'maximized top-strip click and right-click delivery to a GTK demo' ;;
-        monitors) echo 'two virtual monitors and maximized overlay on the second' ;;
+        topstrip-input) echo 'maximized client top-strip click and right-click delivery' ;;
+        monitors) echo 'two virtual monitors and owned maximize on the second' ;;
         scale) echo 'fractional monitor scales, live scale change and drag across a boundary' ;;
         hotplug) echo 'monitor unplug and re-plug under a decorated window' ;;
         rtl) echo 'forced RTL controls, compact titlebar and hover capsule' ;;

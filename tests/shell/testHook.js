@@ -59,6 +59,20 @@ const IFACE_XML = `<node>
       <arg type="s" direction="in"/>
       <arg type="b" direction="out"/>
     </method>
+    <method name="SetMaximizedTitlebarMode">
+      <arg type="s" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
+    <method name="SetMaximizedTitlebarModeAfter">
+      <arg type="s" direction="in"/>
+      <arg type="d" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
+    <method name="SetMaximizedTitlebarModeOnRetract">
+      <arg type="s" direction="in"/>
+      <arg type="d" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
     <method name="PointerMove">
       <arg type="d" direction="in"/>
       <arg type="d" direction="in"/>
@@ -888,6 +902,7 @@ export class TestHook {
             watched_titles: watchedTitles(),
             frames: this._frames(),
             window_menus: this._windowMenus(),
+            compact_popups: this._compactPopups(),
             workspace_visibility: this._workspaceVisibility,
             workspace_csd_visibility: this._workspaceCsdVisibility,
             workspace_animation: this._workspaceAnimation,
@@ -919,6 +934,51 @@ export class TestHook {
             });
         }
         return menus;
+    }
+
+    /**
+     * Compact window-actions popups currently shown, with their stage rect and
+     * visible button rects so pointer movement and clicks can target them.
+     */
+    _compactPopups() {
+        const popups = [];
+        const uiGroup = Main.layoutManager.uiGroup;
+        for (const actor of uiGroup?.get_children?.() ?? []) {
+            if (!hasStyleClass(actor, 'ssd-compact-popup-root') ||
+                !actor.visible)
+                continue;
+            const [x, y] = stagePositionOf(actor);
+            const [width, height] = actor.get_transformed_size();
+            const buttons = [];
+            const visit = node => {
+                if (hasStyleClass(node, 'ssd-compact-popup-button') &&
+                    node.visible) {
+                    const [bx, by] = stagePositionOf(node);
+                    const [bw, bh] = node.get_transformed_size();
+                    buttons.push({
+                        accessible_name:
+                            String(node.accessible_name ?? ''),
+                        active: Boolean(hasStyleClass(node,
+                            'ssd-compact-popup-button-active')),
+                        x: Math.round(bx),
+                        y: Math.round(by),
+                        width: Math.round(bw),
+                        height: Math.round(bh),
+                    });
+                }
+                for (const child of node.get_children?.() ?? [])
+                    visit(child);
+            };
+            visit(actor);
+            popups.push({
+                x: Math.round(x),
+                y: Math.round(y),
+                width: Math.round(width),
+                height: Math.round(height),
+                buttons,
+            });
+        }
+        return popups;
     }
 
     /**
@@ -1231,6 +1291,30 @@ export class TestHook {
                 })(),
                 titlebar_hidden: Boolean(state?.titlebarHidden),
                 half_anchor: state?.halfAnchor ?? null,
+                tiled_titlebar_override:
+                    Boolean(state?.tiledTitlebarOverride),
+                reserve_strip_for_tiled:
+                    Boolean(state?.reserveStripForTiled),
+                tiled_titlebar_open: Boolean(state?.tiledTitlebarOpen),
+                tiled_titlebar_closing:
+                    Boolean(state?.tiledTitlebarClosing),
+                maximized_titlebar_mode:
+                    state?.maximizedTitlebarMode ?? 'inherit',
+                normal_titlebar_behavior:
+                    state?.normalTitlebarBehavior ?? null,
+                tiled_titlebar_behavior:
+                    state?.tiledTitlebarBehavior ?? null,
+                overlay_menu_open: Boolean(impl?.overlayMenuOpen),
+                mode_transition: (() => {
+                    try {
+                        return impl?.mode?.transitionState?.() ?? null;
+                    } catch (_e) {
+                        return null;
+                    }
+                })(),
+                tile_state: state?.tileState ?? 'none',
+                tile_managed: Boolean(state?.tileManaged),
+                tile_target: state?.tileTarget ?? null,
                 snap_preview_visible:
                     Boolean(state?.snapPreviewVisible),
                 style: top.get_style() ?? '',
@@ -1745,6 +1829,73 @@ export class TestHook {
         global.window_manager.emit('show-window-menu', win,
             Meta.WindowMenuType.WM, rect);
         return true;
+    }
+
+    /**
+     * Change the restored maximized-titlebar setting through the extension's
+     * own settings object. Used to hit a live setting change during a mode
+     * retract animation without external process startup timing.
+     */
+    _maximizedTitlebarSettings() {
+        try {
+            return extensionTracker()?._settings ?? null;
+        } catch (_e) {
+            return null;
+        }
+    }
+
+    SetMaximizedTitlebarMode(value) {
+        if (!this._enabled)
+            return false;
+        const settings = this._maximizedTitlebarSettings();
+        if (!settings)
+            return false;
+        settings.set_string('maximized-titlebar-mode',
+            String(value) === 'sliding' ? 'sliding' : 'inherit');
+        return true;
+    }
+
+    async SetMaximizedTitlebarModeAfter(value, delayMs) {
+        if (!this._enabled)
+            return false;
+        const delay = Number(delayMs);
+        await this._wait(Number.isFinite(delay) ? Math.max(0, delay) : 0);
+        return this.SetMaximizedTitlebarMode(value);
+    }
+
+    _frameRetracting() {
+        for (const top of frameActors()) {
+            const impl = debugStateOf(top)?.frame ?? null;
+            if (!impl)
+                continue;
+            try {
+                const transition = impl.mode?.transitionState?.() ?? null;
+                if (transition && Object.entries(transition).some(
+                    ([key, active]) =>
+                        /closing/i.test(key) && Boolean(active)))
+                    return true;
+                if (impl.mode?._overlayBarClosing ||
+                    impl.hoverController?._overlayBarClosing)
+                    return true;
+            } catch (_e) {
+                // A mode tearing down has no retract state to report.
+            }
+        }
+        return false;
+    }
+
+    async SetMaximizedTitlebarModeOnRetract(value, timeoutMs = 2000) {
+        if (!this._enabled)
+            return false;
+        const timeout = Number(timeoutMs);
+        const deadline = Date.now() +
+            (Number.isFinite(timeout) ? Math.max(0, timeout) : 2000);
+        while (Date.now() <= deadline) {
+            if (this._frameRetracting())
+                return this.SetMaximizedTitlebarMode(value);
+            await this._wait(5);
+        }
+        return false;
     }
 
     /**

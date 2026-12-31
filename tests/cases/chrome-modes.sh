@@ -465,9 +465,9 @@ check 'dragging the top edge of the revealed bar moves the window' \
         [ "$TOP_MOVED_Y" = "$SY" ] && [ "$TOP_MOVED_H" = "$SH" ] &&
         echo 1 || echo 0)" \
     "dx=$((TOP_MOVED_X - SX)) dy=$((TOP_MOVED_Y - SY)) height=$TOP_MOVED_H expected=$SH"
-check 'the top edge drag starts a window drag handoff' \
+check 'the top edge drag keeps the managed frame grab' \
     "$(tail -n +$((MARK + 1)) "$LOG" | grep -q 'handoff ' &&
-        echo 1 || echo 0)"
+        echo 0 || echo 1)"
 SX=$TOP_MOVED_X
 SW=$(field 'd["windows"][0]["frame_rect"]["width"]')
 
@@ -952,10 +952,22 @@ check 'turning sampling on keeps the photo window in place' \
         echo 1 || echo 0)" \
     "window=$PHOTO_WIN_ON frame=$PHOTO_FRAME_ON before=$PHOTO_WIN"
 
-# A half-tiled window owns Mutter's rect and hides its titlebar; sampling
-# must not move it or bring a floating bar back.
-call "$HOOK.SetMaximizeFlags" probe-photo true false
+# A half-tiled photo window owns its tile state; sampling must not move its
+# client and the reserved always mode keeps the titlebar visible.
+call "$HOOK.Focus" probe-photo
+call "$HOOK.ShowWindowMenu" probe-photo
+sleep 0.5
+call "$HOOK.ActivateWindowMenuItem" 'Tile Left'
+call "$HOOK.Key" 65307
 sleep 0.8
+PHOTO_TILE_STATE=$(field 'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-photo"), "none")')
+check 'the photo window enters the owned left tile from the menu' \
+    "$([ "$PHOTO_TILE_STATE" = left ] && echo 1 || echo 0)" \
+    "tile_state=${PHOTO_TILE_STATE:-none}"
+PHOTO_TILE_FLAGS=$(field 'next("%s %s" % (w["maximized_horizontally"], w["maximized_vertically"]) for w in d["windows"] if w["title"] == "probe-photo")')
+check 'the photo tile clears Mutter maximize flags' \
+    "$([ "$PHOTO_TILE_FLAGS" = 'False False' ] && echo 1 || echo 0)" \
+    "flags=${PHOTO_TILE_FLAGS:-unknown}"
 PHOTO_TILE=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
 MARK=$(wc -l < "$LOG")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
@@ -963,16 +975,19 @@ sleep 0.5
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors true
 sleep 0.7
 PHOTO_TILE_ON=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
-check 'sampling does not move a one-axis maximized photo window' \
+check 'sampling does not move a tiled photo window' \
     "$([ "$PHOTO_TILE_ON" = "$PHOTO_TILE" ] && echo 1 || echo 0)" \
     "tile=$PHOTO_TILE sampled=$PHOTO_TILE_ON"
 PHOTO_TILE_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-photo"), None)')
-check 'a sampled one-axis maximized window hides its titlebar' \
-    "$([ "$PHOTO_TILE_BAR" = False ] && echo 1 || echo 0)" \
+check 'a sampled tiled window keeps its reserved titlebar' \
+    "$([ "$PHOTO_TILE_BAR" = True ] && echo 1 || echo 0)" \
     "titlebar_visible=${PHOTO_TILE_BAR:-unknown}"
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks auto-colors false
 sleep 0.5
-call "$HOOK.SetMaximizeFlags" probe-photo false false
+call "$HOOK.ShowWindowMenu" probe-photo
+sleep 0.5
+call "$HOOK.ActivateWindowMenuItem" 'Tile Left'
+call "$HOOK.Key" 65307
 sleep 0.8
 PHOTO_RESTORED=$(field 'next("%d %d %d %d" % (w["frame_rect"]["x"], w["frame_rect"]["y"], w["frame_rect"]["width"], w["frame_rect"]["height"]) for w in d["windows"] if w["title"] == "probe-photo")')
 check 'un-tiling keeps the reserved photo position' \

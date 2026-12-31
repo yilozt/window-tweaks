@@ -1,13 +1,14 @@
 #!/bin/bash
 # Top-strip input case: a GTK4/GJS client draws a clickable strip along the
-# very top of its client area. The case clicks the top of a maximized window
-# and reports whether the client received the press (it must) or the frame
-# swallowed it and started a window drag instead.
+# very top of its client area. The case clicks the top of an owned maximized
+# window and reports whether the client received the press (it must) or the
+# reserved titlebar swallowed it and started a window drag instead.
 #
-# Native maximize and edge tiling keep the client input path free: the frame
-# never lays an invisible hit strip over a tiled client. In a devkit/nested
-# shell the demo is restored and left open afterwards so the strip and the
-# chrome modes can be tried by hand (TOPSTRIP_HOLD_SECONDS, default 180).
+# Extension-managed maximize reserves the titlebar strip inside the work area,
+# so the client starts below the strip and its own top input path stays free.
+# In a devkit/nested shell the demo is restored and left open afterwards so the
+# strip and the chrome modes can be tried by hand (TOPSTRIP_HOLD_SECONDS,
+# default 180).
 #
 # Preconditions: gjs with GTK4 GI bindings, ssd-decoration-proxy build, gnome
 # shell with the extension under test.
@@ -107,21 +108,45 @@ check 'a left click on the top strip reaches the client in the reserved layout' 
 
 echo "== maximized window =="
 call "$HOOK.SetMaximized" "$TITLE" true
-MAXIMIZED=
-wait_field MAXIMIZED 5 'd["windows"][0]["maximized"]' True || true
+MAX_TILE=
+wait_field MAX_TILE 5 \
+    'next((f.get("tile_state") for f in d.get("frames", []) if f.get("title") == "probe-topstrip"), "none")' \
+    maximized || true
 call "$HOOK.Warmup"
 sleep 0.5
-read -r MX MY MW _ <<<"$(rect)"
-check 'the probe is maximized' \
-    "$([ "$MAXIMIZED" = True ] && echo 1 || echo 0)" \
-    "maximized=${MAXIMIZED:-unknown}"
+read -r MX MY MW MH <<<"$(rect)"
+check 'the probe enters the owned maximized state' \
+    "$([ "$MAX_TILE" = maximized ] && echo 1 || echo 0)" \
+    "tile_state=${MAX_TILE:-unknown}"
+MAX_MANAGED=$(field 'next(bool(f.get("tile_managed")) for f in d.get("frames", []) if f.get("title") == "probe-topstrip")')
+check 'the maximized probe is extension-managed' \
+    "$([ "$MAX_MANAGED" = True ] && echo 1 || echo 0)"
+MAX_FLAGS=$(field 'next("%s %s" % (w["maximized_horizontally"], w["maximized_vertically"]) for w in d["windows"] if w["title"] == "probe-topstrip")')
+check 'the owned maximize clears Mutter maximize flags' \
+    "$([ "$MAX_FLAGS" = 'False False' ] && echo 1 || echo 0)" \
+    "flags=${MAX_FLAGS:-unknown}"
+MAX_AREA=$(field 'next("%d %d %d %d" % (f["work_area"]["x"], f["work_area"]["y"], f["work_area"]["width"], f["work_area"]["height"]) for f in d.get("frames", []) if f.get("title") == "probe-topstrip")')
+read -r MX_AX MX_AY MX_AW MX_AH <<<"$MAX_AREA"
+MAX_BAR_H=$(field 'next((f.get("titlebar_height") for f in d.get("frames", []) if f.get("title") == "probe-topstrip"), 37)')
+check 'the reserved maximize insets the client below the titlebar' \
+    "$([ "$MX $MY $MW $MH" = "$MX_AX $((MX_AY + MAX_BAR_H)) $MX_AW $((MX_AH - MAX_BAR_H))" ] &&
+        echo 1 || echo 0)" \
+    "rect=$MX $MY $MW $MH expected=$MX_AX,$((MX_AY + MAX_BAR_H)) $MX_AW x $((MX_AH - MAX_BAR_H))"
+MAX_FRAME=$(field 'next("%d %d %d %d" % (f["x"], f["y"], f["width"], f["height"]) for f in d.get("frames", []) if f.get("title") == "probe-topstrip")')
+check 'the maximized frame fills the work area' \
+    "$([ "$MAX_FRAME" = "$MAX_AREA" ] && echo 1 || echo 0)" \
+    "frame=$MAX_FRAME area=$MAX_AREA"
 MAX_BAR=$(field 'next((f.get("titlebar_visible") for f in d.get("frames", []) if f.get("title") == "probe-topstrip"), None)')
-check 'the maximized frame hides its titlebar' \
-    "$([ "$MAX_BAR" = False ] && echo 1 || echo 0)" \
+check 'the maximized frame shows its titlebar inside the work area' \
+    "$([ "$MAX_BAR" = True ] && echo 1 || echo 0)" \
     "titlebar_visible=${MAX_BAR:-unknown}"
+MAX_BAR_Y=$(field 'next((f.get("titlebar_stage_y") for f in d.get("frames", []) if f.get("title") == "probe-topstrip"), -1)')
+check 'the maximized titlebar starts at the work-area top' \
+    "$([ "$MAX_BAR_Y" = "$MX_AY" ] && echo 1 || echo 0)" \
+    "titlebar_y=$MAX_BAR_Y work_area_y=$MX_AY"
 call "$HOOK.CaptureStage" "$STATE/topstrip-maximized.png"
 
-echo "== maximized: left click inside the frame's old strip height =="
+echo "== maximized: left click inside the client top strip =="
 MARK=$(wc -l < "$EVENT_LOG")
 click $((MX + MW / 2)) $((MY + 10))
 INSIDE=$(press_since "$MARK" 1)
@@ -133,7 +158,7 @@ click $((MX + MW / 2)) $((MY + 50))
 BELOW=$(press_since "$MARK" 1)
 echo "observed: maximized +50 px left click -> client presses=$BELOW"
 
-echo "== maximized: right click inside the frame's old strip height =="
+echo "== maximized: right click inside the client top strip =="
 MARK=$(wc -l < "$EVENT_LOG")
 SHELL_MARK=$(wc -l < "$LOG")
 click $((MX + MW / 2)) $((MY + 10)) 3
@@ -164,11 +189,14 @@ status=0
 finish_checks "$STATE" || status=1
 
 # A devkit run is interactive: leave the shell and the demo open so the top
-# strip and the chrome modes can be tried by hand. Tiled and maximized windows
-# hide their titlebar in every mode by design, so restore the window first.
+# strip and the chrome modes can be tried by hand. Restore the owned tile
+# state first so the demo is left floating.
 if [ "${SSD_FRAME_TEST_DEVKIT:-0}" = 1 ]; then
     hold=${TOPSTRIP_HOLD_SECONDS:-180}
-    call "$HOOK.SetMaximized" "$TITLE" false
+    call "$HOOK.ShowWindowMenu" "$TITLE"
+    sleep 0.4
+    call "$HOOK.ActivateWindowMenuItem" 'Restore'
+    sleep 0.8
     call "$HOOK.WindowMove" "$TITLE" 160 160
     gsettings --schemadir "$SCHEMA_DIR" set \
         org.gnome.shell.extensions.window-tweaks chrome-mode always

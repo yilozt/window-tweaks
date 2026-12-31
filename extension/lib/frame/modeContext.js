@@ -6,8 +6,6 @@
 
 import Clutter from 'gi://Clutter';
 
-import {isWindowMaximized} from '../compat/window.js';
-
 export function createModeContext(frame) {
     return {
         get view() {
@@ -23,11 +21,14 @@ export function createModeContext(frame) {
             const win = frame.win;
             return {
                 minimized: Boolean(win?.minimized),
-                maximized: Boolean(isWindowMaximized(win)),
+                maximized: Boolean(frame.maximized),
                 fullscreen: Boolean(win?.is_fullscreen?.()),
                 maximizedHorizontally: Boolean(win?.maximized_horizontally),
                 maximizedVertically: Boolean(win?.maximized_vertically),
             };
+        },
+        get tileState() {
+            return frame.tileState;
         },
         get style() {
             return frame.styleSnapshot;

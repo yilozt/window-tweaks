@@ -69,7 +69,6 @@ export class FrameView {
             showIcon = true,
             showTitle = true,
             compactMode = false,
-            sideTiled = false,
             titleText = '',
             appName = '',
             controls = {},
@@ -84,7 +83,7 @@ export class FrameView {
         this._destroyed = false;
         this._built = false;
         this._options = {
-            win, showIcon, showTitle, compactMode, sideTiled, appName,
+            win, showIcon, showTitle, compactMode, appName,
             controls, maximizeIcon, onMinimize, onMaximize, onClose,
             onResizePress,
         };
@@ -182,7 +181,6 @@ export class FrameView {
             return;
         const options = this._options;
         const compactMode = Boolean(options.compactMode);
-        const sideTiled = Boolean(options.sideTiled);
 
         if (compactMode && !this.chromeOnly)
             this.actor.add_style_class_name('ssd-frame-border');
@@ -194,7 +192,7 @@ export class FrameView {
             style_class: 'ssd-frame-titlebar',
             reactive: true,
             x_expand: true,
-            visible: !compactMode && !sideTiled,
+            visible: !compactMode,
         }));
         this.actor.add_child(this.titlebar);
 

@@ -151,7 +151,14 @@ export class FrameLayout {
     }
 
     resizeEdges() {
-        return tileResizeEdges(this.decision(true).halfAnchor);
+        const decision = this.decision(true);
+        if (decision.tileState !== 'none')
+            return {left: false, right: false, top: false, bottom: false};
+        return tileResizeEdges(decision.halfAnchor);
+    }
+
+    tileState() {
+        return this.decision(true).tileState;
     }
 
     sideTiled() {
@@ -160,6 +167,14 @@ export class FrameLayout {
 
     titlebarHidden() {
         return this.decision(true).titlebarHidden;
+    }
+
+    tiledTitlebarOverride() {
+        return this.decision().tiledTitlebarOverride;
+    }
+
+    tiledReserveStrip() {
+        return this.decision(true).reserveStripForTiled;
     }
 
     flushBottom() {

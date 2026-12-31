@@ -7,7 +7,7 @@
 // for as long as the mode is active; switching back to another mode restores
 // them through the frame's generic bar-content pass.
 
-import {ChromeMode} from '../core/mode.js';
+import {ChromeMode, TITLEBAR_BEHAVIOR} from '../core/mode.js';
 import {frameBoxGeometry} from '../core/modeGeometry.js';
 
 export const COMPACT_TITLEBAR_HEIGHT = 16;
@@ -18,20 +18,20 @@ export class BorderMode extends ChromeMode {
     static policy = Object.freeze({
         ...ChromeMode.policy,
         border: true,
+        reserveStrip: true,
+        normalTitlebarBehavior: TITLEBAR_BEHAVIOR.RESERVED,
+        tiledTitlebarBehavior: 'configurable',
     });
 
     static barHeight(_settings) {
         return COMPACT_TITLEBAR_HEIGHT;
     }
 
-    /**
-     * Reserved slim-strip geometry. Like the fixed titlebar, a maximized or
-     * edge-aligned window draws the strip over its content and a fullscreen
-     * window in "fullscreen to window" mode follows the whole client rect.
-     */
+    /** Reserved slim-strip geometry; tiles default to the strip inside T. */
     geometry(state = {}) {
         return frameBoxGeometry(state, {
             defaultBarHeight: COMPACT_TITLEBAR_HEIGHT,
+            reserveStrip: true,
         });
     }
 
@@ -43,13 +43,16 @@ export class BorderMode extends ChromeMode {
         const view = ctx?.view;
         if (!view)
             return;
+        const hoverSliding =
+            Boolean(ctx?.decision?.tiledTitlebarOverride);
         if (view.actor)
-            view.actor.clip_to_allocation = false;
+            view.actor.clip_to_allocation = hoverSliding;
         if (view.titlebar) {
-            view.titlebar.translation_y = 0;
+            if (!hoverSliding)
+                view.titlebar.translation_y = 0;
             view.titlebar.opacity = 255;
         }
-        if (view.partitionBg)
+        if (view.partitionBg && !hoverSliding)
             view.partitionBg.translation_y = 0;
         // Only the three-dot drag handle is visible in the slim strip.
         if (view.startBox)

@@ -170,6 +170,45 @@ const CORNER_SHAPE_DESCRIPTIONS = Object.freeze({
         'corners'),
 });
 
+const MAXIMIZED_TITLEBAR_MODES = ['inherit', 'sliding'];
+const MAXIMIZED_TITLEBAR_LABELS = [
+    _('Follow normal behavior'), _('Slide in on hover'),
+];
+const MAXIMIZED_TITLEBAR_DESCRIPTIONS = [
+    _('Keep the normal titlebar behavior when maximized or tiled'),
+    _('Overlay a hidden titlebar that slides in at the top edge on hover'),
+];
+
+function buildMaximizedTitlebarRow({settings, group, cleanup}) {
+    const row = new Adw.ComboRow({
+        title: _('Always and compact titlebars when maximized or tiled'),
+        model: Gtk.StringList.new(MAXIMIZED_TITLEBAR_LABELS),
+    });
+    row.set_name('ssd-prefs-maximized-titlebar-mode');
+    let syncing = false;
+    const apply = () => {
+        syncing = true;
+        const index = MAXIMIZED_TITLEBAR_MODES.indexOf(
+            settings.get_string('maximized-titlebar-mode'));
+        const selected = index >= 0 ? index : 0;
+        row.selected = selected;
+        row.subtitle = MAXIMIZED_TITLEBAR_DESCRIPTIONS[selected];
+        syncing = false;
+    };
+    row.connect('notify::selected', () => {
+        if (syncing)
+            return;
+        settings.set_string('maximized-titlebar-mode',
+            MAXIMIZED_TITLEBAR_MODES[row.selected] ?? 'inherit');
+    });
+    const changedId = settings.connect(
+        'changed::maximized-titlebar-mode', apply);
+    cleanup.push(() => settings.disconnect(changedId));
+    apply();
+    group.add(row);
+    return row;
+}
+
 function buildCornerShapeRow({settings, group, cleanup}) {
     const row = new Adw.ComboRow({
         title: _('Corner shape'),
@@ -513,6 +552,7 @@ export function buildPreferencesWindow(window, settings) {
     settings.bind('hover-transparent-auto-hide', autoHideRow, 'active',
         Gio.SettingsBindFlags.DEFAULT);
     titlebarGroup.add(autoHideRow);
+    buildMaximizedTitlebarRow({settings, group: titlebarGroup, cleanup});
 
     const colorsRow = new Adw.SwitchRow({
         title: _('Match window colours'),

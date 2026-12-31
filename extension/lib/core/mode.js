@@ -5,11 +5,47 @@
 // pointer/transition hooks it needs. Implementations live in lib/modes/ and
 // register themselves through modes/registry.js.
 //
-// Each mode declares a policy of pure flags consumed by core/geometry.js, so
-// geometry decisions never branch on individual mode ids. The class only
-// defines defaults and a small static factory; it deliberately has no
-// GI/Shell imports so modes and their geometry stay unit-testable without a
-// running Shell.
+// Each mode declares its normal titlebar behaviour and how maximized/tiled
+// windows derive theirs. By default tiled behaviour is the normal behaviour;
+// modes may mark it configurable for the shared maximized-titlebar setting.
+// The class only defines defaults and pure helpers; it deliberately has no
+// GI/Shell imports so modes and geometry stay unit-testable without a Shell.
+
+export const MAXIMIZED_TITLEBAR_MODES = Object.freeze(['inherit', 'sliding']);
+
+export const TITLEBAR_BEHAVIOR = Object.freeze({
+    RESERVED: 'reserved',
+    SLIDING: 'sliding',
+    CAPSULE: 'capsule',
+    OVERLAY: 'overlay',
+    COMPACT_OVERLAY: 'compact-overlay',
+});
+
+export function normalizeMaximizedTitlebarMode(value) {
+    return value === 'sliding' ? 'sliding' : 'inherit';
+}
+
+/**
+ * Derive the normal and maximized/tiled titlebar behaviours for a policy.
+ * Modes with `tiledTitlebarBehavior: 'configurable'` may switch their tiled
+ * behaviour to hover sliding; every other mode keeps its normal behaviour.
+ */
+export function resolveTitlebarBehaviors(policy = null,
+    maximizedTitlebarMode = 'inherit') {
+    const normal = policy?.normalTitlebarBehavior ??
+        TITLEBAR_BEHAVIOR.RESERVED;
+    const mode = normalizeMaximizedTitlebarMode(maximizedTitlebarMode);
+    const configurable = policy?.tiledTitlebarBehavior === 'configurable';
+    const tiled = configurable && mode === 'sliding'
+        ? TITLEBAR_BEHAVIOR.SLIDING : normal;
+    return {
+        mode,
+        normal,
+        tiled,
+        configurable,
+        override: configurable && mode === 'sliding',
+    };
+}
 
 export class ChromeMode {
     static id = '';
@@ -23,7 +59,9 @@ export class ChromeMode {
         compact: false,
         hoverPoll: false,
         overlayFromTransition: false,
-        overlayFromTiled: true,
+        reserveStrip: false,
+        normalTitlebarBehavior: TITLEBAR_BEHAVIOR.RESERVED,
+        tiledTitlebarBehavior: 'inherit',
     });
 
     static barHeight(settings) {
@@ -47,6 +85,11 @@ export class ChromeMode {
     /** Pure decision policy consumed by core/geometry.js. */
     get policy() {
         return this.constructor.policy;
+    }
+
+    /** Resolved normal vs maximized/tiled titlebar behaviour. */
+    titlebarBehaviors(maximizedTitlebarMode = 'inherit') {
+        return resolveTitlebarBehaviors(this.policy, maximizedTitlebarMode);
     }
 
     /** Pure geometry strategy for the mode; returns frame coordinates. */

@@ -21,7 +21,8 @@ import {normalizeCornerStyle} from './core/cornerStyle.js';
 import {DEFAULT_CORNER_RADIUS, DEFAULT_TITLEBAR_HEIGHT}
     from './core/defaults.js';
 import {TAG_SSD} from './core/tags.js';
-import {hasMode, normalizeChromeMode} from './modes/registry.js';
+import {hasMode, normalizeChromeMode, normalizeMaximizedTitlebarMode}
+    from './modes/registry.js';
 import {connectThemeSignals, disconnectThemeSignals}
     from './compat/theme.js';
 import {VirtualKeyboard} from './compat/keyboard.js';
@@ -36,6 +37,8 @@ import {WindowListFeature} from './features/windowList.js';
 import {SteamGamesFeature} from './features/steamGames/index.js';
 import {builtinChromeMode} from './features/steamGames/detect.js';
 import {WindowMenuFeature} from './features/windowMenu.js';
+import {TileMenuFeature} from './features/tileMenu.js';
+import {TileKeysFeature} from './features/tileKeys.js';
 import {LaunchRouteFeature} from './features/proxy/launchRouteFeature.js';
 import {WindowFullscreenFeature} from './features/windowFullscreen.js';
 import {WindowSettingsFeature} from './features/windowSettings.js';
@@ -75,6 +78,8 @@ const FEATURE_CLASSES = [
     SteamGamesFeature,
     LaunchRouteFeature,
     WindowMenuFeature,
+    TileMenuFeature,
+    TileKeysFeature,
     ...(supportsExternalConstraint ? [WindowFullscreenFeature] : []),
     WindowSettingsFeature,
     DisableGuardFeature,
@@ -105,6 +110,8 @@ export class FrameTracker {
         this._destroyed = false;
         this._x11DialogWatch = false;
         this._x11HelperAlive = false;
+        this._settingsId = 0;
+        this._maximizedTitlebarId = 0;
         this._unsubscribeX11State = null;
         this._decoratedGraceTimers = new Map();
         this._config = {
@@ -117,6 +124,7 @@ export class FrameTracker {
             showTitle: true,
             autoColors: false,
             autoHide: true,
+            maximizedTitlebarMode: 'inherit',
             steamGames: true,
             rules: [],
         };
@@ -159,6 +167,11 @@ export class FrameTracker {
         return this._csdFrameFor(win);
     }
 
+    _isWindowMenuOpenFor(win) {
+        return Boolean(this._context?.getService?.('windowMenu')
+            ?.isOpenFor?.(win));
+    }
+
     _csdFrameFor(win) {
         if (this._destroyed || !this._frames || !this._watched.has(win))
             return null;
@@ -185,6 +198,7 @@ export class FrameTracker {
             keyboard: this._keyboard,
             onInputShape: rects => this._syncX11InputShape(win, rects),
             onModeChanged: () => this._context.frameModeChanged(null),
+            isWindowMenuOpen: () => this._isWindowMenuOpenFor(win),
         });
         frame.applyUserStyle(theme?.userStyle ?? null);
         this._csdFrames.set(win, frame);
@@ -218,6 +232,13 @@ export class FrameTracker {
         } catch (e) {
             debugLog(`[window-tweaks] ignoring app-rules: ${e}`);
         }
+        let maximizedTitlebarMode = 'inherit';
+        try {
+            maximizedTitlebarMode = normalizeMaximizedTitlebarMode(
+                this._settings.get_string('maximized-titlebar-mode'));
+        } catch (_e) {
+            // Older schemas may not have the key yet.
+        }
         this._config = {
             chromeMode: normalizeChromeMode(
                 this._settings.get_string('chrome-mode')),
@@ -231,6 +252,7 @@ export class FrameTracker {
             autoColors: this._settings.get_boolean('auto-colors'),
             autoHide: this._settings.get_boolean(
                 'hover-transparent-auto-hide'),
+            maximizedTitlebarMode,
             steamGames: this._settings.get_boolean('steam-games'),
             rules,
         };
@@ -451,9 +473,27 @@ export class FrameTracker {
             [Main.sessionMode, Main.sessionMode.connect('updated',
                 () => this._onSessionModeUpdated())],
         ];
+        try {
+            const id = global.workspace_manager.connect(
+                'workareas-changed', () => this._syncAll());
+            this._signals.push([global.workspace_manager, id]);
+        } catch (_e) {
+            // Shells without the signal still sync on monitor/workspace events.
+        }
 
         this._settingsId = this._settings?.connect('changed',
-            () => this._onSettingsChanged());
+            (_settings, key) => {
+                if (key === 'maximized-titlebar-mode')
+                    return;
+                this._onSettingsChanged();
+            });
+        try {
+            this._maximizedTitlebarId = this._settings?.connect(
+                'changed::maximized-titlebar-mode',
+                () => this._onSettingsChanged());
+        } catch (_e) {
+            this._maximizedTitlebarId = 0;
+        }
 
         const themeSettings = St.Settings.get();
         this._themeSignals = connectThemeSignals(themeSettings,
@@ -539,6 +579,10 @@ export class FrameTracker {
         if (this._settingsId) {
             this._settings.disconnect(this._settingsId);
             this._settingsId = 0;
+        }
+        if (this._maximizedTitlebarId) {
+            this._settings.disconnect(this._maximizedTitlebarId);
+            this._maximizedTitlebarId = 0;
         }
         this._context.disable();
         this._tagSource?.disable();
@@ -819,6 +863,7 @@ export class FrameTracker {
             layout: this._layout,
             keyboard: this._keyboard,
             onInputShape: rects => this._syncX11InputShape(win, rects),
+            isWindowMenuOpen: () => this._isWindowMenuOpenFor(win),
         });
         frame.applyUserStyle(theme?.userStyle ?? null);
         this._frames.set(win, frame);

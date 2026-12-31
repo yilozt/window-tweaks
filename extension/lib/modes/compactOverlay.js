@@ -10,6 +10,7 @@
 
 import {BorderMode, COMPACT_TITLEBAR_HEIGHT} from './border.js';
 import {HoverTransparentMode} from './hoverTransparent.js';
+import {TITLEBAR_BEHAVIOR} from '../core/mode.js';
 
 export class CompactOverlayMode extends HoverTransparentMode {
     static id = 'compact-overlay';
@@ -17,6 +18,8 @@ export class CompactOverlayMode extends HoverTransparentMode {
     static policy = Object.freeze({
         ...HoverTransparentMode.policy,
         border: true,
+        normalTitlebarBehavior: TITLEBAR_BEHAVIOR.COMPACT_OVERLAY,
+        tiledTitlebarBehavior: 'inherit',
     });
 
     static barHeight(_settings) {

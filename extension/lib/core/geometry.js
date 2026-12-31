@@ -8,7 +8,10 @@
 // The concrete mode id and flags arrive through state.modePolicy; this module
 // never branches on mode names.
 
-import {ChromeMode} from './mode.js';
+import {ChromeMode, resolveTitlebarBehaviors} from './mode.js';
+import {halfTileAnchor, normalizeTileState} from './tileGeometry.js';
+
+export {halfTileAnchor, isHalfTiledRect} from './tileGeometry.js';
 
 function windowFlags(state) {
     const win = state?.window ?? {};
@@ -50,52 +53,8 @@ export function isQuarterTiledRect(rect, workArea, tolerance = 2) {
 }
 
 /**
- * A left/right half tile fills the work area height and half of its width,
- * anchored to the matching vertical edge. Mutter has no top/bottom tile mode,
- * so a top-edge drop is a maximize rather than a half.
- */
-export function isHalfTiledRect(rect, workArea, tolerance = 2) {
-    if (!rect || !workArea)
-        return false;
-    const {x, width, height} = rect;
-    const aw = Number(workArea.width);
-    const ah = Number(workArea.height);
-    if (!(width > 0 && height > 0 && aw > 0 && ah > 0))
-        return false;
-    const near = (a, b) => Math.abs(a - b) <= tolerance;
-    const left = near(x, workArea.x);
-    const right = near(x + width, workArea.x + aw);
-    const fullHeight = near(height, ah);
-    const halfWidth = near(width, aw / 2);
-    return fullHeight && halfWidth && (left || right);
-}
-
-/**
- * The work-area side a native half tile is anchored to, or null. Mutter's
- * private tile mode only has left and right halves (a top-edge drop is a
- * maximize, not a half), and it reports a half tile through the vertical
- * maximize flag. The rectangle names which half it fills. Callers only ask
- * for a window that carries a tile flag, so a plain window resized to the
- * same rectangle keeps its normal chrome.
- */
-export function halfTileAnchor(rect, workArea, tolerance = 2) {
-    if (!isHalfTiledRect(rect, workArea, tolerance))
-        return null;
-    const {x, width} = rect;
-    const aw = Number(workArea.width);
-    const near = (a, b) => Math.abs(a - b) <= tolerance;
-    if (near(x, workArea.x))
-        return 'left';
-    if (near(x + width, workArea.x + aw))
-        return 'right';
-    return null;
-}
-
-/**
- * Edges a half tile may resize. A left/right half is pinned to the work-area
- * edges on three sides, so only the free side keeps a handle: a left half
- * resizes from the right edge only and a right half from the left edge only.
- * Anything else keeps every handle.
+ * Edges a native CSD half tile may resize. Extension-owned tiles hide every
+ * handle; this stays for CSD windows outside the tile system.
  */
 export function tileResizeEdges(anchor) {
     switch (anchor) {
@@ -114,11 +73,15 @@ export function tileResizeEdges(anchor) {
  *   {
  *     modePolicy,                    // ChromeMode policy flags
  *     chromeMode,                    // id used for logging/tests only
+ *     tileState,                     // none | maximized | left | right
+ *     tileManaged,                   // extension owns tile state
  *     windowFullActive,              // "fullscreen to window" is on + active
  *     slidingOpen, slideClosing,     // sliding bar transition flags
+ *     tiledTitlebarOpen, tiledTitlebarClosing, // tiled hover-sliding state
+ *     maximizedTitlebarMode,         // inherited maximized-titlebar setting
  *     overlay,                       // cached overlay flag from the last layout
  *     square,                        // cached square flag (flat titlebar uses it)
- *     height, scale,                 // device-px titlebar height and monitor scale
+ *     height, scale,                 // titlebar height and monitor scale
  *     window: {
  *       minimized, maximized, fullscreen,
  *       maximizedHorizontally, maximizedVertically,
@@ -139,35 +102,44 @@ export function computeFrameDecision(state = {}) {
     const sliding = Boolean(policy.sliding);
     const capsuleMode = Boolean(policy.capsule);
     const transparentHoverMode = Boolean(policy.hoverTransparent);
-    const titlebarOverlayActive = transparentHoverMode || windowFullActive;
     const floatingBar = Boolean(policy.floating);
     const compactMode = Boolean(policy.compact);
     const autoHide = state.autoHide ?? state.settings?.autoHide;
-    const hoverPollMode = transparentHoverMode
-        ? autoHide !== false
-        : Boolean(policy.hoverPoll) || titlebarOverlayActive;
+    const tileState = normalizeTileState(state.tileState);
+    const tileActive = tileState !== 'none';
+    const tileManaged = Boolean(state.tileManaged);
 
-    // Mutter owns maximize and edge tiling. A left/right tile sets the
-    // vertical maximize flag and the rectangle names which half it fills; a
-    // plain window resized to half the work area has no tile flag and keeps
-    // its normal chrome.
-    const nativeTile = !windowFullActive &&
-        (flags.maximizedHorizontally || flags.maximizedVertically);
-    const halfAnchor = nativeTile
-        ? halfTileAnchor(state.rect, state.workArea) : null;
+    // A managed frame's chrome follows only its owned tile state. CSD frames
+    // outside the tile system still mirror Mutter's native flags.
+    const nativeTile = !tileManaged && !tileActive && !windowFullActive &&
+        (flags.maximized || flags.maximizedHorizontally ||
+            flags.maximizedVertically);
+    const halfAnchor = tileActive
+        ? (tileState === 'left' || tileState === 'right' ? tileState : null)
+        : (nativeTile ? halfTileAnchor(state.rect, state.workArea) : null);
     const halfTiled = Boolean(halfAnchor);
     const sideTiled = halfAnchor === 'left' || halfAnchor === 'right';
-    const tiled = !windowFullActive &&
-        (flags.maximized || flags.maximizedHorizontally ||
-            flags.maximizedVertically || halfTiled);
+    const tiled = !windowFullActive && (tileActive || nativeTile || halfTiled);
     const square = !windowFullActive &&
-        (tiled || flags.fullscreen);
+        (tileActive || nativeTile || halfTiled || flags.fullscreen);
 
-    // A tiled or maximized window hides its titlebar and draws square,
-    // unclipped content. Touching the work-area top never hides a normal
-    // window's titlebar: each chrome mode keeps its own bar there, and only
-    // max/tile hides it.
-    const titlebarHidden = tiled;
+    const titlebarBehaviors = resolveTitlebarBehaviors(policy,
+        state.maximizedTitlebarMode ??
+            state.settings?.maximizedTitlebarMode ?? 'inherit');
+    const tiledTitlebarOverride = tiled && titlebarBehaviors.override;
+    const reserveStripForTiled = tiled && Boolean(policy.reserveStrip) &&
+        !tiledTitlebarOverride;
+    const tiledTitlebarOpen = Boolean(state.tiledTitlebarOpen);
+    const tiledTitlebarClosing = Boolean(state.tiledTitlebarClosing);
+
+    const titlebarOverlayActive = transparentHoverMode || windowFullActive;
+    const hoverPollMode = tiledTitlebarOverride || (transparentHoverMode
+        ? autoHide !== false
+        : Boolean(policy.hoverPoll) || titlebarOverlayActive);
+    // Only a tiled hover-sliding override hides its bar by default; every
+    // other mode keeps its normal behavior at max/tile.
+    const titlebarHidden = tiledTitlebarOverride &&
+        !tiledTitlebarOpen && !tiledTitlebarClosing;
 
     const flushBottom = Boolean(state.workArea && state.rect &&
         state.rect.y + state.rect.height >=
@@ -176,10 +148,10 @@ export function computeFrameDecision(state = {}) {
     let barAbove;
     if (windowFullActive) {
         barAbove = !compactMode && !overlay && !titlebarOverlayActive &&
-            !flags.minimized;
+            !tiledTitlebarOverride && !flags.minimized;
     } else {
         barAbove = !compactMode && !overlay && !titlebarOverlayActive &&
-            !flags.fullscreen && !flags.minimized && !tiled;
+            !tiledTitlebarOverride && !flags.fullscreen && !flags.minimized;
     }
 
     const cachedSquare = state.square === undefined
@@ -188,18 +160,19 @@ export function computeFrameDecision(state = {}) {
         (cachedSquare || (overlay && !sliding));
 
     let overlayMode = false;
-    if (!flags.fullscreen && !titlebarOverlayActive) {
-        if (policy.overlayFromTransition)
-            overlayMode = Boolean(state.slidingOpen || state.slideClosing);
-        else if (policy.overlayFromTiled && tiled)
-            overlayMode = true;
-        // A normal window keeps its mode geometry at the work-area top; only
-        // the reserved modes reserve the strip by moving the client down,
-        // which the frame does while decorating.
-    }
+    if (!flags.fullscreen && !titlebarOverlayActive &&
+        policy.overlayFromTransition)
+        overlayMode = Boolean(state.slidingOpen || state.slideClosing);
 
     return {
         chromeMode,
+        maximizedTitlebarMode: titlebarBehaviors.mode,
+        normalTitlebarBehavior: titlebarBehaviors.normal,
+        tiledTitlebarBehavior: titlebarBehaviors.tiled,
+        tiledTitlebarOverride,
+        reserveStripForTiled,
+        tiledTitlebarOpen,
+        tiledTitlebarClosing,
         borderMode,
         sliding,
         capsuleMode,
@@ -207,6 +180,9 @@ export function computeFrameDecision(state = {}) {
         floatingBar,
         compactMode,
         hoverPollMode,
+        tileState,
+        tileManaged,
+        tiled,
         windowFullActive,
         titlebarOverlayActive,
         square,
@@ -263,6 +239,14 @@ export function isSideTiled(state) {
 
 export function isTitlebarHidden(state) {
     return computeFrameDecision(state).titlebarHidden;
+}
+
+export function isTiledTitlebarOverride(state) {
+    return computeFrameDecision(state).tiledTitlebarOverride;
+}
+
+export function isReserveStripForTiled(state) {
+    return computeFrameDecision(state).reserveStripForTiled;
 }
 
 export function isFlushBottom(state) {

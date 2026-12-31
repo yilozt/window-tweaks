@@ -9,7 +9,6 @@ import Clutter from 'gi://Clutter';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import {isWindowMaximized} from '../compat/window.js';
 import {parseDecorationLayout} from '../core/decorations.js';
 import {WindowControl} from '../view/windowControl.js';
 
@@ -162,7 +161,8 @@ export class FrameTitlebar {
     overlap() {
         const frame = this._frame;
         if (frame.geometry.compactMode() ||
-            frame.geometry.titlebarOverlayActive() || frame.overlay)
+            frame.geometry.titlebarOverlayActive() || frame.overlay ||
+            frame.geometry.currentDecision().tiledTitlebarOverride)
             return 0;
         return TITLEBAR_OVERLAP;
     }
@@ -193,13 +193,14 @@ export class FrameTitlebar {
         const dialog = Boolean(frame.dialog);
         return {
             minimize: !dialog && frame.win.can_minimize?.() !== false,
-            maximize: !dialog && frame.win.can_maximize?.() !== false,
+            maximize: !dialog && (frame.maximized ||
+                frame.win.can_maximize?.() !== false),
             close: frame.win.can_close?.() !== false,
         };
     }
 
     maximizeIcon() {
-        return isWindowMaximized(this._frame.win)
+        return this._frame.maximized
             ? 'window-restore-symbolic'
             : 'window-maximize-symbolic';
     }

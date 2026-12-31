@@ -1,9 +1,9 @@
 // Reserved-titlebar strip movement for one Frame.
 //
 // Reserved modes move the client down by the titlebar height and keep it
-// within the work area without fighting Mutter's own move/tile grabs. The
-// re-entrancy flag and the reserve/clamp decisions live here; Frame exposes
-// the window, geometry and move operations through its public facade.
+// within the work area without fighting Mutter's move grabs. TileController
+// owns the client rectangle while a frame is tiled; Frame exposes the window,
+// geometry and move operations through its public facade.
 
 import {debugLog} from '../infra/log.js';
 
@@ -15,17 +15,17 @@ export class FrameReservation {
 
     reserve() {
         const frame = this._frame;
-        if (frame.reserved || (frame.mode && !frame.mode.reserveStrip) ||
+        if (frame.tileState !== 'none' || frame.reserved ||
+            (frame.mode && !frame.mode.reserveStrip) ||
             frame.geometry.compactMode() ||
             frame.geometry.titlebarOverlayActive() ||
             frame.windowFullActive)
             return;
-        // A maximized, fullscreen or half-tiled window owns the rect Mutter
-        // gave it; its chrome must not move it out of that rect.
+        // Fullscreen owns the rect Mutter gave it; tile geometry is applied
+        // by TileController inside the work area.
         if (frame.geometry.squareState() || frame.win.minimized)
             return;
-        // A tiled or top-edge window has no room above it; keep the content
-        // where Mutter put it and draw the bar over the first strip instead.
+        // An overlay window has no room above the client.
         if (frame.geometry.overlayMode())
             return;
         const r = frame.geometry.frameRect();
@@ -46,13 +46,13 @@ export class FrameReservation {
 
     /**
      * Give a normal window in a reserved mode its strip back, or clamp a
-     * reserved window that an external move put above the work area. A window
-     * that just left a tiled state is skipped for this pass because Mutter
-     * clears the maximize flags before it restores the normal rectangle.
+     * reserved window that an external move put above the work area. Tiled
+     * frames are skipped: TileController owns their client rectangle.
      */
-    sync({leavingTile = false, allowReserve = true} = {}) {
+    sync({allowReserve = true} = {}) {
         const frame = this._frame;
-        if (frame.destroyed || frame.closing || this._moving ||
+        if (frame.tileState !== 'none' ||
+            frame.destroyed || frame.closing || this._moving ||
             frame.mutterMove || !frame.mode?.reserveStrip ||
             frame.square || frame.win.minimized ||
             frame.geometry.titlebarOverlayActive() || frame.overlay ||
@@ -76,7 +76,7 @@ export class FrameReservation {
                 return;
             }
             const drag = frame.dragController;
-            if (leavingTile || drag?.dragging)
+            if (drag?.dragging)
                 return;
             // An external move (transient placement, a tiling round trip) can
             // put the reserved strip above the work area. Clamp the client
@@ -101,9 +101,10 @@ export class FrameReservation {
     /** Undo our own reserved-strip move before the frame is destroyed. */
     releaseStrip() {
         const frame = this._frame;
-        // An overlay window (tiled or at the work-area top) keeps the rect
-        // Mutter gave it, even when an earlier reserved state set the flag:
-        // only a client we moved down ourselves may be moved back up.
+        if (frame.tileState !== 'none')
+            return;
+        // An overlay or square window keeps the rect Mutter gave it; only a
+        // client we moved down ourselves may be moved back up.
         if (!frame.reserved || frame.overlay ||
             frame.geometry.squareState() || frame.win.minimized ||
             frame.win.is_fullscreen())

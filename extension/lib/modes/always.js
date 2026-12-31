@@ -1,17 +1,23 @@
 // The default chrome mode: a titlebar strip reserved above the client.
 //
-// The client is moved down by the titlebar height, while a maximized or
-// edge-aligned window draws the bar over its content. There are no hover
-// transitions, so open/close are only the transform reset needed when another
-// mode hands the window back to the fixed bar.
+// The client is moved down by the titlebar height for normal and, by default,
+// tiled windows. The maximized-titlebar setting can switch tiled windows to
+// the shared hover-sliding bar that overlays the full tile target. There are
+// no mode transitions of its own, so open/close only reset transforms when
+// another mode hands the window back to the fixed bar.
 
-import {ChromeMode} from '../core/mode.js';
+import {ChromeMode, TITLEBAR_BEHAVIOR} from '../core/mode.js';
 import {frameBoxGeometry} from '../core/modeGeometry.js';
 
 export class AlwaysMode extends ChromeMode {
     static id = 'always';
     static reserveStrip = true;
-    static policy = ChromeMode.policy;
+    static policy = Object.freeze({
+        ...ChromeMode.policy,
+        reserveStrip: true,
+        normalTitlebarBehavior: TITLEBAR_BEHAVIOR.RESERVED,
+        tiledTitlebarBehavior: 'configurable',
+    });
 
     static barHeight(settings) {
         return settings?.height ?? 0;
@@ -23,7 +29,7 @@ export class AlwaysMode extends ChromeMode {
      * mode stays a drop-in geometry strategy.
      */
     geometry(state = {}) {
-        return frameBoxGeometry(state);
+        return frameBoxGeometry(state, {reserveStrip: true});
     }
 
     build(ctx) {
@@ -41,13 +47,16 @@ export class AlwaysMode extends ChromeMode {
         const view = ctx?.view;
         if (!view)
             return;
+        const hoverSliding =
+            Boolean(ctx?.decision?.tiledTitlebarOverride);
         if (view.actor)
-            view.actor.clip_to_allocation = false;
+            view.actor.clip_to_allocation = hoverSliding;
         if (view.titlebar) {
-            view.titlebar.translation_y = 0;
+            if (!hoverSliding)
+                view.titlebar.translation_y = 0;
             view.titlebar.opacity = 255;
         }
-        if (view.partitionBg)
+        if (view.partitionBg && !hoverSliding)
             view.partitionBg.translation_y = 0;
     }
 

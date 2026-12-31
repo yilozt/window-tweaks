@@ -95,6 +95,7 @@ export class FrameLayoutPass {
     inputSignature({rect, width, height, buffer, decision}) {
         const frame = this._frame;
         const area = frame.geometry.workArea();
+        const tileTarget = frame.tileTarget;
         const snapshot = this._inputScratch;
         snapshot.length = 0;
         snapshot.push(
@@ -118,8 +119,21 @@ export class FrameLayoutPass {
             decision.windowFullActive, decision.titlebarOverlayActive,
             decision.square, decision.sideTiled, decision.halfTiled,
             decision.halfAnchor ?? '', decision.titlebarHidden,
+            frame.maximizedTitlebarMode,
+            decision.maximizedTitlebarMode,
+            decision.normalTitlebarBehavior,
+            decision.tiledTitlebarBehavior,
+            decision.tiledTitlebarOverride ? 1 : 0,
+            decision.reserveStripForTiled ? 1 : 0,
+            decision.tiledTitlebarOpen ? 1 : 0,
+            decision.tiledTitlebarClosing ? 1 : 0,
             decision.flushBottom, decision.barAbove, decision.flatTitlebar,
-            decision.overlayMode,
+            decision.overlayMode, decision.tileState,
+            decision.tileManaged ? 1 : 0,
+            tileTarget?.x ?? null,
+            tileTarget?.y ?? null,
+            tileTarget?.width ?? null,
+            tileTarget?.height ?? null,
             frame.overlay,
             frame.height,
             frame.baseHeight,
@@ -207,8 +221,8 @@ export class FrameLayoutPass {
 
         if (overlay !== frame.overlay) {
             frame.setOverlay(overlay);
-            // A tiled/top-edge bar is flush with the monitor edge; modes with
-            // a floating bar can override the class.
+            // Overlay geometry places the bar over the client; modes with a
+            // floating bar can override the class.
             view.setOverlayClass(frame.mode.overlayClass(overlay));
             frame.restack();
             appearance.invalidateTitlebar();
@@ -251,6 +265,9 @@ export class FrameLayoutPass {
             overlay,
             titlebarHidden,
             titlebarOverlayActive: overlayTitlebar,
+            tiledTitlebarOverride: decision.tiledTitlebarOverride,
+            tiledTitlebarSliding: decision.tiledTitlebarOverride,
+            reserveStripForTiled: decision.reserveStripForTiled,
             borderWidth: border,
         });
         const frameX = modeGeometry.x;
@@ -265,20 +282,24 @@ export class FrameLayoutPass {
         view.actor.set_position(frameX - buffer.x, frameY - buffer.y);
         view.actor.set_size(frameWidth, frameHeight);
         frame.clientActor?.invalidate_paint_volume?.();
-        // The compact chrome always outlines the whole decorated client,
-        // even when the frame actor itself is only the floating title strip
-        // of an open sliding bar (overlay branch above).
+        // Compact chrome outlines the whole decorated client, even when the
+        // frame actor is only an open sliding bar's title strip, but tiled
+        // targets are not expanded so the outline stays inside T.
+        const tileActive = decision.tileState !== 'none';
         const chromeRect = decision.compactMode
-            ? {x: r.x - border, y: r.y - border,
-                width: width + 2 * border,
-                height: height + 2 * border}
+            ? tileActive
+                ? {x: r.x, y: r.y, width, height}
+                : {x: r.x - border, y: r.y - border,
+                    width: width + 2 * border,
+                    height: height + 2 * border}
             : {x: frameX, y: frameY, width: frameWidth, height: frameHeight};
         frame.titlebarWidth = width;
         frame.setChromeLayoutFrame({x: frameX, y: frameY, buffer,
             chrome: chromeRect});
         if (view.chrome) {
             const texelScale = frame.clientActor.get_resource_scale() || 1;
-            frame.surface.layoutChrome(chromeRect, {texelScale});
+            frame.surface.layoutChrome(chromeRect,
+                {texelScale, containShadow: tileActive});
             frame.syncChromeFollow();
         }
         const modeLaysOutTitlebar =
@@ -319,7 +340,8 @@ export class FrameLayoutPass {
             // and the frame child together; the mask rect starts at the
             // titlebar strip and includes all four corners.
             const reservedBar = !decision.compactMode &&
-                !decision.titlebarOverlayActive && !overlay ?
+                !decision.titlebarOverlayActive && !overlay &&
+                !decision.tiledTitlebarOverride ?
                 frame.height : 0;
             const radii = frame.effectRadii()
                 .map(value => Math.max(0, value));
@@ -361,14 +383,16 @@ export class FrameLayoutPass {
         if (this._lastLayout !== key) {
             this._lastLayout = key;
             const layoutBorder = decision.compactMode ? border : 0;
-            const left = frame.overlay ? r.x : r.x - layoutBorder;
-            const top = frame.overlay
+            const overlayStyle = frame.overlay ||
+                decision.tiledTitlebarOverride;
+            const left = overlayStyle ? r.x : r.x - layoutBorder;
+            const top = overlayStyle
                 ? r.y
                 : (decision.compactMode
                     ? r.y - layoutBorder : r.y - frame.height);
             const outerWidth = width + 2 * layoutBorder;
-            const outerHeight = frame.overlay
-                ? frame.height
+            const outerHeight = overlayStyle
+                ? height
                 : (decision.compactMode ? height + 2 * layoutBorder
                     : height + frame.height);
             debugLog(`[window-tweaks] layout ${frame.win.get_id()} ` +

@@ -10,6 +10,8 @@ import {SlidingMode} from './sliding.js';
 import {CapsuleMode} from './capsule.js';
 import {HoverTransparentMode} from './hoverTransparent.js';
 import {CompactOverlayMode} from './compactOverlay.js';
+import {normalizeMaximizedTitlebarMode, resolveTitlebarBehaviors}
+    from '../core/mode.js';
 
 const modes = new Map();
 
@@ -35,6 +37,12 @@ export function normalizeChromeMode(mode) {
 export function modePolicyFor(mode) {
     return getMode(mode).policy;
 }
+
+export function modeTitlebarBehaviorsFor(mode, maximizedTitlebarMode = 'inherit') {
+    return resolveTitlebarBehaviors(modePolicyFor(mode), maximizedTitlebarMode);
+}
+
+export {normalizeMaximizedTitlebarMode};
 
 registerMode(AlwaysMode);
 registerMode(BorderMode);

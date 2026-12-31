@@ -53,6 +53,7 @@ export class ResizeController {
      * @param {(x: number, y: number, w: number, h: number) => void}
      *   options.resizeFrame resize hook
      * @param {() => ?object} options.resizeEdges allowed edges, or null for all
+     * @param {() => boolean} [options.isTiled] hide all handles in a tile
      * @param {(rect: object) => ?object} options.workAreaForRect work area
      * @param {() => {width: number, height: number}} options.getMinSize
      *   minimum window size in stage pixels
@@ -74,6 +75,7 @@ export class ResizeController {
         this._getBorderWidth = options.getBorderWidth ?? (() => 1);
         this._resizeFrame = options.resizeFrame ?? (() => {});
         this._resizeEdges = options.resizeEdges ?? (() => null);
+        this._isTiled = options.isTiled ?? (() => false);
         this._workAreaForRect = options.workAreaForRect ?? (() => null);
         this._getMinSize = options.getMinSize ??
             (() => ({width: 200, height: 120}));
@@ -290,7 +292,9 @@ export class ResizeController {
                 Math.max(1, layerWidth - 2 * corner), edge],
             se: [layerWidth - corner, layerHeight - corner, corner, corner],
         };
-        const edges = this._resizeEdges();
+        const edges = this._isTiled()
+            ? {left: false, right: false, top: false, bottom: false}
+            : this._resizeEdges();
         this._inputRects = [];
         for (const [kind, handle] of view.resizeHandles) {
             const [x, y, w, h] = rects[kind];

@@ -1,6 +1,5 @@
 import {debugLog} from './infra/log.js';
 import Clutter from 'gi://Clutter';
-import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
 
@@ -11,6 +10,7 @@ import {readNativeWindowTag} from './compat/tags.js';
 import {isWindowMaximized, supportsExternalConstraint}
     from './compat/window.js';
 import {DragController} from './behavior/dragController.js';
+import {TileController} from './behavior/tileController.js';
 import {FrameFollow} from './frame/follow.js';
 import {HoverController} from './behavior/hoverController.js';
 import {ResizeController} from './behavior/resizeController.js';
@@ -30,17 +30,13 @@ import {createModeContext} from './frame/modeContext.js';
 import {createFullscreenController, WINDOW_FULLSCREEN_MIN_HEIGHT,
     WINDOW_FULLSCREEN_MIN_WIDTH} from './frame/fullscreen.js';
 import {stateKey} from './core/stateKey.js';
-import {getMode, normalizeChromeMode} from './modes/registry.js';
+import {getMode, normalizeChromeMode, normalizeMaximizedTitlebarMode}
+    from './modes/registry.js';
 import {DecorationSurface} from './chrome/decorationSurface.js';
 import {TAG_SSD} from './core/tags.js';
 import {FrameView} from './view/frameView.js';
 
 const CORNER_RADIUS = DEFAULT_CORNER_RADIUS;
-// Mutter's Wayland tile path can leave `saved_rect` unset when a window
-// tiles without a pending configure, so a later unmaximize sends a 0x0
-// configure and clients such as Chromium keep the tiled size. Check the
-// restored size after the configure round trip and put the pre-tile size back.
-const RESTORE_SIZE_DELAY_MS = 80;
 
 /**
  * Per-window coordinator for one tagged window.
@@ -89,6 +85,11 @@ export class Frame {
         this._follow = new FrameFollow(this);
         this._baseHeight = options.height ?? DEFAULT_TITLEBAR_HEIGHT;
         this._autoHide = options.autoHide !== false;
+        this._maximizedTitlebarMode =
+            normalizeMaximizedTitlebarMode(options.maximizedTitlebarMode);
+        this._tiledTitlebarOpen = false;
+        this._tiledTitlebarClosing = false;
+        this._isWindowMenuOpen = options.isWindowMenuOpen ?? (() => false);
         this._scale = this._geometry.monitorScale();
         this._cornerStyle = normalizeCornerStyle(options.cornerStyle);
         this.height = Math.round(this.logicalBarHeight());
@@ -102,11 +103,7 @@ export class Frame {
         // controller that still tracks the geometry for fullscreen-to-window
         // restore.
         this._fullscreen = createFullscreenController(this);
-        // The pre-tile/maximize size and its return transition, used to
-        // repair a restore that left the client at the constrained size.
-        this._normalSize = null;
-        this._wasMaximizedOrTiled = this._isMaximizedOrTiledState();
-        this._restoreSizeId = 0;
+        this._tileController = null;
         this._compactPopup = null;
         this._fullscreenHandle = null;
         // A Mutter move grab owns the window position; the reserved strip
@@ -256,6 +253,24 @@ export class Frame {
         this._layoutPass?.invalidate();
     }
 
+    get tileManaged() {
+        return !this._chromeOnly;
+    }
+
+    get tileState() {
+        return this._tileController?.state ?? 'none';
+    }
+
+    get tileTarget() {
+        return this._tileController?.target ?? null;
+    }
+
+    get maximized() {
+        if (this.tileManaged)
+            return this.tileState === 'maximized';
+        return isWindowMaximized(this.win);
+    }
+
     get baseHeight() {
         return this._baseHeight;
     }
@@ -304,6 +319,24 @@ export class Frame {
         return this._geometry.compactMode();
     }
 
+    get maximizedTitlebarMode() {
+        return this._maximizedTitlebarMode;
+    }
+
+    get overlayMenuOpen() {
+        return Boolean(this._compactPopup?.isOpen ||
+            this._isWindowMenuOpen?.());
+    }
+
+    set maximizedTitlebarMode(value) {
+        const next = normalizeMaximizedTitlebarMode(value);
+        if (next === this._maximizedTitlebarMode)
+            return;
+        this._maximizedTitlebarMode = next;
+        this._geometry?.invalidateDecision();
+        this._layoutPass?.invalidate();
+    }
+
     /** Whether the frame is logically shown on the active desktop view. */
     get windowVisible() {
         return Boolean(this._syncPass?.visible);
@@ -342,6 +375,7 @@ export class Frame {
             showTitle: this._showTitle,
             autoColors: this._autoColors,
             autoHide: this._autoHide,
+            maximizedTitlebarMode: this._maximizedTitlebarMode,
         };
     }
 
@@ -360,6 +394,11 @@ export class Frame {
             chromeMode: this._chromeMode,
             modePolicy: this._mode?.policy,
             autoHide: this._autoHide,
+            maximizedTitlebarMode: this._maximizedTitlebarMode,
+            tiledTitlebarOpen: this._tiledTitlebarOpen,
+            tiledTitlebarClosing: this._tiledTitlebarClosing,
+            tileState: this.tileState,
+            tileManaged: this.tileManaged,
             windowFullActive: this.windowFullActive,
             slidingOpen: Boolean(transition?.slidingOpen),
             slideClosing: Boolean(transition?.slideClosing),
@@ -367,7 +406,9 @@ export class Frame {
             square: this._square,
             height: this.height,
             scale: this._scale,
-            settings: {chromeMode: this._chromeMode, autoHide: this._autoHide},
+            settings: {chromeMode: this._chromeMode,
+                autoHide: this._autoHide,
+                maximizedTitlebarMode: this._maximizedTitlebarMode},
             window: {
                 minimized: Boolean(win?.minimized),
                 maximized: Boolean(isWindowMaximized(win)),
@@ -443,7 +484,17 @@ export class Frame {
             overlay: this._overlay,
             titlebarOverlap: this.titlebarOverlap,
             titlebarHidden: decision.titlebarHidden,
+            maximizedTitlebarMode: decision.maximizedTitlebarMode,
+            normalTitlebarBehavior: decision.normalTitlebarBehavior,
+            tiledTitlebarBehavior: decision.tiledTitlebarBehavior,
+            tiledTitlebarOverride: decision.tiledTitlebarOverride,
+            reserveStripForTiled: decision.reserveStripForTiled,
+            tiledTitlebarOpen: decision.tiledTitlebarOpen,
+            tiledTitlebarClosing: decision.tiledTitlebarClosing,
             halfAnchor: decision.halfAnchor,
+            tileManaged: this.tileManaged,
+            tileState: this.tileState,
+            tileTarget: this.tileTarget,
             snapPreviewVisible:
                 Boolean(this._dragController?.preview?.visible),
             sampler: {
@@ -532,14 +583,46 @@ export class Frame {
         this._onModeChanged?.();
     }
 
-    /** Repair a maximize/tile restore that left the client constrained. */
-    syncTileRestore() {
+    _invalidateTileCaches() {
+        this._geometry.invalidateCache();
+        this._geometry.invalidateDecision();
+        this._layoutPass?.invalidate();
+        this._layoutPass?.invalidateSignature();
+    }
+
+    /** Recompute and apply owned tile geometry after external input. */
+    syncTileGeometry() {
+        if (this._destroyed)
+            return false;
+        const changed = Boolean(this._tileController?.sync());
+        if (changed) {
+            this._invalidateTileCaches();
+            this._markTileReservation();
+        }
+        return changed;
+    }
+
+    _markTileReservation() {
+        if (this.tileState !== 'none' && this._mode?.reserveStrip)
+            this.reserved = true;
+    }
+
+    _onTileChanged() {
         if (this._destroyed)
             return;
-        const maximizedOrTiled = this._isMaximizedOrTiledState();
-        if (this._wasMaximizedOrTiled && !maximizedOrTiled)
-            this._scheduleSizeRestore();
-        this._wasMaximizedOrTiled = maximizedOrTiled;
+        this._invalidateTileCaches();
+        this._markTileReservation();
+        this.sync();
+    }
+
+    toggleMaximize() {
+        if (!this._tileController)
+            return false;
+        return this._tileController.toggleMaximize();
+    }
+
+    toggleTile(side) {
+        return Boolean(this._tileController?.toggle(side));
     }
 
     /** Install the active mode and drop any cached geometry decision. */
@@ -691,6 +774,22 @@ export class Frame {
         return true;
     }
 
+    setTiledTitlebarState(open, closing) {
+        if (this._destroyed)
+            return;
+        const nextOpen = Boolean(open);
+        const nextClosing = Boolean(closing);
+        if (nextOpen === this._tiledTitlebarOpen &&
+            nextClosing === this._tiledTitlebarClosing)
+            return;
+        this._tiledTitlebarOpen = nextOpen;
+        this._tiledTitlebarClosing = nextClosing;
+        this._geometry.invalidateDecision();
+        this._layoutPass?.invalidate();
+        if (!nextOpen && !nextClosing)
+            this.closeCompactPopup();
+    }
+
     setMutterMove(value) {
         const next = Boolean(value);
         if (next === this._mutterMove)
@@ -772,8 +871,8 @@ export class Frame {
         this._configuration.refreshEffects();
     }
 
-    syncReserved({leavingTile = false, allowReserve = true} = {}) {
-        this._reservation.sync({leavingTile, allowReserve});
+    syncReserved({allowReserve = true} = {}) {
+        this._reservation.sync({allowReserve});
     }
 
     /**
@@ -825,6 +924,9 @@ export class Frame {
     }
 
     sync() {
+        if (this._destroyed || this._closing)
+            return;
+        this.syncTileGeometry();
         this._syncPass.sync();
     }
 
@@ -874,6 +976,7 @@ export class Frame {
     release() {
         if (this._destroyed)
             return;
+        this._tileController?.release();
         if (this.windowFullActive)
             this._fullscreen.unregisterConstraint();
         this._reservation.releaseStrip();
@@ -893,6 +996,8 @@ export class Frame {
         }
         this._onInputShape = null;
         this._destroyed = true;
+        this._tileController?.destroy();
+        this._tileController = null;
         this._layers.destroy();
         this._dragController?.endDrag();
         this._compactPopup?.destroy();
@@ -922,7 +1027,6 @@ export class Frame {
             this._titlebarInputId = 0;
         }
         this._bindings?.disconnect();
-        this._cancelSizeRestore();
         this._dragController?.destroy();
         this._dragController = null;
         this._mode?.destroy(this._modeCtx);
@@ -979,6 +1083,10 @@ export class Frame {
         return this._dragController;
     }
 
+    get tileController() {
+        return this._tileController;
+    }
+
     get sampler() {
         return this._sampler;
     }
@@ -1008,13 +1116,13 @@ export class Frame {
                 : this._geometry.workAreaForRect(rect),
             getCapabilities: () => this._compactMenuCapabilities(),
             getState: () => ({
-                maximized: isWindowMaximized(this.win),
+                maximized: this.maximized,
                 fullscreen: Boolean(this.win?.is_fullscreen?.()),
                 halfAnchor: this._geometry.currentDecision().halfAnchor,
             }),
-            onTile: side => this._dragController?.toggleTile(side),
+            onTile: side => this._tileController?.toggle(side),
             onMinimize: () => this.win.minimize(),
-            onMaximize: () => this._dragController?.toggleMaximize(),
+            onMaximize: () => this._tileController?.toggleMaximize(),
             onToggleFullscreen: () => this._toggleWindowFullscreen(),
             onClose: () => this.win.delete(global.get_current_time()),
             animationsEnabled: () => this.animationsEnabled,
@@ -1049,13 +1157,17 @@ export class Frame {
         const controls = this._titlebar.controlOptions();
         const dialog = this._isDialog;
         const fullscreen = Boolean(this.win?.is_fullscreen?.());
+        const tileState = this.tileState;
         return {
             tileLeft: !dialog &&
-                Boolean(this._dragController?.canTile('left')),
+                (Boolean(this._tileController?.canTile('left')) ||
+                    tileState === 'left'),
             tileRight: !dialog &&
-                Boolean(this._dragController?.canTile('right')),
+                (Boolean(this._tileController?.canTile('right')) ||
+                    tileState === 'right'),
             minimize: controls.minimize && !fullscreen,
-            maximize: controls.maximize && !fullscreen,
+            maximize: (controls.maximize || tileState === 'maximized') &&
+                !fullscreen,
             fullscreen: !dialog || fullscreen,
             close: controls.close,
         };
@@ -1107,6 +1219,22 @@ export class Frame {
             isDestroyed: () => this._destroyed || this._closing,
         });
 
+        this._tileController = new TileController({
+            win,
+            managed: this.tileManaged,
+            isDestroyed: () => this._destroyed,
+            isClosing: () => this._closing,
+            isDialog: () => this._isDialog,
+            getWorkArea: () => this._geometry.workArea(),
+            workAreaForRect: rect => this._geometry.workAreaForRect(rect),
+            getReserveStrip: () => Boolean(this._mode?.reserveStrip),
+            getTiledReserveStrip: () => this._geometry.tiledReserveStrip(),
+            getReserved: () => Boolean(this.reserved),
+            getBarHeight: () => this.height,
+            getWindowFullActive: () => this.windowFullActive,
+            invalidateGeometry: () => this._geometry.invalidateCache(),
+            onChanged: () => this._onTileChanged(),
+        });
         this._hoverController = new HoverController({
             win,
             getView: () => this._view,
@@ -1121,6 +1249,12 @@ export class Frame {
             isTitlebarOverlayActive: () =>
                 this._geometry.currentDecision().titlebarOverlayActive,
             isTitlebarHidden: () => this._geometry.currentDecision().titlebarHidden,
+            isTiledTitlebarOverride: () =>
+                this._geometry.currentDecision().tiledTitlebarOverride,
+            setTiledTitlebarState: (open, closing) =>
+                this.setTiledTitlebarState(open, closing),
+            isMenuOpen: () => this.overlayMenuOpen,
+            getScale: () => this._scale,
             isFullscreenHandleActive: () => this.fullscreenHandleActive,
             onFullscreenPointer: (x, y) =>
                 this._fullscreenHandle?.updatePointer(x, y),
@@ -1147,6 +1281,8 @@ export class Frame {
             onCompactMenu: () => this.toggleCompactPopup(),
             isOverlay: () => this._overlay,
             isTitlebarOverlayActive: () => this._geometry.titlebarOverlayActive(),
+            isTiledTitlebarOverride: () =>
+                this._geometry.currentDecision().tiledTitlebarOverride,
             getScale: () => this._scale,
             getHeight: () => this.height,
             monitorAt: (x, y) => this._geometry.monitorAt(x, y),
@@ -1156,7 +1292,7 @@ export class Frame {
             markReserved: () => {
                 this.reserved = true;
             },
-            rememberNormalSize: () => this._rememberNormalSize(),
+            getTileController: () => this._tileController,
             keyboard: options.keyboard ?? null,
         });
         this._resizeController = new ResizeController({
@@ -1174,6 +1310,7 @@ export class Frame {
             resizeFrame: (x, y, width, height) =>
                 this._resizeFrame(x, y, width, height),
             resizeEdges: () => this._geometry.resizeEdges(),
+            isTiled: () => this.tileState !== 'none',
             workAreaForRect: rect => this._geometry.workAreaForRect(rect),
             getMinSize: () => ({
                 width: WINDOW_FULLSCREEN_MIN_WIDTH,
@@ -1192,13 +1329,12 @@ export class Frame {
             showIcon: this._showIcon,
             showTitle: this._showTitle,
             compactMode: this._geometry.compactMode(),
-            sideTiled: this._geometry.sideTiled(),
             titleText: this._titlebar.titleText(),
             appName: this._titlebar.appName(),
             controls: this._titlebar.controlOptions(),
             maximizeIcon: this._titlebar.maximizeIcon(),
             onMinimize: () => this.win.minimize(),
-            onMaximize: () => this._dragController.toggleMaximize(),
+            onMaximize: () => this._tileController?.toggleMaximize(),
             onClose: () => this.win.delete(global.get_current_time()),
             onResizePress: (op, event, handle) => {
                 this._resizeController.onResizePress(op, event, handle);
@@ -1261,7 +1397,10 @@ export class Frame {
         this.applyTheme();
 
         if (!this._dormantView) {
+            this.syncTileGeometry();
             this._reservation.reserve();
+            if (this.tileState === 'none')
+                this._tileController?.captureFloatingRect();
             this._layout();
             this.syncFocus();
             this.sync();
@@ -1532,7 +1671,8 @@ export class Frame {
         return {
             winId: win?.get_id?.() ?? 0,
             focused: Boolean(win?.appears_focused),
-            maximized: Boolean(isWindowMaximized(win)),
+            maximized: this.maximized,
+            square: Boolean(decision.square),
             compactMode: decision.compactMode,
             sliding: decision.sliding,
             capsuleMode: decision.capsuleMode,
@@ -1568,83 +1708,6 @@ export class Frame {
         this._geometry.invalidateCache();
         this.win.move_resize_frame(true, x, y, width, height);
         this._geometry.invalidateCache();
-    }
-
-    _isMaximizedOrTiledState() {
-        return Boolean(this.win?.maximized_horizontally ||
-            this.win?.maximized_vertically);
-    }
-
-    // Capture the normal size when a titlebar press starts a drag, before any
-    // motion can tile the window. Only a window sitting in a normal state
-    // records it; the pre-tile repair must not pick up a constrained size.
-    _rememberNormalSize() {
-        if (this._destroyed || this._closing ||
-            this._isMaximizedOrTiledState() || this.windowFullActive ||
-            this.win.is_fullscreen() || this.win.minimized)
-            return;
-        const r = this._geometry.frameRect();
-        this._normalSize = {width: Math.max(1, r.width),
-            height: Math.max(1, r.height)};
-    }
-
-    _scheduleSizeRestore() {
-        this._cancelSizeRestore();
-        if (!this._normalSize)
-            return;
-        const target = {...this._normalSize};
-        if (this._mutterMove) {
-            // Dragging a tiled window out of its slot clears the tile flags
-            // under Mutter's move grab; resize right away so the window gets
-            // its normal size during the drag, not on release.
-            this._applySizeRestore(target);
-            return;
-        }
-        this._restoreSizeId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
-            RESTORE_SIZE_DELAY_MS, () => {
-                this._restoreSizeId = 0;
-                if (this._destroyed || this._closing ||
-                    this._isMaximizedOrTiledState() ||
-                    this.win.is_fullscreen() || this.windowFullActive)
-                    return GLib.SOURCE_REMOVE;
-                this._applySizeRestore(target);
-                return GLib.SOURCE_REMOVE;
-            });
-    }
-
-    _applySizeRestore(target) {
-        const r = this.win.get_frame_rect();
-        if (r.width === target.width && r.height === target.height)
-            return;
-        let x = r.x;
-        let y = r.y;
-        // A move grab keeps the pointer anchored to the resized window;
-        // clamping the position here would pull it away from the pointer.
-        if (!this._mutterMove) {
-            const area = this._geometry.workAreaForRect({x, y,
-                width: target.width, height: target.height});
-            if (area) {
-                const bar = this._geometry.barAbove() ? this.height : 0;
-                const minY = area.y + bar;
-                const maxX = area.x + area.width - target.width;
-                const maxY = area.y + area.height - target.height;
-                x = Math.min(Math.max(x, area.x),
-                    Math.max(area.x, maxX));
-                y = Math.min(Math.max(y, minY),
-                    Math.max(minY, maxY));
-            }
-        }
-        debugLog(`[window-tweaks] restore-size ` +
-            `${this.win.get_id()} ${r.width}x${r.height} -> ` +
-            `${target.width}x${target.height}`);
-        this._resizeFrame(x, y, target.width, target.height);
-    }
-
-    _cancelSizeRestore() {
-        if (!this._restoreSizeId)
-            return;
-        GLib.source_remove(this._restoreSizeId);
-        this._restoreSizeId = 0;
     }
 
     /**

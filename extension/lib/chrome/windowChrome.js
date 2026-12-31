@@ -378,10 +378,15 @@ class ChromeEffect extends Clutter.Effect {
     }
 });
 
+function noPads() {
+    return {left: 0, right: 0, top: 0, bottom: 0};
+}
+
 /**
  * The chrome actor of one window. It holds the decorative state (radii,
  * outline, shadow layers), computes the per-side shadow pads and lays out the
- * ring strips around the given decorated window rect.
+ * ring strips around the given decorated window rect. Contained layouts omit
+ * the shadow pads so the actor and its paint stay inside a tiled target.
  */
 export class WindowChrome {
     constructor(role = 'frame') {
@@ -397,17 +402,20 @@ export class WindowChrome {
         // The test hook reads the live state through the actor's debug entry.
         this.actor._debug = {windowChrome: this};
         this.state = null;
-        this.pads = {left: 0, right: 0, top: 0, bottom: 0};
+        this._shadowPads = noPads();
+        this.pads = noPads();
+        this._contained = false;
         this.frameRect = null;
         this._visible = false;
         this._stateVersion = 0;
         this._geometry = {
             x: NaN, y: NaN, width: NaN, height: NaN,
-            state: null, texelScale: NaN,
+            state: null, texelScale: NaN, contained: null,
         };
         this._stripStateVersion = -1;
         this._stripWidth = -1;
         this._stripHeight = -1;
+        this._stripContained = null;
         this._actorSize = [0, 0];
         this._texelScale = 1;
     }
@@ -525,9 +533,11 @@ export class WindowChrome {
         const next = this._normalizeState(state);
         this.state = next;
         this._stateVersion++;
-        this.pads = next.active
+        this._shadowPads = next.active
             ? shadowReach(next.layers)
-            : {left: 0, right: 0, top: 0, bottom: 0};
+            : noPads();
+        // Tiled layouts clip the chrome to T by omitting shadow pads.
+        this.pads = this._contained ? noPads() : {...this._shadowPads};
         this._uploadState();
         this._updateGeometry();
         return true;
@@ -554,10 +564,11 @@ export class WindowChrome {
 
     /**
      * Place the actor around a decorated window rect. The actor is expanded
-     * by the shadow pads; the window rect itself stays at frameRect.
+     * by the shadow pads unless `containShadow` clips it to the rect; the
+     * window rect itself stays at frameRect.
      *
      * @param {{x: number, y: number, width: number, height: number}} rect
-     * @param {{texelScale?: number}} [options]
+     * @param {{texelScale?: number, containShadow?: boolean}} [options]
      */
     layout(rect, options = {}) {
         const frame = this.frameRect ?? {
@@ -569,6 +580,11 @@ export class WindowChrome {
         frame.height = rect.height;
         this.frameRect = frame;
         this._texelScale = Number(options.texelScale) || 1;
+        const contained = Boolean(options.containShadow);
+        if (contained !== this._contained) {
+            this._contained = contained;
+            this.pads = contained ? noPads() : {...this._shadowPads};
+        }
         return this._updateGeometry();
     }
 
@@ -592,7 +608,8 @@ export class WindowChrome {
         if (geometry.x === x && geometry.y === y &&
             geometry.width === width && geometry.height === height &&
             geometry.state === state &&
-            geometry.texelScale === this._texelScale)
+            geometry.texelScale === this._texelScale &&
+            geometry.contained === this._contained)
             return false;
         geometry.x = x;
         geometry.y = y;
@@ -600,6 +617,7 @@ export class WindowChrome {
         geometry.height = height;
         geometry.state = state;
         geometry.texelScale = this._texelScale;
+        geometry.contained = this._contained;
         // The size is only set when it changes; moves update the fixed origin
         // (the BindConstraint replaces it during allocation).
         if (this._actorSize[0] !== width || this._actorSize[1] !== height) {
@@ -614,10 +632,12 @@ export class WindowChrome {
         effect.setUniform('windowSize', [rect.width, rect.height]);
         effect.setUniform('texelScale', [this._texelScale]);
         if (this._stripStateVersion !== this._stateVersion ||
-            this._stripWidth !== width || this._stripHeight !== height) {
+            this._stripWidth !== width || this._stripHeight !== height ||
+            this._stripContained !== this._contained) {
             this._stripStateVersion = this._stateVersion;
             this._stripWidth = width;
             this._stripHeight = height;
+            this._stripContained = this._contained;
             effect.setStrips(this._buildStrips(width, height, state));
         }
         this._applyVisibility();

@@ -5,11 +5,8 @@
 // hover polling and the window is shown. The timer reads the pointer once
 // and skips stationary windows unless a layout/state change marked them
 // dirty, so an idle desktop does not repeat expensive per-window work every
-// tick. The active mode gets the first chance to consume the pointer through
-// onPointer(); otherwise the fallback transparent overlay bar (used by
-// fixed-bar modes when the window is fullscreen into its own rect) opens or
-// closes at the window's top edge. The mode files keep the open/close state
-// transitions themselves.
+// tick. The active mode gets the pointer through onPointer(); otherwise the
+// fallback transparent overlay bar opens or closes at the window's top edge.
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
@@ -19,6 +16,8 @@ import {debugLog} from '../infra/log.js';
 
 const HOVER_POLL_MS = 50;
 const FADE_MS = 120;
+const TILED_OPEN_MS = 140;
+const TILED_CLOSE_MS = 120;
 
 const activeControllers = new Set();
 let pollTimerId = 0;
@@ -83,6 +82,10 @@ export class HoverController {
      * @param {() => boolean} options.isHoverPollMode whether polling is needed
      * @param {() => boolean} options.isTitlebarOverlayActive overlay geometry
      * @param {() => boolean} options.isTitlebarHidden titlebar hidden policy
+     * @param {() => boolean} options.isTiledTitlebarOverride tiled hover bar
+     * @param {(open: boolean, closing: boolean) => void}
+     *   options.setTiledTitlebarState tiled bar state hook
+     * @param {() => boolean} options.isMenuOpen compact/window menu open
      * @param {() => boolean} options.isFullscreenHandleActive fullscreen pill
      * @param {(x: number, y: number) => void} options.onFullscreenPointer
      * @param {() => number} options.getScale monitor scale getter
@@ -106,6 +109,12 @@ export class HoverController {
         this._isTitlebarOverlayActive =
             options.isTitlebarOverlayActive ?? (() => false);
         this._isTitlebarHidden = options.isTitlebarHidden ?? (() => false);
+        this._isTiledTitlebarOverride = options.isTiledTitlebarOverride ??
+            options.isTiledTitlebarSliding ?? (() => false);
+        this._setTiledTitlebarState =
+            options.setTiledTitlebarState ?? (() => {});
+        this._isMenuOpen = options.isMenuOpen ??
+            options.isPopupOpen ?? (() => false);
         this._isFullscreenHandleActive =
             options.isFullscreenHandleActive ?? (() => false);
         this._onFullscreenPointer = options.onFullscreenPointer ?? null;
@@ -122,6 +131,8 @@ export class HoverController {
         this._overlayBarOpen = false;
         this._overlayBarClosing = false;
         this._overlayBarGeometry = null;
+        this._tiledTitlebarOpen = false;
+        this._tiledTitlebarClosing = false;
         this._destroyed = false;
     }
 
@@ -178,10 +189,164 @@ export class HoverController {
         if (!moved && !this._dirty)
             return;
         this._dirty = false;
+        if (this._isTiledTitlebarOverride()) {
+            if (this._updateTiledTitlebar(x, y))
+                this._dirty = true;
+            return;
+        }
+        if (this.hasTiledTitlebarTransition())
+            this.resetTiledTitlebar();
         const consumed = this._getMode()?.onPointer(
             this._getModeCtx(), x, y);
         if (!consumed)
             this._updateOverlayBar(x, y);
+    }
+
+    _updateTiledTitlebar(x, y) {
+        if (this._destroyed || this._isDestroyed() || this._isClosing() ||
+            this._isDragging())
+            return false;
+        const menuOpen = Boolean(this._isMenuOpen?.());
+        if (menuOpen && this._tiledTitlebarOpen) {
+            if (this._tiledTitlebarClosing)
+                this._openTiledTitlebar();
+            return true;
+        }
+        const rect = this._getRect();
+        const inside = x >= rect.x && x < rect.x + Math.max(1, rect.width);
+        const height = this._getModeCtx()?.height ??
+            this._getView()?.titlebar?.height ?? 0;
+        const overBar = inside && y >= rect.y && y < rect.y + height;
+        if (this._tiledTitlebarOpen) {
+            if (this._tiledTitlebarClosing) {
+                if (overBar)
+                    this._openTiledTitlebar();
+            } else if (!overBar) {
+                this._closeTiledTitlebar();
+            }
+            return Boolean(menuOpen && this._tiledTitlebarOpen);
+        }
+        const trigger = Math.min(Math.max(1, height),
+            Math.max(2, Math.round(8 * this._getScale())));
+        if (inside && y >= rect.y && y < rect.y + trigger) {
+            this._openTiledTitlebar();
+            return Boolean(menuOpen);
+        }
+        return false;
+    }
+
+    _openTiledTitlebar() {
+        if (this._destroyed || this._isDestroyed() || this._isClosing())
+            return;
+        const view = this._getView();
+        const titlebar = view?.titlebar;
+        if (!titlebar)
+            return;
+        const restarting = this._tiledTitlebarClosing;
+        this._tiledTitlebarOpen = true;
+        this._tiledTitlebarClosing = false;
+        titlebar.remove_transition('translation-y');
+        view.partitionBg?.remove_transition('translation-y');
+        this._setTiledTitlebarState(true, false);
+        this._relayout(true);
+        const height = this._getModeCtx()?.height ?? titlebar.height;
+        const partitionBg = view.partitionBg;
+        titlebar.opacity = 255;
+        if (!this._animationsEnabled()) {
+            titlebar.translation_y = 0;
+            if (partitionBg)
+                partitionBg.translation_y = 0;
+            this._restack();
+            return;
+        }
+        if (!restarting)
+            titlebar.translation_y = -height;
+        if (partitionBg) {
+            if (!restarting)
+                partitionBg.translation_y = -height;
+            partitionBg.ease({
+                translation_y: 0,
+                duration: TILED_OPEN_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        }
+        titlebar.ease({
+            translation_y: 0,
+            duration: TILED_OPEN_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+        this._restack();
+    }
+
+    _closeTiledTitlebar() {
+        if (!this._tiledTitlebarOpen || this._tiledTitlebarClosing)
+            return;
+        const view = this._getView();
+        const titlebar = view?.titlebar;
+        if (!titlebar)
+            return;
+        const partitionBg = view.partitionBg;
+        this._tiledTitlebarClosing = true;
+        this._setTiledTitlebarState(true, true);
+        this._relayout(true);
+        const finish = () => {
+            if (this._destroyed || this._isDestroyed() ||
+                !this._tiledTitlebarClosing)
+                return;
+            this._tiledTitlebarOpen = false;
+            this._tiledTitlebarClosing = false;
+            titlebar.remove_transition('translation-y');
+            partitionBg?.remove_transition('translation-y');
+            titlebar.translation_y = 0;
+            if (partitionBg)
+                partitionBg.translation_y = 0;
+            this._setTiledTitlebarState(false, false);
+            this._relayout(true);
+            this._restack();
+        };
+        if (!this._animationsEnabled()) {
+            finish();
+            return;
+        }
+        const height = this._getModeCtx()?.height ?? titlebar.height;
+        if (partitionBg) {
+            partitionBg.translation_y = titlebar.translation_y;
+            partitionBg.ease({
+                translation_y: -height,
+                duration: TILED_CLOSE_MS,
+                mode: Clutter.AnimationMode.EASE_IN_QUAD,
+            });
+        }
+        titlebar.ease({
+            translation_y: -height,
+            duration: TILED_CLOSE_MS,
+            mode: Clutter.AnimationMode.EASE_IN_QUAD,
+            onComplete: finish,
+        });
+    }
+
+    /** Clear the tiled hover-sliding state and its transforms. */
+    resetTiledTitlebar() {
+        if (!this._tiledTitlebarOpen && !this._tiledTitlebarClosing)
+            return;
+        this._tiledTitlebarOpen = false;
+        this._tiledTitlebarClosing = false;
+        const view = this._getView();
+        const titlebar = view?.titlebar;
+        const partitionBg = view?.partitionBg;
+        titlebar?.remove_transition('translation-y');
+        partitionBg?.remove_transition('translation-y');
+        if (titlebar) {
+            titlebar.translation_y = 0;
+            titlebar.opacity = 255;
+        }
+        if (partitionBg)
+            partitionBg.translation_y = 0;
+        this._setTiledTitlebarState(false, false);
+    }
+
+    hasTiledTitlebarTransition() {
+        return this._tiledTitlebarOpen || this._tiledTitlebarClosing;
     }
 
     /** Close any open mode transition at once, without animation. */
@@ -326,5 +491,10 @@ export class HoverController {
         this._overlayBarOpen = false;
         this._overlayBarClosing = false;
         this._overlayBarGeometry = null;
+        this._tiledTitlebarOpen = false;
+        this._tiledTitlebarClosing = false;
+        const view = this._getView();
+        view?.titlebar?.remove_transition('translation-y');
+        view?.partitionBg?.remove_transition('translation-y');
     }
 }

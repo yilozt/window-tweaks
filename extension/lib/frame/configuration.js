@@ -5,7 +5,8 @@
 // Frame. The frame facade supplies current state and collaborator accessors.
 
 import {debugLog} from '../infra/log.js';
-import {getMode, normalizeChromeMode} from '../modes/registry.js';
+import {getMode, normalizeChromeMode, normalizeMaximizedTitlebarMode}
+    from '../modes/registry.js';
 
 export class FrameConfiguration {
     constructor(frame) {
@@ -28,7 +29,15 @@ export class FrameConfiguration {
         frame.baseHeight = height;
         frame.height = newHeight;
         frame.geometry.invalidateDecision();
-        if (frame.geometry.barAbove() && delta !== 0) {
+        if (frame.tileState !== 'none') {
+            if (frame.mode?.reserveStrip) {
+                if (frame.reserved)
+                    frame.tileController?.adjustFloatingRectY(delta);
+                frame.reserved = true;
+            }
+            frame.syncTileGeometry();
+        } else if (frame.geometry.barAbove() &&
+            !frame.geometry.squareState() && delta !== 0) {
             const r = frame.geometry.frameRect();
             // A drag keeps its grab point on the bar, so its baseline moves
             // with the strip as well.
@@ -92,10 +101,19 @@ export class FrameConfiguration {
     }
 
     setSettings({height, radius, radiusOverride, cornerStyle, showIcon,
-        showTitle, chromeMode, autoColors, autoHide}) {
+        showTitle, chromeMode, autoColors, autoHide,
+        maximizedTitlebarMode}) {
         const frame = this._frame;
         if (frame.destroyed)
             return;
+        let maximizedTitlebarChanged = false;
+        if (maximizedTitlebarMode !== undefined) {
+            const next = normalizeMaximizedTitlebarMode(maximizedTitlebarMode);
+            if (next !== frame.maximizedTitlebarMode) {
+                frame.maximizedTitlebarMode = next;
+                maximizedTitlebarChanged = true;
+            }
+        }
         let autoHideChanged = false;
         if (autoHide !== undefined && Boolean(autoHide) !== frame.autoHide) {
             frame.autoHide = Boolean(autoHide);
@@ -131,13 +149,21 @@ export class FrameConfiguration {
             frame.requestLayout();
             frame.syncHoverPolling();
         }
+        if (maximizedTitlebarChanged) {
+            frame.hoverController.resetTiledTitlebar();
+            frame.geometry.invalidateDecision();
+            frame.layoutPass.invalidate();
+            frame.sync();
+            frame.requestLayout();
+            frame.syncHoverPolling();
+        }
     }
 
     /**
      * Switch the chrome mode live. Sliding and capsule give the reserved
      * strip back to the client; compact border reserves a slim strip and
-     * always reserves the full height. Maximized, fullscreen and tiled
-     * windows stay where Mutter put them; their own policy owns the geometry.
+     * always reserves the full height. A tiled frame recomputes its client
+     * rect for the new mode after the switch.
      */
     setChromeMode(mode) {
         const frame = this._frame;
@@ -149,18 +175,22 @@ export class FrameConfiguration {
         frame.closeCompactPopup();
         frame.resizeController.endWindowResize();
         frame.hoverController.closeOverlayBar(true);
+        frame.hoverController.resetTiledTitlebar();
         const oldHeight = frame.height;
+        const oldReserve = Boolean(frame.mode?.reserveStrip);
         if (frame.mode) {
             frame.hoverController.closeModeImmediate();
             frame.mode.destroy(frame.modeContext);
         }
         frame.setModeState(next, getMode(next).create(frame.modeContext));
+        const newReserve = Boolean(frame.mode?.reserveStrip);
         const view = frame.view;
         const viewTitlebar = view?.titlebar;
         if (view)
             frame.mode.build(frame.modeContext);
         const newHeight = Math.round(frame.logicalBarHeight());
         const deltaHeight = newHeight - oldHeight;
+        const tiled = frame.tileState !== 'none';
         frame.height = newHeight;
         frame.geometry.invalidateDecision();
         frame.titlebar.applyControlLayout();
@@ -170,18 +200,30 @@ export class FrameConfiguration {
         if (noStrip) {
             if (viewTitlebar)
                 viewTitlebar.visible = false;
-            if (frame.reserved && !frame.overlay &&
+            if (!tiled && frame.reserved && !frame.overlay &&
                 !frame.geometry.squareState() &&
                 !frame.windowFullActive && !frame.win.minimized) {
                 const r = frame.geometry.frameRect();
                 frame.moveFrame(r.x, r.y - oldHeight);
+            } else if (tiled && oldReserve && frame.reserved) {
+                frame.tileController?.adjustFloatingRectY(-oldHeight);
             }
             frame.reserved = false;
+        } else if (tiled) {
+            if (viewTitlebar)
+                viewTitlebar.visible = !frame.geometry.titlebarHidden();
+            if (!oldReserve && newReserve)
+                frame.tileController?.adjustFloatingRectY(newHeight);
+            else if (oldReserve && newReserve && frame.reserved &&
+                deltaHeight)
+                frame.tileController?.adjustFloatingRectY(deltaHeight);
+            frame.reserved = newReserve;
         } else {
             if (viewTitlebar)
                 viewTitlebar.visible = !frame.geometry.titlebarHidden();
             if (frame.reserved) {
                 if (deltaHeight !== 0 && frame.geometry.barAbove() &&
+                    !frame.geometry.squareState() &&
                     !frame.win.minimized) {
                     const r = frame.geometry.frameRect();
                     frame.moveFrame(r.x, r.y + deltaHeight);
@@ -190,6 +232,8 @@ export class FrameConfiguration {
                 frame.reservation.reserve();
             }
         }
+        if (tiled)
+            frame.syncTileGeometry();
         if (viewTitlebar) {
             viewTitlebar.translation_y = 0;
             viewTitlebar.opacity = 255;

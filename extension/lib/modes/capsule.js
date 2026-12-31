@@ -7,7 +7,7 @@
 // of the pills) and fade out once it leaves both. They never change the client
 // geometry, so the compact outline stays around the client like sliding mode.
 
-import {ChromeMode} from '../core/mode.js';
+import {ChromeMode, TITLEBAR_BEHAVIOR} from '../core/mode.js';
 import {actorStagePosition, borderWidthOf, frameBoxGeometry}
     from '../core/modeGeometry.js';
 import {snapshotEquals} from '../core/stateKey.js';
@@ -32,7 +32,7 @@ export class CapsuleMode extends ChromeMode {
         floating: true,
         compact: true,
         hoverPoll: true,
-        overlayFromTiled: false,
+        normalTitlebarBehavior: TITLEBAR_BEHAVIOR.CAPSULE,
     });
 
     constructor(ctx = null) {

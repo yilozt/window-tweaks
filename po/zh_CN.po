@@ -26,6 +26,9 @@ msgstr "从已打开的窗口添加规则"
 msgid "Adds rounded corners and the theme shadow to windows that draw their own titlebar"
 msgstr "为自行绘制标题栏的窗口添加圆角和主题阴影"
 
+msgid "Always and compact titlebars when maximized or tiled"
+msgstr "窗口最大化或平铺时的固定与紧凑标题栏"
+
 msgid "Always visible"
 msgstr "始终可见"
 
@@ -104,11 +107,17 @@ msgstr "请启用扩展，然后重新打开应用。"
 msgid "Fixed titlebar"
 msgstr "固定标题栏"
 
+msgid "Follow normal behavior"
+msgstr "跟随正常行为"
+
 msgid "Fullscreen to Window"
 msgstr "全屏转窗口"
 
 msgid "Hover capsule"
 msgstr "悬停胶囊"
+
+msgid "Keep the normal titlebar behavior when maximized or tiled"
+msgstr "窗口最大化或平铺时保持正常标题栏行为"
 
 msgid "Launch applications through the proxy"
 msgstr "通过代理启动应用"
@@ -127,6 +136,9 @@ msgstr "打开应用后再试"
 
 msgid "Open settings"
 msgstr "打开设置"
+
+msgid "Overlay a hidden titlebar that slides in at the top edge on hover"
+msgstr "叠加默认隐藏的标题栏，指针到达顶部边缘时滑入"
 
 msgid "Per-application rules"
 msgstr "按应用规则"
@@ -178,6 +190,9 @@ msgstr "在窗口上方显示图标、标题和控制按钮"
 
 msgid "Size and shape"
 msgstr "尺寸与形状"
+
+msgid "Slide in on hover"
+msgstr "悬停时滑入"
 
 msgid "Slides in from the top edge when the pointer reaches it"
 msgstr "指针到达窗口顶部时，标题栏从顶部边缘滑入"

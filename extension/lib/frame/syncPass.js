@@ -85,6 +85,7 @@ export class FrameSyncPass {
             (!win.is_fullscreen() || frame.fullscreen.enabled) &&
             !Main.overview.visible && onScreen;
         const focusWindow = win === global.display.focus_window;
+        const tileTarget = frame.tileTarget;
         out.length = 0;
         out.push(
             frame.layoutPass.inputSignature({rect: r, width, height, buffer,
@@ -124,7 +125,22 @@ export class FrameSyncPass {
             decision.overlayMode ? 1 : 0,
             decision.titlebarOverlayActive ? 1 : 0,
             decision.titlebarHidden ? 1 : 0,
+            frame.maximizedTitlebarMode,
+            decision.maximizedTitlebarMode,
+            decision.normalTitlebarBehavior,
+            decision.tiledTitlebarBehavior,
+            decision.tiledTitlebarOverride ? 1 : 0,
+            decision.reserveStripForTiled ? 1 : 0,
+            decision.tiledTitlebarOpen ? 1 : 0,
+            decision.tiledTitlebarClosing ? 1 : 0,
             decision.halfAnchor ?? '',
+            decision.tileState,
+            frame.tileState,
+            tileTarget?.x ?? null,
+            tileTarget?.y ?? null,
+            tileTarget?.width ?? null,
+            tileTarget?.height ?? null,
+            frame.maximized ? 1 : 0,
         );
         return out;
     }
@@ -151,7 +167,6 @@ export class FrameSyncPass {
             hover.closeOverlayBar(true);
             return;
         }
-        frame.syncTileRestore();
         const overlayTitlebar = geometry.titlebarOverlayActive();
         if (overlayTitlebar !== this._overlayTitlebar) {
             this._overlayTitlebar = overlayTitlebar;
@@ -182,6 +197,13 @@ export class FrameSyncPass {
         const windowVisible = !win.minimized &&
             (!win.is_fullscreen() || frame.fullscreen.enabled);
         const visible = windowVisible && !overviewVisible && onScreen;
+        const decision = geometry.currentDecision();
+        if (decision.tiledTitlebarOverride) {
+            hover.closeModeImmediate();
+            hover.closeOverlayBar(true);
+        } else if (hover.hasTiledTitlebarTransition()) {
+            hover.resetTiledTitlebar();
+        }
         // The compact titlebar modes (reserved border and overlay compact)
         // own the three-dot popup and its native-fullscreen escape pill.
         const borderMode = geometry.currentDecision().borderMode;
@@ -208,6 +230,7 @@ export class FrameSyncPass {
         if (!visible) {
             hover.closeModeImmediate();
             hover.closeOverlayBar(true);
+            hover.resetTiledTitlebar();
         }
         const visibilityChanged = visible !== this._visible;
         if (visibilityChanged && !visible)
@@ -216,7 +239,7 @@ export class FrameSyncPass {
             debugLog(`[window-tweaks] state ${frame.win.get_id()} ` +
                 `visible=${visible} overview=${Main.overview.visible} ` +
                 `actor=${onScreen} ` +
-                `max=${isWindowMaximized(win)} full=${win.is_fullscreen()} ` +
+                `max=${frame.maximized} full=${win.is_fullscreen()} ` +
                 `min=${win.minimized}`);
         }
         this._visible = visible;
@@ -233,23 +256,21 @@ export class FrameSyncPass {
             frame.restack();
         if (view.maximizeButton) {
             view.maximizeButton.setFallbackIcon(frame.maximizeIcon);
-            view.maximizeButton.setMaximized(isWindowMaximized(win));
+            view.maximizeButton.setMaximized(frame.maximized);
             view.maximizeButton.accessible_name =
-                isWindowMaximized(win) ? 'Restore' : 'Maximize';
+                frame.maximized ? 'Restore' : 'Maximize';
         }
-        // Maximized, fullscreen and natively tiled windows are square, like
-        // libadwaita's maximized window. The frame style follows the change.
-        const wasSquare = frame.square;
+        // Extension tiles and fullscreen windows are square and drop the
+        // content effect; the frame style follows the change in one pass.
         const square = geometry.squareState();
         const squareChanged = frame.setSquare(square);
         if (geometry.titlebarHidden()) {
             hover.closeModeImmediate();
             hover.closeOverlayBar(true);
+            hover.resetTiledTitlebar();
         }
         frame.requestLayout();
-        // The maximize flags can clear a signal before Mutter restores the
-        // normal rect, so do not clamp a window that just left a tiled state.
-        frame.syncReserved({leavingTile: wasSquare && !square});
+        frame.syncReserved();
         if (squareChanged) {
             if (!Main.overview.visible)
                 frame.restack();
@@ -259,13 +280,11 @@ export class FrameSyncPass {
             appearance.applyFrame();
         }
         if (view.resizeLayer) {
-            // A fullscreen window normally has no chrome to resize; in
-            // window-fullscreen mode the frame is a normal window again and
-            // its edge strips must stay usable. Mutter reports a side tile
-            // through the vertical flag only, so it is not maximized here and
-            // keeps its free-edge handle.
+            // Fullscreen normally has no chrome to resize; window-fullscreen
+            // keeps edge strips usable. Extension tiles hide every handle.
             const resizeVisible = visible &&
                 win === global.display.focus_window &&
+                frame.tileState === 'none' &&
                 (frame.windowFullActive ||
                     (!isWindowMaximized(win) && !win.is_fullscreen())) &&
                 !Main.overview.visible;

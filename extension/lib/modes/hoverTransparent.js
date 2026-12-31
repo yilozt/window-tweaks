@@ -7,7 +7,7 @@
 // the whole client rect, so the titlebar shows the content underneath.
 
 import {debugLog} from '../infra/log.js';
-import {ChromeMode} from '../core/mode.js';
+import {ChromeMode, TITLEBAR_BEHAVIOR} from '../core/mode.js';
 import {actorStagePosition, frameBoxGeometry}
     from '../core/modeGeometry.js';
 
@@ -20,6 +20,7 @@ export class HoverTransparentMode extends ChromeMode {
         ...ChromeMode.policy,
         hoverTransparent: true,
         hoverPoll: true,
+        normalTitlebarBehavior: TITLEBAR_BEHAVIOR.OVERLAY,
     });
 
     constructor(ctx = null) {

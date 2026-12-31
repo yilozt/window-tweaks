@@ -20,6 +20,15 @@
       <summary>Reserved titlebar height</summary>
       <description>Height of the strip reserved above the client, and of the overlay strip. Until the user changes it, the chrome follows the theme's headerbar.default-decoration/headerbar min-height and falls back to this value.</description>
     </key>
+    <key name="maximized-titlebar-mode" type="s">
+      <default>'inherit'</default>
+      <choices>
+        <choice value="inherit"/>
+        <choice value="sliding"/>
+      </choices>
+      <summary>Maximized and tiled titlebar</summary>
+      <description>Titlebar behavior for the always and compact (border) modes when a window is maximized or tiled. inherit keeps their normal behavior, reserving the titlebar strip inside the tile target; sliding overlays a titlebar that stays hidden until the pointer reaches the top edge. Other titlebar modes ignore this setting and keep their normal behavior in every state.</description>
+    </key>
     <key name="corner-radius" type="i">
       <default>15</default>
       <range min="0" max="32"/>

@@ -9,7 +9,7 @@
 // slide.
 
 import {debugLog} from '../infra/log.js';
-import {ChromeMode} from '../core/mode.js';
+import {ChromeMode, TITLEBAR_BEHAVIOR} from '../core/mode.js';
 import {frameBoxGeometry} from '../core/modeGeometry.js';
 
 const SLIDE_OPEN_MS = 140;
@@ -25,6 +25,7 @@ export class SlidingMode extends ChromeMode {
         compact: true,
         hoverPoll: true,
         overlayFromTransition: true,
+        normalTitlebarBehavior: TITLEBAR_BEHAVIOR.SLIDING,
     });
 
     constructor(ctx = null) {

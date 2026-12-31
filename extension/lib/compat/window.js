@@ -58,6 +58,47 @@ export function isWindowMaximized(win) {
 
 
 /**
+ * Native maximize flags from Meta.Window across Shell 46-51. The properties
+ * exist on every supported release; the flag bitmask is only a fallback for
+ * proxies that expose it instead.
+ */
+export function windowMaximizeFlags(win) {
+    const flags = {horizontal: false, vertical: false,
+        any: false, both: false};
+    if (!win)
+        return flags;
+    try {
+        flags.horizontal = Boolean(win.maximized_horizontally);
+        flags.vertical = Boolean(win.maximized_vertically);
+    } catch (_e) {
+        // fall through to the flag accessor
+    }
+    if (!flags.horizontal && !flags.vertical) {
+        try {
+            const value = win.get_maximized?.();
+            if (value !== undefined && value !== null) {
+                const H = Meta.MaximizeFlags?.HORIZONTAL ?? 0;
+                const V = Meta.MaximizeFlags?.VERTICAL ?? 0;
+                flags.horizontal = Boolean(value & H);
+                flags.vertical = Boolean(value & V);
+            }
+        } catch (_e) {
+            // keep the properties' answer
+        }
+    }
+    flags.any = flags.horizontal || flags.vertical;
+    flags.both = flags.horizontal && flags.vertical;
+    return flags;
+}
+
+/** Clear both native maximize axes under the current Shell API family. */
+export function clearMaximizeFlags(win) {
+    if (!win || !windowMaximizeFlags(win).any)
+        return false;
+    return unmaximizeWindow(win);
+}
+
+/**
  * Maximize a window on both axes. GNOME Shell 46-48 require the flags on
  * Meta.Window.maximize(); 49+ accept no arguments.
  */

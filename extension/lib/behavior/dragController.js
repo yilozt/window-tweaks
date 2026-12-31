@@ -13,6 +13,7 @@ import {
     maximizeWindow,
     unmaximizeWindow,
 } from '../compat/window.js';
+import {computeTileTarget} from '../core/tileGeometry.js';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -29,11 +30,8 @@ const DOUBLE_CLICK_MS = 300;
 const CLICK_SLOP = 4;
 // Generous horizontal hit area around the centred three dots.
 const DOTS_HIT_HALF_WIDTH = 24;
-// Once the pointer leaves this radius a drag in a floating mode is handed to
-// Mutter's move grab, which owns edge tiling, the tile preview and
-// maximize-on-drop. A reserved strip sits outside the client rect, where
-// Mutter's drag anchor cannot represent the grabbed point; those drags stay
-// on the controller's own grab and apply the same edge drop on release.
+// Managed frames keep their own grab for every drag; Mutter handoff remains
+// available only for CSD frames outside the tile system.
 const HANDOFF_DISTANCE = 4;
 const SNAP_THRESHOLD = 16;
 
@@ -49,6 +47,7 @@ export class DragController {
      * @param {() => void} [options.onCompactMenu] compact dots click hook
      * @param {() => boolean} options.isOverlay overlay geometry flag
      * @param {() => boolean} options.isTitlebarOverlayActive overlay titlebar
+     * @param {() => boolean} [options.isTiledTitlebarOverride] tiled hover bar
      * @param {() => number} options.getScale monitor scale getter
      * @param {() => number} options.getHeight titlebar height getter
      * @param {(x: number, y: number) => number} options.monitorAt monitor at
@@ -56,7 +55,7 @@ export class DragController {
      * @param {(monitor: number) => ?object} options.workArea work area
      * @param {(x: number, y: number) => void} options.moveFrame move hook
      * @param {() => void} options.markReserved mark the strip reserved
-     * @param {() => void} options.rememberNormalSize remember the pre-drag size
+     * @param {() => ?object} options.getTileController tile controller getter
      * @param {VirtualKeyboard} [options.keyboard] shared shortcut injector
      */
     constructor(options = {}) {
@@ -71,6 +70,8 @@ export class DragController {
         this._isOverlay = options.isOverlay ?? (() => false);
         this._isTitlebarOverlayActive =
             options.isTitlebarOverlayActive ?? (() => false);
+        this._isTiledTitlebarOverride =
+            options.isTiledTitlebarOverride ?? (() => false);
         this._getScale = options.getScale ?? (() => 1);
         this._getHeight = options.getHeight ?? (() => 0);
         this._monitorAt = options.monitorAt ?? (() => null);
@@ -78,7 +79,7 @@ export class DragController {
         this._workArea = options.workArea ?? (() => null);
         this._moveFrame = options.moveFrame ?? (() => {});
         this._markReserved = options.markReserved ?? (() => {});
-        this._rememberNormalSize = options.rememberNormalSize ?? (() => {});
+        this._getTileController = options.getTileController ?? (() => null);
         this._ownsKeyboard = !options.keyboard;
         this._keyboard = options.keyboard ?? new VirtualKeyboard();
         this._lastPress = null;
@@ -92,6 +93,14 @@ export class DragController {
         this._preview = null;
         this._tileSourceId = 0;
         this._tileSides = {left: false, right: false};
+    }
+
+    _tileController() {
+        return this._getTileController?.() ?? null;
+    }
+
+    _isTileManaged() {
+        return Boolean(this._tileController()?.managed);
     }
 
     /** Whether the titlebar grab is moving the window. */
@@ -196,10 +205,8 @@ export class DragController {
         return Clutter.EVENT_STOP;
     }
 
-    // A reserved bar sits above the client rect, where Mutter's move grab
-    // would clamp the anchored point into the content; keep that drag on our
-    // own grab. Floating bars lie over the client rect and hand off in
-    // _tryNativeMove.
+    // Managed frames keep the extension-owned grab; only CSD frames fall
+    // back to Mutter's move grab.
     _startDrag(event, dots = false) {
         const [x, y] = event.get_coords();
         const view = this._getView();
@@ -224,9 +231,8 @@ export class DragController {
             return;
         }
         const rect = this._win.get_frame_rect();
-        // Press starts the drag, before any motion can tile the window;
-        // snapshot the normal size here for the restore repair.
-        this._rememberNormalSize();
+        const controller = this._tileController();
+        const managed = Boolean(controller?.managed);
         this._grab = grab;
         this._drag = {
             x, y,
@@ -240,24 +246,30 @@ export class DragController {
             overlay: this._isOverlay(),
             immersive: this._isTitlebarOverlayActive(),
             reserved: !this._isCompactMode() && !this._isOverlay() &&
-                !this._isTitlebarOverlayActive(),
+                !this._isTitlebarOverlayActive() &&
+                !this._isTiledTitlebarOverride(),
+            tileBreak: managed && controller.state !== 'none',
         };
         this._dragActor = dragActor;
         if (!this._preview && view) {
             this._preview = view.createSnapPreview();
             Main.uiGroup.add_child(this._preview);
         }
-        // Warm the shared virtual keyboard before release can replay a
-        // shortcut; its device is created asynchronously on the input thread.
-        // Only halves whose current user shortcut can be replayed offer a
-        // snap preview: a missing binding must not promise a tile.
-        const keyboardReady = Boolean(this._keyboard.prepare());
-        this._tileSides = {
-            left: keyboardReady &&
-                this._keyboard.canTrigger('toggle-tiled-left'),
-            right: keyboardReady &&
-                this._keyboard.canTrigger('toggle-tiled-right'),
-        };
+        if (managed) {
+            this._tileSides = {
+                left: controller.canTile('left'),
+                right: controller.canTile('right'),
+            };
+        } else {
+            // CSD frames outside the tile system keep Mutter's shortcut path.
+            const keyboardReady = Boolean(this._keyboard.prepare());
+            this._tileSides = {
+                left: keyboardReady &&
+                    this._keyboard.canTrigger('toggle-tiled-left'),
+                right: keyboardReady &&
+                    this._keyboard.canTrigger('toggle-tiled-right'),
+            };
+        }
         this._motionId = dragActor.connect('motion-event',
             (_actor, motion) => this._onMotion(motion));
         this._releaseId = dragActor.connect('button-release-event',
@@ -288,14 +300,13 @@ export class DragController {
     }
 
     /**
-     * Hand a floating titlebar drag to Mutter's own move grab. The titlebar
-     * lies inside the client rect, so the pointer keeps its relative anchor;
-     * MetaWindowDrag then decides left/right tiling, top-edge maximize and
-     * draws the tile preview.
+     * Hand a CSD frame's titlebar drag to Mutter's own move grab. Managed
+     * frames never take this path.
      */
     _tryNativeMove(event, x, y, dx, dy) {
         const drag = this._drag;
-        if (!drag || drag.reserved || this._isWindowFullActive())
+        if (this._isTileManaged() || !drag || drag.reserved ||
+            this._isWindowFullActive())
             return false;
         if (Math.abs(dx) < HANDOFF_DISTANCE && Math.abs(dy) < HANDOFF_DISTANCE)
             return false;
@@ -339,6 +350,25 @@ export class DragController {
                 return Clutter.EVENT_STOP;
             this._drag.dragging = true;
         }
+        if (this._drag.tileBreak) {
+            if (Math.abs(dx) < CLICK_SLOP && Math.abs(dy) < CLICK_SLOP)
+                return Clutter.EVENT_STOP;
+            const restored = this._tileController()?.breakForDrag({
+                x: this._drag.x,
+                y: this._drag.y,
+                dx,
+                dy,
+            }) ?? null;
+            this._drag.tileBreak = false;
+            if (restored) {
+                // Use the controller's clamped restore rect. Mutter may not
+                // have committed the move yet, so `get_frame_rect()` here can
+                // still report the old tiled origin.
+                this._drag.winX = restored.x;
+                this._drag.winY = restored.y;
+                this._drag.winW = restored.width;
+            }
+        }
         if (this._tryNativeMove(event, x, y, dx, dy))
             return Clutter.EVENT_STOP;
         let winX = Math.round(this._drag.winX + dx);
@@ -359,6 +389,7 @@ export class DragController {
         // content, so the client clamp differs by the bar height. The compact
         // modes draw their bar over the content and keep the plain clamp.
         const barOffset = this._isCompactMode() ||
+            this._isTiledTitlebarOverride() ||
             this._drag.overlay || this._drag.immersive
             ? 0 : height;
         winY = Math.min(Math.max(winY, area.y + barOffset),
@@ -410,14 +441,17 @@ export class DragController {
         if (!nearLeft && !nearRight && !nearTop)
             return null;
 
-        const halfWidth = Math.round(area.width / 2);
-        if (nearTop)
-            return {kind: 'maximize', rect: area};
+        if (nearTop) {
+            const controller = this._tileController();
+            if (controller?.managed && !controller.canMaximize())
+                return null;
+            return {kind: 'maximize',
+                rect: computeTileTarget('maximized', area)};
+        }
         const kind = nearLeft ? 'left' : nearRight ? 'right' : null;
         if (!kind || !this._tileSides[kind])
             return null;
-        return {kind, rect: {x: kind === 'left' ? area.x : area.x + halfWidth,
-            y: area.y, width: halfWidth, height: area.height}};
+        return {kind, rect: computeTileTarget(kind, area)};
     }
 
     /** Finish the current drag, applying a pending snap and releasing input. */
@@ -452,10 +486,16 @@ export class DragController {
     _applySnap({kind, rect}) {
         if (this._isDestroyed())
             return;
+        const controller = this._tileController();
+        const target = `${rect.x},${rect.y} ${rect.width}x${rect.height}`;
+        if (controller?.managed) {
+            controller.setState(kind === 'maximize' ? 'maximized' : kind);
+            debugLog(`[window-tweaks] snap ${kind} ${target}`);
+            return;
+        }
         if (kind === 'maximize') {
             maximizeWindow(this._win);
-            debugLog(`[window-tweaks] snap maximize ` +
-                `${rect.x},${rect.y} ${rect.width}x${rect.height}`);
+            debugLog(`[window-tweaks] snap maximize ${target}`);
         } else if (kind === 'left' || kind === 'right') {
             this._scheduleTileSnap(kind, rect);
         }
@@ -496,6 +536,11 @@ export class DragController {
     }
 
     toggleMaximize() {
+        const controller = this._tileController();
+        if (controller?.managed) {
+            controller.toggleMaximize();
+            return;
+        }
         // A fullscreen window cannot be maximized; window mode is the way to
         // size it, so a double click leaves it alone until it is unfullscreened.
         if (this._isWindowFullActive())
@@ -506,22 +551,30 @@ export class DragController {
             maximizeWindow(this._win);
     }
 
-    /** Whether a half-tile shortcut can be replayed for this window. */
+    /** Whether a half-tile action is available for this window. */
     canTile(side) {
         if (this._isDestroyed() || !this._win ||
             (side !== 'left' && side !== 'right') ||
             this._isWindowFullActive() || this._win.is_fullscreen())
             return false;
+        const controller = this._tileController();
+        if (controller?.managed)
+            return controller.canTile(side);
         const name = side === 'left'
             ? 'toggle-tiled-left' : 'toggle-tiled-right';
         return Boolean(this._keyboard?.canTrigger(name));
     }
 
-    /**
-     * Tile to a screen half through Mutter's keybinding, the same path a
-     * titlebar edge drop uses. Triggering an active half un-tiles it.
-     */
+    /** Toggle a screen half; managed frames update their owned tile state. */
     toggleTile(side) {
+        const controller = this._tileController();
+        if (controller?.managed) {
+            // Leaving the current half must remain possible even when client
+            // hints now reject entering a tile.
+            if (controller.state !== side && !this.canTile(side))
+                return false;
+            return controller.toggle(side);
+        }
         if (!this.canTile(side))
             return false;
         this._scheduleTileSnap(side, null, 'tile');

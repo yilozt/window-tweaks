@@ -53,8 +53,15 @@ export class FrameBindings {
             'notify::minimized', () => frame.sync(),
             'notify::fullscreen', () =>
                 frame.fullscreen.onFullscreenChanged(),
-            'notify::maximized-horizontally', () => frame.sync(),
-            'notify::maximized-vertically', () => frame.sync(),
+            // Managed frames normalize native flags in TileController.
+            'notify::maximized-horizontally', () => {
+                if (!frame.tileManaged)
+                    frame.sync();
+            },
+            'notify::maximized-vertically', () => {
+                if (!frame.tileManaged)
+                    frame.sync();
+            },
             'workspace-changed', () => frame.sync(),
             'unmanaged', () => {
                 // Mutter tears the workspace state down before the actor;
@@ -74,14 +81,17 @@ export class FrameBindings {
                 if (!frame.destroyed && !frame.closing)
                     frame.sync();
             });
-        // A titlebar drag hands the window to Mutter's move grab. While that
-        // grab runs, Mutter owns the position: skip the reserved-strip clamp
-        // so it cannot fight edge tiling, and enforce the strip again once
-        // the grab ends on a non-tiled drop.
+        // An external Mutter move grab owns the position: skip the
+        // reserved-strip clamp while it runs and enforce it on release.
         this._grabBeginId = global.display.connect('grab-op-begin',
             (_display, win, op) => {
-                if (win === frame.win && isMoveGrabOp(op))
-                    frame.setMutterMove(true);
+                if (win !== frame.win || !isMoveGrabOp(op))
+                    return;
+                frame.setMutterMove(true);
+                if (frame.tileState !== 'none') {
+                    const r = win.get_frame_rect();
+                    frame.tileController?.breakForDrag({x: r.x, y: r.y});
+                }
             });
         this._grabEndId = global.display.connect('grab-op-end',
             (_display, win) => {

@@ -226,7 +226,8 @@ class FullscreenControllerBase {
     rememberNormalRect(r, width = Math.max(1, r.width),
         height = Math.max(1, r.height)) {
         const frame = this.frame;
-        if (frame.win.is_fullscreen() || frame.win.minimized ||
+        if (frame.tileState !== 'none' ||
+            frame.win.is_fullscreen() || frame.win.minimized ||
             isWindowMaximized(frame.win) ||
             frame.win.maximized_horizontally ||
             frame.win.maximized_vertically)

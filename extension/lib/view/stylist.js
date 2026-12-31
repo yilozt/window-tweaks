@@ -851,8 +851,8 @@ export class Stylist {
             // the frame.
             const stripHeight = (state.height ?? 0) +
                 (state.titlebarOverlap ?? 0);
-            const topR0 = state.radii[0];
-            const topR1 = state.radii[1];
+            const topR0 = state.square ? 0 : state.radii[0];
+            const topR1 = state.square ? 0 : state.radii[1];
             const stripWidth = Number.isFinite(state.titlebarWidth)
                 ? state.titlebarWidth : 0;
             const clamped = !state.floatingBar && !state.flatTitlebar &&
@@ -1062,11 +1062,15 @@ export class Stylist {
         // A maximized or fullscreen window is square, like libadwaita's
         // `window.csd.maximized`; the content effect is off for it too. A
         // window on the work-area bottom gets a square bottom edge.
+        const square = Boolean(state.square);
         const radii = state.frameRadii;
         const outlineWidth = Math.max(1, themeStyle?.outlineWidth ?? 1);
         const compactBorder = state.compactMode ? state.borderWidth : 0;
         const border = state.compactMode ? outlineWidth : 0;
-        const cssBorder = border;
+        // Floating compact chrome grows its CSS radius by the outline band;
+        // square (tiled/maximized/fullscreen) compact frames stay exactly
+        // square so the outline cannot round a tile corner.
+        const cssBorder = square ? 0 : border;
         const cssRadii = `${radii[0] + cssBorder}px ` +
             `${radii[1] + cssBorder}px ${radii[2] + cssBorder}px ` +
             `${radii[3] + cssBorder}px`;
@@ -1115,13 +1119,16 @@ export class Stylist {
             // band, measured in actor pixels so it fills the frame expansion
             // on scaled monitors.
             const layers = this._parseShadow(sampledShadow ?? shadowText);
+            const compactRadii = square
+                ? [0, 0, 0, 0]
+                : [
+                    radii[0] + compactBorder, radii[1] + compactBorder,
+                    radii[2] + compactBorder, radii[3] + compactBorder,
+                ];
             chromeState = {
                 active: true,
                 cornerStyle: state.cornerStyle,
-                radii: [
-                    radii[0] + compactBorder, radii[1] + compactBorder,
-                    radii[2] + compactBorder, radii[3] + compactBorder,
-                ],
+                radii: compactRadii,
                 outlineColor: shader,
                 outlineCss: color,
                 outlineWidth: compactBorder,

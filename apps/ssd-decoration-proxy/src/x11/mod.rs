@@ -1210,6 +1210,10 @@ impl X11Helper {
         } else {
             apply_bounding_shape_backup(&self.conn, window, &rects)?;
         }
+        // The X server decomposes the overlapping cross rectangles into its
+        // own rectangle list. Store that canonical region so the ShapeNotify
+        // for this request matches instead of reapplying forever.
+        let applied = capture_bounding_shape(&self.conn, window, width, height)?;
 
         if let Some(opaque_backup) = opaque_original.as_ref() {
             if proxy_corners_ready {
@@ -1227,12 +1231,12 @@ impl X11Helper {
             }
         }
         connector_flush(&self.conn)?;
-        let count = rects.len();
+        let count = applied.len();
         self.bounding_shapes.insert(
             window,
             BoundingShapeState {
                 spec,
-                applied: rects,
+                applied,
                 original,
                 opaque_original,
             },
@@ -1307,9 +1311,14 @@ impl X11Helper {
         } else {
             apply_bounding_shape_backup(&self.conn, window, &current)?;
         }
+        let applied = if proxy_corners_ready {
+            capture_bounding_shape(&self.conn, window, width, height)?
+        } else {
+            current.clone()
+        };
         if let Some(state) = self.bounding_shapes.get_mut(&window) {
             state.original = current;
-            state.applied = rects;
+            state.applied = applied;
         }
         connector_flush(&self.conn)?;
         debugln!("[decor] x11 client changed bounding shape 0x{window:x}; reapplied");

@@ -97,7 +97,7 @@ shape_region_has_point() {
 
 csd_corner_input_clipped() {
     local state region bound left top right bottom mid_x mid_y
-    state=$(probe_state "$CSD_LOG" "$CSD_PID")
+    state=$(probe_state "$PROBE_LOG" "$CSD_PID")
     region=$(probe_value "$state" shape_region || true)
     bound=$(probe_value "$state" bounding_region || true)
     [ -n "$region" ] && [ -n "$bound" ] || return 1

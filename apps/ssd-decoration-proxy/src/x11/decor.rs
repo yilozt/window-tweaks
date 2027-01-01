@@ -93,19 +93,28 @@ fn load_runtime_library(names: &[&str]) -> Option<*mut c_void> {
     None
 }
 
+macro_rules! missing_api_value {
+    () => {
+        ()
+    };
+    ($ty:ty) => {
+        <$ty as MissingApiValue>::missing()
+    };
+}
+
 macro_rules! runtime_library {
     (
         $api:ident,
         $loader:ident,
         [$($library:expr),+ $(,)?];
         $(
-            fn $name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty;
+            fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;
         )+
     ) => {
         #[allow(non_snake_case)]
         struct $api {
             $(
-                $name: unsafe extern "C" fn($($ty),*) -> $ret,
+                $name: unsafe extern "C" fn($($ty),*) $(-> $ret)?,
             )+
         }
 
@@ -124,7 +133,7 @@ macro_rules! runtime_library {
                             }
                             std::mem::transmute::<
                                 *mut c_void,
-                                unsafe extern "C" fn($($ty),*) -> $ret,
+                                unsafe extern "C" fn($($ty),*) $(-> $ret)?,
                             >(pointer)
                         },
                     )+
@@ -134,12 +143,12 @@ macro_rules! runtime_library {
         }
 
         $(
-            #[allow(non_snake_case)]
-            unsafe fn $name($($arg: $ty),*) -> $ret {
+            #[allow(non_snake_case, clippy::too_many_arguments)]
+            unsafe fn $name($($arg: $ty),*) $(-> $ret)? {
                 unsafe {
                     match $loader() {
                         Some(api) => (api.$name)($($arg),*),
-                        None => <$ret as MissingApiValue>::missing(),
+                        None => missing_api_value!($($ret)?),
                     }
                 }
             }

@@ -222,8 +222,9 @@ The `x11-csd-visual` case checks an undecorated X11 window with
 _GTK_FRAME_EXTENTS: no Meta.WindowActor ClutterEffect, the CSD rounder's
 cross ShapeBounding mask excludes whole corner squares while EGL-clipped
 proxy textures restore client pixels inside the rounded shape and antialias
-the curved edge, and the proxy chrome paints the fixture shadow outside the
-rounded frame.
+the curved edge, the helper's ShapeInput excludes rounded corner pixels while
+keeping straight edges clickable and backs up the original input shape, and
+the proxy chrome paints the fixture shadow outside the rounded frame edge.
 
 ## Hook API (`tests/lib/hook.sh` and `tests/shell/testHook.js`)
 

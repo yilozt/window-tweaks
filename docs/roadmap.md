@@ -60,9 +60,10 @@ algorithm survey live in [`proxy-renderer.md`](proxy-renderer.md) and
     release/helper-crash restore, and rectangle limits remain in place;
   - depth-32 `_NET_WM_OPAQUE_REGION` conservative replacement and
     backup/restore;
-  - existing `ShapeInput` behavior preserved: exclude the Shell titlebar and
-    visible resize handles, and back up/restore the original input shape.
-    Rounded-corner `ShapeInput` exclusion is not implemented;
+  - `ShapeInput` excludes the Shell titlebar and visible resize handles, and
+    while proxy corner patches are active subtracts the pixel rows outside
+    the rounded corner curve (matching `round`, `squircle` and `continuous`)
+    before backing up/restoring the original input shape;
   - `RoundedContentEffect`/`RoundedMaskMap` disabled for X11 while keeping
     fallback paths;
   - EGL/GLES offscreen shadow/outline, titlebar background, cosmic-text
@@ -145,8 +146,9 @@ setting-dialog and restart-dialog probes); all other X11/XWayland checks pass.
   recovery and restoration on close/disable.
 - [x] Preserve the existing `ShapeInput` path: exclude the Shell titlebar and
   visible resize handles, and back up/restore the original input shape.
-- [ ] Add rounded-corner/button `ShapeInput` exclusion for X11/XWayland
-  windows (planned, not yet implemented).
+- [x] Add rounded-corner/button `ShapeInput` exclusion for X11/XWayland
+  windows: the bounds spec's corner SDF rows are subtracted while proxy
+  corners are ready, with fallback to the original input shape otherwise.
 - [x] Compute conservative shapes from radius, corner style, scale, row
   approximation and inset.
 - [x] Back up/replace/restore depth-32 `_NET_WM_OPAQUE_REGION`.
@@ -167,8 +169,9 @@ setting-dialog and restart-dialog probes); all other X11/XWayland checks pass.
 - [x] 1x conservative `ShapeBounding` backup/restore, opaque-region
   backup/restore, helper-restart/disable recovery and no-effect assertion
   (`x11-shape`, `x11-csd-visual`).
-- [x] `ShapeInput` backup/restore, titlebar/handle exclusion and
-  restore-on-exit coverage (`xwayland`).
+- [x] `ShapeInput` backup/restore, titlebar/handle exclusion, rounded-corner
+  point coverage and restore-on-exit coverage (`xwayland`,
+  `x11-csd-visual`).
 - [ ] 1.5x/2x X11 shape screenshots and pure raw-XShape visual baseline.
 - [ ] Confirm X11 `MetaWindowActor` has no effect and opaque-region/culling
   behaviour in the full overlapping-window matrix.

@@ -199,10 +199,15 @@ focus, overview and workspace
 clones, drag, resize, maximize, tile and fullscreen reuse the existing paths.
 When a Shell titlebar or visible resize handle overlaps the client rectangle,
 the extension sends those rectangles over the control channel and the helper
-subtracts them from the client's `ShapeInput`; clearing the overlap, releasing
-the window, shutting down, or `--x11-restore` resets the default input shape
-and removes the `_WINDOW_TWEAKS_INPUT_SHAPE` marker. The control channel also
-carries `bounds` ShapeBounding requests and `decor` GPU decoration requests
+subtracts them from the client's `ShapeInput`. While the active `bounds` spec
+has proxy corner patches ready, the helper also subtracts the pixel rows
+outside the rounded corner curve for the selected `round`, `squircle` or
+`continuous` corner style, so clicks on transparent corner pixels do not reach
+the X11 client; a bounds clear, corner fallback, configure resize or helper
+restart recomputes or restores that region. Clearing all exclusions, releasing
+the window, shutting down, or `--x11-restore` restores the original input
+shape and removes the `_WINDOW_TWEAKS_INPUT_SHAPE` marker. The control channel
+also carries `bounds` ShapeBounding requests and `decor` GPU decoration requests
 (shadow/outline plus the optional titlebar background and title-text tokens:
 `text_visible tx ty tw th rgba font_size font_weight title_hex`). New requests
 append optional button data after the title-hex token: `button_count` (0–3)

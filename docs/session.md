@@ -60,11 +60,16 @@ The extension also gives the X11 helper a private line-based control channel
 overlaps the X11 client rectangle, the extension sends those rectangles as
 `shape <xid> <count> <x> <y> <width> <height>...` commands and the helper
 subtracts them from the client's `ShapeInput`, so presses reach the Shell
-instead of the client surface underneath. When no rectangle overlaps, on
-release, on helper shutdown, and through `--x11-restore`, the helper restores
-the client's original `ShapeInput` region (or its default region) and deletes
-the `_WINDOW_TWEAKS_INPUT_SHAPE` marker property recorded while an exclusion
-is active.
+instead of the client surface underneath. While the active `bounds` spec has
+proxy corner patches ready, the helper also subtracts the pixel rows outside
+the rounded corner curve, using the same `round`, `squircle` or `continuous`
+corner SDF as the renderer, so transparent corner pixels do not receive input;
+a bounds clear, corner fallback, configure resize or helper restart
+recomputes or restores that region. When no Shell rectangle or corner
+exclusion is active, on release, on helper shutdown, and through
+`--x11-restore`, the helper restores the client's original `ShapeInput`
+region (or its default region) and deletes the `_WINDOW_TWEAKS_INPUT_SHAPE`
+marker property recorded while an exclusion is active.
 
 The same control channel carries the GPU decoration requests. A `decor`
 command starts with `<xid> <actor_w> <actor_h> <offset_x> <offset_y>

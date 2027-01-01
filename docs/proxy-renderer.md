@@ -65,10 +65,12 @@ The visual path extends that mechanism rather than creating another WM.
    squares only after the EGL corner patches are available. Before then, or
    when Composite, Damage, EGL, or image decoding fails, preserve the client's
    original shape so the window does not lose corner content.
-4. Keep `ShapeInput` independent. It may follow the true rounded boundary so
-   corner clicks do not reach the client. Back up the client's original
-   bounding/input shapes and restore them on release; handle client-authored
-   shape changes, configure/resize events, and helper restart.
+4. Keep `ShapeInput` independent. While the proxy corner patches are ready it
+   subtracts the pixel rows outside the shared rounded-corner SDF from the
+   client input shape, so corner clicks do not reach the client. Back up the
+   client's original bounding/input shapes and restore them on release; handle
+   client-authored shape changes, configure/resize events, and helper
+   restart.
 5. For depth-24 opaque windows, Mutter's `MetaWindowActorX11` uses
    `shape_region` as the opaque region when the texture is otherwise opaque;
    shape cutouts then correctly remain transparent to lower windows. For depth-32

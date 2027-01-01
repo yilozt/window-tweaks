@@ -1242,6 +1242,7 @@ impl X11Helper {
             spec.radii,
             spec.style
         );
+        self.refresh_input_exclusion(window)?;
         Ok(())
     }
 
@@ -1253,6 +1254,7 @@ impl X11Helper {
             connector_flush(&self.conn)?;
             debugln!("[decor] x11 bounding shape 0x{window:x} clear");
         }
+        self.refresh_input_exclusion(window)?;
         Ok(())
     }
 
@@ -1314,6 +1316,20 @@ impl X11Helper {
         Ok(())
     }
 
+    fn corner_input_exclusions(&self, window: Window, width: u16, height: u16) -> Vec<Rectangle> {
+        let Some(state) = self.bounding_shapes.get(&window) else {
+            return Vec::new();
+        };
+        let proxy_corners_ready = self
+            .corner_monitors
+            .get(&window)
+            .is_some_and(|monitor| monitor.corner_content_ready);
+        if !proxy_corners_ready {
+            return Vec::new();
+        }
+        corner_shape::input_exclusion_rectangles(width, height, state.spec)
+    }
+
     fn set_input_exclusion(&mut self, window: Window, rects: Vec<Rectangle>) -> Result<(), String> {
         let existing = self.input_shapes.remove(&window);
         let backup = if existing.is_none() {
@@ -1322,26 +1338,7 @@ impl X11Helper {
             None
         };
         let had_helper_shape = existing.is_some() || backup.is_some();
-        if rects.is_empty() && !had_helper_shape {
-            return Ok(());
-        }
-        let geometry = if rects.is_empty() {
-            None
-        } else {
-            self.window_geometry(window)?
-        };
-        let original = match existing {
-            Some(state) => state.original,
-            None => match backup {
-                Some(original) => original,
-                None => {
-                    let Some((width, height)) = geometry else {
-                        return Ok(());
-                    };
-                    capture_input_shape(&self.conn, window, width, height)?
-                }
-            },
-        };
+        let geometry = self.window_geometry(window)?;
         let clipped: Vec<Rectangle> = if let Some((width, height)) = geometry {
             rects
                 .iter()
@@ -1350,24 +1347,57 @@ impl X11Helper {
         } else {
             Vec::new()
         };
-        if clipped.is_empty() {
+        let corner_rects = if let Some((width, height)) = geometry {
+            self.corner_input_exclusions(window, width, height)
+        } else {
+            Vec::new()
+        };
+        if clipped.is_empty() && corner_rects.is_empty() {
+            if !had_helper_shape {
+                return Ok(());
+            }
+            let original = match (existing, backup) {
+                (Some(state), _) => state.original,
+                (None, Some(original)) => original,
+                (None, None) => return Ok(()),
+            };
             apply_input_shape_backup(&self.conn, window, &original)?;
             delete_input_shape_property(&self.conn, &self.atoms, window)?;
             connector_flush(&self.conn)?;
-            if had_helper_shape {
-                debugln!("[decor] x11 input shape 0x{window:x} clear");
-            }
+            debugln!("[decor] x11 input shape 0x{window:x} clear");
             return Ok(());
         }
+        let Some((width, height)) = geometry else {
+            return Ok(());
+        };
+        let original = match existing {
+            Some(state) => state.original,
+            None => match backup {
+                Some(original) => original,
+                None => capture_input_shape(&self.conn, window, width, height)?,
+            },
+        };
+        let mut exclusions = clipped;
+        let count = exclusions.len();
+        let corner_count = corner_rects.len();
+        exclusions.extend(corner_rects);
         write_input_shape_property(&self.conn, &self.atoms, window, &original)?;
         apply_input_shape_backup(&self.conn, window, &original)?;
-        shape_input_subtract(&self.conn, window, &clipped)?;
-        let count = rects.len();
+        shape_input_subtract(&self.conn, window, &exclusions)?;
         self.input_shapes
             .insert(window, InputShapeState { rects, original });
         connector_flush(&self.conn)?;
-        debugln!("[decor] x11 input shape 0x{window:x} rects={count}");
+        debugln!("[decor] x11 input shape 0x{window:x} rects={count} corners={corner_count}");
         Ok(())
+    }
+
+    fn refresh_input_exclusion(&mut self, window: Window) -> Result<(), String> {
+        let rects = self
+            .input_shapes
+            .get(&window)
+            .map(|state| state.rects.clone())
+            .unwrap_or_default();
+        self.set_input_exclusion(window, rects)
     }
 
     fn clear_input_exclusion(&mut self, window: Window) -> Result<(), String> {
@@ -1662,9 +1692,8 @@ impl X11Helper {
 
     fn handle_configure_notify(&mut self, event: ConfigureNotifyEvent) -> Result<(), String> {
         let window = event.window;
-        if let Some(state) = self.input_shapes.get(&window) {
-            let rects = state.rects.clone();
-            self.set_input_exclusion(window, rects)?;
+        if self.input_shapes.contains_key(&window) {
+            self.refresh_input_exclusion(window)?;
         }
         let corner_size_changed = self
             .corner_monitors

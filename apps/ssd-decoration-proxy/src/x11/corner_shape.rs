@@ -62,6 +62,154 @@ fn inside_window(rect: Rectangle, window_width: u16, window_height: u16) -> Opti
     })
 }
 
+/// Signed distance to the corner shape in the shader's corner box. A point
+/// inside the rounded frame has a non-positive distance.
+fn corner_distance(style: CornerStyle, qx: f32, qy: f32, radius: f32) -> f32 {
+    let round = || {
+        let max_xy = qx.max(qy).min(0.0);
+        let dx = qx.max(0.0);
+        let dy = qy.max(0.0);
+        max_xy + (dx * dx + dy * dy).sqrt() - radius
+    };
+    if style == CornerStyle::Round || radius <= 0.0 || qx <= 0.0 || qy <= 0.0 {
+        return round();
+    }
+    let ux = qx / radius;
+    let uy = qy / radius;
+    match style {
+        CornerStyle::Round => round(),
+        CornerStyle::Squircle => {
+            let u2x = ux * ux;
+            let u2y = uy * uy;
+            let u4x = u2x * u2x;
+            let u4y = u2y * u2y;
+            let sum = u4x + u4y;
+            let root2 = sum.sqrt();
+            let root4 = root2.sqrt();
+            let gradient = (u4x * u2x + u4y * u2y).max(1e-12).sqrt();
+            radius * (root4 - 1.0) * root4 * root2 / gradient
+        }
+        CornerStyle::Continuous => {
+            let wx = ux * ux;
+            let wy = uy * uy;
+            let sym = wx + wy;
+            let prod = wx * wy;
+            let k = -0.911097 + 0.595497 * prod;
+            let f = sym * (sym - 1.0) + prod * k;
+            let g0 = 2.0 * sym - 1.0 - 0.911097 * prod;
+            let g1 = k + 0.595497 * prod;
+            let gx = ux * (g0 + wy * g1);
+            let gy = uy * (g0 + wx * g1);
+            radius * 0.5 * f / (gx * gx + gy * gy).max(1e-12).sqrt()
+        }
+    }
+}
+
+/// Number of leading pixel columns outside the corner curve for one row.
+/// `row` counts from the outer horizontal edge of the corner square.
+fn corner_excluded_width(style: CornerStyle, radius: i32, row: i32) -> i32 {
+    let r = radius as f32;
+    let y = row as f32 + 0.5;
+    for column in 0..radius {
+        let x = column as f32 + 0.5;
+        if corner_distance(style, r - x, r - y, r) <= 0.0 {
+            return column;
+        }
+    }
+    radius
+}
+
+fn clip_rect(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    window_width: u16,
+    window_height: u16,
+) -> Option<Rectangle> {
+    let max_x = i32::from(window_width);
+    let max_y = i32::from(window_height);
+    let left = x.clamp(0, max_x);
+    let top = y.clamp(0, max_y);
+    let right = x.saturating_add(width).clamp(left, max_x);
+    let bottom = y.saturating_add(height).clamp(top, max_y);
+    if right <= left || bottom <= top {
+        return None;
+    }
+    Some(Rectangle {
+        x: left as i16,
+        y: top as i16,
+        width: (right - left) as u16,
+        height: (bottom - top) as u16,
+    })
+}
+
+fn push_merged(rects: &mut Vec<Rectangle>, rect: Rectangle) {
+    if let Some(last) = rects.last_mut() {
+        if last.x == rect.x
+            && last.width == rect.width
+            && i32::from(last.y) + i32::from(last.height) == i32::from(rect.y)
+        {
+            last.height += rect.height;
+            return;
+        }
+    }
+    rects.push(rect);
+}
+
+/// ShapeInput exclusion rectangles for the area outside the rounded frame
+/// corners. Subtracting these from the client's original input region keeps
+/// clicks on the transparent corner pixels from reaching the X11 client.
+pub(crate) fn input_exclusion_rectangles(
+    window_width: u16,
+    window_height: u16,
+    spec: ShapeSpec,
+) -> Vec<Rectangle> {
+    if spec.width <= 0
+        || spec.height <= 0
+        || is_full_window_rectangle(window_width, window_height, spec)
+    {
+        return Vec::new();
+    }
+    let limit = spec.width.max(0).min(spec.height.max(0)) / 2;
+    let mut rects = Vec::new();
+    for corner in 0..4 {
+        let radius = i32::from(spec.radii[corner]).min(limit);
+        if radius <= 0 {
+            continue;
+        }
+        let top = corner == 0 || corner == 1;
+        let right = corner == 1 || corner == 2;
+        for row in 0..radius {
+            let width = corner_excluded_width(spec.style, radius, row);
+            if width <= 0 {
+                continue;
+            }
+            let y = if top {
+                spec.y + row
+            } else {
+                spec.y + spec.height - 1 - row
+            };
+            let x = if right {
+                spec.x + spec.width - width
+            } else {
+                spec.x
+            };
+            if let Some(rect) = clip_rect(x, y, width, 1, window_width, window_height) {
+                push_merged(&mut rects, rect);
+            }
+        }
+    }
+    // Bottom corners were iterated from the outer edge upward; sort and
+    // merge any vertically adjacent rectangles that ended up out of order.
+    rects.sort_by_key(|rect| (rect.x, rect.y));
+    let mut merged = Vec::with_capacity(rects.len());
+    for rect in rects {
+        push_merged(&mut merged, rect);
+    }
+    merged
+}
+
 /// Conservative cross-shaped bounding region, clipped to the X11 window.
 ///
 /// The result contains the vertical and horizontal straight-edge bands and
@@ -296,5 +444,123 @@ mod tests {
             Some(CornerStyle::Continuous)
         );
         assert_eq!(CornerStyle::parse("other"), None);
+    }
+
+    fn excluded(rects: &[Rectangle], x: i32, y: i32) -> bool {
+        rects.iter().any(|rect| {
+            x >= i32::from(rect.x)
+                && x < i32::from(rect.x) + i32::from(rect.width)
+                && y >= i32::from(rect.y)
+                && y < i32::from(rect.y) + i32::from(rect.height)
+        })
+    }
+
+    #[test]
+    fn input_exclusion_excludes_only_round_corner_pixels() {
+        let spec = ShapeSpec {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 80,
+            radii: [12; 4],
+            style: CornerStyle::Round,
+        };
+        let rects = input_exclusion_rectangles(100, 80, spec);
+        assert!(!rects.is_empty());
+        assert!(excluded(&rects, 0, 0));
+        assert!(excluded(&rects, 99, 0));
+        assert!(excluded(&rects, 0, 79));
+        assert!(excluded(&rects, 99, 79));
+        assert!(!excluded(&rects, 50, 40));
+        assert!(!excluded(&rects, 50, 0));
+        assert!(!excluded(&rects, 0, 40));
+        // Pixel centers just inside the curve stay clickable, outside ones
+        // are excluded.
+        assert!(!excluded(&rects, 9, 0));
+        assert!(excluded(&rects, 8, 0));
+        assert!(rects.iter().all(|rect| {
+            rect.x >= 0
+                && rect.y >= 0
+                && i32::from(rect.x) + i32::from(rect.width) <= 100
+                && i32::from(rect.y) + i32::from(rect.height) <= 80
+        }));
+        assert!(rects.len() <= 4 * 12);
+    }
+
+    #[test]
+    fn input_exclusion_matches_squircle_and_continuous_shapes() {
+        for style in [CornerStyle::Squircle, CornerStyle::Continuous] {
+            let spec = ShapeSpec {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 80,
+                radii: [12; 4],
+                style,
+            };
+            let rects = input_exclusion_rectangles(100, 80, spec);
+            assert!(!rects.is_empty(), "{style:?}");
+            assert!(excluded(&rects, 0, 0), "{style:?}");
+            assert!(excluded(&rects, 99, 79), "{style:?}");
+            assert!(!excluded(&rects, 50, 40), "{style:?}");
+            assert!(!excluded(&rects, 9, 0), "{style:?}");
+            assert!(!excluded(&rects, 0, 40), "{style:?}");
+        }
+    }
+
+    #[test]
+    fn input_exclusion_is_empty_without_rounded_corners() {
+        let full = ShapeSpec {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 80,
+            radii: [0; 4],
+            style: CornerStyle::Round,
+        };
+        assert!(input_exclusion_rectangles(100, 80, full).is_empty());
+        let empty = ShapeSpec { width: 0, ..full };
+        assert!(input_exclusion_rectangles(100, 80, empty).is_empty());
+    }
+
+    #[test]
+    fn input_exclusion_clips_to_window_and_frame_offset() {
+        let spec = ShapeSpec {
+            x: 10,
+            y: 8,
+            width: 100,
+            height: 80,
+            radii: [8; 4],
+            style: CornerStyle::Round,
+        };
+        let rects = input_exclusion_rectangles(120, 100, spec);
+        assert!(!rects.is_empty());
+        assert!(excluded(&rects, 10, 8));
+        assert!(excluded(&rects, 109, 87));
+        assert!(!excluded(&rects, 5, 5));
+        assert!(!excluded(&rects, 60, 48));
+        assert!(rects.iter().all(|rect| {
+            rect.x >= 10
+                && rect.y >= 8
+                && i32::from(rect.x) + i32::from(rect.width) <= 110
+                && i32::from(rect.y) + i32::from(rect.height) <= 88
+        }));
+
+        let negative = ShapeSpec {
+            x: -4,
+            y: -4,
+            width: 40,
+            height: 40,
+            radii: [8; 4],
+            style: CornerStyle::Round,
+        };
+        let clipped = input_exclusion_rectangles(40, 40, negative);
+        assert!(!clipped.is_empty());
+        assert!(clipped.iter().all(|rect| {
+            rect.x >= 0
+                && rect.y >= 0
+                && i32::from(rect.x) + i32::from(rect.width) <= 40
+                && i32::from(rect.y) + i32::from(rect.height) <= 40
+        }));
     }
 }

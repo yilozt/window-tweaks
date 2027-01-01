@@ -61,6 +61,59 @@ probe_value_is() {
     [ "$value" = "$expected" ]
 }
 
+region_bbox() {
+    printf '%s\n' "$1" | awk -F'[:;]' '{
+        min_x = 1e9; min_y = 1e9; max_x = -1; max_y = -1
+        for (i = 2; i <= NF; i++) {
+            split($i, rect, ",")
+            if (rect[3] <= 0 || rect[4] <= 0)
+                continue
+            if (rect[1] < min_x) min_x = rect[1]
+            if (rect[2] < min_y) min_y = rect[2]
+            if (rect[1] + rect[3] > max_x) max_x = rect[1] + rect[3]
+            if (rect[2] + rect[4] > max_y) max_y = rect[2] + rect[4]
+        }
+        if (max_x < 0)
+            print "0 0 0 0"
+        else
+            printf "%d %d %d %d\n", min_x, min_y, max_x, max_y
+    }'
+}
+
+shape_region_has_point() {
+    printf '%s\n' "$1" | awk -F'[:;]' -v px="$2" -v py="$3" '{
+        found = 0
+        for (i = 2; i <= NF; i++) {
+            split($i, rect, ",")
+            if (px >= rect[1] && px < rect[1] + rect[3] &&
+                py >= rect[2] && py < rect[2] + rect[4])
+                found = 1
+        }
+        if (found)
+            exit 0
+        exit 1
+    }'
+}
+
+csd_corner_input_clipped() {
+    local state region bound left top right bottom mid_x mid_y
+    state=$(probe_state "$CSD_LOG" "$CSD_PID")
+    region=$(probe_value "$state" shape_region || true)
+    bound=$(probe_value "$state" bounding_region || true)
+    [ -n "$region" ] && [ -n "$bound" ] || return 1
+    read -r left top right bottom <<<"$(region_bbox "$bound")"
+    [ "$right" -gt "$left" ] && [ "$bottom" -gt "$top" ] || return 1
+    mid_x=$((left + (right - left) / 2))
+    mid_y=$((top + (bottom - top) / 2))
+    shape_region_has_point "$region" "$mid_x" "$mid_y" &&
+        shape_region_has_point "$region" "$mid_x" "$top" &&
+        shape_region_has_point "$region" "$mid_x" "$((bottom - 1))" &&
+        ! shape_region_has_point "$region" "$((left + 4))" "$((top + 4))" &&
+        ! shape_region_has_point "$region" "$((right - 5))" "$((top + 4))" &&
+        ! shape_region_has_point "$region" "$((left + 4))" "$((bottom - 5))" &&
+        ! shape_region_has_point "$region" "$((right - 5))" "$((bottom - 5))"
+}
+
 # The 26 px corner radius cuts out the whole corner square from ShapeBounding.
 # The EGL patch must restore client pixels inside the curve and leave pixels
 # outside the curve transparent.
@@ -89,7 +142,8 @@ ORIG_BOUND_BACKUP='0x57544253,0x1,0x1,0x1,0x0,0x0,0x64,0x50'
 spawn_group "$X11_PROBE" --title "$TITLE" \
     --class org.example.X11CsdVisual --instance x11-csd-visual \
     --geometry 420x300+160+180 --undecorated --frame-extents 0,0,30,30 \
-    --bounding-rect 0,0,100,80 >"$PROBE_LOG" 2>&1
+    --bounding-rect 0,0,100,80 --input-rect 0,0,420,300 \
+    >"$PROBE_LOG" 2>&1
 CSD_PID=$SPAWNED_PID
 wait_log_contains "$PROBE_LOG" '^x11-probe ready xid=' 5 || true
 XID=$(sed -n 's/^x11-probe ready xid=\(0x[0-9a-f]*\)$/\1/p' \
@@ -129,6 +183,18 @@ check 'the X11 CSD window gets a cross ShapeBounding mask' \
     "$([ -n "$CSD_REGION" ] && [ "$CSD_REGION" != "$ORIG_BOUND" ] &&
         [ "$CSD_BACKUP" = "$ORIG_BOUND_BACKUP" ] && echo 1 || echo 0)" \
     "region=${CSD_REGION:-none} backup=${CSD_BACKUP:-none}"
+
+wait_until 10 'the helper excludes rounded corners from the CSD ShapeInput' \
+    csd_corner_input_clipped || true
+CSD_INPUT_OK=$(csd_corner_input_clipped && echo yes || echo no)
+CSD_INPUT_STATE=$(probe_state "$PROBE_LOG" "$CSD_PID")
+CSD_INPUT_MARKER=$(probe_value "$CSD_INPUT_STATE" input_shape || true)
+check 'the CSD ShapeInput excludes rounded corners and keeps straight edges clickable' \
+    "$([ "$CSD_INPUT_OK" = yes ] && echo 1 || echo 0)" \
+    "clipped=${CSD_INPUT_OK:-no} input_shape=${CSD_INPUT_MARKER:-none}"
+check 'the helper backs up the CSD ShapeInput while corner clipping is active' \
+    "$([ "$CSD_INPUT_MARKER" = '0x57544953,0x4,0x0,0x0' ] && echo 1 || echo 0)" \
+    "input_shape=${CSD_INPUT_MARKER:-none}"
 
 wait_field CSD_PROXY 10 \
     "next(((w.get(\"chrome\") or {}).get(\"proxy\") for w in d[\"windows\"] if w[\"title\"] == \"$TITLE\"), False)" \

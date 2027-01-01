@@ -607,11 +607,15 @@ check 'no Shell Frame is created for the X11 CSD window' \
 check 'the CSD probe stays mapped as an X11 client' \
     "$([ "$CSD_CLIENT_TYPE" = 1 ] && echo 1 || echo 0)" \
     "client_type=${CSD_CLIENT_TYPE:-none}"
-CSD_SHAPE=$(probe_state_value "$(probe_state "$CSD_LOG" "$X11_CSD_PID")" \
-    shape_region || true)
-check 'the CSD probe starts with its custom ShapeInput region' \
-    "$([ "$CSD_SHAPE" = '1:0,0,180,140' ] && echo 1 || echo 0)" \
-    "shape_region=${CSD_SHAPE:-none}"
+wait_until 10 'the helper backs up the CSD custom ShapeInput region' \
+    probe_state_value_is "$CSD_LOG" "$X11_CSD_PID" input_shape \
+    '0x57544953,0x4,0x1,0x1,0x0,0x0,0xb4,0x8c' || true
+CSD_SHAPE_MARKER=$(probe_state_value "$(probe_state "$CSD_LOG" "$X11_CSD_PID")" \
+    input_shape || true)
+check 'the helper backs up the CSD custom ShapeInput region' \
+    "$([ "$CSD_SHAPE_MARKER" = '0x57544953,0x4,0x1,0x1,0x0,0x0,0xb4,0x8c' ] &&
+        echo 1 || echo 0)" \
+    "input_shape=${CSD_SHAPE_MARKER:-none}"
 check 'the CSD rounder tracks the untagged X11 CSD window' \
     "$([ "$CSD_ROUNDER" = True ] && echo 1 || echo 0)" \
     "watched=${CSD_ROUNDER:-none}"

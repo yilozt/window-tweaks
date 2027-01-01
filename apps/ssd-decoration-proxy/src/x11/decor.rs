@@ -9,8 +9,9 @@
 
 use std::{
     collections::HashMap,
-    ffi::{CString, c_void},
+    ffi::{CString, c_char, c_void},
     ptr,
+    sync::LazyLock,
 };
 
 use cosmic_text::{
@@ -19,6 +20,132 @@ use cosmic_text::{
 };
 
 use crate::{debugln, x11::corner_shape::CornerStyle};
+
+const RTLD_NOW: i32 = 2;
+const RTLD_LOCAL: i32 = 0;
+
+#[cfg(not(target_env = "musl"))]
+unsafe extern "C" {
+    fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+
+// Static musl binaries have no dynamic loader; runtime library loading is
+// unavailable and the renderer falls back to the Shell effect.
+#[cfg(target_env = "musl")]
+unsafe fn dlopen(_filename: *const c_char, _flags: i32) -> *mut c_void {
+    ptr::null_mut()
+}
+
+#[cfg(target_env = "musl")]
+unsafe fn dlsym(_handle: *mut c_void, _symbol: *const c_char) -> *mut c_void {
+    ptr::null_mut()
+}
+
+trait MissingApiValue {
+    fn missing() -> Self;
+}
+
+impl MissingApiValue for () {
+    fn missing() {}
+}
+
+impl MissingApiValue for u8 {
+    fn missing() -> Self {
+        0
+    }
+}
+
+impl MissingApiValue for i32 {
+    fn missing() -> Self {
+        0
+    }
+}
+
+impl MissingApiValue for u32 {
+    fn missing() -> Self {
+        0
+    }
+}
+
+impl<T> MissingApiValue for *mut T {
+    fn missing() -> Self {
+        ptr::null_mut()
+    }
+}
+
+impl<T> MissingApiValue for *const T {
+    fn missing() -> Self {
+        ptr::null()
+    }
+}
+
+fn load_runtime_library(names: &[&str]) -> Option<*mut c_void> {
+    for name in names {
+        let Ok(name) = CString::new(*name) else {
+            continue;
+        };
+        let handle = unsafe { dlopen(name.as_ptr(), RTLD_NOW | RTLD_LOCAL) };
+        if !handle.is_null() {
+            return Some(handle);
+        }
+    }
+    None
+}
+
+macro_rules! runtime_library {
+    (
+        $api:ident,
+        $loader:ident,
+        [$($library:expr),+ $(,)?];
+        $(
+            fn $name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty;
+        )+
+    ) => {
+        #[allow(non_snake_case)]
+        struct $api {
+            $(
+                $name: unsafe extern "C" fn($($ty),*) -> $ret,
+            )+
+        }
+
+        fn $loader() -> Option<&'static $api> {
+            static API: LazyLock<Option<$api>> = LazyLock::new(|| unsafe {
+                let handle = load_runtime_library(&[$($library),+])?;
+                let mut symbols = [$(stringify!($name)),+].into_iter();
+                Some($api {
+                    $(
+                        $name: {
+                            let symbol = symbols.next()?;
+                            let name = CString::new(symbol).ok()?;
+                            let pointer = dlsym(handle, name.as_ptr());
+                            if pointer.is_null() {
+                                return None;
+                            }
+                            std::mem::transmute::<
+                                *mut c_void,
+                                unsafe extern "C" fn($($ty),*) -> $ret,
+                            >(pointer)
+                        },
+                    )+
+                })
+            });
+            API.as_ref()
+        }
+
+        $(
+            #[allow(non_snake_case)]
+            unsafe fn $name($($arg: $ty),*) -> $ret {
+                unsafe {
+                    match $loader() {
+                        Some(api) => (api.$name)($($arg),*),
+                        None => <$ret as MissingApiValue>::missing(),
+                    }
+                }
+            }
+        )+
+    };
+}
 
 pub(crate) const MAX_TITLE_BYTES: usize = 1024;
 pub(crate) const MIN_TITLE_FONT_SIZE: f32 = 4.0;
@@ -51,8 +178,10 @@ const EGL_CONTEXT_CLIENT_VERSION: EGLint = 0x3098;
 const EGL_WIDTH: EGLint = 0x3057;
 const EGL_HEIGHT: EGLint = 0x3056;
 
-#[link(name = "EGL")]
-unsafe extern "C" {
+runtime_library!(
+    EglApi,
+    egl_api,
+    ["libEGL.so.1", "libEGL.so"];
     fn eglGetPlatformDisplay(
         platform: EGLenum,
         native: *mut c_void,
@@ -89,7 +218,7 @@ unsafe extern "C" {
     fn eglDestroyContext(display: EGLDisplay, context: EGLContext) -> EGLBoolean;
     fn eglTerminate(display: EGLDisplay) -> EGLBoolean;
     fn eglGetError() -> EGLint;
-}
+);
 
 type GLenum = u32;
 type GLint = i32;
@@ -129,8 +258,10 @@ const GL_ONE: GLenum = 1;
 const GL_ONE_MINUS_SRC_ALPHA: GLenum = 0x0303;
 const GL_NO_ERROR: GLenum = 0;
 
-#[link(name = "GLESv2")]
-unsafe extern "C" {
+runtime_library!(
+    GlesApi,
+    gles_api,
+    ["libGLESv2.so.2", "libGLESv2.so"];
     fn glGetError() -> GLenum;
     fn glGetString(name: GLenum) -> *const u8;
     fn glGetIntegerv(pname: GLenum, data: *mut GLint);
@@ -227,7 +358,7 @@ unsafe extern "C" {
         pixels: *mut c_void,
     );
     fn glFinish();
-}
+);
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DecorLayer {
@@ -449,6 +580,9 @@ pub(crate) struct DecorRenderer {
 
 impl DecorRenderer {
     pub(crate) fn new() -> Result<Self, String> {
+        if egl_api().is_none() || gles_api().is_none() {
+            return Err("EGL/GLES libraries are unavailable".into());
+        }
         unsafe {
             let mut display =
                 eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, ptr::null_mut(), ptr::null());

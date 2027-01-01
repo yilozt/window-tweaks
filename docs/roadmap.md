@@ -115,7 +115,9 @@ setting-dialog and restart-dialog probes); all other X11/XWayland checks pass.
 - [ ] Packaging: dynamic EGL/GL dependencies for X11 and Wayland, dynamic GPU
   proxy or feature-gated builds, runtime EGL/GLES dependency checks, driver
   fallback, and whether the old static-musl proxy remains only as legacy
-  fallback.
+  fallback. The X11 renderer now loads `libEGL.so.1`/`libGLESv2.so.2` at
+  runtime and falls back on failure; static musl builds have no dynamic loader,
+  so shipping a native dynamic GPU proxy remains open.
 - [ ] Whether to maintain a Mutter upstream patch (native A8 mask/opaque region
   or effect-culling API) as the long-term solution.
 

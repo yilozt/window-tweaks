@@ -145,14 +145,13 @@ fn clip_rect(
 }
 
 fn push_merged(rects: &mut Vec<Rectangle>, rect: Rectangle) {
-    if let Some(last) = rects.last_mut() {
-        if last.x == rect.x
-            && last.width == rect.width
-            && i32::from(last.y) + i32::from(last.height) == i32::from(rect.y)
-        {
-            last.height += rect.height;
-            return;
-        }
+    if let Some(last) = rects.last_mut()
+        && last.x == rect.x
+        && last.width == rect.width
+        && i32::from(last.y) + i32::from(last.height) == i32::from(rect.y)
+    {
+        last.height += rect.height;
+        return;
     }
     rects.push(rect);
 }
@@ -281,8 +280,8 @@ pub(crate) fn opaque_rectangles(
         rects.push(rect);
     }
 
-    if rects.is_empty() {
-        if let Some(rect) = inside_window(
+    if rects.is_empty()
+        && let Some(rect) = inside_window(
             Rectangle {
                 x: left as i16,
                 y: top as i16,
@@ -291,9 +290,9 @@ pub(crate) fn opaque_rectangles(
             },
             window_width,
             window_height,
-        ) {
-            rects.push(rect);
-        }
+        )
+    {
+        rects.push(rect);
     }
     rects
 }

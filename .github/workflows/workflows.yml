@@ -70,12 +70,20 @@ jobs:
         run: |
           cargo clippy --workspace --all-features --verbose -- -Dwarnings
   build:
-    runs-on: ubuntu-latest
+    # Build on the oldest supported glibc so the dynamically linked proxy
+    # artifact runs inside every headless Shell container.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Build
         run: |
           cargo build
+      - name: Upload native proxy for integration tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: ssd-decoration-proxy-x86_64-linux-gnu
+          path: target/debug/ssd-decoration-proxy
+          if-no-files-found: error
   test:
     runs-on: ubuntu-latest
     steps:
@@ -130,11 +138,12 @@ jobs:
           if-no-files-found: error
 
   integration:
-    # Reuse the static musl proxy built above instead of compiling a proxy in
-    # every Shell image. Run the headless Shell suites on PRs and main;
-    # perf-check runs only on nightly/manual runs.
+    # Reuse the native glibc proxy built above so the EGL/GLES renderer loads
+    # the container's graphics libraries at runtime instead of compiling a
+    # proxy in every Shell image. Run the headless Shell suites on PRs and
+    # main; perf-check runs only on nightly/manual runs.
     name: integration (GNOME Shell ${{ matrix.version }})
-    needs: musl-release
+    needs: [musl-release, build]
     if: >-
       github.event_name == 'pull_request' ||
       github.event_name == 'schedule' ||
@@ -165,12 +174,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Download static decoration proxy
+      - name: Download native decoration proxy
         uses: actions/download-artifact@v4
         with:
-          name: ssd-decoration-proxy-x86_64-unknown-linux-musl
+          name: ssd-decoration-proxy-x86_64-linux-gnu
           path: ${{ runner.temp }}/window-tweaks-proxy
-      - name: Mark static proxy executable
+      - name: Mark native proxy executable
         run: |
           chmod +x "${{ runner.temp }}/window-tweaks-proxy/ssd-decoration-proxy"
       - name: Ensure podman is available

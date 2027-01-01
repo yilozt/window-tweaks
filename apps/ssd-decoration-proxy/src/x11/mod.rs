@@ -2143,13 +2143,13 @@ impl X11Helper {
                     request.xid
                 );
             }
-            if self.bounding_shapes.contains_key(&request.xid) {
-                if let Err(error) = self.reapply_bounding_shape(request.xid) {
-                    debugln!(
-                        "[decor] bounding shape fallback failed 0x{:x}: {error}",
-                        request.xid
-                    );
-                }
+            if self.bounding_shapes.contains_key(&request.xid)
+                && let Err(error) = self.reapply_bounding_shape(request.xid)
+            {
+                debugln!(
+                    "[decor] bounding shape fallback failed 0x{:x}: {error}",
+                    request.xid
+                );
             }
         }
         if self.decor_renderer.is_none() {
@@ -2199,13 +2199,14 @@ impl X11Helper {
         if let Some(monitor) = self.corner_monitors.get_mut(&request.xid) {
             monitor.corner_content_ready = ready;
         }
-        if was_ready != ready && self.bounding_shapes.contains_key(&request.xid) {
-            if let Err(error) = self.reapply_bounding_shape(request.xid) {
-                debugln!(
-                    "[decor] bounding shape mode update failed 0x{:x}: {error}",
-                    request.xid
-                );
-            }
+        if was_ready != ready
+            && self.bounding_shapes.contains_key(&request.xid)
+            && let Err(error) = self.reapply_bounding_shape(request.xid)
+        {
+            debugln!(
+                "[decor] bounding shape mode update failed 0x{:x}: {error}",
+                request.xid
+            );
         }
         let display_texture = display_texture.unwrap_or_else(|| texture.clone());
         if !self.send_decor_texture(fd, 0, request.xid, &display_texture, 0) {
@@ -2347,10 +2348,11 @@ impl X11Helper {
             if let Some(monitor) = self.corner_monitors.get_mut(&window) {
                 monitor.corner_content_ready = ready;
             }
-            if was_ready != ready && self.bounding_shapes.contains_key(&window) {
-                if let Err(error) = self.reapply_bounding_shape(window) {
-                    debugln!("[decor] bounding shape mode update failed 0x{window:x}: {error}");
-                }
+            if was_ready != ready
+                && self.bounding_shapes.contains_key(&window)
+                && let Err(error) = self.reapply_bounding_shape(window)
+            {
+                debugln!("[decor] bounding shape mode update failed 0x{window:x}: {error}");
             }
             if !ready {
                 if was_ready {

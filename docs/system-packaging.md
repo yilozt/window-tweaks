@@ -71,6 +71,13 @@ The script selects `clang` as the target C compiler, uses the Rust toolchain's
 result is static with no `NEEDED` entries before bundling it. Distribution
 recipes may use a musl toolchain instead of clang if they prefer.
 
+The X11 GPU decoration renderer loads `libEGL.so.1` and `libGLESv2.so.2` at
+runtime instead of linking them. A native glibc build uses the host EGL/GLES
+runtime and falls back to Shell chrome when a library, driver or surfaceless
+context is unavailable. A static musl binary has no dynamic loader for those
+libraries, so its proxy uses the same Shell-effect fallback; packaging a
+dynamic GPU proxy or feature-gated build is tracked in `docs/roadmap.md`.
+
 ## Extension zip
 
 `scripts/build-release.sh` builds the static proxy (unless `--bin PATH` is

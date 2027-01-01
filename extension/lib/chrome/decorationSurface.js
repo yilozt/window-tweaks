@@ -232,6 +232,17 @@ export class DecorationSurface {
             this.invalidateProxy();
             return;
         }
+        if (kind >= 4 && kind <= 7) {
+            try {
+                if (!this._chrome.setProxyCornerTexture(bytes, width, height,
+                    kind - 4))
+                    this.invalidateProxy();
+            } catch (e) {
+                debugLog(`[window-tweaks] proxy corner upload failed: ${e}`);
+                this.invalidateProxy();
+            }
+            return;
+        }
         if (kind === 1) {
             const applied = Boolean(
                 this._setTitlebarTexture?.(bytes, width, height));

@@ -53,10 +53,10 @@ case_description() {
         hotplug) echo 'monitor unplug and re-plug under a decorated window' ;;
         rtl) echo 'forced RTL controls, compact titlebar and hover capsule' ;;
         xwayland) echo 'X11/XWayland SSD takeover, CSD control and live motif toggle' ;;
-        x11-shape) echo 'X11 ShapeBounding backup/restore and proxy GPU decoration' ;;
+        x11-shape) echo 'X11 cross ShapeBounding backup/restore and proxy GPU corner decoration' ;;
         x11-cursor) echo 'pure X11 hover resize cursor and stage input tracking' ;;
         x11-proxy-visual) echo 'X11 proxy GPU decoration and titlebar rendered pixels' ;;
-        x11-csd-visual) echo 'X11 CSD rounded ShapeBounding mask and proxy shadow pixels' ;;
+        x11-csd-visual) echo 'X11 CSD cross ShapeBounding and proxy corner/shadow pixels' ;;
         *) return 1 ;;
     esac
 }

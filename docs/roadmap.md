@@ -49,10 +49,15 @@ algorithm survey live in [`proxy-renderer.md`](proxy-renderer.md) and
   `docs/architecture.md`, `5dc57cc`), including the EGL/OpenGL rendering
   requirement (`5c29886`).
 - [x] 2026 algorithm and Rust render/GPU UI ecosystem surveys completed.
-- [x] X11 conservative production path implemented and tested:
-  - `ShapeBounding` conservative rounded shape applied over X11/XWayland,
-    with original-shape backup/restore, `ShapeNotify`/`ConfigureNotify`
-    handling, release/helper-crash restore, and shape-rectangle limits;
+- [x] X11 client-corner rendering implemented in the Rust proxy:
+  - XComposite named-pixmap capture reads only the client corner patches;
+    XDamage refreshes those patches without sending full client frames;
+  - EGL/GLES shader clipping applies antialiased `round`, `squircle`, or
+    `continuous` coverage, then the Shell presents four small texture actors;
+  - ShapeBounding uses the straight-edge cross only while corner patches are
+    ready, and preserves the client's original shape during fallback;
+  - original-shape backup/restore, `ShapeNotify`/`ConfigureNotify` handling,
+    release/helper-crash restore, and rectangle limits remain in place;
   - depth-32 `_NET_WM_OPAQUE_REGION` conservative replacement and
     backup/restore;
   - existing `ShapeInput` behavior preserved: exclude the Shell titlebar and
@@ -71,8 +76,8 @@ algorithm survey live in [`proxy-renderer.md`](proxy-renderer.md) and
     focus/hover/press and fallback recovery;
   - `tests/cases/x11-proxy-visual.sh`: proxy shadow/outline and rounded
     titlebar pixels;
-  - `tests/cases/x11-csd-visual.sh`: CSD rounded `ShapeBounding` mask and
-    proxy shadow pixels;
+  - `tests/cases/x11-csd-visual.sh`: CSD corner client pixels, antialiased
+    edge, ShapeBounding fallback/backup and proxy shadow pixels;
   - `tests/run-tests.sh --fast` covers the pure analytic-control and protocol
     contract checks.
 - [ ] Not yet implemented: Wayland buffer proxy, shared dmabuf/EGLImage
@@ -132,7 +137,7 @@ setting-dialog and restart-dialog probes); all other X11/XWayland checks pass.
 
 ### Helper
 
-- [x] Add conservative rounded `ShapeBounding` application in
+- [x] Add straight-edge cross `ShapeBounding` application in
   `apps/ssd-decoration-proxy/src/x11/`.
 - [x] Back up/restore the client's original bounding shape (same recovery
   model as `ShapeInput`).

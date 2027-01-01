@@ -10,6 +10,7 @@
 //! property for crash recovery, and restores everything on release or
 //! shutdown.
 
+mod client_pixels;
 mod corner_shape;
 mod decor;
 mod logic;
@@ -27,12 +28,13 @@ use x11rb::{
     cookie::Cookie,
     errors::ReplyError,
     protocol::{
-        Event,
+        Event, composite, damage,
         shape::{self, ConnectionExt as ShapeConnectionExt},
+        xfixes,
         xproto::{
             Atom, AtomEnum, ChangeWindowAttributesAux, ClipOrdering, ConfigureNotifyEvent,
-            ConnectionExt as XprotoConnectionExt, EventMask, GetPropertyReply, PropMode, Rectangle,
-            Window,
+            ConnectionExt as XprotoConnectionExt, EventMask, GetPropertyReply, ImageFormat,
+            PropMode, Rectangle, Window,
         },
     },
     rust_connection::RustConnection,
@@ -70,7 +72,6 @@ const RENDER_VERSION: u16 = 2;
 const RENDER_WRITE_TIMEOUT: Duration = Duration::from_millis(5000);
 const MAX_CONTROL_LINE_BYTES: usize = 8192;
 const MAX_SHAPE_RADIUS: u16 = 64;
-const BOUNDING_INSET: u16 = 1;
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
@@ -191,6 +192,30 @@ enum OpaqueRegionBackup {
     Rects(Vec<Rectangle>),
 }
 
+struct CornerMonitor {
+    damage: damage::Damage,
+    pixmap: u32,
+    pixmap_size: (u16, u16),
+    visual: u32,
+    request: decor::DecorRequest,
+    base_corners: Vec<BaseCorner>,
+    corner_content_ready: bool,
+    proxy_active: bool,
+}
+
+#[derive(Clone)]
+struct BaseCorner {
+    corner: usize,
+    x: u32,
+    y: u32,
+    pixels: decor::ClientPixels,
+}
+
+struct CornerFrame {
+    kind: u16,
+    texture: decor::DecorTexture,
+}
+
 struct X11Helper {
     conn: RustConnection,
     root: Window,
@@ -200,6 +225,10 @@ struct X11Helper {
     snapshots: BTreeMap<Window, WindowSnapshot>,
     input_shapes: BTreeMap<Window, InputShapeState>,
     bounding_shapes: BTreeMap<Window, BoundingShapeState>,
+    corner_monitors: BTreeMap<Window, CornerMonitor>,
+    dirty_corners: BTreeSet<Window>,
+    corner_extensions_available: Option<bool>,
+    screen_num: usize,
     render_fd: Option<i32>,
     decor_renderer: Option<decor::DecorRenderer>,
     render_failed: bool,
@@ -1061,6 +1090,10 @@ impl X11Helper {
             snapshots: BTreeMap::new(),
             input_shapes: BTreeMap::new(),
             bounding_shapes: BTreeMap::new(),
+            corner_monitors: BTreeMap::new(),
+            dirty_corners: BTreeSet::new(),
+            corner_extensions_available: None,
+            screen_num,
             render_fd: None,
             decor_renderer: None,
             render_failed: false,
@@ -1116,12 +1149,6 @@ impl X11Helper {
         if corner_shape::is_full_window_rectangle(width, height, spec) {
             return self.clear_bounding_shape(window);
         }
-        let rects = corner_shape::shape_rectangles(width, height, spec, BOUNDING_INSET);
-        if rects.is_empty() {
-            debugln!("[decor] x11 bounding shape 0x{window:x} empty");
-            return self.clear_bounding_shape(window);
-        }
-
         let existing = self.bounding_shapes.remove(&window);
         let (original, opaque_original) = match existing {
             Some(state) => (state.original, state.opaque_original),
@@ -1154,22 +1181,50 @@ impl X11Helper {
             }
         };
 
-        self.conn
-            .shape_rectangles(
-                shape::SO::SET,
-                shape::SK::BOUNDING,
-                ClipOrdering::UNSORTED,
-                window,
-                0,
-                0,
-                &rects,
-            )
-            .map_err(|error| format!("X11 bounding shape 0x{window:x}: {error}"))?;
+        let proxy_corners_ready = self
+            .corner_monitors
+            .get(&window)
+            .is_some_and(|monitor| monitor.corner_content_ready);
+        let rects = if proxy_corners_ready {
+            corner_shape::shape_rectangles(width, height, spec)
+        } else {
+            original.clone()
+        };
+        if proxy_corners_ready && rects.is_empty() {
+            debugln!("[decor] x11 bounding shape 0x{window:x} empty");
+            return self.clear_bounding_shape(window);
+        }
+
+        if proxy_corners_ready {
+            self.conn
+                .shape_rectangles(
+                    shape::SO::SET,
+                    shape::SK::BOUNDING,
+                    ClipOrdering::UNSORTED,
+                    window,
+                    0,
+                    0,
+                    &rects,
+                )
+                .map_err(|error| format!("X11 bounding shape 0x{window:x}: {error}"))?;
+        } else {
+            apply_bounding_shape_backup(&self.conn, window, &rects)?;
+        }
 
         if let Some(opaque_backup) = opaque_original.as_ref() {
-            let opaque = corner_shape::opaque_rectangles(width, height, spec);
-            apply_opaque_rects(&self.conn, &self.atoms, window, &opaque)?;
-            let _ = opaque_backup;
+            if proxy_corners_ready {
+                let opaque = corner_shape::opaque_rectangles(width, height, spec);
+                apply_opaque_rects(&self.conn, &self.atoms, window, &opaque)?;
+            } else {
+                match opaque_backup {
+                    OpaqueRegionBackup::Absent => {
+                        delete_opaque_region_property(&self.conn, &self.atoms, window)?
+                    }
+                    OpaqueRegionBackup::Rects(opaque) => {
+                        apply_opaque_rects(&self.conn, &self.atoms, window, opaque)?
+                    }
+                }
+            }
         }
         connector_flush(&self.conn)?;
         let count = rects.len();
@@ -1183,7 +1238,7 @@ impl X11Helper {
             },
         );
         debugln!(
-            "[decor] x11 bounding shape 0x{window:x} rects={count} radii={:?} style={:?}",
+            "[decor] x11 bounding shape 0x{window:x} rects={count} proxy_corners={proxy_corners_ready} radii={:?} style={:?}",
             spec.radii,
             spec.style
         );
@@ -1226,18 +1281,30 @@ impl X11Helper {
             return Ok(());
         }
         write_bounding_shape_property(&self.conn, &self.atoms, window, &current)?;
-        let rects = corner_shape::shape_rectangles(width, height, state.spec, BOUNDING_INSET);
-        self.conn
-            .shape_rectangles(
-                shape::SO::SET,
-                shape::SK::BOUNDING,
-                ClipOrdering::UNSORTED,
-                window,
-                0,
-                0,
-                &rects,
-            )
-            .map_err(|error| format!("X11 reapply bounding shape 0x{window:x}: {error}"))?;
+        let proxy_corners_ready = self
+            .corner_monitors
+            .get(&window)
+            .is_some_and(|monitor| monitor.corner_content_ready);
+        let rects = if proxy_corners_ready {
+            corner_shape::shape_rectangles(width, height, state.spec)
+        } else {
+            current.clone()
+        };
+        if proxy_corners_ready {
+            self.conn
+                .shape_rectangles(
+                    shape::SO::SET,
+                    shape::SK::BOUNDING,
+                    ClipOrdering::UNSORTED,
+                    window,
+                    0,
+                    0,
+                    &rects,
+                )
+                .map_err(|error| format!("X11 reapply bounding shape 0x{window:x}: {error}"))?;
+        } else {
+            apply_bounding_shape_backup(&self.conn, window, &current)?;
+        }
         if let Some(state) = self.bounding_shapes.get_mut(&window) {
             state.original = current;
             state.applied = rects;
@@ -1477,6 +1544,7 @@ impl X11Helper {
     }
 
     fn unmanage_window(&mut self, window: Window) -> Result<(), String> {
+        self.clear_corner_monitor(window)?;
         let Some(state) = self.windows.remove(&window) else {
             return Ok(());
         };
@@ -1598,6 +1666,17 @@ impl X11Helper {
             let rects = state.rects.clone();
             self.set_input_exclusion(window, rects)?;
         }
+        let corner_size_changed = self
+            .corner_monitors
+            .get(&window)
+            .is_some_and(|monitor| monitor.pixmap_size != (event.width, event.height));
+        if corner_size_changed {
+            if let Some(monitor) = self.corner_monitors.get_mut(&window) {
+                monitor.corner_content_ready = false;
+                monitor.base_corners.clear();
+            }
+            self.refresh_corner_pixmap(window)?;
+        }
         if self.bounding_shapes.contains_key(&window) {
             self.reapply_bounding_shape(window)?;
         }
@@ -1622,12 +1701,14 @@ impl X11Helper {
         self.apply_snapshot(window, state, snapshot)
     }
 
-    fn forget_window(&mut self, window: Window) {
+    fn forget_window(&mut self, window: Window) -> Result<(), String> {
+        self.clear_corner_monitor(window)?;
         self.windows.remove(&window);
         self.clients.remove(&window);
         self.input_shapes.remove(&window);
         self.bounding_shapes.remove(&window);
         self.clear_window_state(window);
+        Ok(())
     }
 
     fn handle_bounds_line<'a>(
@@ -1704,6 +1785,10 @@ impl X11Helper {
         };
         let tokens: Vec<&str> = parts.collect();
         if tokens == ["clear"] {
+            self.clear_corner_monitor(window)?;
+            if self.bounding_shapes.contains_key(&window) {
+                self.reapply_bounding_shape(window)?;
+            }
             return Ok(());
         }
         let Some(request) = parse_decor_request(window, &tokens) else {
@@ -1714,10 +1799,330 @@ impl X11Helper {
         Ok(())
     }
 
+    fn corner_extensions_supported(&mut self) -> bool {
+        if let Some(supported) = self.corner_extensions_available {
+            return supported;
+        }
+        let composite_supported = match composite::query_version(&self.conn, 0, 4) {
+            Ok(cookie) => cookie.reply().is_ok(),
+            Err(_) => false,
+        };
+        let damage_supported = match damage::query_version(&self.conn, 1, 1) {
+            Ok(cookie) => cookie.reply().is_ok(),
+            Err(_) => false,
+        };
+        let supported = composite_supported && damage_supported;
+        self.corner_extensions_available = Some(supported);
+        if !supported {
+            debugln!("[decor] XComposite/XDamage unavailable; using client shape fallback");
+        }
+        supported
+    }
+
+    fn ensure_corner_monitor(&mut self, request: &decor::DecorRequest) -> bool {
+        if request.radii.iter().all(|radius| *radius <= 0.0) || !self.corner_extensions_supported()
+        {
+            return false;
+        }
+        if let Some(monitor) = self.corner_monitors.get_mut(&request.xid) {
+            monitor.request = request.clone();
+            return self
+                .refresh_corner_pixmap(request.xid)
+                .unwrap_or_else(|error| {
+                    debugln!(
+                        "[decor] corner pixmap refresh failed 0x{:x}: {error}",
+                        request.xid
+                    );
+                    false
+                });
+        }
+
+        let (width, height, _) = match self.window_geometry_depth(request.xid) {
+            Ok(Some(geometry)) => geometry,
+            Ok(None) => return false,
+            Err(error) => {
+                debugln!(
+                    "[decor] corner geometry lookup failed 0x{:x}: {error}",
+                    request.xid
+                );
+                return false;
+            }
+        };
+        let visual_cookie = match self.conn.get_window_attributes(request.xid) {
+            Ok(cookie) => cookie,
+            Err(error) => {
+                debugln!(
+                    "[decor] corner visual lookup failed 0x{:x}: {error}",
+                    request.xid
+                );
+                return false;
+            }
+        };
+        let visual = match visual_cookie.reply() {
+            Ok(attributes) => attributes.visual,
+            Err(error) => {
+                debugln!(
+                    "[decor] corner visual lookup failed 0x{:x}: {error}",
+                    request.xid
+                );
+                return false;
+            }
+        };
+        let pixmap = match self.conn.generate_id() {
+            Ok(id) => id,
+            Err(error) => {
+                debugln!(
+                    "[decor] corner pixmap id failed 0x{:x}: {error}",
+                    request.xid
+                );
+                return false;
+            }
+        };
+        let name_pixmap = match composite::name_window_pixmap(&self.conn, request.xid, pixmap) {
+            Ok(cookie) => cookie.check(),
+            Err(error) => Err(error.into()),
+        };
+        if let Err(error) = name_pixmap {
+            debugln!(
+                "[decor] XComposite pixmap unavailable 0x{:x}: {error}",
+                request.xid
+            );
+            return false;
+        }
+        let damage_id = match self.conn.generate_id() {
+            Ok(id) => id,
+            Err(error) => {
+                let _ = self.conn.free_pixmap(pixmap);
+                debugln!(
+                    "[decor] corner damage id failed 0x{:x}: {error}",
+                    request.xid
+                );
+                return false;
+            }
+        };
+        let create_damage = match damage::create(
+            &self.conn,
+            damage_id,
+            request.xid,
+            damage::ReportLevel::NON_EMPTY,
+        ) {
+            Ok(cookie) => cookie.check(),
+            Err(error) => Err(error.into()),
+        };
+        if let Err(error) = create_damage {
+            let _ = self.conn.free_pixmap(pixmap);
+            debugln!("[decor] XDamage unavailable 0x{:x}: {error}", request.xid);
+            return false;
+        }
+        self.corner_monitors.insert(
+            request.xid,
+            CornerMonitor {
+                damage: damage_id,
+                pixmap,
+                pixmap_size: (width, height),
+                visual,
+                request: request.clone(),
+                base_corners: Vec::new(),
+                corner_content_ready: false,
+                proxy_active: false,
+            },
+        );
+        if let Err(error) = connector_flush(&self.conn) {
+            debugln!(
+                "[decor] corner monitor flush failed 0x{:x}: {error}",
+                request.xid
+            );
+            let _ = self.clear_corner_monitor(request.xid);
+            return false;
+        }
+        true
+    }
+
+    fn refresh_corner_pixmap(&mut self, window: Window) -> Result<bool, String> {
+        let Some(monitor) = self.corner_monitors.get(&window) else {
+            return Ok(false);
+        };
+        let Some((width, height, _)) = self.window_geometry_depth(window)? else {
+            return Ok(false);
+        };
+        if monitor.pixmap_size == (width, height) {
+            return Ok(true);
+        }
+        let old_pixmap = monitor.pixmap;
+        let pixmap = self
+            .conn
+            .generate_id()
+            .map_err(|error| format!("X11 corner pixmap ID 0x{window:x}: {error}"))?;
+        composite::name_window_pixmap(&self.conn, window, pixmap)
+            .map_err(|error| format!("X11 name corner pixmap 0x{window:x}: {error}"))?
+            .check()
+            .map_err(|error| format!("X11 name corner pixmap 0x{window:x}: {error}"))?;
+        self.conn
+            .free_pixmap(old_pixmap)
+            .map_err(|error| format!("X11 free old corner pixmap 0x{window:x}: {error}"))?;
+        if let Some(monitor) = self.corner_monitors.get_mut(&window) {
+            monitor.pixmap = pixmap;
+            monitor.pixmap_size = (width, height);
+            monitor.corner_content_ready = false;
+        }
+        Ok(true)
+    }
+
+    fn clear_corner_monitor(&mut self, window: Window) -> Result<(), String> {
+        let Some(monitor) = self.corner_monitors.remove(&window) else {
+            self.dirty_corners.remove(&window);
+            return Ok(());
+        };
+        self.dirty_corners.remove(&window);
+        damage::destroy(&self.conn, monitor.damage)
+            .map_err(|error| format!("X11 destroy corner damage 0x{window:x}: {error}"))?;
+        self.conn
+            .free_pixmap(monitor.pixmap)
+            .map_err(|error| format!("X11 free corner pixmap 0x{window:x}: {error}"))?;
+        connector_flush(&self.conn)
+    }
+
+    fn capture_client_corners(
+        &mut self,
+        request: &decor::DecorRequest,
+    ) -> Result<Vec<(usize, decor::ClientPixels)>, String> {
+        if !self.ensure_corner_monitor(request) {
+            return Ok(Vec::new());
+        }
+        let Some(monitor) = self.corner_monitors.get(&request.xid) else {
+            return Ok(Vec::new());
+        };
+        let pixmap = monitor.pixmap;
+        let visual_id = monitor.visual;
+        let (window_width, window_height) = monitor.pixmap_size;
+        let spec = self
+            .bounding_shapes
+            .get(&request.xid)
+            .map(|state| state.spec)
+            .unwrap_or_else(|| {
+                let sx = f64::from(window_width) / f64::from(request.window_size[0].max(1.0));
+                let sy = f64::from(window_height) / f64::from(request.window_size[1].max(1.0));
+                corner_shape::ShapeSpec {
+                    x: 0,
+                    y: 0,
+                    width: i32::from(window_width),
+                    height: i32::from(window_height),
+                    radii: request.radii.map(|radius| {
+                        (f64::from(radius) * sx.min(sy)).round().clamp(0.0, 255.0) as u16
+                    }),
+                    style: request.style,
+                }
+            });
+        let max_x = i32::from(window_width);
+        let max_y = i32::from(window_height);
+        let mut queries = Vec::new();
+        for corner in 0..4 {
+            let radius = i32::from(spec.radii[corner])
+                .min(spec.width.max(0) / 2)
+                .min(spec.height.max(0) / 2);
+            if radius <= 0 {
+                continue;
+            }
+            let x = spec.x
+                + if corner == 1 || corner == 2 {
+                    spec.width - radius
+                } else {
+                    0
+                };
+            let y = spec.y
+                + if corner == 2 || corner == 3 {
+                    spec.height - radius
+                } else {
+                    0
+                };
+            if x < 0 || y < 0 || x + radius > max_x || y + radius > max_y {
+                continue;
+            }
+            let cookie = self
+                .conn
+                .get_image(
+                    ImageFormat::Z_PIXMAP,
+                    pixmap,
+                    x as i16,
+                    y as i16,
+                    radius as u16,
+                    radius as u16,
+                    u32::MAX,
+                )
+                .map_err(|error| format!("X11 get corner pixels 0x{:x}: {error}", request.xid))?;
+            queries.push((corner, radius as u16, cookie));
+        }
+
+        let setup = self.conn.setup();
+        let mut captured = Vec::with_capacity(queries.len());
+        for (corner, radius, cookie) in queries {
+            let reply = cookie
+                .reply()
+                .map_err(|error| format!("X11 corner image reply 0x{:x}: {error}", request.xid))?;
+            let Some(format) = setup
+                .pixmap_formats
+                .iter()
+                .find(|format| format.depth == reply.depth)
+                .copied()
+            else {
+                return Err(format!("unsupported X11 image depth {}", reply.depth));
+            };
+            let masks = setup
+                .roots
+                .get(self.screen_num)
+                .and_then(|screen| {
+                    screen
+                        .allowed_depths
+                        .iter()
+                        .flat_map(|depth| depth.visuals.iter())
+                        .find(|visual| visual.visual_id == visual_id)
+                })
+                .map(|visual| [visual.red_mask, visual.green_mask, visual.blue_mask])
+                .ok_or_else(|| format!("unknown X11 visual 0x{visual_id:x}"))?;
+            let pixels = client_pixels::decode_z_pixmap(
+                format,
+                setup.image_byte_order,
+                reply.depth,
+                masks,
+                radius,
+                radius,
+                &reply.data,
+            )
+            .ok_or_else(|| "unsupported X11 client pixel format".to_owned())?;
+            captured.push((
+                corner,
+                decor::ClientPixels {
+                    width: u32::from(radius),
+                    height: u32::from(radius),
+                    pixels,
+                },
+            ));
+        }
+        Ok(captured)
+    }
+
     fn render_decor(&mut self, request: &decor::DecorRequest) {
         let Some(fd) = self.render_fd else {
             return;
         };
+        if request.radii.iter().all(|radius| *radius <= 0.0)
+            && self.corner_monitors.contains_key(&request.xid)
+        {
+            if let Err(error) = self.clear_corner_monitor(request.xid) {
+                debugln!(
+                    "[decor] corner monitor clear failed 0x{:x}: {error}",
+                    request.xid
+                );
+            }
+            if self.bounding_shapes.contains_key(&request.xid) {
+                if let Err(error) = self.reapply_bounding_shape(request.xid) {
+                    debugln!(
+                        "[decor] bounding shape fallback failed 0x{:x}: {error}",
+                        request.xid
+                    );
+                }
+            }
+        }
         if self.decor_renderer.is_none() {
             match decor::DecorRenderer::new() {
                 Ok(renderer) => self.decor_renderer = Some(renderer),
@@ -1739,8 +2144,51 @@ impl X11Helper {
             },
             None => return,
         };
-        if !self.send_decor_texture(fd, 0, request.xid, &texture, 0) {
+        let base_corners = extract_base_corners(request, &texture);
+        self.ensure_corner_monitor(request);
+        if let Some(monitor) = self.corner_monitors.get_mut(&request.xid) {
+            monitor.request = request.clone();
+            monitor.base_corners = base_corners.clone();
+        }
+        let (display_texture, corner_frames) =
+            match self.render_corner_frames(request, &base_corners, Some(&texture)) {
+                Ok(result) => result,
+                Err(error) => {
+                    debugln!(
+                        "[decor] EGL corner render failed 0x{:x}: {error}",
+                        request.xid
+                    );
+                    (Some(texture.clone()), Vec::new())
+                }
+            };
+        let expected_corners = request.radii.iter().filter(|radius| **radius > 0.0).count();
+        let ready = expected_corners > 0 && corner_frames.len() == expected_corners;
+        let was_ready = self
+            .corner_monitors
+            .get(&request.xid)
+            .is_some_and(|monitor| monitor.corner_content_ready);
+        if let Some(monitor) = self.corner_monitors.get_mut(&request.xid) {
+            monitor.corner_content_ready = ready;
+        }
+        if was_ready != ready && self.bounding_shapes.contains_key(&request.xid) {
+            if let Err(error) = self.reapply_bounding_shape(request.xid) {
+                debugln!(
+                    "[decor] bounding shape mode update failed 0x{:x}: {error}",
+                    request.xid
+                );
+            }
+        }
+        let display_texture = display_texture.unwrap_or_else(|| texture.clone());
+        if !self.send_decor_texture(fd, 0, request.xid, &display_texture, 0) {
             return;
+        }
+        if let Some(monitor) = self.corner_monitors.get_mut(&request.xid) {
+            monitor.proxy_active = true;
+        }
+        for frame in &corner_frames {
+            if !self.send_decor_texture(fd, frame.kind, request.xid, &frame.texture, 0) {
+                return;
+            }
         }
         let Some(titlebar) = request.titlebar.as_ref() else {
             return;
@@ -1763,6 +2211,135 @@ impl X11Helper {
         self.send_decor_texture(fd, 1, request.xid, &titlebar_texture, flags);
     }
 
+    fn render_corner_frames(
+        &mut self,
+        request: &decor::DecorRequest,
+        base_corners: &[BaseCorner],
+        base_texture: Option<&decor::DecorTexture>,
+    ) -> Result<(Option<decor::DecorTexture>, Vec<CornerFrame>), String> {
+        let sources = self.capture_client_corners(request)?;
+        let expected = request.radii.iter().filter(|radius| **radius > 0.0).count();
+        if expected == 0 || sources.len() != expected || base_corners.len() != expected {
+            return Ok((base_texture.cloned(), Vec::new()));
+        }
+
+        let mut display_texture = base_texture.cloned();
+        let mut frames = Vec::with_capacity(sources.len());
+        for (corner, source) in sources {
+            let Some(base_corner) = base_corners.iter().find(|base| base.corner == corner) else {
+                return Ok((base_texture.cloned(), Vec::new()));
+            };
+            let radius =
+                request.radii[corner].min(request.window_size[0].min(request.window_size[1]) * 0.5);
+            let mut patch = self
+                .decor_renderer
+                .as_mut()
+                .ok_or_else(|| "EGL renderer not initialized".to_owned())?
+                .render_client_corner(request, corner, radius, &source)?;
+            composite_corner_over_decoration(display_texture.as_mut(), base_corner, &mut patch);
+            frames.push(CornerFrame {
+                kind: 4 + corner as u16,
+                texture: patch,
+            });
+        }
+        Ok((display_texture, frames))
+    }
+
+    fn handle_damage_notify(&mut self, event: damage::NotifyEvent) -> Result<(), String> {
+        let Some(monitor) = self.corner_monitors.get(&event.drawable) else {
+            return Ok(());
+        };
+        if monitor.damage != event.damage {
+            return Ok(());
+        }
+        let request = monitor.request.clone();
+        damage::subtract(
+            &self.conn,
+            event.damage,
+            xfixes::RegionEnum::NONE,
+            xfixes::RegionEnum::NONE,
+        )
+        .map_err(|error| format!("X11 subtract damage 0x{:x}: {error}", event.drawable))?;
+        if !damage_intersects_client_corner(
+            event.area,
+            self.bounding_shapes
+                .get(&event.drawable)
+                .map(|state| state.spec),
+            &request,
+        ) {
+            return Ok(());
+        }
+        self.dirty_corners.insert(event.drawable);
+        Ok(())
+    }
+
+    fn flush_corner_damage(&mut self) {
+        let dirty = std::mem::take(&mut self.dirty_corners);
+        let Some(fd) = self.render_fd else {
+            return;
+        };
+        for window in dirty {
+            if let Err(error) = self.refresh_corner_pixmap(window) {
+                debugln!("[decor] corner pixmap refresh failed 0x{window:x}: {error}");
+                continue;
+            }
+            let Some((request, base_corners, proxy_active)) = self
+                .corner_monitors
+                .get(&window)
+                .map(|m| (m.request.clone(), m.base_corners.clone(), m.proxy_active))
+            else {
+                continue;
+            };
+            if !proxy_active {
+                self.render_decor(&request);
+                continue;
+            }
+            let frames = match self.render_corner_frames(&request, &base_corners, None) {
+                Ok((_, frames)) => frames,
+                Err(error) => {
+                    debugln!("[decor] EGL corner update failed 0x{window:x}: {error}");
+                    Vec::new()
+                }
+            };
+            let expected = request.radii.iter().filter(|radius| **radius > 0.0).count();
+            let ready = expected > 0 && frames.len() == expected;
+            let was_ready = self
+                .corner_monitors
+                .get(&window)
+                .is_some_and(|monitor| monitor.corner_content_ready);
+            let proxy_active = self
+                .corner_monitors
+                .get(&window)
+                .is_some_and(|monitor| monitor.proxy_active);
+            if ready && (!was_ready || !proxy_active) {
+                self.render_decor(&request);
+                continue;
+            }
+            if let Some(monitor) = self.corner_monitors.get_mut(&window) {
+                monitor.corner_content_ready = ready;
+            }
+            if was_ready != ready && self.bounding_shapes.contains_key(&window) {
+                if let Err(error) = self.reapply_bounding_shape(window) {
+                    debugln!("[decor] bounding shape mode update failed 0x{window:x}: {error}");
+                }
+            }
+            if !ready {
+                if was_ready {
+                    self.send_decor_status(fd, window);
+                }
+                continue;
+            }
+            for frame in &frames {
+                if !self.send_decor_texture(fd, frame.kind, window, &frame.texture, 0) {
+                    return;
+                }
+            }
+            if let Some(monitor) = self.corner_monitors.get_mut(&window) {
+                monitor.proxy_active = true;
+            }
+        }
+    }
+
     fn send_decor_texture(
         &mut self,
         fd: i32,
@@ -1782,6 +2359,9 @@ impl X11Helper {
     }
 
     fn send_decor_status(&mut self, fd: i32, xid: u32) -> bool {
+        if let Some(monitor) = self.corner_monitors.get_mut(&xid) {
+            monitor.proxy_active = false;
+        }
         self.send_decor_frame(fd, 2, xid, (0, 0), 0, &[])
     }
 
@@ -1895,6 +2475,9 @@ impl X11Helper {
             Event::ShapeNotify(event) => {
                 self.handle_shape_notify(event)?;
             }
+            Event::DamageNotify(event) => {
+                self.handle_damage_notify(event)?;
+            }
             Event::MapNotify(event) => {
                 if event.event == self.root {
                     self.sync_client_list()?;
@@ -1921,7 +2504,7 @@ impl X11Helper {
             }
             Event::DestroyNotify(event) => {
                 if self.windows.contains_key(&event.window) {
-                    self.forget_window(event.window);
+                    self.forget_window(event.window)?;
                 }
                 if event.event == self.root {
                     self.sync_client_list()?;
@@ -1936,6 +2519,12 @@ impl X11Helper {
     }
 
     fn shutdown(&mut self) {
+        let monitored: Vec<Window> = self.corner_monitors.keys().copied().collect();
+        for window in monitored {
+            if let Err(error) = self.clear_corner_monitor(window) {
+                debugln!("[decor] x11 shutdown corner monitor 0x{window:x}: {error}");
+            }
+        }
         let mut shape_windows: BTreeSet<Window> = self.clients.clone();
         shape_windows.extend(self.input_shapes.keys().copied());
         shape_windows.extend(self.bounding_shapes.keys().copied());
@@ -2208,6 +2797,153 @@ fn parse_control_u32(value: &str) -> Option<u32> {
     }
 }
 
+fn corner_patch_geometry(request: &decor::DecorRequest, corner: usize) -> Option<(u32, u32, u32)> {
+    let scale = request.texel_scale.max(0.5);
+    let radius =
+        request.radii[corner].min(request.window_size[0].min(request.window_size[1]) * 0.5);
+    if radius <= 0.0 {
+        return None;
+    }
+    let extent = (radius * scale).ceil().max(1.0) as u32;
+    let right = corner == 1 || corner == 2;
+    let bottom = corner == 2 || corner == 3;
+    let x = ((request.window_offset[0]
+        + if right {
+            request.window_size[0] - radius
+        } else {
+            0.0
+        })
+        * scale)
+        .round()
+        .max(0.0) as u32;
+    let y = ((request.window_offset[1]
+        + if bottom {
+            request.window_size[1] - radius
+        } else {
+            0.0
+        })
+        * scale)
+        .round()
+        .max(0.0) as u32;
+    Some((x, y, extent))
+}
+
+fn damage_intersects_client_corner(
+    area: Rectangle,
+    spec: Option<corner_shape::ShapeSpec>,
+    request: &decor::DecorRequest,
+) -> bool {
+    let (left, top, width, height, radii) = if let Some(spec) = spec {
+        (
+            spec.x,
+            spec.y,
+            spec.width,
+            spec.height,
+            spec.radii.map(i32::from),
+        )
+    } else {
+        (
+            0,
+            0,
+            request.window_size[0].round() as i32,
+            request.window_size[1].round() as i32,
+            request.radii.map(|radius| radius.ceil() as i32),
+        )
+    };
+    let area_left = i32::from(area.x);
+    let area_top = i32::from(area.y);
+    let area_right = area_left.saturating_add(i32::from(area.width));
+    let area_bottom = area_top.saturating_add(i32::from(area.height));
+    for (corner, radius) in radii.into_iter().enumerate() {
+        if radius <= 0 {
+            continue;
+        }
+        let x = left
+            + if corner == 1 || corner == 2 {
+                width - radius
+            } else {
+                0
+            };
+        let y = top
+            + if corner == 2 || corner == 3 {
+                height - radius
+            } else {
+                0
+            };
+        if area_left < x + radius && x < area_right && area_top < y + radius && y < area_bottom {
+            return true;
+        }
+    }
+    false
+}
+
+fn extract_base_corners(
+    request: &decor::DecorRequest,
+    base: &decor::DecorTexture,
+) -> Vec<BaseCorner> {
+    let mut corners = Vec::with_capacity(4);
+    for corner in 0..4 {
+        let Some((x, y, extent)) = corner_patch_geometry(request, corner) else {
+            continue;
+        };
+        if x + extent > base.width || y + extent > base.height {
+            continue;
+        }
+        let mut pixels = vec![0; (extent * extent * 4) as usize];
+        for row in 0..extent {
+            let source = (((y + row) * base.width + x) * 4) as usize;
+            let target = (row * extent * 4) as usize;
+            let bytes = (extent * 4) as usize;
+            pixels[target..target + bytes].copy_from_slice(&base.pixels[source..source + bytes]);
+        }
+        corners.push(BaseCorner {
+            corner,
+            x,
+            y,
+            pixels: decor::ClientPixels {
+                width: extent,
+                height: extent,
+                pixels,
+            },
+        });
+    }
+    corners
+}
+
+fn composite_corner_over_decoration(
+    mut display: Option<&mut decor::DecorTexture>,
+    base: &BaseCorner,
+    patch: &mut decor::DecorTexture,
+) {
+    for py in 0..patch.height {
+        for px in 0..patch.width {
+            let patch_index = ((py * patch.width + px) * 4) as usize;
+            let base_index = ((py * base.pixels.width + px) * 4) as usize;
+            let base_alpha = f32::from(base.pixels.pixels[base_index + 3]) / 255.0;
+            let remaining = 1.0 - base_alpha;
+            for channel in 0..3 {
+                patch.pixels[patch_index + channel] =
+                    (f32::from(base.pixels.pixels[base_index + channel])
+                        + f32::from(patch.pixels[patch_index + channel]) * remaining)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+            }
+            patch.pixels[patch_index + 3] = (f32::from(base.pixels.pixels[base_index + 3])
+                + f32::from(patch.pixels[patch_index + 3]) * remaining)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            if let Some(display) = display.as_deref_mut() {
+                let target_x = base.x + px;
+                let target_y = base.y + py;
+                if target_x < display.width && target_y < display.height {
+                    let display_index = ((target_y * display.width + target_x) * 4) as usize;
+                    display.pixels[display_index..display_index + 4].fill(0);
+                }
+            }
+        }
+    }
+}
+
 fn token_from_index<'a>(tokens: &'a [&'a str], index: usize) -> &'a str {
     tokens.get(index).copied().unwrap_or("")
 }
@@ -2363,6 +3099,7 @@ pub(crate) fn run() -> Result<(), String> {
         if SHUTDOWN.load(Ordering::Relaxed) {
             break;
         }
+        helper.flush_corner_damage();
         if helper.publisher.is_broken() {
             channel_broken = true;
             break;

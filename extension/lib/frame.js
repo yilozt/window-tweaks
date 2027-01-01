@@ -686,7 +686,8 @@ export class Frame {
     }
 
     /**
-     * Sync the conservative rounded ShapeBounding region for this X11 client.
+     * Sync the straight-edge XShape cross for this X11 client.
+     * Rounded corner coverage is supplied by the proxy texture.
      * The extension sends the visible frame rect in client-window coordinates
      * and already-scaled corner radii; the helper owns the row geometry.
      */

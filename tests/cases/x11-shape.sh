@@ -1,6 +1,7 @@
 #!/bin/bash
 # X11 ShapeBounding + GPU decoration case: an X11 window gets a conservative
-# rounded ShapeBounding mask, its original shape and depth-32 opaque region
+# cross-shaped ShapeBounding mask outside the corner squares, its original shape
+# and depth-32 opaque region
 # are backed up and restored, the Meta.WindowActor carries no ClutterEffect,
 # and the proxy-rendered shadow/outline texture replaces the Shell chrome
 # effect.
@@ -121,7 +122,7 @@ bounding_changed() {
     printf 'region=%s\n' "${region:-none}"
     [ -n "$region" ] && [ "$region" != "$ORIG_BOUND" ]
 }
-wait_until 10 'the helper applies a rounded ShapeBounding region' \
+wait_until 10 'the helper applies a cross ShapeBounding region' \
     bounding_changed "$PROBE_LOG" "$PROBE_PID" || true
 PROBE_STATE=$(probe_state "$PROBE_LOG" "$PROBE_PID")
 BOUND_REGION=$(probe_value "$PROBE_STATE" bounding_region || true)
@@ -129,7 +130,7 @@ BOUND_BACKUP=$(probe_value "$PROBE_STATE" bounding_backup || true)
 OPAQUE_REGION=$(probe_value "$PROBE_STATE" opaque_region || true)
 OPAQUE_BACKUP=$(probe_value "$PROBE_STATE" opaque_backup || true)
 DEPTH=$(probe_value "$PROBE_STATE" depth || true)
-check 'the X11 client uses the ShapeBounding rounded mask' \
+check 'the X11 client uses the straight-edge cross ShapeBounding mask' \
     "$([ -n "$BOUND_REGION" ] && [ "$BOUND_REGION" != "$ORIG_BOUND" ] &&
         [ "$BOUND_BACKUP" = "$ORIG_BOUND_BACKUP" ] && echo 1 || echo 0)" \
     "region=${BOUND_REGION:-none} backup=${BOUND_BACKUP:-none}"
@@ -634,7 +635,7 @@ wait_until 10 'the helper applies ShapeBounding to the X11 CSD window' \
 CSD_STATE=$(probe_state "$CSD_LOG" "$CSD_PID")
 CSD_REGION=$(probe_value "$CSD_STATE" bounding_region || true)
 CSD_BACKUP=$(probe_value "$CSD_STATE" bounding_backup || true)
-check 'the X11 CSD window gets a rounded ShapeBounding mask' \
+check 'the X11 CSD window gets a cross ShapeBounding mask' \
     "$([ "$CSD_ROUNDABLE" = True ] && [ -n "$CSD_REGION" ] &&
         [ "$CSD_REGION" != "$CSD_ORIG" ] &&
         [ "$CSD_BACKUP" = '0x57544253,0x1,0x1,0x1,0x0,0x0,0x64,0x50' ] &&

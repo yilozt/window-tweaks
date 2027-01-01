@@ -1,16 +1,12 @@
-//! Conservative XShape geometry for rounded X11/XWayland client windows.
+//! XShape geometry split for rounded X11/XWayland client windows.
 //!
-//! The shape must never include a pixel that lies outside the ideal rounded
-//! window: the XShape mask is 1-bit and the ARGB decoration border owns the
-//! antialiased outer edge. Corner pixels therefore need all of their area
-//! inside the selected corner curve eroded by the configured inset. Straight
-//! window edges stay exact so a reserved titlebar above the client does not
-//! create a gap between titlebar and content.
+//! XShape owns only the straight-edge cross outside the corner squares.
+//! The 1-bit ShapeBounding protocol cannot antialias a rounded edge, so the
+//! proxy renders the full corner coverage analytically. Keeping whole corner
+//! squares out of XShape avoids stair-stepped client pixels and prevents the
+//! proxy from having to fill only a 1-pixel eroded gap.
 
 use x11rb::protocol::xproto::Rectangle;
-
-const CONTINUOUS_D: f64 = -0.911_096_94;
-const CONTINUOUS_E: f64 = 0.595_497_03;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum CornerStyle {
@@ -43,36 +39,6 @@ pub(crate) struct ShapeSpec {
     pub(crate) style: CornerStyle,
 }
 
-fn corner_inside(style: CornerStyle, radius: f64, inset: f64, dx: f64, dy: f64) -> bool {
-    if dx <= 0.0 || dy <= 0.0 {
-        return true;
-    }
-    let effective = radius - inset;
-    if effective <= 0.0 {
-        return false;
-    }
-    match style {
-        CornerStyle::Round => dx * dx + dy * dy <= effective * effective,
-        CornerStyle::Squircle => {
-            let ux = dx / effective;
-            let uy = dy / effective;
-            let ux2 = ux * ux;
-            let uy2 = uy * uy;
-            ux2 * ux2 + uy2 * uy2 <= 1.0
-        }
-        CornerStyle::Continuous => {
-            let ux = dx / effective;
-            let uy = dy / effective;
-            let wx = ux * ux;
-            let wy = uy * uy;
-            let sym = wx + wy;
-            let prod = wx * wy;
-            let k = CONTINUOUS_D * sym + CONTINUOUS_E * prod;
-            sym * (sym - 1.0) + prod * k <= 0.0
-        }
-    }
-}
-
 fn clamped_radii(width: i32, height: i32, radii: [u16; 4]) -> [f64; 4] {
     let limit = (width.min(height).max(0) as f64) * 0.5;
     radii.map(|radius| f64::from(radius).min(limit))
@@ -96,133 +62,28 @@ fn inside_window(rect: Rectangle, window_width: u16, window_height: u16) -> Opti
     })
 }
 
-/// Rows of the conservative rounded shape, clipped to the X11 window.
+/// Conservative cross-shaped bounding region, clipped to the X11 window.
+///
+/// The result contains the vertical and horizontal straight-edge bands and
+/// deliberately excludes all four corner squares. The proxy texture supplies
+/// the antialiased corner edge and outline for those squares.
 pub(crate) fn shape_rectangles(
     window_width: u16,
     window_height: u16,
     spec: ShapeSpec,
-    inset: u16,
 ) -> Vec<Rectangle> {
     if spec.width <= 0 || spec.height <= 0 {
         return Vec::new();
     }
-    let radii = clamped_radii(spec.width, spec.height, spec.radii);
-    let inset = f64::from(inset);
-    let frame_left = spec.x;
-    let frame_top = spec.y;
-    let frame_right = spec.x + spec.width;
-    let frame_bottom = spec.y + spec.height;
-    let row_start = frame_top.max(0);
-    let row_end = frame_bottom.min(i32::from(window_height));
-    let mut rects: Vec<Rectangle> = Vec::new();
-
-    for y in row_start..row_end {
-        let local_y = y - frame_top;
-        let from_top = f64::from(local_y);
-        let from_bottom = f64::from(spec.height - local_y - 1);
-        let left_radius = if from_top < radii[0] {
-            radii[0]
-        } else if from_bottom < radii[3] {
-            radii[3]
-        } else {
-            0.0
-        };
-        let right_radius = if from_top < radii[1] {
-            radii[1]
-        } else if from_bottom < radii[2] {
-            radii[2]
-        } else {
-            0.0
-        };
-
-        let left_limit = frame_left.max(0);
-        let right_limit = (frame_right - 1).min(i32::from(window_width) - 1);
-        if left_limit > right_limit {
-            continue;
-        }
-
-        let mut left = left_limit;
-        if left_radius > 0.0 {
-            let center_x = if from_top < radii[0] {
-                frame_left as f64 + radii[0]
-            } else {
-                frame_left as f64 + radii[3]
-            };
-            let center_y = if from_top < radii[0] {
-                frame_top as f64 + radii[0]
-            } else {
-                frame_bottom as f64 - radii[3]
-            };
-            let is_top = from_top < radii[0];
-            let search_end = (frame_left + left_radius.ceil() as i32).min(right_limit + 1);
-            let mut found = None;
-            for x in left_limit..search_end {
-                let (px, py) = if is_top {
-                    (f64::from(x), f64::from(y))
-                } else {
-                    (f64::from(x), f64::from(y + 1))
-                };
-                let dx = center_x - px;
-                let dy = if is_top { center_y - py } else { py - center_y };
-                if corner_inside(spec.style, left_radius, inset, dx, dy) {
-                    found = Some(x);
-                    break;
-                }
-            }
-            left = found.unwrap_or(search_end);
-        }
-        let mut right = right_limit;
-        if right_radius > 0.0 {
-            let is_top = from_top < radii[1];
-            let center_x = if is_top {
-                frame_right as f64 - radii[1]
-            } else {
-                frame_right as f64 - radii[2]
-            };
-            let center_y = if is_top {
-                frame_top as f64 + radii[1]
-            } else {
-                frame_bottom as f64 - radii[2]
-            };
-            let search_start = (frame_right - right_radius.ceil() as i32).max(left_limit);
-            let mut found = None;
-            for x in (search_start..=right_limit).rev() {
-                let (px, py) = if is_top {
-                    (f64::from(x + 1), f64::from(y))
-                } else {
-                    (f64::from(x + 1), f64::from(y + 1))
-                };
-                let dx = px - center_x;
-                let dy = if is_top { center_y - py } else { py - center_y };
-                if corner_inside(spec.style, right_radius, inset, dx, dy) {
-                    found = Some(x);
-                    break;
-                }
-            }
-            right = found.unwrap_or(search_start - 1);
-        }
-        if right < left {
-            continue;
-        }
-        let width = (right - left + 1) as u16;
-        if let Some(last) = rects.last_mut() {
-            if last.x == left as i16
-                && last.width == width
-                && i32::from(last.y) + i32::from(last.height) == y
-            {
-                last.height += 1;
-                continue;
-            }
-        }
-        rects.push(Rectangle {
-            x: left as i16,
-            y: y as i16,
-            width,
-            height: 1,
-        });
+    if is_full_window_rectangle(window_width, window_height, spec) {
+        return vec![Rectangle {
+            x: 0,
+            y: 0,
+            width: window_width,
+            height: window_height,
+        }];
     }
-
-    rects
+    opaque_rectangles(window_width, window_height, spec)
         .into_iter()
         .filter_map(|rect| inside_window(rect, window_width, window_height))
         .collect()
@@ -337,7 +198,7 @@ mod tests {
             radii: [0; 4],
             style: CornerStyle::Round,
         };
-        let rects = shape_rectangles(100, 80, spec, 1);
+        let rects = shape_rectangles(100, 80, spec);
         assert_eq!(rects.len(), 1);
         assert_eq!(
             (rects[0].x, rects[0].y, rects[0].width, rects[0].height),
@@ -347,7 +208,7 @@ mod tests {
     }
 
     #[test]
-    fn rounded_shape_erodes_only_corner_pixels() {
+    fn rounded_shape_keeps_straight_cross_and_excludes_corners() {
         let spec = ShapeSpec {
             x: 0,
             y: 0,
@@ -356,7 +217,7 @@ mod tests {
             radii: [12; 4],
             style: CornerStyle::Round,
         };
-        let rects = shape_rectangles(100, 80, spec, 1);
+        let rects = shape_rectangles(100, 80, spec);
         assert!(!rects.is_empty());
         let (max_x, max_y) = bbox(&rects);
         assert_eq!((max_x, max_y), (100, 80));
@@ -365,7 +226,7 @@ mod tests {
         assert!(contains(&rects, 99, 40));
         assert!(contains(&rects, 50, 0));
         assert!(contains(&rects, 50, 79));
-        // Corner pixels are removed conservatively.
+        // Entire corner squares are excluded from XShape.
         assert!(!contains(&rects, 0, 0));
         assert!(!contains(&rects, 99, 0));
         assert!(!contains(&rects, 0, 79));
@@ -383,7 +244,7 @@ mod tests {
             radii: [0, 0, 15, 15],
             style: CornerStyle::Round,
         };
-        let rects = shape_rectangles(200, 100, spec, 1);
+        let rects = shape_rectangles(200, 100, spec);
         assert!(contains(&rects, 0, 0));
         assert!(contains(&rects, 199, 0));
         assert!(!contains(&rects, 0, 99));
@@ -400,7 +261,7 @@ mod tests {
             radii: [8; 4],
             style: CornerStyle::Round,
         };
-        let rects = shape_rectangles(120, 100, spec, 1);
+        let rects = shape_rectangles(120, 100, spec);
         assert!(rects.iter().all(|r| r.x >= 10 && r.y >= 8));
         assert!(!contains(&rects, 0, 0));
         assert!(!contains(&rects, 10, 8));

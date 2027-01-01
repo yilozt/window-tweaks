@@ -1,8 +1,8 @@
 #!/bin/bash
 # X11 CSD visual regression case: an undecorated X11 window with a client
 # shadow margin (_GTK_FRAME_EXTENTS) goes through the CSD rounder's XShape
-# path: no Meta.WindowActor ClutterEffect, a rounded ShapeBounding mask,
-# XShape-clipped client content at the rounded corners, and proxy-rendered
+# path: no Meta.WindowActor ClutterEffect, a cross ShapeBounding mask,
+# cross-shaped XShape preserves straight edges while proxy-rendered corners cover
 # chrome shadow/outline outside the rounded frame edge.
 #
 # Preconditions: GNOME Shell 46-51, ssd-decoration-proxy build with EGL/GLES
@@ -61,9 +61,9 @@ probe_value_is() {
     [ "$value" = "$expected" ]
 }
 
-# A 26 px corner radius leaves a corner cutout deeper than the fixture's hard
-# 2 px shadow ring, so the CSD client ShapeBounding mask must clip the corner
-# to reveal the desktop background instead of the client content.
+# The 26 px corner radius cuts out the whole corner square from ShapeBounding.
+# The EGL patch must restore client pixels inside the curve and leave pixels
+# outside the curve transparent.
 SCHEMA_DIR=$STATE/data/gnome-shell/extensions/$EXT_UUID/schemas
 GSETTINGS=(gsettings --schemadir "$SCHEMA_DIR")
 "${GSETTINGS[@]}" set org.gnome.shell.extensions.window-tweaks corner-radius 26
@@ -118,14 +118,14 @@ check 'no Shell SSD Frame is created for the X11 CSD window' \
     "frames=${CSD_FRAMES:-none}"
 
 # Wait for the helper to replace the client's original ShapeBounding region
-# with the conservative rounded mask from the CSD rounder.
-wait_until 10 'the helper applies the rounded ShapeBounding mask' \
+# with the straight-edge cross mask from the CSD rounder.
+wait_until 10 'the helper applies the cross ShapeBounding mask' \
     probe_value_is "$PROBE_LOG" "$CSD_PID" bounding_backup \
     "$ORIG_BOUND_BACKUP" || true
 CSD_STATE=$(probe_state "$PROBE_LOG" "$CSD_PID")
 CSD_REGION=$(probe_value "$CSD_STATE" bounding_region || true)
 CSD_BACKUP=$(probe_value "$CSD_STATE" bounding_backup || true)
-check 'the X11 CSD window gets a rounded ShapeBounding mask' \
+check 'the X11 CSD window gets a cross ShapeBounding mask' \
     "$([ -n "$CSD_REGION" ] && [ "$CSD_REGION" != "$ORIG_BOUND" ] &&
         [ "$CSD_BACKUP" = "$ORIG_BOUND_BACKUP" ] && echo 1 || echo 0)" \
     "region=${CSD_REGION:-none} backup=${CSD_BACKUP:-none}"
@@ -215,6 +215,10 @@ CORNER_OFFSET=4
 CORNER_LEFT_X=$((FRAME_X + CORNER_OFFSET))
 CORNER_RIGHT_X=$((FRAME_X + FRAME_W - 1 - CORNER_OFFSET))
 CORNER_Y=$((FRAME_Y + CORNER_OFFSET))
+CORNER_CLIENT_X=$((FRAME_X + 20))
+CORNER_CLIENT_Y=$((FRAME_Y + 20))
+CORNER_AA_X=$((FRAME_X + 3))
+CORNER_AA_Y=$((FRAME_Y + 13))
 
 # The proxy chrome texture is uploaded asynchronously; give the stage a paint
 # turn after the focused-shadow state change before reading pixels.
@@ -227,7 +231,20 @@ check 'the X11 CSD client content fills the rounded frame interior' \
         echo 1 || echo 0)" \
     "pixel=$CONTENT_X,$CONTENT_Y"
 
-check 'the CSD rounded mask clips the client content at the top corners' \
+check 'the proxy restores client content inside the rounded corner' \
+    "$(shot_check pixel "$PNG" "$CORNER_CLIENT_X" "$CORNER_CLIENT_Y" 36 52 71 8 &&
+        echo 1 || echo 0)" \
+    "pixel=$CORNER_CLIENT_X,$CORNER_CLIENT_Y"
+
+check 'the EGL corner edge contains an antialiased transition' \
+    "$(shot_check different "$PNG" "$CORNER_AA_X" "$CORNER_AA_Y" \
+            "$CONTENT_X" "$CONTENT_Y" 12 &&
+        shot_check different "$PNG" "$CORNER_AA_X" "$CORNER_AA_Y" \
+            "$BG_X" "$BG_Y" 12 &&
+        echo 1 || echo 0)" \
+    "edge=$CORNER_AA_X,$CORNER_AA_Y"
+
+check 'the CSD rounded mask clips client content outside the top corners' \
     "$(shot_check same "$PNG" "$CORNER_LEFT_X" "$CORNER_Y" "$BG_X" "$BG_Y" 4 &&
         shot_check different "$PNG" "$CORNER_LEFT_X" "$CORNER_Y" \
             "$CONTENT_X" "$CONTENT_Y" 30 &&

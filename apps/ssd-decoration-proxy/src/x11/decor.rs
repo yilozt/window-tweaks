@@ -103,6 +103,7 @@ const GL_COMPILE_STATUS: GLenum = 0x8B81;
 const GL_LINK_STATUS: GLenum = 0x8B82;
 const GL_INFO_LOG_LENGTH: GLenum = 0x8B84;
 const GL_TEXTURE_2D: GLenum = 0x0DE1;
+const GL_TEXTURE0: GLenum = 0x84C0;
 const GL_RGBA: GLenum = 0x1908;
 const GL_UNSIGNED_BYTE: GLenum = 0x1401;
 const GL_TEXTURE_MIN_FILTER: GLenum = 0x2801;
@@ -110,6 +111,7 @@ const GL_TEXTURE_MAG_FILTER: GLenum = 0x2800;
 const GL_TEXTURE_WRAP_S: GLenum = 0x2802;
 const GL_TEXTURE_WRAP_T: GLenum = 0x2803;
 const GL_NEAREST: GLenum = 0x2600;
+const GL_LINEAR: GLenum = 0x2601;
 const GL_CLAMP_TO_EDGE: GLenum = 0x812F;
 const GL_FRAMEBUFFER: GLenum = 0x8D40;
 const GL_COLOR_ATTACHMENT0: GLenum = 0x8CE0;
@@ -181,6 +183,7 @@ unsafe extern "C" {
     fn glGenTextures(n: GLsizei, textures: *mut GLuint);
     fn glDeleteTextures(n: GLsizei, textures: *const GLuint);
     fn glBindTexture(target: GLenum, texture: GLuint);
+    fn glActiveTexture(texture: GLenum);
     fn glTexImage2D(
         target: GLenum,
         level: GLint,
@@ -282,6 +285,7 @@ pub(crate) struct DecorRequest {
     pub(crate) buttons: Vec<ButtonSpec>,
 }
 
+#[derive(Clone)]
 pub(crate) struct DecorTexture {
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -289,6 +293,13 @@ pub(crate) struct DecorTexture {
     pub(crate) text_rendered: bool,
     pub(crate) buttons_rendered: bool,
     pub(crate) button_mask: u8,
+}
+
+#[derive(Clone)]
+pub(crate) struct ClientPixels {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pixels: Vec<u8>,
 }
 
 struct EglState {
@@ -421,8 +432,11 @@ pub(crate) struct DecorRenderer {
     _egl: EglState,
     programs: HashMap<CornerStyle, GLuint>,
     titlebar_programs: HashMap<CornerStyle, GLuint>,
+    corner_programs: HashMap<CornerStyle, GLuint>,
     target: RenderTarget,
     titlebar_target: RenderTarget,
+    corner_target: RenderTarget,
+    corner_source_texture: GLuint,
     quad: GLuint,
     max_texture_size: i32,
     font_system: Option<FontSystem>,
@@ -523,6 +537,7 @@ impl DecorRenderer {
                 },
                 programs: HashMap::new(),
                 titlebar_programs: HashMap::new(),
+                corner_programs: HashMap::new(),
                 target: RenderTarget {
                     fbo: 0,
                     texture: 0,
@@ -533,6 +548,12 @@ impl DecorRenderer {
                     texture: 0,
                     size: (0, 0),
                 },
+                corner_target: RenderTarget {
+                    fbo: 0,
+                    texture: 0,
+                    size: (0, 0),
+                },
+                corner_source_texture: 0,
                 quad,
                 max_texture_size: max_texture_size.max(256),
                 font_system: None,
@@ -672,6 +693,106 @@ impl DecorRenderer {
             self.bind_quad();
         }
         self.target.read_flipped(width, height)
+    }
+
+    pub(crate) fn render_client_corner(
+        &mut self,
+        request: &DecorRequest,
+        corner: usize,
+        radius: f32,
+        source: &ClientPixels,
+    ) -> Result<DecorTexture, String> {
+        if corner >= 4
+            || radius <= 0.0
+            || source.width == 0
+            || source.height == 0
+            || source.pixels.len() != source.width as usize * source.height as usize * 4
+        {
+            return Err("invalid client corner texture".into());
+        }
+        let scale = request.texel_scale.max(0.5);
+        let extent = (radius * scale).ceil().max(1.0);
+        if extent > self.max_texture_size as f32 {
+            return Err(format!("client corner texture {extent} exceeds max"));
+        }
+        let size = extent as u32;
+        let program = self.compile_corner_program(request.style)?;
+        self.corner_target.ensure(size as i32, size as i32)?;
+        unsafe {
+            if self.corner_source_texture == 0 {
+                glGenTextures(1, &mut self.corner_source_texture);
+            }
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, self.corner_source_texture);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR as i32);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR as i32);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE as i32);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE as i32);
+            glTexImage2D(
+                GL_TEXTURE_2D,
+                0,
+                GL_RGBA as i32,
+                source.width as i32,
+                source.height as i32,
+                0,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                source.pixels.as_ptr().cast(),
+            );
+            glBindFramebuffer(GL_FRAMEBUFFER, self.corner_target.fbo);
+            glViewport(0, 0, size as i32, size as i32);
+            glClearColor(0.0, 0.0, 0.0, 0.0);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glUseProgram(program);
+            let uniform = |name: &str| {
+                let c_name = CString::new(name).unwrap();
+                glGetUniformLocation(program, c_name.as_ptr().cast())
+            };
+            glUniform1i(uniform("clientPixels"), 0);
+            glUniform1i(uniform("cornerIndex"), corner as i32);
+            glUniform1f(uniform("radius"), radius);
+            glUniform1f(uniform("texelScale"), scale);
+            glUniform2f(
+                uniform("windowSize"),
+                request.window_size[0],
+                request.window_size[1],
+            );
+            glUniform2f(uniform("targetSize"), size as f32, size as f32);
+            self.bind_quad();
+            let error = glGetError();
+            if error != GL_NO_ERROR {
+                return Err(format!("client corner GL error 0x{error:x}"));
+            }
+        }
+        self.corner_target.read_flipped(size, size)
+    }
+
+    fn compile_corner_program(&mut self, style: CornerStyle) -> Result<GLuint, String> {
+        if let Some(&program) = self.corner_programs.get(&style) {
+            return Ok(program);
+        }
+        let source = corner_fragment_source(style);
+        unsafe {
+            let vertex = compile_shader(GL_VERTEX_SHADER, VERTEX_SHADER)?;
+            let fragment = compile_shader(GL_FRAGMENT_SHADER, &source)?;
+            let program = glCreateProgram();
+            glAttachShader(program, vertex);
+            glAttachShader(program, fragment);
+            let position = CString::new("position").unwrap();
+            glBindAttribLocation(program, 0, position.as_ptr().cast());
+            glLinkProgram(program);
+            glDeleteShader(vertex);
+            glDeleteShader(fragment);
+            let mut status = 0;
+            glGetProgramiv(program, GL_LINK_STATUS, &mut status);
+            if status == 0 {
+                let log = program_log(program);
+                glDeleteProgram(program);
+                return Err(format!("client corner shader link failed: {log}"));
+            }
+            self.corner_programs.insert(style, program);
+            Ok(program)
+        }
     }
 
     pub(crate) fn render_titlebar(
@@ -1063,13 +1184,20 @@ impl Drop for DecorRenderer {
             for (_, program) in self.titlebar_programs.drain() {
                 glDeleteProgram(program);
             }
+            for (_, program) in self.corner_programs.drain() {
+                glDeleteProgram(program);
+            }
             self.target.destroy();
             self.titlebar_target.destroy();
+            self.corner_target.destroy();
             if self.quad != 0 {
                 glDeleteBuffers(1, &self.quad);
             }
             if self.text_texture != 0 {
                 glDeleteTextures(1, &self.text_texture);
+            }
+            if self.corner_source_texture != 0 {
+                glDeleteTextures(1, &self.corner_source_texture);
             }
             if let Some(program) = self.text_program.take() {
                 glDeleteProgram(program);
@@ -1253,6 +1381,40 @@ float cornerDistance(vec2 p, vec2 halfSize, float r) {
 "#
         }
     }
+}
+
+fn corner_fragment_source(style: CornerStyle) -> String {
+    let shape = corner_shape_source(style);
+    format!(
+        r#"precision highp float;
+uniform sampler2D clientPixels;
+uniform vec2 targetSize;
+uniform vec2 windowSize;
+uniform float radius;
+uniform float texelScale;
+uniform int cornerIndex;
+{shape}
+void main() {{
+    vec2 pixel = vec2(gl_FragCoord.x, targetSize.y - gl_FragCoord.y);
+    if (cornerIndex == 1 || cornerIndex == 2)
+        pixel.x = targetSize.x - pixel.x;
+    if (cornerIndex == 2 || cornerIndex == 3)
+        pixel.y = targetSize.y - pixel.y;
+    vec2 halfSize = windowSize * 0.5;
+    vec2 local = pixel / texelScale;
+    vec2 p = vec2(
+        (cornerIndex == 1 || cornerIndex == 2)
+            ? halfSize.x - local.x : local.x - halfSize.x,
+        (cornerIndex == 2 || cornerIndex == 3)
+            ? halfSize.y - local.y : local.y - halfSize.y);
+    float distance = cornerDistance(p, halfSize, radius);
+    float coverage = clamp(0.5 - distance * texelScale, 0.0, 1.0);
+    vec2 uv = vec2(gl_FragCoord.x / targetSize.x,
+                   1.0 - gl_FragCoord.y / targetSize.y);
+    gl_FragColor = texture2D(clientPixels, uv) * coverage;
+}}
+"#
+    )
 }
 
 fn fragment_source(style: CornerStyle) -> String {
@@ -1567,6 +1729,50 @@ mod tests {
         assert!(pixel(20, 5)[3] > 200);
         assert!(pixel(0, 0)[3] < 16);
         assert_eq!(pixel(20, 19), [128, 128, 128, 255]);
+    }
+
+    #[test]
+    fn egl_corner_clip_preserves_pixels_and_antialiases_the_edge() {
+        let Ok(mut renderer) = DecorRenderer::new() else {
+            return;
+        };
+        let request = DecorRequest {
+            xid: 2,
+            actor_size: [80.0, 80.0],
+            window_offset: [0.0, 0.0],
+            window_size: [40.0, 40.0],
+            radii: [8.0; 4],
+            style: CornerStyle::Round,
+            texel_scale: 2.0,
+            outline_color: [0.0; 4],
+            outline_width: 0.0,
+            shadow_opacity: 0.0,
+            layers: vec![],
+            titlebar: None,
+            title_text: None,
+            buttons: vec![],
+        };
+        let mut pixels = vec![0u8; 8 * 8 * 4];
+        for rgba in pixels.chunks_exact_mut(4) {
+            rgba.copy_from_slice(&[200, 80, 20, 255]);
+        }
+        let corner = renderer
+            .render_client_corner(
+                &request,
+                0,
+                8.0,
+                &ClientPixels {
+                    width: 8,
+                    height: 8,
+                    pixels,
+                },
+            )
+            .expect("render EGL corner clip");
+        assert_eq!((corner.width, corner.height), (16, 16));
+        let alpha = |x: usize, y: usize| corner.pixels[(y * 16 + x) * 4 + 3];
+        assert_eq!(alpha(0, 0), 0);
+        assert_eq!(alpha(12, 12), 255);
+        assert!((0..16).any(|y| (0..16).any(|x| (1..255).contains(&alpha(x, y)))));
     }
 
     #[test]

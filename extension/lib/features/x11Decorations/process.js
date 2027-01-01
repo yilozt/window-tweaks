@@ -558,7 +558,8 @@ class X11DecorationSupervisor {
     }
 
     /**
-     * Set the conservative rounded ShapeBounding region for one X11 client.
+     * Set the straight-edge ShapeBounding cross for one X11 client.
+     * Corner coverage is rendered by the proxy.
      * `spec` is null to restore the client's original bounding shape.
      */
     setBoundingShape(xid, spec) {
@@ -1293,7 +1294,7 @@ export function setX11InputExclusion(xid, rects) {
     supervisor?.setInputShape(xid, rects);
 }
 
-/** Set or clear the conservative rounded ShapeBounding region for one X11 window. */
+/** Set or clear the straight-edge ShapeBounding cross for one X11 window. */
 export function setX11BoundingShape(xid, spec) {
     supervisor?.setBoundingShape(xid, spec);
 }

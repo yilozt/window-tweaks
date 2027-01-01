@@ -220,8 +220,10 @@ titlebar background active, then checks the themed titlebar fill, rounded top
 corners, 1 px bottom separator and outside shadow at geometry-derived pixels.
 The `x11-csd-visual` case checks an undecorated X11 window with
 _GTK_FRAME_EXTENTS: no Meta.WindowActor ClutterEffect, the CSD rounder's
-rounded ShapeBounding mask clips the client content at the top corners, and
-the proxy chrome paints the fixture shadow outside the rounded frame.
+cross ShapeBounding mask excludes whole corner squares while EGL-clipped
+proxy textures restore client pixels inside the rounded shape and antialias
+the curved edge, and the proxy chrome paints the fixture shadow outside the
+rounded frame.
 
 ## Hook API (`tests/lib/hook.sh` and `tests/shell/testHook.js`)
 

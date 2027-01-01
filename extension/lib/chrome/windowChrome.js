@@ -392,6 +392,11 @@ export class WindowChrome {
             visible: false,
             layout_manager: new Clutter.FixedLayout(),
         });
+        this._proxyCornerActors = Array.from({length: 4}, () => {
+            const corner = new St.Widget({reactive: false, visible: false});
+            this.actor.add_child(corner);
+            return corner;
+        });
         this.effect = new ChromeEffect();
         this.actor.add_effect(this.effect);
         // The test hook reads the live state through the actor's debug entry.
@@ -538,6 +543,7 @@ export class WindowChrome {
         const texture = Cogl.Texture2D.new_from_data(context, width, height,
             Cogl.PixelFormat.RGBA_8888, width * 4, pixels);
         const content = Clutter.TextureContent.new_from_texture(texture, null);
+        this._clearProxyCornerTextures();
         this.actor.set_content(content);
         if (!this._proxyActive) {
             try {
@@ -550,6 +556,63 @@ export class WindowChrome {
         return true;
     }
 
+    setProxyCornerTexture(bytes, width, height, cornerIndex) {
+        const corner = this._proxyCornerActors?.[cornerIndex];
+        if (!corner || !bytes || width <= 0 || height <= 0)
+            return false;
+        const expected = width * height * 4;
+        if (bytes.length < expected) {
+            debugLog(`[window-tweaks] proxy corner texture short ${bytes.length} < ${expected}`);
+            return false;
+        }
+        const context = getCoglContext(this.actor);
+        if (!context) {
+            debugLog('[window-tweaks] proxy corner: no Cogl context');
+            return false;
+        }
+        const pixels = bytes instanceof Uint8Array
+            ? bytes.subarray(0, expected) : new Uint8Array(bytes, 0, expected);
+        const texture = Cogl.Texture2D.new_from_data(context, width, height,
+            Cogl.PixelFormat.RGBA_8888, width * 4, pixels);
+        corner.set_content(Clutter.TextureContent.new_from_texture(texture, null));
+        this._updateProxyCornerGeometry();
+        return true;
+    }
+
+    _clearProxyCornerTextures() {
+        let changed = false;
+        for (const corner of this._proxyCornerActors ?? []) {
+            if (!corner.get_content?.())
+                continue;
+            corner.set_content(null);
+            corner.visible = false;
+            changed = true;
+        }
+        return changed;
+    }
+
+    _updateProxyCornerGeometry() {
+        const rect = this.frameRect;
+        const radii = this.state?.radii ?? [];
+        for (let index = 0; index < 4; index++) {
+            const corner = this._proxyCornerActors?.[index];
+            if (!corner)
+                continue;
+            const radius = Math.max(0, Number(radii[index]) || 0);
+            if (!rect || radius <= 0 || !corner.get_content?.()) {
+                corner.visible = false;
+                continue;
+            }
+            const right = index === 1 || index === 2;
+            const bottom = index === 2 || index === 3;
+            const x = this.pads.left + (right ? rect.width - radius : 0);
+            const y = this.pads.top + (bottom ? rect.height - radius : 0);
+            corner.set_position(x, y);
+            corner.set_size(radius, radius);
+            corner.visible = true;
+        }
+    }
+
     /**
      * Drop a proxy-rendered texture and restore the analytic Shell effect.
      */
@@ -559,6 +622,7 @@ export class WindowChrome {
             return false;
         }
         let changed = false;
+        changed = this._clearProxyCornerTextures() || changed;
         try {
             if (this.actor.get_content?.()) {
                 this.actor.set_content(null);
@@ -604,6 +668,7 @@ export class WindowChrome {
             : {left: 0, right: 0, top: 0, bottom: 0};
         this._uploadState();
         this._updateGeometry();
+        this._updateProxyCornerGeometry();
         return true;
     }
 
@@ -643,7 +708,9 @@ export class WindowChrome {
         frame.height = rect.height;
         this.frameRect = frame;
         this._texelScale = Number(options.texelScale) || 1;
-        return this._updateGeometry();
+        const changed = this._updateGeometry();
+        this._updateProxyCornerGeometry();
+        return changed;
     }
 
     _updateGeometry() {
@@ -695,6 +762,7 @@ export class WindowChrome {
             effect.setStrips(this._buildStrips(width, height, state));
         }
         this._applyVisibility();
+        this._updateProxyCornerGeometry();
         if (this.actor.visible)
             effect.queueRepaint();
         return true;

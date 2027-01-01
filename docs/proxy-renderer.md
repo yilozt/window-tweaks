@@ -48,21 +48,27 @@ ordinary X11 client, and `apps/ssd-decoration-proxy/src/x11/mod.rs` already
 backs up, restores, and reapplies `ShapeInput` rectangles on `ConfigureNotify`.
 The visual path extends that mechanism rather than creating another WM.
 
-### Client content: conservative XShape
+### Client content: XShape cross plus EGL-clipped client corner patches
 
-1. Compute the ideal rounded window shape from the configured radius, corner
-   shape, and scale.
-2. Use XShape `ShapeBounding` with a **conservative eroded** shape: only
-   pixels fully inside the ideal shape after a small inset (initially 1
-   physical pixel) are included. The inset gives the overlay, rather than the
-   1-bit XShape staircase, control of the visible edge.
-3. Keep `ShapeInput` independent. It may follow the true rounded boundary so
-   corner clicks do not reach the client. The existing input-shape backup
-   property and reapply logic are the model for the bounding-shape backup.
-4. Capture the client's original bounding shape before applying the rounded
-   shape. Restore it on release, and handle client-authored shape changes,
-   configure/resize events, and shape-extension availability. Never overwrite
-   a client shape without a recoverable backup.
+1. Keep the client's normal X11 window and let Mutter own Composite
+   redirection. The Rust helper obtains its named pixmap with XComposite and
+   tracks pixel changes with XDamage; it does not create a replacement window
+   or redirect stacking/input.
+2. Read only the four corner squares from the named pixmap. Upload each small
+   RGBA patch to the helper's surfaceless EGL/GLES context, where a GLSL signed
+   distance mask applies the selected `round`, `squircle`, or `continuous`
+   shape with per-pixel antialiasing. The helper combines the result with the
+   matching shadow/outline patch and sends four compact corner textures to the
+   Shell. Damage refreshes only these patches; it never sends a full client
+   frame through the render channel.
+3. Use XShape `ShapeBounding` for the straight-edge cross outside the corner
+   squares only after the EGL corner patches are available. Before then, or
+   when Composite, Damage, EGL, or image decoding fails, preserve the client's
+   original shape so the window does not lose corner content.
+4. Keep `ShapeInput` independent. It may follow the true rounded boundary so
+   corner clicks do not reach the client. Back up the client's original
+   bounding/input shapes and restore them on release; handle client-authored
+   shape changes, configure/resize events, and helper restart.
 5. For depth-24 opaque windows, Mutter's `MetaWindowActorX11` uses
    `shape_region` as the opaque region when the texture is otherwise opaque;
    shape cutouts then correctly remain transparent to lower windows. For depth-32
@@ -110,19 +116,16 @@ surface. Do not add a CPU rasterizer for these layers:
 - if EGL initialization fails, fall back to the existing Shell effect (or
   square/frameless presentation), not to a CPU decoration renderer.
 
-The overlay's outline is painted along the ideal rounded boundary and covers
-the conservative shape gap. This is the selected X11 antialiasing technique:
+The antialiased client patches cover the whole XShape corner cutout, including
+the curved edge. The separately rendered decoration texture remains transparent
+in those four squares so shadow and outline pixels are not composited twice.
+The client image is sampled only for these bounded patches; input routing and
+the client window remain under Mutter's ownership.
 
-- the client's XShape staircase is hidden under or inside the ARGB outline;
-- the outline itself has normal per-pixel alpha coverage at its outer edge;
-- the shadow is rendered with alpha outside the window geometry;
-- the client is not captured and its input path is unchanged.
-
-The outline must be at least as wide as the shape inset plus the coverage
-margin needed at the largest radius and scale. With no theme outline, define a
-subtle edge layer; do not expose the XShape staircase. Verify the inset and
-outline width together at 1x, 1.5x, and 2x scale and for `round`, `squircle`,
-and `continuous` corners.
+The client edge is defined by the EGL coverage mask, while the outline remains
+part of the decoration texture composited over each client patch. Keep the
+outline centered on the same ideal curve and verify the edge at 1x, 1.5x, and
+2x scale for `round`, `squircle`, and `continuous` corners.
 
 The extension presents the decoration layer using an ordinary texture actor
 or `Clutter.Image`-style content, with no `ClutterEffect`. Existing titlebar
@@ -149,15 +152,13 @@ capturing client pixels.
 
 - **Raw XShape only**: cheapest, but visible stair-stepped corners; not the
   default visual path.
-- **EGL/OpenGL ARGB decoration textures + conservative XShape**: selected
-  architecture. Border/shadow/rounded outline are rendered in a GPU FBO and
-  presented as an ARGB texture; no CPU rasterizer is used for those layers.
-- **XComposite redirect + proxy ARGB single-window output**: would provide
-  fully antialiased client content and arbitrary baked decorations, but
-  requires redirecting/duplicating the client window, an overlay presentation
-  window, and reconciling input, stacking, overview, and animations with
-  Mutter. Treat as a later option only if the overlay technique fails visual
-  requirements.
+- **XShape cross + XComposite corner capture + EGL/GLES corner mask**:
+  selected architecture. XShape keeps the straight body, while four small
+  GPU-clipped client patches restore and antialias the corners. The helper
+  does not take over window presentation or input.
+- **Full XComposite redirect + proxy ARGB single-window output**: rejected
+  for this path; it would duplicate full client frames and require reconciling
+  input, stacking, overview, and animations with Mutter.
 - **Native Mutter X11 A8 mask property**: best quality and lowest copy cost if
   a small Mutter patch is acceptable; the compositor can apply an exact mask
   and conservative opaque region to `MetaWindowActorX11`. This is outside the
@@ -224,7 +225,7 @@ has no standard per-surface rounded clip protocol. Keep it as:
 ### Native compositor mask direction
 
 The best long-term Wayland design is still native mask/clip support in
-Mutter/Clutter: the proxy or extension supplies a conservative rounded mask
+Mutter/Clutter: the proxy or extension supplies a cross/corner mask
 and opaque region, and the compositor applies it in its native surface path.
 No full-window copy is needed and no `ClutterEffect` is attached. This needs a
 Mutter patch/upstream protocol and is tracked as an alternative, not a
@@ -506,9 +507,9 @@ fallback on both X11/XWayland and Wayland sessions.
 
 | Option | X11 Steam | Wayland apps | Visual quality | Cost / risk | Recommendation |
 | --- | --- | --- | --- | --- | --- |
-| Conservative XShape + EGL/OpenGL ARGB decoration layers | Yes | No | Antialiased outer edge; content clipped conservatively | Medium: shape backup, EGL/GLES context, texture presentation, chrome culling | **Primary X11 path** |
+| XShape cross + XComposite corner patches + EGL/GLES mask | Yes | No | Antialiased client corners and decoration edge | Medium: shape backup, named pixmap/Damage lifecycle, EGL/GLES patch handoff | **Primary X11 path** |
 | Raw XShape only | Yes | No | Stair-stepped corners | Low | Fallback/testing only |
-| XComposite redirect + ARGB single-window output | Yes | No | Fully antialiased content | High: capture, overlay, input/stacking/overview integration | Later, only if visual tests require it |
+| Full-window XComposite redirect + ARGB output | Yes | No | Fully antialiased content | High: full-frame bandwidth and presentation/input/stacking integration | Rejected for the corner-only path |
 | Full-buffer Wayland proxy with cached decoration + damage | No | Yes | Full antialiased content and chrome | High: dmabuf, format negotiation, sync, buffer lifecycle | **Primary Wayland path** if content must be rounded |
 | Decoration subsurfaces via proxy | No | Partial | Decoration AA; client content still needs a mask/alpha | Medium: xdg geometry/configure translation; no content corner mask | Experiment / future protocol bridge |
 | Mutter native A8 mask + opaque-region API | Yes | Yes | Best | Requires Mutter patch/upstream | Long-term ideal; benchmark reference |
